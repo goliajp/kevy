@@ -125,6 +125,7 @@ impl<C: Commands> Shard<C> {
                 }
                 Part::Ok
             }
+            Op::MSetEx(pairs, ttl) => self.msetex_here(&pairs, ttl),
             Op::Gather(kind, keys) => {
                 let mut results = Vec::with_capacity(keys.len());
                 for k in keys {

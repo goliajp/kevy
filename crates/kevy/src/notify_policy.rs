@@ -44,6 +44,7 @@ fn events<A: ArgvView + ?Sized>(
         .or_else(|| hash_fields(cmd, args, effect))
         .or_else(|| stream_deletes(cmd, args, effect))
         .or_else(|| stream_groups(cmd, args, effect, reply))
+        .or_else(|| msetex(cmd, effect, store))
         .or_else(|| deadlines(cmd, args, store))
         .or_else(|| written(cmd, args, reply))
 }
@@ -164,6 +165,39 @@ fn stream_groups<A: ArgvView + ?Sized>(
         _ => return None,
     };
     Some(if events.is_empty() { Notify::Suppress } else { Notify::Events(events) })
+}
+
+/// `MSETEX`, read off the `MSET` or the `SET`s it is recorded as: per key
+/// an `expire` then a `set` when it gave a deadline, else a `set`; then an
+/// `expired` for each key a deadline already past took.
+fn msetex(cmd: &[u8], effect: &Effect, store: &Store) -> Option<Notify> {
+    if cmd != b"MSETEX" {
+        return None;
+    }
+    let frames = match effect {
+        Effect::Record(f) => core::slice::from_ref(f),
+        Effect::Records(f) => f.as_slice(),
+        _ => return None,
+    };
+    let mut ev: Vec<(NotifyKind, &str, Vec<u8>)> = Vec::new();
+    let mut gone: Vec<(NotifyKind, &str, Vec<u8>)> = Vec::new();
+    for f in frames {
+        if f[0] == b"MSET" {
+            ev.extend(f[1..].iter().step_by(2).map(|k| (NotifyKind::String, "set", k.clone())));
+            continue;
+        }
+        let key = f[1].clone();
+        if f.get(3).is_some_and(|w| w == b"PXAT") {
+            ev.push((NotifyKind::Generic, "expire", key.clone()));
+            // a key named twice expires once
+            if !store.is_live(&key) && !gone.iter().any(|g| g.2 == key) {
+                gone.push((NotifyKind::Generic, "expired", key.clone()));
+            }
+        }
+        ev.push((NotifyKind::String, "set", key));
+    }
+    ev.extend(gone);
+    Some(Notify::Events(ev))
 }
 
 /// Whether an `HSETEX` that ran said `KEEPTTL`: its options, with the

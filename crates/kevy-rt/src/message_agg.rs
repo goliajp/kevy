@@ -25,6 +25,16 @@ pub(crate) enum Agg {
         pairs: Vec<(usize, crate::message::KvPairs)>,
         existing: i64,
     },
+    /// A cross-shard `MSETEX` asking whether its keys exist: the pairs to
+    /// write, by shard, the deadline, the condition, how many keys there
+    /// are and how many existed so far.
+    MSetEx {
+        pairs: Vec<(usize, crate::message::KvPairs)>,
+        ttl: kevy_verbs::msetex::MsetTtl,
+        cond: kevy_verbs::msetex::MsetCond,
+        keys: i64,
+        existing: i64,
+    },
     /// A cross-shard `SMOVE`: which step it is in, the keys and member,
     /// and the last step's answer.
     SetMove {

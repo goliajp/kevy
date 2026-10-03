@@ -298,9 +298,9 @@ const SCRIPT_STRINGS: &[(&str, &[&str])] = &[
 ];
 
 /// The 7.4 commands — `INCREX`, the hash commands that read or write
-/// fields with their TTLs, `XDELEX` / `XACKDEL`, `XNACK` — and the stream group
-/// commands, whose events Redis names by what they did (Redis 8.10.2's
-/// events, in order).
+/// fields with their TTLs, `XDELEX` / `XACKDEL`, `XNACK`, `MSETEX` — and
+/// the stream group commands, whose events Redis names by what they did
+/// (Redis 8.10.2's events, in order).
 const SCRIPT_V74: &[(&str, &[&str])] = &[
     ("INCREX ki0", &["incrby(ki0)"]),
     ("INCREX ki0 BYINT 0", &["incrby(ki0)"]),
@@ -415,6 +415,26 @@ const SCRIPT_V74: &[(&str, &[&str])] = &[
     ("XNACK snk g SILENT IDS 1 1-0", &[]),
     ("XNACK snk g SILENT IDS 1 9-0", &[]),
     ("XNACK snk g FAIL IDS 1 1-0 FORCE", &[]),
+    ("MSETEX 2 {mx}a 1 {mx}b 2", &["set({mx}a)", "set({mx}b)"]),
+    (
+        "MSETEX 2 {mx}a 1 {mx}b 2 EX 100",
+        &["expire({mx}a)", "set({mx}a)", "expire({mx}b)", "set({mx}b)"],
+    ),
+    ("MSETEX 1 {mx}a 1 KEEPTTL", &["set({mx}a)"]),
+    ("MSETEX 2 {mx}a 1 {mx}c 3 NX", &[]),
+    // Redis publishes the expired events from its expiry cycle a moment
+    // later; kevy removes the keys in the command and publishes them there
+    (
+        "MSETEX 2 {mx}a 1 {mx}b 2 XX PXAT 1",
+        &[
+            "expire({mx}a)",
+            "set({mx}a)",
+            "expire({mx}b)",
+            "set({mx}b)",
+            "expired({mx}a)",
+            "expired({mx}b)",
+        ],
+    ),
 ];
 
 fn run_script(nshards: usize, script: &[(&str, &[&str])]) {

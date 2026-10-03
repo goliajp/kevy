@@ -172,6 +172,7 @@ registry! {
     b"LSET" WR,
     b"LTRIM" WR,
     b"MSET" WR,
+    b"MSETEX" WR,
     b"MSETNX" WR,
     b"PERSIST" WR,
     b"PEXPIRE" WR,

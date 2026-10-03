@@ -31,6 +31,7 @@ mod idx_query;
 mod keyspace;
 mod misc;
 mod mpop;
+mod msetex;
 mod msetnx;
 mod read_across;
 mod set;
@@ -73,6 +74,7 @@ pub(crate) fn dispatch(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
         || read_across::dispatch(s, up, argv, out)
         || smove::dispatch(s, up, argv, out)
         || msetnx::dispatch(s, up, argv, out)
+        || msetex::dispatch(s, up, argv, out)
         || bitmap::dispatch(s, up, argv, out)
         || keyspace::dispatch(s, up, argv, out)
         || shared::dispatch(s, up, argv, out)
@@ -199,6 +201,7 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "LPUSHX",
     "MGET",
     "MSET",
+    "MSETEX",
     "MSETNX",
     "PEXPIRETIME",
     "PFADD",

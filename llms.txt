@@ -35,7 +35,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - [WASM / browser](docs/wasm.md) · [Electron apps](docs/electron.md) · [Tauri apps](docs/tauri.md) · [IoT / embedded tiers](docs/iot.md)
 - [Error contract](docs/error-replies.md) · [Tuning](docs/tuning.md)
 
-## Verbs (261 total)
+## Verbs (262 total)
 
 ### scan
 
@@ -198,6 +198,9 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - `MSET key value [key value ...]` [write] — Set multiple key/value pairs atomically per shard.
   - complexity: O(N) pairs, one O(1) SET each
   - compat: differs: atomic only per shard — pairs are split by key and applied shard-by-shard with no cross-shard barrier, so a reader can observe some pairs written and others not; Redis MSET is globally atomic
+- `MSETEX numkeys key value [key value ...] [NX | XX] [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | KEEPTTL]` [write] — Set multiple key/value pairs with one shared expiration, all of them or, under NX / XX, none.
+  - complexity: O(N) keys
+  - compat: differs: keys on different shards are first checked shard by shard, then written shard by shard, so the write is not atomic across them and their keyspace events come shard by shard; keep the keys on one shard with a {hashtag} for the atomic form
 - `MSETNX key value [key value ...]` [write] — Set multiple key/value pairs, only if none of the keys exists.
   - complexity: O(N) pairs
   - compat: differs: keys on different shards are checked and then set, so another client may create one of them in between; co-locate the keys with a {hashtag} for Redis's atomic form

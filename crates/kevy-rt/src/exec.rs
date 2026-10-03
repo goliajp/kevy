@@ -121,7 +121,13 @@ impl<C: Commands> Shard<C> {
             // a malformed call runs where it came, to answer its error
             Route::SetMove if args.len() != 4 => Route::Local,
             Route::MSetNx if args.len() < 3 || args.len().is_multiple_of(2) => Route::Local,
-            Route::MSetNx if self.one_shard(args, 1..args.len()) => Route::Single(1),
+            Route::MSetNx if self.pairs_one_shard(args, 1..args.len()) => Route::Single(1),
+            Route::MSetEx => match kevy_verbs::msetex::parse_msetex(args) {
+                Ok(m) if !self.pairs_one_shard(args, m.pairs.clone()) => Route::MSetEx,
+                // a malformed call runs where it came, to answer its error
+                Ok(_) if args.len() > 2 => Route::Single(2),
+                _ => Route::Local,
+            },
             Route::StoreFromCopies { first, count, dst }
                 if self.one_shard(args, first..first + count)
                     && self.shard_of(&args[dst]) == self.shard_of(&args[first]) =>
@@ -163,6 +169,10 @@ impl<C: Commands> Shard<C> {
             }
             Route::MSetNx => {
                 self.start_msetnx(conn_id, seq, args, is_quit, cluster_conn);
+                self.hold_if_pending(conn_id, seq);
+            }
+            Route::MSetEx => {
+                self.start_msetex(conn_id, seq, args, is_quit, cluster_conn);
                 self.hold_if_pending(conn_id, seq);
             }
             Route::PubSub => {

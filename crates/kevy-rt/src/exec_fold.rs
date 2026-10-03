@@ -186,6 +186,7 @@ impl<C: Commands> Shard<C> {
                 (Agg::ReadAcross { got, .. }, Part::Gathered(pairs)) => got.extend(pairs),
                 (Agg::SetMove { answer, .. }, Part::Int(n)) => *answer = n,
                 (Agg::MSetNx { existing, .. }, Part::Int(n)) => *existing += n,
+                (Agg::MSetEx { existing, .. }, Part::Int(n)) => *existing += n,
                 (Agg::CopyOrchestrator { stored, .. }, Part::CopyPutDone { stored: st }) => {
                     *stored = Some(st);
                 }
@@ -220,6 +221,7 @@ impl<C: Commands> Shard<C> {
                         | Agg::ReadAcross { .. }
                         | Agg::SetMove { .. }
                         | Agg::MSetNx { .. }
+                        | Agg::MSetEx { .. }
                         | Agg::BitOpGather { .. }
                         | Agg::ZStoreGather { .. }
                         | Agg::GeoStore { .. }
@@ -250,6 +252,9 @@ impl<C: Commands> Shard<C> {
                 }
                 Agg::MSetNx { pairs, existing } => {
                     self.finalize_msetnx(conn_id, seq, pairs, existing)
+                }
+                Agg::MSetEx { pairs, ttl, cond, keys, existing } => {
+                    self.finalize_msetex(conn_id, seq, (pairs, ttl, cond, keys, existing));
                 }
                 Agg::SetMove { step, src, dst, member, answer } => {
                     self.finalize_set_move(conn_id, seq, step, (src, dst, member), answer);

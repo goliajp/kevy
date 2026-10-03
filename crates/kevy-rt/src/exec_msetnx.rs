@@ -50,7 +50,7 @@ impl<C: Commands> Shard<C> {
         }
     }
 
-    fn msetnx_send(&mut self, conn_id: u64, seq: u64, shard: usize, op: Op) {
+    pub(crate) fn msetnx_send(&mut self, conn_id: u64, seq: u64, shard: usize, op: Op) {
         if shard == self.id {
             self.exec_local(conn_id, seq, op);
         } else {

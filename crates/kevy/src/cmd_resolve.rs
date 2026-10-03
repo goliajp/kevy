@@ -145,6 +145,7 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         b"PUBSUB" => Route::PubSub,
         b"RESET" => Route::Local,
         b"MSETNX" => Route::MSetNx,
+        b"MSETEX" => Route::MSetEx,
         b"ZRANGESTORE" if args.len() >= 5 => Route::StoreFromCopies { first: 2, count: 1, dst: 1 },
         // the destination is merged into too
         b"PFMERGE" if args.len() >= 2 => {

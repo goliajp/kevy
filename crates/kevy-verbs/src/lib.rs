@@ -47,6 +47,7 @@ mod lcs;
 mod list;
 mod list_move;
 pub mod mpop;
+pub mod msetex;
 pub mod multikey;
 mod multiread;
 mod record;

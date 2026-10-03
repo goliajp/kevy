@@ -59,6 +59,8 @@ pub(crate) enum Op {
     RewriteAof,
     /// Set these key/value pairs (MSET).
     MSet(KvPairs),
+    /// Set these key/value pairs with one deadline (MSETEX's write step).
+    MSetEx(KvPairs, kevy_verbs::msetex::MsetTtl),
     /// Fetch per-key payloads (MGET / set algebra).
     Gather(GatherKind, Vec<Vec<u8>>),
     /// Step-2 of the zset-algebra orchestrator: materialize the

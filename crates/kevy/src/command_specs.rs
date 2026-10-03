@@ -245,6 +245,7 @@ c("ltrim", 4, &["write"], 1, 1, 1, &["@write", "@list", "@slow"], &[], &[k("", &
 c("memory", -2, &[], 0, 0, 0, &["@slow"], &[], &[], MEMORY_SUBS),
 c("mget", -2, &["readonly", "fast"], 1, -1, 1, &["@read", "@string", "@fast"], &["request_policy:multi_shard"], &[k("", &["RO", "access"], Begin::Index(1), Find::Range(-1, 1, 0))], &[]),
 c("mset", -3, &["write", "denyoom"], 1, -1, 2, &["@write", "@string", "@slow"], &["request_policy:multi_shard", "response_policy:all_succeeded"], &[k("", &["OW", "update"], Begin::Index(1), Find::Range(-1, 2, 0))], &[]),
+c("msetex", -4, &["write", "denyoom", "movablekeys"], 0, 0, 0, &["@write", "@string", "@slow"], &["request_policy:multi_shard", "response_policy:all_succeeded"], &[k("", &["OW", "update"], Begin::Index(1), Find::KeyNum(0, 1, 2))], &[]),
 c("msetnx", -3, &["write", "denyoom"], 1, -1, 2, &["@write", "@string", "@slow"], &[], &[k("", &["OW", "insert"], Begin::Index(1), Find::Range(-1, 2, 0))], &[]),
 c("multi", 1, &["noscript", "loading", "stale", "fast", "allow_busy"], 0, 0, 0, &["@fast", "@transaction"], &[], &[], &[]),
 c("persist", 2, &["write", "fast"], 1, 1, 1, &["@keyspace", "@write", "@fast"], &[], &[k("", &["RW", "update"], Begin::Index(1), Find::Range(0, 1, 0))], &[]),

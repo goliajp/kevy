@@ -205,6 +205,33 @@ impl<C: Commands> Shard<C> {
         }
     }
 
+    /// `MSETEX`'s events, as Redis names them: per key an `expire` then a
+    /// `set` when it gave a deadline, else a `set`; then an `expired` for
+    /// each key a deadline already past took.
+    pub(crate) fn maybe_notify_msetex(
+        &mut self,
+        pairs: &[(Vec<u8>, Vec<u8>)],
+        ttl: kevy_verbs::msetex::MsetTtl,
+    ) {
+        if !self.notify_flags.is_active() {
+            return;
+        }
+        self.drain_store_notify();
+        self.drain_expired_keys();
+        let dated = matches!(ttl, kevy_verbs::msetex::MsetTtl::At(_));
+        for (k, _) in pairs {
+            if dated {
+                self.notify_class_event(NotifyKind::Generic, b"expire", k);
+            }
+            self.notify_class_event(NotifyKind::String, b"set", k);
+        }
+        for (k, _) in pairs.iter().filter(|_| dated) {
+            if !self.store.is_live(k) {
+                self.notify_class_event(NotifyKind::Generic, b"expired", k);
+            }
+        }
+    }
+
     /// Publish the store-origin events captured since the last drain
     /// (`new` / `expired` / `evicted`). The capture mask mirrors the
     /// live flags, so everything in the buffer is publishable as-is.

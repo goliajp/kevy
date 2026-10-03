@@ -138,6 +138,7 @@ fn materialize_shape(agg: Agg, proto: RespVersion) -> SmallReply {
         | Agg::ReadAcross { .. }
         | Agg::SetMove { .. }
         | Agg::MSetNx { .. }
+        | Agg::MSetEx { .. }
         | Agg::BitOpGather { .. }
         | Agg::ZStoreGather { .. }
         | Agg::GeoStore { .. }

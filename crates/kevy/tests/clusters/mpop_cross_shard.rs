@@ -385,3 +385,29 @@ fn msetnx_sets_all_or_none_across_shards() {
     );
     assert_eq!(call(&mut c, &[b"GET", b(&k[1])]), b"$1\r\n2\r\n");
 }
+
+/// `MSETEX` over keys on different shards: `NX` / `XX` judged over every
+/// key before any is written, one deadline for all of them, `KEEPTTL`
+/// keeping each key's own.
+#[test]
+fn msetex_over_keys_on_different_shards() {
+    let srv = Server::start();
+    let mut c = srv.connect();
+    let k = apart("mx", 2);
+    let (a, b2) = (b(&k[0]), b(&k[1]));
+    call(&mut c, &[b"SET", b2, b"old"]);
+    assert_eq!(call(&mut c, &[b"MSETEX", b"2", a, b"1", b2, b"2", b"NX"]), b":0\r\n");
+    assert_eq!(call(&mut c, &[b"EXISTS", a]), b":0\r\n", "nothing written when one key exists");
+    assert_eq!(call(&mut c, &[b"MSETEX", b"2", a, b"1", b2, b"2", b"XX"]), b":0\r\n");
+    assert_eq!(call(&mut c, &[b"MSETEX", b"2", a, b"1", b2, b"2", b"EX", b"100"]), b":1\r\n");
+    for key in [a, b2] {
+        assert_eq!(call(&mut c, &[b"TTL", key]), b":100\r\n");
+    }
+    assert_eq!(call(&mut c, &[b"MSETEX", b"2", a, b"3", b2, b"4", b"XX", b"KEEPTTL"]), b":1\r\n");
+    assert_eq!(call(&mut c, &[b"GET", b2]), b"$1\r\n4\r\n");
+    assert_eq!(call(&mut c, &[b"TTL", b2]), b":100\r\n");
+    assert_eq!(call(&mut c, &[b"MSETEX", b"2", a, b"5", b2, b"6"]), b":1\r\n");
+    assert_eq!(call(&mut c, &[b"TTL", a]), b":-1\r\n", "no deadline given: none kept");
+    let refused = call(&mut c, &[b"MSETEX", b"2", a, b"5", b2]);
+    assert_eq!(refused, b"-ERR wrong number of key-value pairs\r\n");
+}

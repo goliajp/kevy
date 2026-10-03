@@ -188,6 +188,12 @@ fn union_and_difference_cardinality_match_redis() {
     assert_eq!(run_table(include_str!("data/redis_set_card.txt")), 51);
 }
 
+/// `MSETEX`: several keys with one deadline, all or none.
+#[test]
+fn msetex_matches_redis() {
+    assert_eq!(run_table(include_str!("data/redis_msetex.txt")), 73);
+}
+
 /// `HGETDEL`, `HGETEX`, `HSETEX`: fields read or written with their TTLs,
 /// the option grammar and which errors come first.
 #[test]
