@@ -83,8 +83,8 @@ pub(crate) fn notify_class_for_verb(cmd: &[u8]) -> Option<NotifyKind> {
         | b"ZINTERSTORE" | b"ZUNIONSTORE" | b"ZDIFFSTORE" | b"GEOADD" => NotifyKind::Zset,
         // Stream — class `t`. XADD/XDEL/XTRIM/XGROUP/XACK/XCLAIM/
         // XREADGROUP all fire their lowercased verb name.
-        b"XADD" | b"XDEL" | b"XTRIM" | b"XSETID" | b"XGROUP" | b"XACK" | b"XCLAIM"
-        | b"XAUTOCLAIM" | b"XREADGROUP" => NotifyKind::Stream,
+        b"XADD" | b"XDEL" | b"XDELEX" | b"XACKDEL" | b"XTRIM" | b"XSETID" | b"XGROUP" | b"XACK"
+        | b"XCLAIM" | b"XAUTOCLAIM" | b"XREADGROUP" => NotifyKind::Stream,
         // Generic — class `g`. (DEL single-key falls here; multi-key DEL
         // is routed through Op::Del + maybe_notify_del directly.)
         b"DEL" | b"DELEX" | b"UNLINK" | b"EXPIRE" | b"PEXPIRE" | b"PERSIST" => NotifyKind::Generic,

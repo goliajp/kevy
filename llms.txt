@@ -35,7 +35,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - [WASM / browser](docs/wasm.md) · [Electron apps](docs/electron.md) · [Tauri apps](docs/tauri.md) · [IoT / embedded tiers](docs/iot.md)
 - [Error contract](docs/error-replies.md) · [Tuning](docs/tuning.md)
 
-## Verbs (256 total)
+## Verbs (258 total)
 
 ### scan
 
@@ -546,6 +546,9 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - `XACK key group id [id ...]` [write] — Acknowledge pending entries for a consumer group.
   - complexity: O(A log P)
   - compat: full
+- `XACKDEL key group [KEEPREF | DELREF | ACKED] IDS numids id [id ...]` [write] — Acknowledge pending entries for a consumer group and delete them, minding the other groups' references.
+  - complexity: O(N) ids, each O(log N) plus O(G) groups for DELREF / ACKED
+  - compat: full
 - `XADD key [NOMKSTREAM] [KEEPREF | DELREF | ACKED] [MAXLEN|MINID [=|~] threshold [LIMIT count]] id|* field value [field value ...]` [write] — Append an entry to a stream, with optional trim.
   - complexity: O(log N) to insert; O(N*F) whenever a MAXLEN / MINID clause actually evicts, because the trim triggers a full weight recompute
   - compat: differs: answers as valkey 9.1 does, an approximate '~' trim included: it removes only whole nodes of the stream's layout (at most 100 entries or 4 KB of fields each, the fixed stream-node-max-entries / stream-node-max-bytes defaults), up to LIMIT entries (10000 unless given, 0 for no limit). With DELREF or ACKED it goes entry by entry, as Redis 8.10 does. Redis 8.10's IDMP / IDMPAUTO options are not parsed
@@ -557,6 +560,9 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
   - compat: full
 - `XDEL key id [id ...]` [write] — Delete entries from a stream by ID.
   - complexity: O(D log N + N*F) for D ids — NOT O(1): the trailing weight recompute is linear in the whole stream
+  - compat: full
+- `XDELEX key [KEEPREF | DELREF | ACKED] IDS numids id [id ...]` [write] — Delete entries from a stream, minding the consumer groups' references to them.
+  - complexity: O(N) ids, each O(log N) plus O(G) groups for DELREF / ACKED
   - compat: full
 - `XGROUP CREATE key group id|$ [MKSTREAM] [ENTRIESREAD entries-read] | DESTROY key group | SETID key group id|$ [ENTRIESREAD entries-read] | CREATECONSUMER key group consumer | DELCONSUMER key group consumer | HELP` [write] — Manage stream consumer groups.
   - complexity: CREATE / DESTROY: O(1) plus an O(N*F) reweigh. SETID / CREATECONSUMER: O(1). DELCONSUMER: O(P)

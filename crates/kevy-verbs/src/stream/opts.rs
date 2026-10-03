@@ -104,7 +104,7 @@ impl TrimParser {
 }
 
 /// `KEEPREF` / `DELREF` / `ACKED`, in any case.
-fn refs_word(tok: &[u8]) -> Option<TrimRefs> {
+pub(super) fn refs_word(tok: &[u8]) -> Option<TrimRefs> {
     [
         (&b"KEEPREF"[..], TrimRefs::KeepRef),
         (b"DELREF", TrimRefs::DelRef),

@@ -374,6 +374,8 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     #[cfg(feature = "streams-geo")]
     "XACK",
     #[cfg(feature = "streams-geo")]
+    "XACKDEL",
+    #[cfg(feature = "streams-geo")]
     "XADD",
     #[cfg(feature = "streams-geo")]
     "XAUTOCLAIM",
@@ -381,6 +383,8 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "XCLAIM",
     #[cfg(feature = "streams-geo")]
     "XDEL",
+    #[cfg(feature = "streams-geo")]
+    "XDELEX",
     #[cfg(feature = "streams-geo")]
     "XGROUP",
     #[cfg(feature = "streams-geo")]

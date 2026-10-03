@@ -81,7 +81,7 @@ impl StreamData {
     }
 
     /// Whether every group has read `id` and none still holds it pending.
-    fn acked_by_all(&self, id: StreamId) -> bool {
+    pub(super) fn acked_by_all(&self, id: StreamId) -> bool {
         self.groups.values().all(|g| id <= g.last_delivered_id && !g.pel.contains_key(&id))
     }
 

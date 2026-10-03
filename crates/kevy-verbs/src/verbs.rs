@@ -215,6 +215,8 @@ registry! {
     #[cfg(feature = "streams-geo")]
     b"XACK" WR,
     #[cfg(feature = "streams-geo")]
+    b"XACKDEL" WR,
+    #[cfg(feature = "streams-geo")]
     b"XADD" WR,
     #[cfg(feature = "streams-geo")]
     b"XAUTOCLAIM" WR,
@@ -222,6 +224,8 @@ registry! {
     b"XCLAIM" WR,
     #[cfg(feature = "streams-geo")]
     b"XDEL" WR,
+    #[cfg(feature = "streams-geo")]
+    b"XDELEX" WR,
     #[cfg(feature = "streams-geo")]
     b"XGROUP" WR,
     #[cfg(feature = "streams-geo")]

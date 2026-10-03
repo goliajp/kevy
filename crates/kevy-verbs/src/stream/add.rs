@@ -52,15 +52,32 @@ pub(super) fn cmd_xadd<A: ArgvView + ?Sized>(
     };
     let trimmed = parsed.trim.map(|t| trim(store, &args[1], t));
     encode_bulk(out, crate::aof::id_bytes(&mut [0u8; 41], id));
+    add_effect(store, args, &parsed, id, trimmed)
+}
+
+/// How an `XADD` that gave `id` is recorded. A trim that removed something
+/// is recorded as the exact trim it made, which also says that it trimmed.
+fn add_effect<A: ArgvView + ?Sized>(
+    store: &mut Store,
+    args: &A,
+    parsed: &XAddParsed,
+    id: StreamId,
+    trimmed: Option<Trimmed>,
+) -> Effect {
     let generated = !matches!(parsed.id, XAddIdSpec::Explicit(_));
     match (parsed.trim, trimmed) {
-        (Some(t), Some(done)) if t.mode != TrimMode::Exact && t.refs != TrimRefs::KeepRef => {
+        (Some(t), Some(done)) if t.refs != TrimRefs::KeepRef && done.removed > 0 => {
             let kept = stream_len(store, &args[1]);
             Effect::Record(add_record(args, parsed.id_at, id, trim_record(&t, &done, kept)))
         }
-        (Some(t), Some(done)) if t.mode != TrimMode::Exact => {
-            let kept = if done.removed > 0 { stream_len(store, &args[1]) } else { u64::MAX };
-            Effect::RecordAdd(parsed.id_at, id, kept)
+        (Some(t), Some(_)) if t.mode != TrimMode::Exact && t.refs != TrimRefs::KeepRef => {
+            Effect::Record(add_record(args, parsed.id_at, id, Vec::new()))
+        }
+        (Some(_), Some(done)) if done.removed > 0 => {
+            Effect::RecordAdd(parsed.id_at, id, stream_len(store, &args[1]))
+        }
+        (Some(t), Some(_)) if t.mode != TrimMode::Exact => {
+            Effect::RecordAdd(parsed.id_at, id, u64::MAX)
         }
         _ if generated => Effect::RecordId(parsed.id_at, id),
         _ => Effect::Write,
@@ -140,6 +157,28 @@ fn trim_record(t: &Trim, done: &Trimmed, kept: u64) -> Vec<Vec<u8>> {
             vec![word("MAXLEN"), word("="), kept.to_string().into_bytes(), word("DELREF")]
         }
         _ => vec![word("MAXLEN"), word("="), kept.to_string().into_bytes()],
+    }
+}
+
+/// Whether the `XADD` that answered with `effect` trimmed its stream —
+/// the `xtrim` Redis announces after the `xadd`. A trim that removed
+/// something is recorded as the exact trim it made.
+///
+/// ```
+/// use kevy_verbs::{Effect, aof::xadd_trimmed};
+/// assert!(xadd_trimmed(&Effect::RecordAdd(4, kevy_store::StreamId::MIN, 3)));
+/// assert!(!xadd_trimmed(&Effect::RecordAdd(4, kevy_store::StreamId::MIN, u64::MAX)));
+/// ```
+pub fn xadd_trimmed(effect: &Effect) -> bool {
+    match effect {
+        Effect::RecordAdd(_, _, kept) => *kept != u64::MAX,
+        // the trim, when there is one, follows the key and NOMKSTREAM
+        Effect::Record(f) => f
+            .iter()
+            .skip(2)
+            .take(2)
+            .any(|w| w.eq_ignore_ascii_case(b"MAXLEN") || w.eq_ignore_ascii_case(b"MINID")),
+        _ => false,
     }
 }
 

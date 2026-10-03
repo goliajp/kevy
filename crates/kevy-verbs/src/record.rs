@@ -183,6 +183,27 @@ impl Claim {
     }
 }
 
+/// For each stream a group read (or the one a claim took from) touched,
+/// in order, whether the command made the consumer — what Redis announces
+/// as `xgroup-createconsumer`.
+///
+/// ```
+/// use kevy_verbs::{Effect, aof::{Consumer, consumers_made}};
+/// let read = Effect::RecordRead(kevy_store::StreamId::MIN, Consumer::Created);
+/// assert_eq!(consumers_made(&read), [true]);
+/// assert!(consumers_made(&Effect::Write).is_empty());
+/// ```
+pub fn consumers_made(effect: &Effect) -> Vec<bool> {
+    let made = |c: &Consumer| *c == Consumer::Created;
+    match effect {
+        Effect::RecordRead(_, c) => vec![made(c)],
+        Effect::RecordReads(marks) => marks.iter().map(|m| made(&m.1)).collect(),
+        Effect::RecordHistory(h) => h.marks.iter().map(|m| made(&m.1)).collect(),
+        Effect::RecordClaim(c) => vec![made(&c.consumer)],
+        _ => Vec::new(),
+    }
+}
+
 /// `ms-seq` into `buf`, without a heap allocation: two `u64` in decimal
 /// and a dash fit in 41 bytes.
 ///

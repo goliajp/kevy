@@ -1,4 +1,4 @@
-*512
+*516
 $4
 KEYS
 *14
@@ -5169,6 +5169,38 @@ flags
 *1
 $5
 write
+$7
+XACKDEL
+*14
+$7
+summary
+$103
+Acknowledge pending entries for a consumer group and delete them, minding the other groups' references.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+stream
+$6
+syntax
+$67
+XACKDEL key group [KEEPREF | DELREF | ACKED] IDS numids id [id ...]
+$10
+complexity
+$59
+O(N) ids, each O(log N) plus O(G) groups for DELREF / ACKED
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
 $4
 XADD
 *14
@@ -5288,6 +5320,38 @@ $10
 complexity
 $100
 O(D log N + N*F) for D ids — NOT O(1): the trailing weight recompute is linear in the whole stream
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$6
+XDELEX
+*14
+$7
+summary
+$78
+Delete entries from a stream, minding the consumer groups' references to them.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+stream
+$6
+syntax
+$60
+XDELEX key [KEEPREF | DELREF | ACKED] IDS numids id [id ...]
+$10
+complexity
+$59
+O(N) ids, each O(log N) plus O(G) groups for DELREF / ACKED
 $6
 compat
 $4

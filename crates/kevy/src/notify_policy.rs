@@ -42,6 +42,8 @@ fn events<A: ArgvView + ?Sized>(
     popped(cmd, args, effect)
         .or_else(|| increx(cmd, args, effect))
         .or_else(|| hash_fields(cmd, args, effect))
+        .or_else(|| stream_deletes(cmd, args, effect))
+        .or_else(|| stream_groups(cmd, args, effect, reply))
         .or_else(|| deadlines(cmd, args, store))
         .or_else(|| written(cmd, args, reply))
 }
@@ -103,6 +105,65 @@ fn hash_fields<A: ArgvView + ?Sized>(cmd: &[u8], args: &A, effect: &Effect) -> O
         ev.push((NotifyKind::Hash, event, key.to_vec()));
     }
     Some(Notify::Events(ev))
+}
+
+/// `XDELEX` / `XACKDEL`: an `xdel` when they deleted entries, nothing
+/// when they only dropped references.
+fn stream_deletes<A: ArgvView + ?Sized>(cmd: &[u8], args: &A, effect: &Effect) -> Option<Notify> {
+    if !matches!(cmd, b"XDELEX" | b"XACKDEL") {
+        return None;
+    }
+    let deleted = match effect {
+        Effect::Record(f) => f[0] == b"XDEL",
+        Effect::Records(f) => f.iter().any(|f| f[0] == b"XDEL"),
+        _ => false,
+    };
+    if deleted { one(NotifyKind::Stream, "xdel", &args[1]) } else { Some(Notify::Suppress) }
+}
+
+/// The stream commands whose events Redis names apart from their verb:
+/// `XGROUP`'s by subcommand, a consumer a read or claim made as
+/// `xgroup-createconsumer` (and nothing else from them), nothing from
+/// `XACK` or an `XDEL` that deleted nothing, and an `xtrim` after the
+/// `xadd` of an `XADD` that trimmed.
+fn stream_groups<A: ArgvView + ?Sized>(
+    cmd: &[u8],
+    args: &A,
+    effect: &Effect,
+    reply: &[u8],
+) -> Option<Notify> {
+    let made = |key: &[u8]| (NotifyKind::Stream, "xgroup-createconsumer", key.to_vec());
+    let events = match cmd {
+        b"XGROUP" => {
+            let event = match args[1].to_ascii_uppercase().as_slice() {
+                b"CREATE" => "xgroup-create",
+                b"SETID" => "xgroup-setid",
+                b"DESTROY" => "xgroup-destroy",
+                b"CREATECONSUMER" => "xgroup-createconsumer",
+                b"DELCONSUMER" => "xgroup-delconsumer",
+                _ => return Some(Notify::Suppress),
+            };
+            vec![(NotifyKind::Stream, event, args[2].to_vec())]
+        }
+        b"XCLAIM" | b"XAUTOCLAIM" => {
+            let made_one = kevy_verbs::aof::consumers_made(effect).contains(&true);
+            if made_one { vec![made(&args[1])] } else { Vec::new() }
+        }
+        b"XREADGROUP" => {
+            let at = (4..args.len()).find(|&i| args[i].eq_ignore_ascii_case(b"STREAMS"))?;
+            let keys = (at + 1..args.len()).take((args.len() - at - 1) / 2);
+            let flags = kevy_verbs::aof::consumers_made(effect);
+            keys.zip(flags).filter(|k| k.1).map(|k| made(&args[k.0])).collect()
+        }
+        b"XACK" => Vec::new(),
+        b"XDEL" if reply == b":0\r\n" => Vec::new(),
+        b"XADD" if kevy_verbs::aof::xadd_trimmed(effect) => vec![
+            (NotifyKind::Stream, "xadd", args[1].to_vec()),
+            (NotifyKind::Stream, "xtrim", args[1].to_vec()),
+        ],
+        _ => return None,
+    };
+    Some(if events.is_empty() { Notify::Suppress } else { Notify::Events(events) })
 }
 
 /// Whether an `HSETEX` that ran said `KEEPTTL`: its options, with the

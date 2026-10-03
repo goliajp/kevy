@@ -166,6 +166,13 @@ fn increx_matches_redis() {
     assert_eq!(run_table(include_str!("data/redis_increx.txt")), 216);
 }
 
+/// `XDELEX` / `XACKDEL`: deletions minding the groups' references.
+#[cfg(feature = "streams-geo")]
+#[test]
+fn stream_deletions_mind_group_references() {
+    assert_eq!(run_table(include_str!("data/redis_stream_delex.txt")), 124);
+}
+
 /// `HGETDEL`, `HGETEX`, `HSETEX`: fields read or written with their TTLs,
 /// the option grammar and which errors come first.
 #[test]

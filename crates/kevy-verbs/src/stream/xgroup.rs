@@ -24,10 +24,10 @@ pub(super) fn cmd_xgroup<A: ArgvView + ?Sized>(
     let sub = args[1].to_ascii_uppercase();
     match sub.as_slice() {
         b"CREATE" => return xgroup_create(store, args, out),
-        b"DESTROY" => xgroup_destroy(store, args, out),
+        b"DESTROY" => return xgroup_destroy(store, args, out),
         b"SETID" => return xgroup_setid(store, args, out),
         b"CREATECONSUMER" => return xgroup_create_consumer(store, args, out),
-        b"DELCONSUMER" => xgroup_del_consumer(store, args, out),
+        b"DELCONSUMER" => return xgroup_del_consumer(store, args, out),
         b"HELP" if args.len() == 2 => xgroup_help(out),
         b"HELP" => wrong_args(out, "xgroup|help"),
         _ => encode_error(
@@ -209,17 +209,27 @@ fn set_entries_read(
     Effect::RecordGroup
 }
 
-fn xgroup_destroy<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) {
+fn xgroup_destroy<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) -> Effect {
     if args.len() != 4 {
-        return wrong_args(out, "xgroup|destroy");
+        wrong_args(out, "xgroup|destroy");
+        return Effect::Write;
     }
     if !has_group(store, &args[2], None, out) {
-        return;
+        return Effect::Write;
     }
     match store.xgroup_destroy(&args[2], &args[3]) {
-        Ok(true) => encode_integer(out, 1),
-        Ok(false) => encode_integer(out, 0),
-        Err(e) => store_err(out, e),
+        Ok(true) => {
+            encode_integer(out, 1);
+            Effect::Write
+        }
+        Ok(false) => {
+            encode_integer(out, 0);
+            Effect::Unchanged
+        }
+        Err(e) => {
+            store_err(out, e);
+            Effect::Write
+        }
     }
 }
 
@@ -284,16 +294,31 @@ fn xgroup_create_consumer<A: ArgvView + ?Sized>(
     }
 }
 
-fn xgroup_del_consumer<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) {
+/// `XGROUP DELCONSUMER key group consumer`: the pending entries the
+/// consumer held; a consumer that was not there changes nothing.
+fn xgroup_del_consumer<A: ArgvView + ?Sized>(
+    store: &mut Store,
+    args: &A,
+    out: &mut Vec<u8>,
+) -> Effect {
     if args.len() != 5 {
-        return wrong_args(out, "xgroup|delconsumer");
+        wrong_args(out, "xgroup|delconsumer");
+        return Effect::Write;
     }
     if !has_group(store, &args[2], Some(&args[3]), out) {
-        return;
+        return Effect::Write;
     }
+    let there =
+        store.stream_group_peek(&args[2], &args[3]).is_some_and(|g| g.consumer(&args[4]).is_some());
     match store.xgroup_del_consumer(&args[2], &args[3], &args[4]) {
-        Ok(n) => encode_integer(out, n as i64),
-        Err(e) => store_err(out, e),
+        Ok(n) => {
+            encode_integer(out, n as i64);
+            if there { Effect::Write } else { Effect::Unchanged }
+        }
+        Err(e) => {
+            store_err(out, e);
+            Effect::Write
+        }
     }
 }
 

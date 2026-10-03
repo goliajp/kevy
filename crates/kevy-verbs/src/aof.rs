@@ -19,8 +19,11 @@ use kevy_resp::{Argv, ArgvView};
 use kevy_store::Store;
 
 pub use crate::record::{
-    Claim, Consumer, History, INTERNAL_REFUSAL, apply_internal, deferred_frames, id_bytes,
+    Claim, Consumer, History, INTERNAL_REFUSAL, apply_internal, consumers_made, deferred_frames,
+    id_bytes,
 };
+#[cfg(feature = "streams-geo")]
+pub use crate::stream::add::xadd_trimmed;
 
 /// The record of an `SPOP` that removed `popped`: `SREM key member…`.
 /// Replaying `SPOP` itself would draw different members.

@@ -713,8 +713,6 @@
         "BLMOVEM",
         "SUNIONCARD",
         "SDIFFCARD",
-        "XACKDEL",
-        "XDELEX",
         "XNACK",
         "MSETEX"
       ],

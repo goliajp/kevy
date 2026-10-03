@@ -28,7 +28,7 @@ fn the_table_is_sorted_and_unique() {
 #[test]
 fn the_feature_rows_are_the_streams_geo_names() {
     let named = VERBS.iter().filter(|v| crate::is_streams_geo(v.name.as_bytes())).count();
-    assert_eq!(named, if cfg!(feature = "streams-geo") { 23 } else { 0 });
+    assert_eq!(named, if cfg!(feature = "streams-geo") { 25 } else { 0 });
     for name in ["GET", "GETEX", "EXPIRE", "PEXPIREAT", "HEXPIRE"] {
         assert!(!crate::is_streams_geo(name.as_bytes()), "{name}");
     }
@@ -337,5 +337,56 @@ fn hash_field_ttl_commands_record_what_they_did() {
         assert_eq!(live.hmget(b"h", &fields), replayed.hmget(b"h", &fields), "{cmd}");
         let d = |s: &Store| s.hash_field_deadlines(b"h", &fields);
         assert_eq!(d(&live), d(&replayed), "{cmd}");
+    }
+}
+
+/// `XDELEX` / `XACKDEL` are recorded as `XACK`s and an `XDEL` that,
+/// replayed on the state they started from, leave the same entries and
+/// pending lists.
+#[cfg(feature = "streams-geo")]
+#[test]
+fn stream_deletions_record_what_they_did() {
+    let cases: &[(&str, &[&str])] = &[
+        ("XDELEX s IDS 2 1-0 9-0", &["XDEL s 1-0"]),
+        ("XDELEX s DELREF IDS 2 1-0 3-0", &["XACK s g1 1-0", "XACK s g2 1-0", "XDEL s 1-0 3-0"]),
+        // neither group has read 3-0, and both hold 1-0
+        ("XDELEX s ACKED IDS 2 1-0 3-0", &[]),
+        ("XDELEX s IDS 1 9-0", &[]),
+        ("XACKDEL s g1 IDS 2 1-0 3-0", &["XACK s g1 1-0", "XDEL s 1-0"]),
+        ("XACKDEL s g1 ACKED IDS 1 1-0", &["XACK s g1 1-0"]),
+        ("XACKDEL s g2 DELREF IDS 1 1-0", &["XACK s g2 1-0", "XACK s g1 1-0", "XDEL s 1-0"]),
+        ("XACKDEL s nogroup IDS 1 1-0", &[]),
+    ];
+    let words = |s: &str| s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>();
+    let start = || {
+        let mut s = Store::new();
+        for c in ["XADD s 1-0 f v", "XADD s 2-0 f v", "XADD s 3-0 f v", "XGROUP CREATE s g1 0"] {
+            run(&mut s, c);
+        }
+        run(&mut s, "XGROUP CREATE s g2 0");
+        run(&mut s, "XREADGROUP GROUP g1 c1 COUNT 2 STREAMS s >");
+        run(&mut s, "XREADGROUP GROUP g2 c2 COUNT 1 STREAMS s >");
+        s
+    };
+    for &(cmd, want) in cases {
+        let (mut live, mut replayed) = (start(), start());
+        let argv = Argv::from(words(cmd));
+        let frames = match run(&mut live, cmd).0 {
+            Some(Effect::Record(f)) => vec![f],
+            Some(e) => crate::aof::deferred_frames(&live, &argv, &e)
+                .iter()
+                .map(|f| (0..f.len()).map(|i| f[i].to_vec()).collect())
+                .collect(),
+            None => Vec::new(),
+        };
+        let got: Vec<String> =
+            frames.iter().map(|f| String::from_utf8(f.join(&b' ')).unwrap()).collect();
+        assert_eq!(got, want, "{cmd}");
+        for f in &got {
+            run(&mut replayed, f);
+        }
+        for read in ["XRANGE s - +", "XPENDING s g1", "XPENDING s g2"] {
+            assert_eq!(run(&mut live, read).1, run(&mut replayed, read).1, "{cmd}: {read}");
+        }
     }
 }

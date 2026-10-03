@@ -257,6 +257,7 @@ impl StreamData {
 }
 
 mod claim;
+mod delex;
 mod group;
 mod lag;
 mod load;
@@ -268,6 +269,7 @@ mod store;
 mod store_add;
 mod trim_refs;
 pub use claim::{AutoclaimResult, XClaimOpts};
+pub use delex::DroppedRef;
 pub use group::{ConsumerGroup, ConsumerState, GroupCreateMode, PelEntry, ReadGroupId};
 pub use load::{LoadedGroup, LoadedPelEntry};
 pub use modes::{AckMode, ClaimMode, MissingStream};

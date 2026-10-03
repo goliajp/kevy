@@ -327,10 +327,12 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("ZSCORE",       RD, NG,   None,            None,    SERVER | ESTORE | ATOMIC),
     // ---- streams (embedded replay with its streams-geo feature) --------
     op("XACK",         WR, NG,   Some(N::Stream), None,    SERVER | REPLAY),
+    op("XACKDEL",      WR, NG,   Some(N::Stream), None,    SERVER | REPLAY),
     op("XADD",         WR, GROW, Some(N::Stream), Some(1), SERVER | REPLAY | REWRITE),
     op("XAUTOCLAIM",   WR, GROW, Some(N::Stream), None,    SERVER | REPLAY),
     op("XCLAIM",       WR, GROW, Some(N::Stream), None,    SERVER | REPLAY | REWRITE),
     op("XDEL",         WR, NG,   Some(N::Stream), None,    SERVER | REPLAY),
+    op("XDELEX",       WR, NG,   Some(N::Stream), None,    SERVER | REPLAY),
     op("XGROUP",       WR, GROW, Some(N::Stream), None,    SERVER | REPLAY | REWRITE),
     op("XINFO",        RD, NG,   None,            None,    SERVER),
     op("XLEN",         RD, NG,   None,            None,    SERVER),
