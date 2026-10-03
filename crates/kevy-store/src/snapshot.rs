@@ -189,7 +189,9 @@ impl Store {
         });
         SnapshotView {
             entries,
-            taken_ms: wall / 1_000_000,
+            // rounded as the deadlines are, so the milliseconds left never
+            // come out more than the key had
+            taken_ms: (wall + 500_000) / 1_000_000,
             hfttl,
             // View pinning: capture ALL current vlog file pins with
             // the view — the frozen stubs above can only reference

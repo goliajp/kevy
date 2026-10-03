@@ -63,7 +63,5 @@ fn a_view_still_counts_the_milliseconds_left() {
     s.set(b"k", b"v".to_vec(), Some(Duration::from_secs(60)), crate::SetCondition::Always);
     let mut left = None;
     s.collect_snapshot().each(|_, _, ttl| left = ttl);
-    // the deadline is rounded to the nearest millisecond, the moment the
-    // view was taken down to one: the difference can come out one over
-    assert!(left.is_some_and(|ms| (59_000..=60_001).contains(&ms)), "{left:?}");
+    assert!(left.is_some_and(|ms| (59_000..=60_000).contains(&ms)), "{left:?}");
 }
