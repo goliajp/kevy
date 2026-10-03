@@ -1911,6 +1911,27 @@ fn a_replica_applies_its_primarys_scripts() {
     let _ = handle.join();
 }
 
+/// A replica gets what a script's writes did, not the script: a value
+/// built from `TIME` on the primary is the same value on the replica.
+#[test]
+fn a_replica_gets_a_scripts_effects() {
+    let primary = Server::start(1);
+    let (port, stop, handle, _dir) = start_replica_of(&primary);
+    let mut writer = std::net::TcpStream::connect(("127.0.0.1", primary.port)).unwrap();
+    let stamp =
+        b"return redis.call('SET', KEYS[1], redis.call('TIME')[1] .. ':' .. redis.call('TIME')[2])";
+    send_resp(&mut writer, &[b"EVAL", stamp, b"1", b"clock"]);
+    assert_eq!(read_line(&mut writer), b"+OK\r\n");
+    send_resp(&mut writer, &[b"GET", b"clock"]);
+    let _ = read_line(&mut writer);
+    let value = read_line(&mut writer);
+    let value = value.strip_suffix(b"\r\n").unwrap_or(&value).to_vec();
+    assert!(replica_reads(port, b"clock", &value), "the replica ran the script itself");
+    primary.shutdown();
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = handle.join();
+}
+
 // ════════════════════════════════════════════════════════════════════
 // WAIT / REPL.TOKEN / REPL.WAIT
 // ════════════════════════════════════════════════════════════════════

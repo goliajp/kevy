@@ -92,6 +92,7 @@ impl<C: Commands> Shard<C> {
     pub(crate) fn run(mut self, stop: Arc<AtomicBool>) -> io::Result<()> {
         self.announce_to_commands();
         crate::lua_publish_bridge::install(self.pubsub.clone(), self.pubsub_patterns.clone());
+        crate::propagation::set_records_wanted(self.aof.is_some() || self.replicate.is_some());
         // Restore: the snapshot the AOF continues (none under a rewritten,
         // complete AOF), then the AOF. Replay goes straight to the store
         // (no re-logging).

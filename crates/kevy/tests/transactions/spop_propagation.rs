@@ -41,7 +41,7 @@ fn read_crlf_line(s: &mut TcpStream) -> Vec<u8> {
 
 /// Minimal reply reader — just the shapes these tests receive.
 #[derive(Debug, PartialEq)]
-enum Resp {
+pub(crate) enum Resp {
     Simple(Vec<u8>),
     Bulk(Option<Vec<u8>>),
     Int(i64),
@@ -76,13 +76,13 @@ fn read_value(s: &mut TcpStream) -> Resp {
     }
 }
 
-fn cmd(s: &mut TcpStream, parts: &[&[u8]]) -> Resp {
+pub(crate) fn cmd(s: &mut TcpStream, parts: &[&[u8]]) -> Resp {
     s.write_all(&req(parts)).unwrap();
     read_value(s)
 }
 
 /// Sorted member list from an SMEMBERS reply.
-fn members(reply: Resp) -> Vec<Vec<u8>> {
+pub(crate) fn members(reply: Resp) -> Vec<Vec<u8>> {
     let Resp::Array(items) = reply else {
         panic!("SMEMBERS must reply an array, got {reply:?}");
     };
@@ -99,7 +99,7 @@ fn members(reply: Resp) -> Vec<Vec<u8>> {
 
 /// Run a 1-shard runtime (AOF on — the builder default) on `port` over
 /// `dir`, hand the port to `body`, then stop and join.
-fn with_runtime(port: u16, dir: &std::path::Path, body: impl FnOnce(u16)) {
+pub(crate) fn with_runtime(port: u16, dir: &std::path::Path, body: impl FnOnce(u16)) {
     let stop = Arc::new(AtomicBool::new(false));
     let stop_t = stop.clone();
     let dir = dir.to_path_buf();

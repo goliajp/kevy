@@ -103,6 +103,20 @@ pub(crate) fn lua_redis_call(
     if let Some(err) = cross_shard_violation(state, my_shard, argv) {
         return err;
     }
+    let out = run_inner(state, my_shard, store, argv, cmd);
+    bridge_lua_wake_keys(argv, &out);
+    out
+}
+
+/// Run a command the checks let through against the shard's store, and
+/// keep its record for the script's if it wrote.
+fn run_inner(
+    state: &Arc<RuntimeState>,
+    my_shard: usize,
+    store: &mut Store,
+    argv: &[&[u8]],
+    cmd: crate::script_rules::ScriptCmd,
+) -> Vec<u8> {
     let mut a = Argv::default();
     for slice in argv {
         a.push(slice);
@@ -123,13 +137,13 @@ pub(crate) fn lua_redis_call(
     if cmd.blocking && out.is_empty() {
         out.extend_from_slice(b"*-1\r\n");
     }
-    // The runtime logs/replicates the OUTER EVAL frame (whole-script
-    // propagation); an inner nondeterministic verb (SPOP) must not
-    // leak its effect-frame override into the EVAL's own post-write
-    // housekeeping — that would replace the whole script's frame with
-    // a single SREM. Drop it here, per inner call.
-    kevy_rt::propagation::discard_override();
-    bridge_lua_wake_keys(argv, &out);
+    // a write that took effect is kept for the script's record; any other
+    // command's record is dropped
+    if cmd.writes && !out.starts_with(b"-") {
+        kevy_rt::propagation::script_collect(store, &a);
+    } else {
+        kevy_rt::propagation::discard_override();
+    }
     out
 }
 

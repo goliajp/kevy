@@ -207,13 +207,32 @@ fn run(ctx: &Ctx<'_>, h: &mut LuaHost<Store>, store: &mut Store, c: &Call<'_>) -
         Err(reply) => return reply,
     };
     let read_only = c.read_only || flags.is_some_and(|f| f.no_writes());
-    crate::cmd_lua_call::with_gates(gates, || {
+    // the script is recorded by what its writes did, not by its text
+    kevy_rt::propagation::script_begin();
+    let reply = crate::cmd_lua_call::with_gates(gates, || {
         if read_only {
             h.eval_known_ro(store, c.sha, c.script, c.keys, c.argv)
         } else {
             h.eval_known(store, c.sha, c.script, c.keys, c.argv)
         }
-    })
+    });
+    kevy_rt::propagation::script_end();
+    reply
+}
+
+/// The replies a write and a read would get from the role gates now:
+/// each `None` when its gate is down, which is one atomic load.
+fn role_gates(ctx: &Ctx<'_>) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    let bits = ctx.shard.gate_bits(ctx.state);
+    let repl = &ctx.state.replication;
+    let write = if bits & crate::state::WRITE_GATED == 0 {
+        None
+    } else {
+        let lag = ctx.state.config().replication.min_replicas_max_lag_ms;
+        repl.write_denied_reply(|| ctx.shard.healthy_replica_count(lag))
+    };
+    let read = if bits & crate::state::READ_GATED == 0 { None } else { repl.read_denied_reply() };
+    (write, read)
 }
 
 /// The role gates as this shard sees them now and, for a script whose
@@ -229,15 +248,7 @@ fn before_run(
     if kevy_rt::ReplicatedApplyGuard::active() {
         return Ok(crate::cmd_lua_call::ScriptGates::default());
     }
-    let bits = ctx.shard.gate_bits(ctx.state);
-    let repl = &ctx.state.replication;
-    let write = if bits & crate::state::WRITE_GATED == 0 {
-        None
-    } else {
-        let lag = ctx.state.config().replication.min_replicas_max_lag_ms;
-        repl.write_denied_reply(|| ctx.shard.healthy_replica_count(lag))
-    };
-    let read = if bits & crate::state::READ_GATED == 0 { None } else { repl.read_denied_reply() };
+    let (write, read) = role_gates(ctx);
     let Some(f) = flags else {
         return Ok(crate::cmd_lua_call::ScriptGates { write, read, allow_oom: false });
     };

@@ -23,6 +23,25 @@ impl<C: Commands> Shard<C> {
         prop: crate::propagation::Propagate,
         args: &A,
     ) {
+        if let crate::propagation::Propagate::Many(frames) = prop {
+            // a script's writes replay all or nothing, as EXEC's do
+            let marked = frames.len() > 1;
+            if marked {
+                self.aof_begin_group();
+            }
+            for frame in &frames {
+                let total: usize = frame.iter().map(Vec::len).sum();
+                let mut argv = Argv::with_capacity(frame.len(), total);
+                for part in frame {
+                    argv.push(part);
+                }
+                self.record_frame(&argv);
+            }
+            if marked {
+                self.aof_end_group_logged();
+            }
+            return;
+        }
         if let crate::propagation::Propagate::Replace(frame) = prop {
             let total: usize = frame.iter().map(Vec::len).sum();
             let mut argv = Argv::with_capacity(frame.len(), total);
