@@ -105,7 +105,7 @@ fn cmd_range<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8
         if !args[i].eq_ignore_ascii_case(b"COUNT") || i + 1 == args.len() {
             return encode_error(out, "ERR syntax error");
         }
-        match opts::strict_i64(&args[i + 1]) {
+        match crate::args::arg_i64(&args[i + 1]) {
             Some(n) => count = Some(n),
             None => return encode_error(out, crate::reply::ERR_NOT_INT),
         }

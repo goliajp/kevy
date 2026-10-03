@@ -1,4 +1,4 @@
-*506
+*512
 $4
 KEYS
 *14
@@ -2048,6 +2048,70 @@ flags
 $8
 readonly
 $7
+HGETDEL
+*14
+$7
+summary
+$49
+Return the values of hash fields and delete them.
+$5
+since
+$5
+7.6.0
+$5
+group
+$4
+hash
+$6
+syntax
+$46
+HGETDEL key FIELDS numfields field [field ...]
+$10
+complexity
+$11
+O(F) fields
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$6
+HGETEX
+*14
+$7
+summary
+$62
+Return the values of hash fields and set or remove their TTLs.
+$5
+since
+$5
+7.6.0
+$5
+group
+$4
+hash
+$6
+syntax
+$141
+HGETEX key [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | PERSIST] FIELDS numfields field [field ...]
+$10
+complexity
+$11
+O(F) fields
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$7
 HINCRBY
 *14
 $7
@@ -2418,6 +2482,38 @@ $6
 syntax
 $38
 HSET key field value [field value ...]
+$10
+complexity
+$10
+O(M) pairs
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$6
+HSETEX
+*14
+$7
+summary
+$79
+Set hash fields, all or none under FNX / FXX, with their TTLs in the same call.
+$5
+since
+$5
+7.6.0
+$5
+group
+$4
+hash
+$6
+syntax
+$165
+HSETEX key [FNX | FXX] [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | KEEPTTL] FIELDS numfields field value [field value ...]
 $10
 complexity
 $10

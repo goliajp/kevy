@@ -19,9 +19,9 @@
 #     ratchet nobody counts is a wish.
 
 [bar]
-# How many waivers may stand. Zero: the four that were here are gone and
-# nothing has replaced them. Raising this is the deliberate act.
-max_waivers = 0
+# How many waivers may stand. The four that were here are gone; one stands
+# again (kevy-verbs, below). Raising this is the deliberate act.
+max_waivers = 1
 
 # Unpack the published form outside the repository and its tests pass there.
 # This is the operational form of "any project could take these".
@@ -45,7 +45,7 @@ min_examples = 1
 semver_clean = true
 
 # ---------------------------------------------------------------------------
-# No waivers.
+# One waiver, at the end.
 #
 # The four that stood here — kevy-bytes, kevy-hash, kevy-map and kevy-ring,
 # each waived from `lifts` and `min_tests` because kevy-bench was not on
@@ -59,3 +59,11 @@ semver_clean = true
 #
 # It is self-limiting in a way a waiver is not: after the publish the version
 # exists, and a crate that still cannot lift fails here for real.
+
+# Raised to 1 on 2026-10-03, with the owner's decision: kevy-verbs adds
+# `Effect::Records` inside 7.x.
+[[waiver]]
+crate = "kevy-verbs"
+rules = ["semver_clean"]
+reason = "Effect gains Records, for a command an older reader of the log knows only as several frames (HSETEX as HSET then HPEXPIREAT). Effect stays exhaustive on purpose — every recorder must match each variant — so the new variant is a break for an outside exhaustive match; kevy-verbs serves this repository's server and embedded engine, which match it."
+closes_when = "7.6.0 is published: the next baseline then has the variant, and the reading is clean again"

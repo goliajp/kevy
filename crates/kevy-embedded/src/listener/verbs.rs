@@ -30,7 +30,7 @@ fn err(out: &mut Vec<u8>, msg: &str) {
 }
 
 fn parse_i64(b: &[u8]) -> Option<i64> {
-    std::str::from_utf8(b).ok()?.trim().parse().ok()
+    kevy_verbs::args::arg_i64(b)
 }
 
 /// Dispatch one whitelisted request.

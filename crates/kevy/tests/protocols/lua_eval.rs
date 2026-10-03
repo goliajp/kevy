@@ -81,6 +81,19 @@ fn eval_with_wrong_numkeys_returns_resp_error() {
     assert!(reply.starts_with(b"-ERR "));
 }
 
+/// `numkeys` is read as Redis reads an integer, a negative refused in its
+/// own words.
+#[test]
+fn eval_numkeys_is_read_strictly() {
+    let mut store = Store::new();
+    let not_int = b"-ERR value is not an integer or out of range\r\n".to_vec();
+    for loose in [&b"01"[..], b"+0", b"-0", b"1 "] {
+        assert_eq!(dispatch(&mut store, &argv(&[b"EVAL", b"return 1", loose, b"k"])), not_int);
+    }
+    let negative = dispatch(&mut store, &argv(&[b"EVAL", b"return 1", b"-1"]));
+    assert_eq!(negative, b"-ERR Number of keys can't be negative\r\n");
+}
+
 #[test]
 fn eval_missing_args_returns_wrong_args_err() {
     let mut store = Store::new();

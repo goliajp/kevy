@@ -8,6 +8,9 @@
 use kevy_resp::{ArgvView, CmdError};
 use kevy_store::{BitOp, ZAggregate};
 
+use crate::args::{arg_i64, arg_u64};
+use crate::reply::ERR_NOT_INT;
+
 /// A parsed zset combination: `[dst] numkeys key… [WEIGHTS w…]
 /// [AGGREGATE SUM|MIN|MAX] [WITHSCORES]`. The `*STORE` forms put the
 /// destination at argument 1 and the keys at `3..3 + numkeys`; the reply
@@ -158,7 +161,7 @@ pub fn parse_zintercard<A: ArgvView + ?Sized>(args: &A) -> Result<(usize, usize)
     if args.len() < 3 {
         return Err(CmdError::Wire("ERR wrong number of arguments"));
     }
-    let numkeys = parse_numkeys(&args[1])?;
+    let numkeys = intercard_numkeys(args)?;
     if args.len() < 2 + numkeys {
         return Err(CmdError::Wire("ERR Number of keys can't be greater than number of args"));
     }
@@ -170,20 +173,28 @@ pub fn parse_zintercard<A: ArgvView + ?Sized>(args: &A) -> Result<(usize, usize)
         }
         limit = args
             .get(i + 1)
-            .and_then(|v| std::str::from_utf8(v).ok())
-            .and_then(|s| s.parse().ok())
+            .and_then(arg_u64)
+            .and_then(|n| usize::try_from(n).ok())
             .ok_or("ERR LIMIT can't be negative")?;
         i += 2;
     }
     Ok((numkeys, limit))
 }
 
-fn parse_numkeys(b: &[u8]) -> Result<usize, CmdError> {
-    Ok(std::str::from_utf8(b)
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .filter(|&n| n > 0)
-        .ok_or("ERR numkeys should be greater than 0")?)
+/// The key count of `SINTERCARD` / `ZINTERCARD`, each refusing it in its
+/// own words.
+fn intercard_numkeys<A: ArgvView + ?Sized>(args: &A) -> Result<usize, CmdError> {
+    let n = arg_i64(&args[1]);
+    if !args[0].eq_ignore_ascii_case(b"ZINTERCARD") {
+        return Ok(n.filter(|&n| n > 0).ok_or("ERR numkeys should be greater than 0")? as usize);
+    }
+    match n {
+        None => Err(CmdError::Wire(ERR_NOT_INT)),
+        Some(n) if n <= 0 => {
+            Err(CmdError::Wire("ERR at least 1 input key is needed for 'zintercard' command"))
+        }
+        Some(n) => Ok(n as usize),
+    }
 }
 
 /// `BITOP <AND|OR|XOR|NOT|DIFF|DIFF1|ANDOR|ONE> dst src [src …]`: the

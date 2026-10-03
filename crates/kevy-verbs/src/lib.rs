@@ -38,6 +38,7 @@ mod digest;
 #[cfg(feature = "streams-geo")]
 pub mod geo;
 mod hash;
+mod hash_ex;
 mod hash_ttl;
 mod hll;
 mod increx;
@@ -143,6 +144,21 @@ pub enum Effect {
     /// assert_eq!(effect, Some(Effect::Record(srem)));
     /// ```
     Record(Vec<Vec<u8>>),
+    /// Record these frames, in order, instead of the argv: a command an
+    /// older reader of the log knows only as several, such as `HSETEX …
+    /// PXAT` as the `HSET` and the `HPEXPIREAT` it amounts to. A caller
+    /// that records takes them from [`aof::deferred_frames`].
+    ///
+    /// ```
+    /// use kevy_verbs::{Effect, exec};
+    /// let argv = |s: &str| kevy_resp::Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+    /// let words = |s: &str| s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>();
+    /// let mut store = kevy_store::Store::new();
+    /// let set = argv("HSETEX h PXAT 70000000000000 FIELDS 1 f v");
+    /// let frames = vec![words("HSET h f v"), words("HPEXPIREAT h 70000000000000 FIELDS 1 f")];
+    /// assert_eq!(exec(&mut store, b"HSETEX", &set, &mut Vec::new()), Some(Effect::Records(frames)));
+    /// ```
+    Records(Vec<Vec<Vec<u8>>>),
     /// Record the argv with argument `.0` replaced by the ID `.1`: an `XADD`
     /// whose ID was generated (`*`, `ms-*`), recorded as the ID it gave so
     /// a replay's clock cannot pick another. Carries no frame: a caller

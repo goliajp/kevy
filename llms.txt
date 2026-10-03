@@ -35,7 +35,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - [WASM / browser](docs/wasm.md) · [Electron apps](docs/electron.md) · [Tauri apps](docs/tauri.md) · [IoT / embedded tiers](docs/iot.md)
 - [Error contract](docs/error-replies.md) · [Tuning](docs/tuning.md)
 
-## Verbs (253 total)
+## Verbs (256 total)
 
 ### scan
 
@@ -243,6 +243,12 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - `HGETALL key` [readonly] — Return all fields and values of a hash.
   - complexity: O(N) fields, with a full copy of every name and value
   - compat: full
+- `HGETDEL key FIELDS numfields field [field ...]` [write] — Return the values of hash fields and delete them.
+  - complexity: O(F) fields
+  - compat: full
+- `HGETEX key [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | PERSIST] FIELDS numfields field [field ...]` [write] — Return the values of hash fields and set or remove their TTLs.
+  - complexity: O(F) fields
+  - compat: full
 - `HINCRBY key field increment` [write] — Increment the integer value of a hash field.
   - complexity: O(1)
   - compat: full
@@ -277,6 +283,9 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
   - complexity: O(1) per call, a small hash whole; a large one about COUNT entries a call (a sharded one, a whole bucket of up to about 500), O(N) over a sweep
   - compat: full
 - `HSET key field value [field value ...]` [write] — Set one or more hash fields; returns the number of new fields.
+  - complexity: O(M) pairs
+  - compat: full
+- `HSETEX key [FNX | FXX] [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | KEEPTTL] FIELDS numfields field value [field value ...]` [write] — Set hash fields, all or none under FNX / FXX, with their TTLs in the same call.
   - complexity: O(M) pairs
   - compat: full
 - `HSETNX key field value` [write] — Set a hash field only if it does not exist.

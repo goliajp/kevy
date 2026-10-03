@@ -41,6 +41,7 @@ fn events<A: ArgvView + ?Sized>(
     }
     popped(cmd, args, effect)
         .or_else(|| increx(cmd, args, effect))
+        .or_else(|| hash_fields(cmd, args, effect))
         .or_else(|| deadlines(cmd, args, store))
         .or_else(|| written(cmd, args, reply))
 }
@@ -71,6 +72,55 @@ fn increx<A: ArgvView + ?Sized>(cmd: &[u8], args: &A, effect: &Effect) -> Option
         _ => {}
     }
     Some(Notify::Events(ev))
+}
+
+/// `HGETDEL`, `HGETEX` and `HSETEX`, read off their records: `HSETEX` is
+/// an `hset` first; then each frame is `hdel` for fields removed,
+/// `hpersist` for deadlines removed, `hexpire` for deadlines set — except
+/// the ones `KEEPTTL` puts back, which announce nothing.
+fn hash_fields<A: ArgvView + ?Sized>(cmd: &[u8], args: &A, effect: &Effect) -> Option<Notify> {
+    if !matches!(cmd, b"HGETDEL" | b"HGETEX" | b"HSETEX") {
+        return None;
+    }
+    let frames = match effect {
+        Effect::Record(f) => core::slice::from_ref(f),
+        Effect::Records(f) => f.as_slice(),
+        _ => return None,
+    };
+    let key = &args[1];
+    let set = cmd == b"HSETEX";
+    let mut ev = Vec::new();
+    if set {
+        ev.push((NotifyKind::Hash, "hset", key.to_vec()));
+    }
+    for f in frames {
+        let event = match f[0].as_slice() {
+            b"HDEL" => "hdel",
+            b"HPERSIST" => "hpersist",
+            b"HPEXPIREAT" if !(set && keeps_ttl(args)) => "hexpire",
+            _ => continue,
+        };
+        ev.push((NotifyKind::Hash, event, key.to_vec()));
+    }
+    Some(Notify::Events(ev))
+}
+
+/// Whether an `HSETEX` that ran said `KEEPTTL`: its options, with the
+/// field-value block stepped over.
+fn keeps_ttl<A: ArgvView + ?Sized>(args: &A) -> bool {
+    let mut i = 2;
+    while i < args.len() {
+        if args[i].eq_ignore_ascii_case(b"FIELDS") {
+            let n = kevy_verbs::args::arg_u64(&args[i + 1]).unwrap_or(0) as usize;
+            i += 2 + 2 * n;
+            continue;
+        }
+        if args[i].eq_ignore_ascii_case(b"KEEPTTL") {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// The writes that may set a deadline: `expire` after what they wrote, or

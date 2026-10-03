@@ -33,6 +33,7 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
         | b"HEXPIRETIME" | b"HPEXPIRETIME" | b"HPERSIST" => {
             return hash_ttl::exec(cmd, store, args, out);
         }
+        b"HGETDEL" | b"HGETEX" | b"HSETEX" => return crate::hash_ex::exec(cmd, store, args, out),
         b"HSETNX" => {
             if args.len() != 4 {
                 wrong_args(out, "hsetnx");

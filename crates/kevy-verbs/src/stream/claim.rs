@@ -10,12 +10,13 @@ use kevy_store::{
 };
 
 use crate::Effect;
+use crate::args::arg_i64;
 use crate::reply::{store_err, wrong_args};
 
 use super::claim_record::{Before, claim_effect};
 use super::emit_entries;
 use super::group::no_key_or_group;
-use super::opts::{BAD_ID, interval_start, strict_i64};
+use super::opts::{BAD_ID, interval_start};
 
 /// The largest `COUNT` `XAUTOCLAIM` takes: 2^43.
 const AUTOCLAIM_MAX_COUNT: i64 = 1 << 43;
@@ -117,7 +118,7 @@ fn group_found(store: &mut Store, key: &[u8], group: &[u8], out: &mut Vec<u8>) -
 /// `min-idle-time`, a negative one taken as 0, or the refusal written to
 /// `out`.
 fn min_idle(arg: &[u8], verb: &str, out: &mut Vec<u8>) -> Option<u64> {
-    let Some(n) = strict_i64(arg) else {
+    let Some(n) = arg_i64(arg) else {
         encode_error(out, &format!("ERR Invalid min-idle-time argument for {verb}"));
         return None;
     };
@@ -170,8 +171,7 @@ fn xclaim_option<A: ArgvView + ?Sized>(
         return Ok(2);
     }
     let name = String::from_utf8_lossy(&upper).into_owned();
-    let n =
-        strict_i64(v).ok_or_else(|| format!("ERR Invalid {name} option argument for XCLAIM"))?;
+    let n = arg_i64(v).ok_or_else(|| format!("ERR Invalid {name} option argument for XCLAIM"))?;
     match upper.as_slice() {
         // the later of IDLE and TIME wins; a negative one is the claim's time
         b"IDLE" => {
@@ -199,7 +199,7 @@ fn parse_autoclaim_tail<A: ArgvView + ?Sized>(
         let tok = &args[i];
         if tok.eq_ignore_ascii_case(b"COUNT") {
             let v = args.get(i + 1).ok_or("ERR syntax error")?;
-            count = strict_i64(v)
+            count = arg_i64(v)
                 .filter(|n| (1..=AUTOCLAIM_MAX_COUNT).contains(n))
                 .map(|n| n as usize)
                 .ok_or("ERR COUNT must be > 0")?;

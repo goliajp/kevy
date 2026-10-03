@@ -67,8 +67,9 @@ pub(crate) fn notify_class_for_verb(cmd: &[u8]) -> Option<NotifyKind> {
         | b"DECR" | b"INCRBY" | b"DECRBY" | b"INCRBYFLOAT" | b"INCREX" | b"SETBIT"
         | b"BITFIELD" | b"PFADD" | b"PFMERGE" | b"SETRANGE" => NotifyKind::String,
         // Hash — class `h`.
-        b"HSET" | b"HSETNX" | b"HMSET" | b"HDEL" | b"HINCRBY" | b"HINCRBYFLOAT" | b"HEXPIRE"
-        | b"HPEXPIRE" | b"HEXPIREAT" | b"HPEXPIREAT" | b"HPERSIST" => NotifyKind::Hash,
+        b"HSET" | b"HSETNX" | b"HSETEX" | b"HGETDEL" | b"HGETEX" | b"HMSET" | b"HDEL"
+        | b"HINCRBY" | b"HINCRBYFLOAT" | b"HEXPIRE" | b"HPEXPIRE" | b"HEXPIREAT"
+        | b"HPEXPIREAT" | b"HPERSIST" => NotifyKind::Hash,
         // List — class `l`.
         b"LPUSH" | b"RPUSH" | b"LPUSHX" | b"RPUSHX" | b"LPOP" | b"RPOP" | b"LSET" | b"LREM"
         | b"LTRIM" | b"LINSERT" | b"RPOPLPUSH" | b"LMOVE" | b"SORT" => NotifyKind::List,
@@ -141,6 +142,7 @@ pub(crate) fn is_growing_write_verb(cmd: &[u8]) -> bool {
             | b"BITOP"
             | b"HSET"
             | b"HSETNX"
+            | b"HSETEX"
             | b"HMSET"
             | b"HINCRBY"
             | b"HINCRBYFLOAT"

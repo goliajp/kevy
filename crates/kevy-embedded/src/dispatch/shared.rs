@@ -99,7 +99,8 @@ fn run(s: &Store, v: &Verb, up: &[u8], argv: &[Vec<u8>], out: &mut Vec<u8>) {
             | Effect::RecordHistory(_)
             | Effect::RecordAdd(..)
             | Effect::RecordSeen
-            | Effect::RecordGroup),
+            | Effect::RecordGroup
+            | Effect::Records(_)),
         ) => record_outcome(&mut g, argv, &e),
         None | Some(Effect::Read | Effect::Unchanged | Effect::Skip) => Ok(()),
     };

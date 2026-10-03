@@ -297,6 +297,63 @@ const SCRIPT_STRINGS: &[(&str, &[&str])] = &[
     ("RENAMENX n7 x7", &[]),
 ];
 
+/// The 7.4 commands: `INCREX`, and the hash commands that read or write
+/// fields with their TTLs (Redis 8.10.2's events, in order).
+const SCRIPT_V74: &[(&str, &[&str])] = &[
+    ("INCREX ki0", &["incrby(ki0)"]),
+    ("INCREX ki0 BYINT 0", &["incrby(ki0)"]),
+    ("INCREX ki0 BYFLOAT 1.5", &["incrbyfloat(ki0)"]),
+    ("INCREX ki0 UBOUND 0", &[]),
+    ("INCREX ki0 BYINT 1 UBOUND 2 SATURATE", &[]),
+    ("INCREX ki1 EX 100", &["incrby(ki1)", "expire(ki1)"]),
+    ("INCREX ki1 PERSIST", &["incrby(ki1)", "persist(ki1)"]),
+    ("INCREX ki1 PERSIST", &["incrby(ki1)"]),
+    ("INCREX ki1 PXAT 1", &["del(ki1)"]),
+    ("SET ki2 5 EX 100", &["set(ki2)", "expire(ki2)"]),
+    ("INCREX ki2 BYINT 0", &["incrby(ki2)"]),
+    ("INCREX ki2 PERSIST ENX", &[]),
+    ("INCREX ki2 BYINT 1 UBOUND 2 EX 10", &[]),
+    ("INCREX ki2 BYINT 1 UBOUND 2 PXAT 1", &[]),
+    ("INCREX ki2 EXAT 1", &["del(ki2)"]),
+    ("SET ki3 5 EX 100", &["set(ki3)", "expire(ki3)"]),
+    ("INCREX ki3 EX 10 ENX", &["incrby(ki3)"]),
+    ("INCREX ki3 BYFLOAT 0.5 EX 10", &["incrbyfloat(ki3)", "expire(ki3)"]),
+    ("INCREX ki3 BYFLOAT 0.5 PERSIST", &["incrbyfloat(ki3)", "persist(ki3)"]),
+    ("INCREX ki3 BYFLOAT 0.5 UBOUND 1", &[]),
+    ("INCREX ki3 BYFLOAT 100 UBOUND 7 SATURATE", &["incrbyfloat(ki3)"]),
+    ("INCREX ki3 BYFLOAT 1 PXAT 1", &["del(ki3)"]),
+    ("INCREX ki3 BYINT 1 EX 0", &[]),
+    ("INCREX nki3 BYINT 5 UBOUND 1 EX 10", &[]),
+    ("HSET hh0 a 1 b 2 c 3", &["hset(hh0)"]),
+    ("HGETDEL hh0 FIELDS 2 a x", &["hdel(hh0)"]),
+    ("HGETDEL hh0 FIELDS 1 x", &[]),
+    ("HGETDEL hh0 FIELDS 2 b c", &["hdel(hh0)", "del(hh0)"]),
+    ("HSET hh1 a 1 b 2", &["hset(hh1)"]),
+    ("HGETEX hh1 FIELDS 1 a", &[]),
+    ("HGETEX hh1 EX 100 FIELDS 2 a x", &["hexpire(hh1)"]),
+    ("HGETEX hh1 EX 100 FIELDS 1 x", &[]),
+    ("HGETEX hh1 PERSIST FIELDS 2 a b", &["hpersist(hh1)"]),
+    ("HGETEX hh1 PERSIST FIELDS 1 a", &[]),
+    ("HGETEX hh1 EX 0 FIELDS 1 a", &["hdel(hh1)"]),
+    ("HGETEX hh1 PXAT 1 FIELDS 1 b", &["hdel(hh1)", "del(hh1)"]),
+    ("HSETEX hh2 FIELDS 2 a 1 b 2", &["hset(hh2)"]),
+    ("HSETEX hh2 FNX FIELDS 1 a 1", &[]),
+    ("HSETEX hh2 EX 100 FIELDS 1 a 2", &["hset(hh2)", "hexpire(hh2)"]),
+    ("HSETEX hh2 KEEPTTL FIELDS 1 a 3", &["hset(hh2)"]),
+    ("HSETEX hh2 FIELDS 1 a 4", &["hset(hh2)"]),
+    ("HSETEX hh2 PX 100000 FIELDS 2 a 5 c 6", &["hset(hh2)", "hexpire(hh2)"]),
+    ("HSETEX hh2 EX 0 FIELDS 1 a 1", &["hset(hh2)", "hdel(hh2)"]),
+    ("HSETEX hh2 PXAT 1 FIELDS 2 b 1 c 1", &["hset(hh2)", "hdel(hh2)", "del(hh2)"]),
+    ("HSETEX hh2 EXAT 1 FIELDS 1 n 1", &["hset(hh2)", "hdel(hh2)", "del(hh2)"]),
+    ("HSET hh3 a 1 b 2", &["hset(hh3)"]),
+    ("HPEXPIRE hh3 100000 FIELDS 1 a", &["hexpire(hh3)"]),
+    ("HSETEX hh3 KEEPTTL FIELDS 2 a 7 KEEPTTL 1", &["hset(hh3)"]),
+    ("HSETEX hh3 FXX FIELDS 1 zz 1", &[]),
+    ("HSETEX hh3 FXX PX 100000 FIELDS 1 a 2", &["hset(hh3)", "hexpire(hh3)"]),
+    ("HGETEX hh3 PERSIST FIELDS 3 a a b", &["hpersist(hh3)"]),
+    ("HGETDEL hh3 FIELDS 3 a a KEEPTTL", &["hdel(hh3)"]),
+];
+
 fn run_script(nshards: usize, script: &[(&str, &[&str])]) {
     let srv = Server::start(nshards);
     let mut sub = srv.connect();
@@ -316,12 +373,14 @@ fn run_script(nshards: usize, script: &[(&str, &[&str])]) {
 fn events_match_redis_on_one_shard() {
     run_script(1, SCRIPT);
     run_script(1, SCRIPT_STRINGS);
+    run_script(1, SCRIPT_V74);
 }
 
 #[test]
 fn events_match_redis_across_shards() {
     run_script(4, SCRIPT);
     run_script(4, SCRIPT_STRINGS);
+    run_script(4, SCRIPT_V74);
 }
 
 /// An event raised on any shard reaches a subscriber on another. The

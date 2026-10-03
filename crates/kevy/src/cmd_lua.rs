@@ -423,8 +423,12 @@ fn parse_eval_keys_argv<'a, A: ArgvView + ?Sized>(
     args: &'a A,
     out: &mut Vec<u8>,
 ) -> Option<KeysArgv<'a>> {
-    let numkeys: usize = match parse_uint(args.get(2).unwrap_or(b"")) {
-        Some(n) => n,
+    let numkeys = match kevy_verbs::args::arg_i64(args.get(2).unwrap_or(b"")) {
+        Some(n) if n < 0 => {
+            encode_error(out, "ERR Number of keys can't be negative");
+            return None;
+        }
+        Some(n) => n as usize,
         None => {
             encode_error(out, "ERR value is not an integer or out of range");
             return None;
@@ -443,12 +447,6 @@ fn parse_eval_keys_argv<'a, A: ArgvView + ?Sized>(
         return None;
     }
     Some((keys, argv))
-}
-
-fn parse_uint(bytes: &[u8]) -> Option<usize> {
-    let s = std::str::from_utf8(bytes).ok()?;
-    let n: i64 = s.parse().ok()?;
-    if n < 0 { None } else { Some(n as usize) }
 }
 
 /// Cluster-mode cross-slot check.

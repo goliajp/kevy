@@ -18,9 +18,9 @@ const MAX_DEADLINE_MS: u64 = (1 << 46) - 1;
 
 /// How a setter's time argument reads.
 #[derive(Clone, Copy)]
-struct Time {
-    secs: bool,
-    relative: bool,
+pub(crate) struct Time {
+    pub(crate) secs: bool,
+    pub(crate) relative: bool,
 }
 
 /// One field-TTL command; `None` = the verb is not in this group.
@@ -56,7 +56,7 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
 /// The absolute unix-ms deadline `raw` names and the "now" it is judged
 /// against — one clock read for both, as Redis judges a command at one
 /// instant — or the refusal.
-fn deadline(raw: i64, t: Time, name: &str) -> Result<(u64, u64), String> {
+pub(crate) fn deadline(raw: i64, t: Time, name: &str) -> Result<(u64, u64), String> {
     if raw < 0 {
         return Err("ERR invalid expire time, must be >= 0".to_string());
     }
@@ -110,7 +110,9 @@ fn setter_tail<A: ArgvView + ?Sized>(
 
 /// A reader's `FIELDS n f…`, exactly, from argument 2: where the fields
 /// are.
-fn reader_tail<A: ArgvView + ?Sized>(args: &A) -> Result<core::ops::Range<usize>, &'static str> {
+pub(crate) fn reader_tail<A: ArgvView + ?Sized>(
+    args: &A,
+) -> Result<core::ops::Range<usize>, &'static str> {
     if !args[2].eq_ignore_ascii_case(b"FIELDS") {
         return Err("ERR Mandatory argument FIELDS is missing or not at the right position");
     }

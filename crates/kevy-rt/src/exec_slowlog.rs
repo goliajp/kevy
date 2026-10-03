@@ -178,6 +178,12 @@ pub enum SlowlogSub {
     ///
     /// let argv = Argv::from(vec![b"SLOWLOG".to_vec(), b"GET".to_vec(), b"-1".to_vec()]);
     /// assert_eq!(SlowlogSub::parse(&argv), SlowlogSub::Get(Some(-1)));
+    /// // below -1, or not an integer as Redis reads one, is refused
+    /// for bad in ["-2", "01", "+1", "x"] {
+    ///     let argv = Argv::from(vec![b"SLOWLOG".to_vec(), b"GET".to_vec(), bad.as_bytes().to_vec()]);
+    ///     let refused = b"-ERR count should be greater than or equal to -1\r\n".to_vec();
+    ///     assert_eq!(SlowlogSub::parse(&argv), SlowlogSub::Err(refused), "{bad}");
+    /// }
     /// ```
     Get(Option<i64>),
     /// `SLOWLOG LEN`.
@@ -310,9 +316,9 @@ fn parse_slowlog_get<A: ArgvView + ?Sized>(args: &A) -> SlowlogSub {
     if args.len() != 3 {
         return SlowlogSub::Err(slowlog_err_bytes("wrong number of arguments for 'slowlog|get'"));
     }
-    match std::str::from_utf8(&args[2]).ok().and_then(|s| s.parse::<i64>().ok()) {
-        Some(n) => SlowlogSub::Get(Some(n)),
-        None => SlowlogSub::Err(slowlog_err_bytes("value is not an integer or out of range")),
+    match kevy_verbs::args::arg_i64(&args[2]) {
+        Some(n) if n >= -1 => SlowlogSub::Get(Some(n)),
+        _ => SlowlogSub::Err(slowlog_err_bytes("count should be greater than or equal to -1")),
     }
 }
 

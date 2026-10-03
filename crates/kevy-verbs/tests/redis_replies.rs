@@ -165,3 +165,17 @@ fn delex_matches_redis() {
 fn increx_matches_redis() {
     assert_eq!(run_table(include_str!("data/redis_increx.txt")), 216);
 }
+
+/// `HGETDEL`, `HGETEX`, `HSETEX`: fields read or written with their TTLs,
+/// the option grammar and which errors come first.
+#[test]
+fn hash_field_ttl_commands_match_redis() {
+    assert_eq!(run_table(include_str!("data/redis_hash_ex.txt")), 274);
+}
+
+/// Integer arguments read as Redis reads them: no `+`, no leading zero,
+/// no `-0`.
+#[test]
+fn integer_arguments_are_read_strictly() {
+    assert_eq!(run_table(include_str!("data/redis_int_args.txt")), 106);
+}

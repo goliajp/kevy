@@ -115,6 +115,14 @@ pub(crate) fn deadline(ttl: Ttl<'_>, cmd: &str) -> Result<Option<Deadline>, Stri
         Ttl::PxAt(v) => (v, false, false),
         Ttl::Clear | Ttl::Keep | Ttl::Persist => return Ok(None),
     };
+    let ms = expire_ms(raw, secs, relative, cmd)?;
+    Ok(Some(if relative { Deadline::In(ms) } else { Deadline::At(ms) }))
+}
+
+/// `raw` seconds (or milliseconds) as milliseconds, checked as Redis
+/// checks an expire time: positive, and — from now, for a relative one —
+/// still an `i64`.
+pub(crate) fn expire_ms(raw: &[u8], secs: bool, relative: bool, cmd: &str) -> Result<u64, String> {
     let n = arg_i64(raw).ok_or_else(|| ERR_NOT_INT.to_string())?;
     let invalid = || format!("ERR invalid expire time in '{cmd}' command");
     if n <= 0 || (secs && n > i64::MAX / 1000) {
@@ -126,7 +134,7 @@ pub(crate) fn deadline(ttl: Ttl<'_>, cmd: &str) -> Result<Option<Deadline>, Stri
     if relative && ms > i64::MAX - (1 << 42) && ms.checked_add(now_ms() as i64).is_none() {
         return Err(invalid());
     }
-    Ok(Some(if relative { Deadline::In(ms as u64) } else { Deadline::At(ms as u64) }))
+    Ok(ms as u64)
 }
 
 pub(crate) fn now_ms() -> u64 {

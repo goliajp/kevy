@@ -306,7 +306,8 @@ fn exec_shared<A: ArgvView + ?Sized>(
             | Effect::RecordHistory(_)
             | Effect::RecordAdd(..)
             | Effect::RecordSeen
-            | Effect::RecordGroup),
+            | Effect::RecordGroup
+            | Effect::Records(_)),
         ) => {
             record_deferred(e);
             true

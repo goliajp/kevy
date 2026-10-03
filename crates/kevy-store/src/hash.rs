@@ -187,6 +187,30 @@ impl Store {
             let fs: Vec<&[u8]> = pairs.iter().map(|(f, _)| *f).collect();
             self.clear_hash_field_ttls(key, &fs);
         }
+        self.hset_values(key, pairs)
+    }
+
+    /// [`Self::hset`], each field keeping the TTL it has (`HSETEX …
+    /// KEEPTTL`).
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.hset(b"h", &[(b"f", b"v")]).unwrap();
+    /// let at = kevy_store::now_unix_ms() + 60_000;
+    /// s.hexpire_at(b"h", &[b"f"], at, kevy_store::HExpireCond::Always).unwrap();
+    /// assert_eq!(s.hset_keep_ttl(b"h", &[(b"f", b"w")]), Ok(0));
+    /// assert_eq!(s.hash_field_deadlines(b"h", &[b"f"]), [Some(at)]);
+    /// ```
+    pub fn hset_keep_ttl(
+        &mut self,
+        key: &[u8],
+        pairs: &[(&[u8], &[u8])],
+    ) -> Result<usize, StoreError> {
+        self.purge_hash_ttl(key);
+        self.hset_values(key, pairs)
+    }
+
+    fn hset_values(&mut self, key: &[u8], pairs: &[(&[u8], &[u8])]) -> Result<usize, StoreError> {
         if pairs.is_empty() {
             return Ok(0);
         }
@@ -241,9 +265,12 @@ impl Store {
         Ok(true)
     }
 
-    /// `HDEL` — returns count removed; deletes the key if emptied.
+    /// `HDEL` — returns count removed; deletes the key if emptied. A
+    /// removed field's TTL goes with it, so a field made again later
+    /// starts without one.
     pub fn hdel(&mut self, key: &[u8], fields: &[&[u8]]) -> Result<usize, StoreError> {
         self.purge_hash_ttl(key);
+        self.clear_hash_field_ttls(key, fields);
         self.tier_resolve(key, crate::value::COLD_TAG_HASH)?;
         self.unpack_row(key);
         let now = now_ns();

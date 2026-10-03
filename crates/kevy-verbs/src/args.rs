@@ -31,26 +31,52 @@ pub fn upper_verb<'a>(name: &[u8], buf: &'a mut [u8; 32]) -> &'a [u8] {
     }
 }
 
-/// A decimal `i64`, or `None`.
+/// A decimal `i64` as Redis reads an integer argument: no `+`, no
+/// leading zero and no `-0`.
 ///
 /// ```
-/// assert_eq!(kevy_verbs::args::arg_i64(b"-12"), Some(-12));
-/// assert_eq!(kevy_verbs::args::arg_i64(b"1.5"), None);
+/// use kevy_verbs::args::arg_i64;
+/// assert_eq!(arg_i64(b"-12"), Some(-12));
+/// assert_eq!(arg_i64(b"0"), Some(0));
+/// assert_eq!(arg_i64(b"1.5"), None);
+/// for loose in [&b"07"[..], b"+7", b"-0", b" 7", b"7 ", b"", b"-", b"9223372036854775808"] {
+///     assert_eq!(arg_i64(loose), None);
+/// }
 /// ```
 #[inline]
 pub fn arg_i64(b: &[u8]) -> Option<i64> {
-    std::str::from_utf8(b).ok()?.parse::<i64>().ok()
+    let digits = b.strip_prefix(b"-").unwrap_or(b);
+    if !canonical_digits(digits, b.len() == digits.len()) {
+        return None;
+    }
+    std::str::from_utf8(b).ok()?.parse().ok()
 }
 
-/// A decimal `u64`, or `None`.
+/// A decimal `u64`, read as [`arg_i64`] reads one, with no sign.
 ///
 /// ```
-/// assert_eq!(kevy_verbs::args::arg_u64(b"7"), Some(7));
-/// assert_eq!(kevy_verbs::args::arg_u64(b"-7"), None);
+/// use kevy_verbs::args::arg_u64;
+/// assert_eq!(arg_u64(b"7"), Some(7));
+/// assert_eq!(arg_u64(b"18446744073709551615"), Some(u64::MAX));
+/// assert_eq!(arg_u64(b"-7"), None);
+/// assert_eq!(arg_u64(b"07"), None);
 /// ```
 #[inline]
 pub fn arg_u64(b: &[u8]) -> Option<u64> {
-    std::str::from_utf8(b).ok()?.parse::<u64>().ok()
+    if !canonical_digits(b, true) {
+        return None;
+    }
+    std::str::from_utf8(b).ok()?.parse().ok()
+}
+
+/// Digits with no leading zero; a lone `0` only where it is unsigned.
+#[inline]
+fn canonical_digits(d: &[u8], unsigned: bool) -> bool {
+    match d {
+        [b'0'] => unsigned,
+        [b'1'..=b'9', rest @ ..] => rest.len() < 20 && rest.iter().all(u8::is_ascii_digit),
+        _ => false,
+    }
 }
 
 /// A float argument read as Redis reads a score or an increment: the whole
@@ -312,7 +338,8 @@ impl std::error::Error for ScanOptsError {}
 /// # Ok::<(), kevy_verbs::args::ScanOptsError>(())
 /// ```
 pub fn scan_opts<A: ArgvView + ?Sized>(args: &A) -> Result<ScanOpts, ScanOptsError> {
-    let cursor = args.get(1).and_then(arg_u64).ok_or(ScanOptsError::InvalidCursor)?;
+    let cursor =
+        args.get(1).and_then(crate::collection_scan::cursor).ok_or(ScanOptsError::InvalidCursor)?;
     let mut opts = ScanOpts { cursor, count: 10, pattern: None, type_filter: None };
     let mut i = 2;
     while i < args.len() {

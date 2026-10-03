@@ -132,11 +132,13 @@ fn setex<A: ArgvView + ?Sized>(
         wrong_args(out, name);
         return Effect::Unchanged;
     }
-    let Some(n) = arg_i64(&args[2]).filter(|&n| n > 0) else {
-        encode_error(out, &format!("ERR invalid expire time in '{name}' command"));
-        return Effect::Unchanged;
+    let ms = match crate::set_options::expire_ms(&args[2], unit_ms == 1000, true, name) {
+        Ok(ms) => ms,
+        Err(e) => {
+            encode_error(out, &e);
+            return Effect::Unchanged;
+        }
     };
-    let ms = n.saturating_mul(unit_ms) as u64;
     store.set_slice(
         &args[1],
         &args[3],

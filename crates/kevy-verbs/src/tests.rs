@@ -290,3 +290,52 @@ fn increx_is_recorded_as_the_set_it_amounts_to() {
         assert!(a.zip(b).is_none_or(|(a, b)| a.abs_diff(b) <= 1), "{cmd}: {a:?} {b:?}");
     }
 }
+
+/// `HGETDEL`, `HGETEX` and `HSETEX` are recorded as frames that, replayed
+/// on the state they started from, leave the same fields and deadlines.
+#[test]
+fn hash_field_ttl_commands_record_what_they_did() {
+    let cases: &[(&str, &[&str])] = &[
+        ("HGETDEL h FIELDS 3 a a x", &["HDEL h a"]),
+        ("HGETDEL h FIELDS 1 x", &[]),
+        ("HGETEX h PXAT 70000000000000 FIELDS 2 a x", &["HPEXPIREAT h 70000000000000 FIELDS 1 a"]),
+        ("HGETEX h PERSIST FIELDS 2 a b", &["HPERSIST h FIELDS 1 a"]),
+        ("HGETEX h PXAT 1 FIELDS 2 a b", &["HDEL h a b"]),
+        ("HGETEX h FIELDS 1 a", &[]),
+        ("HSETEX h FIELDS 2 a 7 c 8", &["HSET h a 7 c 8"]),
+        ("HSETEX h FNX FIELDS 1 a 7", &[]),
+        (
+            "HSETEX h FXX PXAT 70000000000000 FIELDS 1 b 7",
+            &["HSET h b 7", "HPEXPIREAT h 70000000000000 FIELDS 1 b"],
+        ),
+        (
+            "HSETEX h KEEPTTL FIELDS 3 a 7 b 8 c 9",
+            &["HSET h a 7 b 8 c 9", "HPEXPIREAT h 69999999999000 FIELDS 1 a"],
+        ),
+        ("HSETEX h PXAT 1 FIELDS 2 a 7 c 8", &["HDEL h a c"]),
+    ];
+    let words = |s: &str| s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>();
+    for &(cmd, want) in cases {
+        let start = || {
+            let mut s = Store::new();
+            run(&mut s, "HSET h a 1 b 2");
+            run(&mut s, "HPEXPIREAT h 69999999999000 FIELDS 1 a");
+            s
+        };
+        let (mut live, mut replayed) = (start(), start());
+        let (effect, _) = run(&mut live, cmd);
+        let frames = match effect {
+            Some(Effect::Record(f)) => vec![f],
+            Some(Effect::Records(f)) => f,
+            _ => Vec::new(),
+        };
+        assert_eq!(frames, want.iter().map(|w| words(w)).collect::<Vec<_>>(), "{cmd}");
+        for f in &frames {
+            run(&mut replayed, &String::from_utf8(f.join(&b' ')).unwrap());
+        }
+        let fields: [&[u8]; 3] = [b"a", b"b", b"c"];
+        assert_eq!(live.hmget(b"h", &fields), replayed.hmget(b"h", &fields), "{cmd}");
+        let d = |s: &Store| s.hash_field_deadlines(b"h", &fields);
+        assert_eq!(d(&live), d(&replayed), "{cmd}");
+    }
+}

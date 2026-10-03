@@ -27,6 +27,8 @@
 //!
 //!   `LASTID` is not used: a claim here never moves the group's
 //!   last-delivered ID, and the parser does not take the option.
+//! * [`Effect::Records`] — frames the command built as it ran, handed
+//!   over as they are.
 //!
 //! ```
 //! use kevy_verbs::{Effect, aof::deferred_frames};
@@ -236,6 +238,7 @@ pub fn deferred_frames<A: ArgvView + ?Sized>(
             frames
         }
         Effect::RecordGroup => group_frames(store, args),
+        Effect::Records(frames) => frames.iter().map(|f| Argv::from(f.clone())).collect(),
         Effect::RecordRead(prev, consumer) => {
             crate::record_read::read_frames(store, args, &[(*prev, *consumer)], &[])
         }

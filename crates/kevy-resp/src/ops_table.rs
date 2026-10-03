@@ -233,6 +233,9 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("HPTTL",        RD, NG,   None,            None,    SERVER | ESTORE),
     op("HPERSIST",     WR, NG,   Some(N::Hash),   None,    SERVER | ESTORE | REPLAY),
     op("HSETNX",       WR, GROW, Some(N::Hash),   None,    SERVER | ESTORE | REPLAY),
+    op("HGETDEL",      WR, NG,   Some(N::Hash),   None,    SERVER | ESTORE | REPLAY),
+    op("HGETEX",       WR, NG,   Some(N::Hash),   None,    SERVER | ESTORE | REPLAY),
+    op("HSETEX",       WR, GROW, Some(N::Hash),   None,    SERVER | ESTORE | REPLAY),
     op("HVALS",        RD, NG,   None,            None,    SERVER | ESTORE),
     // ---- lists --------------------------------------------------------
     // BLPOP/BRPOP write when they pop, and record the pop as a plain

@@ -253,10 +253,7 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         // (see `crate::cmd_lua`), so Route::Local is fine for them.
         b"EVAL" | b"EVALSHA" | b"EVAL_RO" | b"EVALSHA_RO" => {
             if args.len() >= 4 {
-                let nk = std::str::from_utf8(&args[2])
-                    .ok()
-                    .and_then(|s| s.parse::<i64>().ok())
-                    .unwrap_or(0);
+                let nk = kevy_verbs::args::arg_i64(&args[2]).unwrap_or(0);
                 if nk >= 1 && (args.len() as i64) >= 3 + nk {
                     Route::Single(3)
                 } else {
