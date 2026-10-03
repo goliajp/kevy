@@ -205,7 +205,10 @@ fn a_plain_log_on_a_refusing_file_fails_its_structural_calls() {
     assert!(log.rewrite_from(&Store::new()).is_err());
     onto(&mut log, read_only(&path));
     log.append(&set(10)).unwrap();
-    assert!(log.map_appends().is_err());
+    // the mapping is made by the first append, which reports its failure
+    assert!(log.map_appends().unwrap());
+    assert!(log.append(&set(10)).is_err(), "the buffered record cannot be flushed");
+    log.stop_mapping().unwrap();
     let (pipe, _) = pipe_file(false);
     onto(&mut log, pipe);
     assert!(log.append(&set(300_000)).is_err(), "a record larger than the write buffer");
@@ -265,7 +268,8 @@ fn mapping_needs_the_log_at_its_path() {
     let path = temp_file("fail-map");
     let mut log = Aof::open(&path, Fsync::EverySec).unwrap();
     std::fs::remove_file(&path).unwrap();
-    assert_eq!(log.map_appends().unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    assert!(log.map_appends().unwrap(), "asking maps nothing yet");
+    assert_eq!(log.append(&set(10)).unwrap_err().kind(), std::io::ErrorKind::NotFound);
 }
 
 #[test]

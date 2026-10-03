@@ -51,6 +51,7 @@ impl Aof {
                 // queue like every other record — writing it straight to
                 // the file here would interleave with in-flight
                 // positioned writes and corrupt the log.
+                self.ensure_mapped()?;
                 if let Some(q) = &mut self.queue {
                     q.extend_from_slice(&(frame.len() as u32).to_le_bytes());
                     q.extend_from_slice(&crate::crc32c::crc32c(&frame).to_le_bytes());

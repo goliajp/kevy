@@ -64,6 +64,9 @@ fn count<F: FnOnce()>(f: F) -> (u64, u64) {
 
 /// Per-SET allocations after warm-up, and the first SET of a 1 MiB value.
 fn set_costs(store: &Store) -> ((u64, u64), (u64, u64)) {
+    // one small write first: a mapped log maps its tail at its first
+    // append, a one-off cost that is not the frame's
+    store.set(b"warm", b"1").expect("first set");
     let big = vec![9u8; 1 << 20];
     let first_big = count(|| {
         store.set(b"big", &big).expect("set big");

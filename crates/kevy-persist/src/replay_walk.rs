@@ -122,18 +122,24 @@ pub(crate) fn walk_v2(
             Ok(h) => h,
             Err(stop) => break stop,
         };
-        payload.clear();
-        payload.resize(len as usize, 0);
-        match read_fully(r, &mut payload) {
-            Ok(n) if n < payload.len() => break outran(len, n),
+        // the buffer only grows: zeroing it to each record's length cost a
+        // pass over every record
+        let len_us = len as usize;
+        if payload.len() < len_us {
+            payload.resize(len_us, 0);
+        }
+        let record = &mut payload[..len_us];
+        match read_fully(r, record) {
+            Ok(n) if n < len_us => break outran(len, n),
             Ok(_) => {}
             Err(e) => return Err(e),
         }
-        if crate::crc32c::crc32c(&payload) != crc {
-            w.preview_len = preview_of(&payload, &mut w.preview);
+        let payload = &payload[..len_us];
+        if crate::crc32c::crc32c(payload) != crc {
+            w.preview_len = preview_of(payload, &mut w.preview);
             break ReplayStop::CorruptFrame(String::from("record checksum mismatch"));
         }
-        if !apply_record(&payload, len, &mut args, apply, &mut w) {
+        if !apply_record(payload, len, &mut args, apply, &mut w) {
             break ReplayStop::CorruptFrame(String::from(
                 "checksummed record does not hold exactly one command",
             ));

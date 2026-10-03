@@ -336,6 +336,7 @@ impl Aof {
         let v2 = matches!(self.format, crate::AofFormat::V2);
         let head = (v2 || self.rewrite_tee.is_some()).then(|| record_header(args));
         let own = if v2 { head.as_ref() } else { None };
+        self.ensure_mapped()?;
         if let Some(q) = &mut self.queue {
             write_frame(q, own, args)?;
             self.queued_seq += 1;

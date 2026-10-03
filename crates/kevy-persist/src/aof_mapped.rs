@@ -141,15 +141,23 @@ impl Aof {
             && self.stage.is_none()
             && !matches!(self.fsync, crate::Fsync::Always);
         self.maps = can;
-        if can && self.mapped.is_none() {
-            self.file.flush()?;
-            let end = self.file.get_ref().metadata()?.len();
-            // a shared writable mapping needs a descriptor open for reading
-            // too; the log's own is append-only
-            let file = File::options().read(true).write(true).open(&self.path)?;
-            self.mapped = Some(Mapped::open(file, end)?);
-        }
         Ok(can)
+    }
+
+    /// Map the file's tail before the first append that goes into it. The
+    /// mapping is made here rather than when asked for, so a log opened,
+    /// read and closed without a write never extends, maps or cuts its file.
+    pub(crate) fn ensure_mapped(&mut self) -> io::Result<()> {
+        if !self.maps || self.mapped.is_some() {
+            return Ok(());
+        }
+        self.file.flush()?;
+        let end = self.file.get_ref().metadata()?.len();
+        // a shared writable mapping needs a descriptor open for reading
+        // too; the log's own is append-only
+        let file = File::options().read(true).write(true).open(&self.path)?;
+        self.mapped = Some(Mapped::open(file, end)?);
+        Ok(())
     }
 
     /// Whether appends go into a mapping.
@@ -163,7 +171,7 @@ impl Aof {
     /// # Ok::<(), std::io::Error>(())
     /// ```
     pub fn maps_appends(&self) -> bool {
-        self.mapped.is_some()
+        self.maps
     }
 
     /// Sync the log's bytes to the medium: the mapped chunks first, when

@@ -64,6 +64,25 @@ macro_rules! registry {
                 _ => None,
             }
         }
+
+        /// Look up an uppercase verb: its row as [`VERBS`] holds it. One
+        /// `match` over the rows, like [`is_write`] — a search over the
+        /// sorted table cost a dozen times as much, on every replayed
+        /// record and every embedded command.
+        ///
+        /// ```
+        /// assert!(kevy_verbs::verb(b"HSET").is_some_and(|v| v.write));
+        /// assert!(kevy_verbs::verb(b"PING").is_none());
+        /// ```
+        pub fn verb(upper: &[u8]) -> Option<&'static Verb> {
+            match upper {
+                $($(#[$cfg])* $name => {
+                    const ROW: Verb = v(name($name), $write);
+                    Some(&ROW)
+                })*
+                _ => None,
+            }
+        }
     };
 }
 
@@ -282,16 +301,6 @@ registry! {
     b"ZSCAN" RD,
     b"ZSCORE" RD,
     b"ZUNION" RD,
-}
-
-/// Look up an uppercase verb in [`VERBS`].
-///
-/// ```
-/// assert!(kevy_verbs::verb(b"HSET").is_some_and(|v| v.write));
-/// assert!(kevy_verbs::verb(b"PING").is_none());
-/// ```
-pub fn verb(upper: &[u8]) -> Option<&'static Verb> {
-    VERBS.binary_search_by(|v| v.name.as_bytes().cmp(upper)).ok().map(|i| &VERBS[i])
 }
 
 /// Whether a logged frame of an uppercase verb is applied on replay: the
