@@ -172,6 +172,7 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("DECR",         WR, GROW, Some(N::String), None,    SERVER | ESTORE | REPLAY),
     op("DECRBY",       WR, GROW, Some(N::String), None,    SERVER | ESTORE | REPLAY),
     op("DIGEST",       RD, NG,   None,            None,    SERVER | ESTORE),
+    op("DELEX",        WR, NG,   Some(N::Generic), None,   SERVER | ESTORE | REPLAY),
     op("GET",          RD, NG,   None,            None,    SERVER | ESTORE | ATOMIC),
     op("GETDEL",       WR, NG,   Some(N::String), None,    SERVER | ESTORE | REPLAY),
     // GETEX's notify column is None on purpose: Redis never emits a

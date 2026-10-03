@@ -182,6 +182,7 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "EXPIRETIME",
     "GET",
     "GETDEL",
+    "DELEX",
     "DIGEST",
     "GETEX",
     "GETRANGE",

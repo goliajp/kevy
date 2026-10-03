@@ -718,7 +718,6 @@
         "XNACK",
         "INCREX",
         "MSETEX",
-        "DELEX",
         "HSETEX",
         "HGETEX",
         "HGETDEL"

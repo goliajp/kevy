@@ -35,7 +35,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - [WASM / browser](docs/wasm.md) · [Electron apps](docs/electron.md) · [Tauri apps](docs/tauri.md) · [IoT / embedded tiers](docs/iot.md)
 - [Error contract](docs/error-replies.md) · [Tuning](docs/tuning.md)
 
-## Verbs (251 total)
+## Verbs (252 total)
 
 ### scan
 
@@ -137,6 +137,9 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
   - compat: full
 - `DIGEST key` [readonly] — Return the XXH3 digest of a string value as 16 hex digits.
   - complexity: O(N) over the value's bytes
+  - compat: full
+- `DELEX key [IFEQ value | IFNE value | IFDEQ digest | IFDNE digest]` [write] — Delete a key, or only a string whose value or digest matches.
+  - complexity: O(1) without a condition or with IFEQ / IFNE; O(N) over the value's bytes with a digest condition
   - compat: full
 - `GETBIT key offset` [readonly] — Return the bit at the given offset of a string.
   - complexity: O(1)

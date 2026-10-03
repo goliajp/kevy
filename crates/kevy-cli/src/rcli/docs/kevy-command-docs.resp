@@ -1,4 +1,4 @@
-*502
+*504
 $4
 KEYS
 *14
@@ -959,6 +959,38 @@ flags
 *1
 $8
 readonly
+$5
+DELEX
+*14
+$7
+summary
+$61
+Delete a key, or only a string whose value or digest matches.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+string
+$6
+syntax
+$65
+DELEX key [IFEQ value | IFNE value | IFDEQ digest | IFDNE digest]
+$10
+complexity
+$97
+O(1) without a condition or with IFEQ / IFNE; O(N) over the value's bytes with a digest condition
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
 $6
 GETBIT
 *14

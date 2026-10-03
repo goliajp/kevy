@@ -10,7 +10,6 @@
 use crate::nostd_prelude::*;
 use crate::seg_map::{HS_PROMOTE, SegMap};
 use crate::small_hash::{self, AddResult as HAddResult, SmallHashData};
-use crate::util::parse_i64;
 use crate::value::{HashData, SmallBytes, Value};
 use crate::{Entry, Store, StoreError, now_ns};
 use alloc::sync::Arc;
@@ -284,7 +283,9 @@ impl Store {
         let (next, weight_delta) = {
             let mut h = self.hash_mut(key, true)?.expect("created");
             let cur = match h.get(field) {
-                Some(v) => parse_i64(v.as_slice()).ok_or(StoreError::NotInteger)?,
+                Some(v) => {
+                    crate::util::parse_canonical_i64(v.as_slice()).ok_or(StoreError::NotInteger)?
+                }
                 None => 0,
             };
             let next = cur.checked_add(delta).ok_or(StoreError::Overflow)?;

@@ -14,7 +14,7 @@ use crate::{Effect, changed};
 
 /// When the write happens.
 #[derive(Clone, Copy)]
-enum Cond<'a> {
+pub(crate) enum Cond<'a> {
     Always,
     Nx,
     Xx,
@@ -253,7 +253,7 @@ fn judge_old(
 
 /// Whether the condition lets the write through. A digest that is not 16
 /// characters long is refused, but only once there is a value to compare.
-fn met(cond: Cond<'_>, present: bool, old: Option<&[u8]>) -> Result<bool, &'static str> {
+pub(crate) fn met(cond: Cond<'_>, present: bool, old: Option<&[u8]>) -> Result<bool, &'static str> {
     let digest_is = |d: &[u8]| {
         if d.len() != 16 {
             return Err("ERR must be exactly 16 hexadecimal characters");

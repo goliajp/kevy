@@ -3,7 +3,7 @@
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
-use crate::util::{format_i64_into, itoa_i64_stack, parse_i64};
+use crate::util::{format_i64_into, itoa_i64_stack};
 use crate::value::{SmallBytes, Value};
 use crate::{Entry, Store, StoreError};
 use alloc::borrow::Cow;
@@ -322,7 +322,7 @@ impl Store {
                     return Ok(next);
                 }
                 Value::Str(v) => {
-                    let next = parse_i64(v.as_slice())
+                    let next = crate::util::parse_canonical_i64(v.as_slice())
                         .ok_or(StoreError::NotInteger)?
                         .checked_add(delta)
                         .ok_or(StoreError::Overflow)?;
@@ -333,7 +333,7 @@ impl Store {
                 Value::ArcBulk(a) => {
                     // L1: large value claimed to be numeric — parse and
                     // promote to Int. Subsequent INCRs hit the fast path.
-                    let next = parse_i64(a.as_ref())
+                    let next = crate::util::parse_canonical_i64(a.as_ref())
                         .ok_or(StoreError::NotInteger)?
                         .checked_add(delta)
                         .ok_or(StoreError::Overflow)?;

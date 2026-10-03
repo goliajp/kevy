@@ -20,11 +20,6 @@ pub(crate) fn range_bounds(start: i64, stop: i64, len: usize) -> Option<(usize, 
     if s > e || s >= len { None } else { Some((s as usize, e as usize)) }
 }
 
-/// Strict base-10 `i64` parse over raw bytes (allows a leading `+`/`-`).
-pub(crate) fn parse_i64(b: &[u8]) -> Option<i64> {
-    core::str::from_utf8(b).ok()?.parse::<i64>().ok()
-}
-
 /// L2: try to parse `b` as a CANONICAL `i64` ASCII representation — the same
 /// bytes that `i64::to_string` would produce. Returns the i64 only when the
 /// formatted i64 round-trips byte-for-byte to `b`. Rejects leading `+`,

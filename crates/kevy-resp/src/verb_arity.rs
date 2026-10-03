@@ -73,6 +73,7 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("DECR", 2),
     ("DECRBY", 3),
     ("DEL", -2),
+    ("DELEX", -2),
     ("DIGEST", 2),
     ("DISCARD", 1),
     ("ECHO", 2),

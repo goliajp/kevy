@@ -86,7 +86,7 @@ pub(crate) fn notify_class_for_verb(cmd: &[u8]) -> Option<NotifyKind> {
         | b"XAUTOCLAIM" | b"XREADGROUP" => NotifyKind::Stream,
         // Generic — class `g`. (DEL single-key falls here; multi-key DEL
         // is routed through Op::Del + maybe_notify_del directly.)
-        b"DEL" | b"UNLINK" | b"EXPIRE" | b"PEXPIRE" | b"PERSIST" => NotifyKind::Generic,
+        b"DEL" | b"DELEX" | b"UNLINK" | b"EXPIRE" | b"PEXPIRE" | b"PERSIST" => NotifyKind::Generic,
         // BITOP is in the same position: Redis fires `set` on the
         // destination, and a table keyed off the verb would emit
         // `bitop`.

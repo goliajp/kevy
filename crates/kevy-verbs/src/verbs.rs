@@ -95,6 +95,7 @@ registry! {
     b"DECR" WR,
     b"DECRBY" WR,
     b"DEL" WR,
+    b"DELEX" WR,
     b"DIGEST" RD,
     b"EXISTS" RD,
     b"EXPIRE" WR,

@@ -122,6 +122,7 @@ fn written<A: ArgvView + ?Sized>(cmd: &[u8], args: &A, reply: &[u8]) -> Option<N
     match cmd {
         b"SETNX" | b"GETSET" => one(NotifyKind::String, "set", &args[1]),
         b"GETDEL" | b"UNLINK" if args.len() == 2 => one(NotifyKind::Generic, "del", &args[1]),
+        b"DELEX" if reply == b":1\r\n" => one(NotifyKind::Generic, "del", &args[1]),
         b"INCR" | b"DECR" | b"DECRBY" => one(NotifyKind::String, "incrby", &args[1]),
         b"COPY" => one(NotifyKind::Generic, "copy_to", &args[2]),
         // an empty range removes the destination, which is a `del`

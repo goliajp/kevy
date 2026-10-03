@@ -145,3 +145,16 @@ fn sintercard_matches_redis() {
 fn sort_of_a_set_into_a_key_matches_redis() {
     assert_eq!(run_table(include_str!("data/redis_sort_set_store.txt")), 9);
 }
+
+/// INCR and HINCRBY read a stored integer only in its canonical form: no
+/// leading zeros, no plus sign, no `-0`.
+#[test]
+fn stored_integers_parse_as_redis_parses_them() {
+    assert_eq!(run_table(include_str!("data/redis_int_parse.txt")), 29);
+}
+
+/// `DELEX`: `DEL` of one key, or of a string its condition holds for.
+#[test]
+fn delex_matches_redis() {
+    assert_eq!(run_table(include_str!("data/redis_delex.txt")), 45);
+}

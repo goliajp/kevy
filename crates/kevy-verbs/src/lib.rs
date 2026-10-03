@@ -33,6 +33,7 @@ mod bitfield;
 mod bitmap;
 pub mod cmd;
 mod collection_scan;
+mod delex;
 mod digest;
 #[cfg(feature = "streams-geo")]
 pub mod geo;
