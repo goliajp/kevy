@@ -35,10 +35,11 @@ pub enum IncrexTtl {
 /// The bounds and saturation an `INCREX` step keeps.
 ///
 /// ```
-/// let k = kevy_store::IncrexBounds::<i64> { low: Some(0), high: None, saturate: true };
+/// let k = kevy_store::IncrexBounds::new(Some(0), None).saturating();
 /// assert!(k.saturate);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct IncrexBounds<T> {
     /// The lowest value allowed (`LBOUND`).
     pub low: Option<T>,
@@ -46,6 +47,30 @@ pub struct IncrexBounds<T> {
     pub high: Option<T>,
     /// Stop at a bound instead of refusing (`SATURATE`).
     pub saturate: bool,
+}
+
+impl<T> IncrexBounds<T> {
+    /// `LBOUND low` / `UBOUND high`, either left out; a step past one is
+    /// refused.
+    ///
+    /// ```
+    /// let k = kevy_store::IncrexBounds::new(Some(1i64), Some(9));
+    /// assert_eq!((k.low, k.high, k.saturate), (Some(1), Some(9), false));
+    /// ```
+    #[must_use]
+    pub const fn new(low: Option<T>, high: Option<T>) -> Self {
+        Self { low, high, saturate: false }
+    }
+
+    /// `SATURATE`: a step past a bound stops at it instead.
+    ///
+    /// ```
+    /// assert!(kevy_store::IncrexBounds::<i64>::new(None, None).saturating().saturate);
+    /// ```
+    #[must_use]
+    pub fn saturating(self) -> Self {
+        Self { saturate: true, ..self }
+    }
 }
 
 /// What an `INCREX` call did to the key.
@@ -114,11 +139,11 @@ impl Store {
     /// ```
     /// use kevy_store::{IncrexBounds, IncrexTtl, Store};
     /// let mut s = Store::new();
-    /// let cap = IncrexBounds { low: None, high: Some(5), saturate: false };
+    /// let cap = IncrexBounds::new(None, Some(5));
     /// let step = |s: &mut Store, cap| s.increx_int(b"n", 4, cap, IncrexTtl::Keep).map(|r| (r.value, r.step));
     /// assert_eq!(step(&mut s, cap)?, (4, 4));
     /// assert_eq!(step(&mut s, cap)?, (4, 0), "refused");
-    /// let cap = IncrexBounds { saturate: true, ..cap };
+    /// let cap = cap.saturating();
     /// assert_eq!(step(&mut s, cap)?, (5, 1), "stopped at the bound");
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
@@ -155,7 +180,7 @@ impl Store {
     /// use kevy_num::LongDouble;
     /// use kevy_store::{IncrexBounds, IncrexTtl, Store};
     /// let mut s = Store::new();
-    /// let free = IncrexBounds { low: None, high: None, saturate: false };
+    /// let free = IncrexBounds::new(None, None);
     /// let step = LongDouble::parse_exact(b"0.25").unwrap();
     /// let r = s.increx_float(b"f", step, free, IncrexTtl::Keep)?;
     /// assert_eq!((r.value, r.step), (b"0.25".to_vec(), b"0.25".to_vec()));

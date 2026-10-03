@@ -277,7 +277,15 @@ fn released_pending_rows_snapshot_round_trip() {
     let path = temp_file("released");
     let mut src = grouped_stream_store();
     let ids = [StreamId::new(1, 1), StreamId::new(2, 1)];
-    src.xnack(b"st", b"g", &ids, kevy_store::NackMode::Fatal, None, false).unwrap();
+    src.xnack(
+        b"st",
+        b"g",
+        &ids,
+        kevy_store::NackMode::Fatal,
+        None,
+        kevy_store::NackUnpending::Skip,
+    )
+    .unwrap();
     save_snapshot(&src, &path).unwrap();
 
     let mut dst = Store::new();

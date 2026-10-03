@@ -182,4 +182,6 @@ mod tests;
 #[cfg(test)]
 mod tests_info;
 #[cfg(test)]
+mod tests_nack;
+#[cfg(test)]
 mod tests_trim_record;

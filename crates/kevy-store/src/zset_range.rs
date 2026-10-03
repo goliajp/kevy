@@ -17,7 +17,12 @@ impl Store {
         start: i64,
         stop: i64,
     ) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
-        Ok(owned(self.zrange_select(key, ZSpan::Rank(start, stop), false, None)?))
+        Ok(owned(self.zrange_select(
+            key,
+            ZSpan::Rank(start, stop),
+            crate::ZOrder::Ascending,
+            None,
+        )?))
     }
 
     /// `ZRANGEBYSCORE`.
@@ -27,7 +32,12 @@ impl Store {
         min: ScoreBound,
         max: ScoreBound,
     ) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
-        Ok(owned(self.zrange_select(key, ZSpan::Score(min, max), false, None)?))
+        Ok(owned(self.zrange_select(
+            key,
+            ZSpan::Score(min, max),
+            crate::ZOrder::Ascending,
+            None,
+        )?))
     }
 
     /// `ZCOUNT`: two rank descents, nothing walked.
@@ -37,7 +47,7 @@ impl Store {
         min: ScoreBound,
         max: ScoreBound,
     ) -> Result<usize, StoreError> {
-        Ok(self.zrange_select(key, ZSpan::Score(min, max), false, None)?.len())
+        Ok(self.zrange_select(key, ZSpan::Score(min, max), crate::ZOrder::Ascending, None)?.len())
     }
 
     /// `ZPOPMIN key [count]` — pop and return the `count` lowest-scored
@@ -45,7 +55,7 @@ impl Store {
     /// score)` pairs in pop order; empty when the key is absent / empty.
     pub fn zpopmin(&mut self, key: &[u8], count: usize) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
         let mut low = Vec::new();
-        self.zpop_each(key, count, false, |m, s| low.push((m.to_vec(), s)))?;
+        self.zpop_each(key, count, crate::ZOrder::Ascending, |m, s| low.push((m.to_vec(), s)))?;
         Ok(low)
     }
 
@@ -134,7 +144,12 @@ impl Store {
         min: ScoreBound,
         max: ScoreBound,
     ) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
-        Ok(owned(self.zrange_select(key, ZSpan::Score(min, max), true, None)?))
+        Ok(owned(self.zrange_select(
+            key,
+            ZSpan::Score(min, max),
+            crate::ZOrder::Descending,
+            None,
+        )?))
     }
 
     /// `ZREVRANGE key start stop` — the rank window counted from the
@@ -147,7 +162,12 @@ impl Store {
         start: i64,
         stop: i64,
     ) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
-        Ok(owned(self.zrange_select(key, ZSpan::Rank(start, stop), true, None)?))
+        Ok(owned(self.zrange_select(
+            key,
+            ZSpan::Rank(start, stop),
+            crate::ZOrder::Descending,
+            None,
+        )?))
     }
 }
 

@@ -243,7 +243,15 @@ impl<C: Commands> Shard<C> {
         }
         let mut taken = Vec::new();
         // the type was judged just above; a refusal here is answered as one
-        if self.store.list_pop_each(key, count, from_left, |e| taken.push(e.into_owned())).is_err()
+        if self
+            .store
+            .list_pop_each(
+                key,
+                count,
+                if from_left { kevy_store::ListEnd::Left } else { kevy_store::ListEnd::Right },
+                |e| taken.push(e.into_owned()),
+            )
+            .is_err()
         {
             return Part::ListMoveManyTaken(Err(()), false);
         }

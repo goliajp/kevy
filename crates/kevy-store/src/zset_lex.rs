@@ -131,7 +131,7 @@ impl Store {
         Ok(crate::zset_range::owned(self.zrange_select(
             key,
             ZSpan::Lex(min.as_end(), max.as_end()),
-            false,
+            crate::ZOrder::Ascending,
             None,
         )?))
     }
@@ -152,7 +152,14 @@ impl Store {
         min: &LexBound,
         max: &LexBound,
     ) -> Result<usize, StoreError> {
-        Ok(self.zrange_select(key, ZSpan::Lex(min.as_end(), max.as_end()), false, None)?.len())
+        Ok(self
+            .zrange_select(
+                key,
+                ZSpan::Lex(min.as_end(), max.as_end()),
+                crate::ZOrder::Ascending,
+                None,
+            )?
+            .len())
     }
 
     /// `ZREMRANGEBYLEX` — remove the members within `[min, max]` by bytes;

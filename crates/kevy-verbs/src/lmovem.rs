@@ -5,7 +5,7 @@
 //! moved whole onto itself kept its deadline, which the replayed take
 //! would drop.
 
-use kevy_resp::{ArgvView, encode_array_len, encode_bulk, encode_error};
+use kevy_resp::{ArgvView, CmdError, encode_array_len, encode_bulk, encode_error};
 use kevy_store::{ListEnd, ListMoveMany, Store};
 
 use crate::Effect;
@@ -24,7 +24,7 @@ use crate::reply::{ERR_SYNTAX, store_err, wrong_args};
 pub fn parse_lmovem<A: ArgvView + ?Sized>(
     args: &A,
     opts: usize,
-) -> Result<(ListEnd, ListEnd, ListMoveMany), &'static str> {
+) -> Result<(ListEnd, ListEnd, ListMoveMany), CmdError> {
     let end = |a: &[u8]| {
         if a.eq_ignore_ascii_case(b"LEFT") {
             Some(ListEnd::Left)
@@ -35,32 +35,37 @@ pub fn parse_lmovem<A: ArgvView + ?Sized>(
         }
     };
     if args.len() < opts {
-        return Err(if opts == 5 {
+        return Err(CmdError::from(if opts == 5 {
             "ERR wrong number of arguments for 'lmovem' command"
         } else {
             "ERR wrong number of arguments for 'blmovem' command"
-        });
+        }));
     }
-    let (Some(from), Some(to)) = (end(&args[3]), end(&args[4])) else { return Err(ERR_SYNTAX) };
-    let single = ListMoveMany { count: 1, exact: false, bulk: false };
+    let (Some(from), Some(to)) = (end(&args[3]), end(&args[4])) else {
+        return Err(ERR_SYNTAX.into());
+    };
+    let single = ListMoveMany::at_most(1);
     let how = match args.len().saturating_sub(opts) {
         0 => single,
         3 => {
             let exact = args[opts].eq_ignore_ascii_case(b"EXACTLY");
             if !exact && !args[opts].eq_ignore_ascii_case(b"COUNT") {
-                return Err(ERR_SYNTAX);
+                return Err(ERR_SYNTAX.into());
             }
             let count = arg_i64(&args[opts + 1])
                 .filter(|&n| n > 0)
-                .ok_or("ERR count should be greater than 0")?;
+                .ok_or(CmdError::from("ERR count should be greater than 0"))?;
             let order = &args[opts + 2];
             let bulk = order.eq_ignore_ascii_case(b"BULK");
             if !bulk && !order.eq_ignore_ascii_case(b"OBO") {
-                return Err(ERR_SYNTAX);
+                return Err(ERR_SYNTAX.into());
             }
-            ListMoveMany { count: usize::try_from(count).unwrap_or(usize::MAX), exact, bulk }
+            let count = usize::try_from(count).unwrap_or(usize::MAX);
+            let how =
+                if exact { ListMoveMany::exactly(count) } else { ListMoveMany::at_most(count) };
+            if bulk { how.in_bulk() } else { how }
         }
-        _ => return Err(ERR_SYNTAX),
+        _ => return Err(ERR_SYNTAX.into()),
     };
     Ok((from, to, how))
 }
@@ -77,7 +82,7 @@ pub(crate) fn lmovem<A: ArgvView + ?Sized>(
     let (from, to, how) = match parse_lmovem(args, 5) {
         Ok(p) => p,
         Err(e) => {
-            encode_error(out, e);
+            encode_error(out, e.as_wire());
             return Effect::Unchanged;
         }
     };
@@ -130,14 +135,15 @@ pub(crate) fn blmovem<A: ArgvView + ?Sized>(
     }
     // the ends, then the timeout, then the count, as Redis reads them
     let refusal = if sides_known(args) {
-        crate::list_move::timeout_refusal(&args[5]).map_or_else(|| parse_lmovem(args, 6), Err)
+        crate::list_move::timeout_refusal(&args[5])
+            .map_or_else(|| parse_lmovem(args, 6), |e| Err(CmdError::from(e)))
     } else {
-        Err(ERR_SYNTAX)
+        Err(CmdError::from(ERR_SYNTAX))
     };
     let (from, to, how) = match refusal {
         Ok(p) => p,
         Err(e) => {
-            encode_error(out, e);
+            encode_error(out, e.as_wire());
             return Effect::Unchanged;
         }
     };
@@ -159,7 +165,7 @@ fn sides_known<A: ArgvView + ?Sized>(args: &A) -> bool {
 
 /// The take, the pushes, and — when one list moved `whole` onto itself —
 /// the deadline it kept. `moved` is as the destination now holds it.
-pub fn record(
+fn record(
     store: &Store,
     (src, dst): (&[u8], &[u8]),
     (from, to): (ListEnd, ListEnd),

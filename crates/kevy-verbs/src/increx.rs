@@ -155,7 +155,8 @@ fn int_bounds(o: &Opts<'_>) -> Result<IncrexBounds<i64>, String> {
     if matches!((low, high), (Some(l), Some(h)) if l > h) {
         return Err(ERR_ORDER.into());
     }
-    Ok(IncrexBounds { low, high, saturate: o.saturate })
+    let b = IncrexBounds::new(low, high);
+    Ok(if o.saturate { b.saturating() } else { b })
 }
 
 fn float_bounds(o: &Opts<'_>) -> Result<IncrexBounds<LongDouble>, String> {
@@ -172,7 +173,8 @@ fn float_bounds(o: &Opts<'_>) -> Result<IncrexBounds<LongDouble>, String> {
     if l.compare(&h) == Some(core::cmp::Ordering::Greater) {
         return Err(ERR_ORDER.into());
     }
-    Ok(IncrexBounds { low, high, saturate: o.saturate })
+    let b = IncrexBounds::new(low, high);
+    Ok(if o.saturate { b.saturating() } else { b })
 }
 
 /// The deadline, checked as `SET` checks one, made absolute.

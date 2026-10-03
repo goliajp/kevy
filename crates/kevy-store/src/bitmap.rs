@@ -265,6 +265,7 @@ impl Store {
 /// assert_ne!(BitUnit::Byte, BitUnit::Bit);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum BitUnit {
     /// Offsets count bytes, as Redis's default.
     Byte,

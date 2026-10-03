@@ -276,7 +276,7 @@ pub use group::{
 };
 pub use load::{LoadedGroup, LoadedPelEntry};
 pub use modes::{AckMode, ClaimMode, MissingStream};
-pub use nack::NackMode;
+pub use nack::{NackMode, NackUnpending};
 pub use nodes::{APPROX_TRIM_LIMIT, TrimMode, TrimTo};
 pub use pending::{PendingExtended, PendingExtendedRow, PendingSummary};
 pub use store::{EntryBatch, GroupBatch};

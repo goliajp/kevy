@@ -8,7 +8,7 @@
 use core::ops::Range;
 
 use kevy_resp::{ArgvView, encode_error, encode_integer};
-use kevy_store::{NackMode, Store, parse_explicit_id};
+use kevy_store::{NackMode, NackUnpending, Store, parse_explicit_id};
 
 use super::group::no_key_or_group;
 use super::opts::BAD_ID;
@@ -20,7 +20,7 @@ struct Opts {
     mode: NackMode,
     ids: Range<usize>,
     retry: Option<u64>,
-    force: bool,
+    unpending: NackUnpending,
 }
 
 pub(super) fn cmd_xnack<A: ArgvView + ?Sized>(
@@ -55,7 +55,7 @@ pub(super) fn cmd_xnack<A: ArgvView + ?Sized>(
         encode_error(out, BAD_ID);
         return Effect::Unchanged;
     };
-    match store.xnack(&args[1], &args[2], &ids, o.mode, o.retry, o.force) {
+    match store.xnack(&args[1], &args[2], &ids, o.mode, o.retry, o.unpending) {
         Ok(Some(n)) => {
             encode_integer(out, n as i64);
             if n > 0 { Effect::Write } else { Effect::Unchanged }
@@ -84,7 +84,7 @@ fn parse<A: ArgvView + ?Sized>(args: &A) -> Result<Opts, String> {
     .find(|(w, _)| args[3].eq_ignore_ascii_case(w))
     .map(|(_, m)| m)
     .ok_or("ERR mode must be SILENT, FAIL, or FATAL")?;
-    let (mut ids, mut retry, mut force) = (None, None, false);
+    let (mut ids, mut retry, mut unpending) = (None, None, NackUnpending::Skip);
     let mut i = 4;
     while i < args.len() {
         let a = &args[i];
@@ -104,12 +104,12 @@ fn parse<A: ArgvView + ?Sized>(args: &A) -> Result<Opts, String> {
                 Some(u64::try_from(n).map_err(|_| "ERR Invalid RETRYCOUNT value, must be >= 0")?);
             i += 2;
         } else if a.eq_ignore_ascii_case(b"FORCE") {
-            force = true;
+            unpending = NackUnpending::Release;
             i += 1;
         } else {
             return Err(format!("ERR Unrecognized XNACK option '{}'", String::from_utf8_lossy(a)));
         }
     }
     let ids = ids.ok_or("ERR syntax error, expected IDS keyword")?;
-    Ok(Opts { mode, ids, retry, force })
+    Ok(Opts { mode, ids, retry, unpending })
 }

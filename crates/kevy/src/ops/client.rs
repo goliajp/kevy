@@ -45,7 +45,7 @@ pub(crate) fn cmd_client<A: ArgvView + ?Sized>(args: &A, out: &mut Vec<u8>, prot
         // table, so the truthful answer is an empty list
         b"LIST" => match kevy_rt::ClientListFilter::parse(args) {
             Ok(_) => emit_client_text(out, &[], proto),
-            Err(e) => encode_error(out, &e),
+            Err(e) => encode_error(out, &e.to_wire()),
         },
         // KILL: well-formed selectors fan out per shard on a running
         // server; here they can only mean a runtime-less dispatch, so

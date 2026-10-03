@@ -7,13 +7,13 @@
 
 use core::ops::Range;
 
-use kevy_resp::{ArgvView, encode_error, encode_integer};
+use kevy_resp::{ArgvView, CmdError, encode_error, encode_integer};
 use kevy_store::{SetCondition, Store};
 
 use crate::Effect;
 use crate::args::{arg_i64, upper_verb};
-use crate::reply::{ERR_SYNTAX, wrong_args};
-use crate::set_options::{expire_ms, now_ms};
+use crate::reply::{ERR_NOT_INT, ERR_SYNTAX, wrong_args};
+use crate::set_options::{ExpireError, checked_expire_ms, now_ms};
 
 /// What `MSETEX` does to the deadlines of the keys it writes.
 ///
@@ -70,25 +70,30 @@ pub struct MsetEx {
 ///
 /// ```
 /// let argv = kevy_resp::Argv::from(["MSETEX", "2", "k", "v"].map(|w| w.as_bytes().to_vec()).to_vec());
-/// assert_eq!(kevy_verbs::msetex::parse_msetex(&argv).unwrap_err(), "ERR wrong number of key-value pairs");
+/// assert_eq!(kevy_verbs::msetex::parse_msetex(&argv).unwrap_err().as_wire(), "ERR wrong number of key-value pairs");
 /// ```
-pub fn parse_msetex<A: ArgvView + ?Sized>(args: &A) -> Result<MsetEx, String> {
+pub fn parse_msetex<A: ArgvView + ?Sized>(args: &A) -> Result<MsetEx, CmdError> {
     if args.len() < 4 {
-        return Err("ERR wrong number of arguments for 'msetex' command".into());
+        return Err(CmdError::from("ERR wrong number of arguments for 'msetex' command"));
     }
     let n = arg_i64(&args[1])
         .filter(|&n| (1..=i64::from(i32::MAX)).contains(&n))
-        .ok_or("ERR invalid numkeys value")?;
+        .ok_or(CmdError::from("ERR invalid numkeys value"))?;
     let end = 2 + 2 * n as usize;
     if end > args.len() {
-        return Err("ERR wrong number of key-value pairs".into());
+        return Err(CmdError::from("ERR wrong number of key-value pairs"));
     }
     let (cond, ttl) = options(args, end)?;
     let ttl = match ttl {
         Ttl::None => MsetTtl::Clear,
         Ttl::Keep => MsetTtl::Keep,
         Ttl::Timed((secs, relative), raw) => {
-            let ms = expire_ms(raw, secs, relative, "msetex")?;
+            let ms = checked_expire_ms(raw, secs, relative).map_err(|e| match e {
+                ExpireError::NotInteger => CmdError::from(ERR_NOT_INT),
+                ExpireError::Invalid => {
+                    CmdError::from("ERR invalid expire time in 'msetex' command")
+                }
+            })?;
             MsetTtl::At(if relative { now_ms() + ms } else { ms })
         }
     };
@@ -105,7 +110,7 @@ enum Ttl<'a> {
 /// The options after the pairs, their grammar alone: a value is read only
 /// once every word is known good. Repeating an option is allowed, the
 /// last value counting; two different ones of a group are not.
-fn options<A: ArgvView + ?Sized>(args: &A, from: usize) -> Result<(MsetCond, Ttl<'_>), String> {
+fn options<A: ArgvView + ?Sized>(args: &A, from: usize) -> Result<(MsetCond, Ttl<'_>), CmdError> {
     let (mut cond, mut ttl) = (MsetCond::Always, Ttl::None);
     let mut i = from;
     while i < args.len() {
@@ -122,14 +127,16 @@ fn options<A: ArgvView + ?Sized>(args: &A, from: usize) -> Result<(MsetCond, Ttl
             (b"NX" | b"XX", ..) => {
                 let c = if word == b"NX" { MsetCond::Nx } else { MsetCond::Xx };
                 if cond != MsetCond::Always && cond != c {
-                    return Err(ERR_SYNTAX.into());
+                    return Err(CmdError::from(ERR_SYNTAX));
                 }
                 cond = c;
             }
             (b"KEEPTTL", _, Ttl::None | Ttl::Keep) => ttl = Ttl::Keep,
-            (_, Some(k), Ttl::None) => ttl = Ttl::Timed(k, args.get(i + 1).ok_or(ERR_SYNTAX)?),
+            (_, Some(k), Ttl::None) => {
+                ttl = Ttl::Timed(k, args.get(i + 1).ok_or(CmdError::from(ERR_SYNTAX))?)
+            }
             (_, Some(k), Ttl::Timed(was, _)) if *was == k => {
-                ttl = Ttl::Timed(k, args.get(i + 1).ok_or(ERR_SYNTAX)?);
+                ttl = Ttl::Timed(k, args.get(i + 1).ok_or(CmdError::from(ERR_SYNTAX))?);
             }
             _ => return Err(ERR_SYNTAX.into()),
         }
@@ -209,7 +216,7 @@ pub(crate) fn msetex<A: ArgvView + ?Sized>(
     let m = match parse_msetex(args) {
         Ok(m) => m,
         Err(e) => {
-            encode_error(out, &e);
+            encode_error(out, e.as_wire());
             return Effect::Unchanged;
         }
     };

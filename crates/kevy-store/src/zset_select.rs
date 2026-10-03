@@ -11,6 +11,21 @@ use crate::zindex;
 use crate::zset_lex::LexEnd;
 use crate::{Store, StoreError, Value};
 
+/// Which way a range read walks a sorted set: from the lowest score up,
+/// or from the highest down.
+///
+/// ```
+/// assert_ne!(kevy_store::ZOrder::Ascending, kevy_store::ZOrder::Descending);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ZOrder {
+    /// Lowest score first.
+    Ascending,
+    /// Highest score first: `ZREVRANGE`, `ZRANGE … REV`.
+    Descending,
+}
+
 /// Which part of a sorted set a range read takes.
 ///
 /// ```
@@ -113,18 +128,18 @@ fn window(
 }
 
 impl Store {
-    /// The entries of `key` in `span`, ascending or (`rev`) descending,
-    /// after `limit`'s offset and up to its count. A missing key selects
-    /// nothing. The entries are borrowed: nothing is copied or allocated.
+    /// The entries of `key` in `span`, walked in `order`, after `limit`'s
+    /// offset and up to its count. A missing key selects nothing. The
+    /// entries are borrowed: nothing is copied or allocated.
     ///
     /// ```
-    /// use kevy_store::{ScoreBound, Store, ZSpan};
+    /// use kevy_store::{ScoreBound, Store, ZOrder, ZSpan};
     /// let mut s = Store::new();
     /// s.zadd(b"z", &[(1.0, b"a".as_slice()), (2.0, b"b"), (3.0, b"c")])?;
-    /// let top: Vec<_> = s.zrange_select(b"z", ZSpan::Rank(0, 1), true, None)?.collect();
+    /// let top: Vec<_> = s.zrange_select(b"z", ZSpan::Rank(0, 1), ZOrder::Descending, None)?.collect();
     /// assert_eq!(top, [(&b"c"[..], 3.0), (b"b", 2.0)]);
     /// let span = ZSpan::Score(ScoreBound::exclusive(1.0), ScoreBound::inclusive(f64::INFINITY));
-    /// let r = s.zrange_select(b"z", span, false, Some((1, 5)))?;
+    /// let r = s.zrange_select(b"z", span, ZOrder::Ascending, Some((1, 5)))?;
     /// assert_eq!(r.len(), 1, "sized before walking");
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
@@ -132,9 +147,10 @@ impl Store {
         &mut self,
         key: &[u8],
         span: ZSpan<'_>,
-        rev: bool,
+        order: ZOrder,
         limit: Option<(i64, i64)>,
     ) -> Result<ZRange<'_>, StoreError> {
+        let rev = order == ZOrder::Descending;
         match self.live_entry(key) {
             Some(e) => select_in(&e.value, span, rev, limit),
             None => {

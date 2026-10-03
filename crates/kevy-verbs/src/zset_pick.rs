@@ -120,7 +120,8 @@ fn pop_into(
 ) -> Effect {
     let mut frame: Vec<Vec<u8>> = Vec::new();
     let start = out.len();
-    let taken = store.zpop_each(key, count, max, |m, s| {
+    let order = if max { kevy_store::ZOrder::Descending } else { kevy_store::ZOrder::Ascending };
+    let taken = store.zpop_each(key, count, order, |m, s| {
         encode_bulk(out, m);
         score(out, s, proto);
         if max {
@@ -337,7 +338,12 @@ pub fn zrandmember<A: ArgvView + ?Sized>(
 /// can move between the pick and the read; were it gone, an empty member
 /// keeps the reply whole.
 fn at_rank<'s>(store: &'s mut Store, key: &[u8], r: usize) -> (&'s [u8], f64) {
-    let one = store.zrange_select(key, ZSpan::Rank(r as i64, r as i64), false, None);
+    let one = store.zrange_select(
+        key,
+        ZSpan::Rank(r as i64, r as i64),
+        kevy_store::ZOrder::Ascending,
+        None,
+    );
     one.ok().and_then(|mut one| one.next()).unwrap_or((&[], 0.0))
 }
 

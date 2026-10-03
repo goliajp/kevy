@@ -217,7 +217,7 @@ pub struct PendingExtendedRow {
     /// # s.xadd(b"s", XAddIdSpec::AutoAll, f, MissingStream::Create, 1)?;
     /// # s.xgroup_create(b"s", b"g", GroupCreateMode::AtId(StreamId::MIN), MissingStream::Refuse)?;
     /// # s.xreadgroup(b"s", b"g", b"alice", ReadGroupId::New, None, AckMode::Pending, 100)?;
-    /// s.xnack(b"s", b"g", &[StreamId::new(1, 0)], NackMode::Fail, None, false)?;
+    /// s.xnack(b"s", b"g", &[StreamId::new(1, 0)], NackMode::Fail, None, NackUnpending::Skip)?;
     /// let rows = s.xpending_extended(b"s", b"g", None, StreamId::MIN, StreamId::MAX, 10, None, 150)?.unwrap().rows;
     /// assert!(rows[0].released && rows[0].consumer.is_empty());
     /// # Ok::<(), kevy_store::StoreError>(())

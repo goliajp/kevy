@@ -77,7 +77,9 @@ fn lex<A: ArgvView + ?Sized>(
     let n = if remove {
         store.zremrange_by_lex_ends(&args[1], min, max)
     } else {
-        store.zrange_select(&args[1], ZSpan::Lex(min, max), false, None).map(|r| r.len())
+        store
+            .zrange_select(&args[1], ZSpan::Lex(min, max), kevy_store::ZOrder::Ascending, None)
+            .map(|r| r.len())
     };
     match n {
         Ok(n) => {

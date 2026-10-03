@@ -146,7 +146,9 @@ pub(crate) fn apply_for_test(store: &mut Store, args: &Argv) {
             let id = kevy_store::parse_explicit_id(&args[6]).unwrap();
             let n = std::str::from_utf8(&args[8]).unwrap().parse().unwrap();
             let mode = kevy_store::NackMode::Silent;
-            store.xnack(&args[1], &args[2], &[id], mode, Some(n), true).unwrap();
+            store
+                .xnack(&args[1], &args[2], &[id], mode, Some(n), kevy_store::NackUnpending::Release)
+                .unwrap();
         }
         b"XCLAIM" => {
             // Fixed rewrite shape:
@@ -780,7 +782,15 @@ fn rewrite_keeps_released_pending_rows() {
         .unwrap();
     src.xreadgroup(b"s", b"g", b"c", ReadGroupId::New, None, kevy_store::AckMode::Pending, 1000)
         .unwrap();
-    src.xnack(b"s", b"g", &[id(1), id(2)], NackMode::Fail, Some(5), false).unwrap();
+    src.xnack(
+        b"s",
+        b"g",
+        &[id(1), id(2)],
+        NackMode::Fail,
+        Some(5),
+        kevy_store::NackUnpending::Skip,
+    )
+    .unwrap();
     src.xdel(b"s", &[id(2)]).unwrap();
 
     let mut aof = Aof::open(&path, Fsync::No).unwrap();

@@ -10,10 +10,11 @@ use crate::{ListEnd, Store, StoreError};
 /// How many elements an `LMOVEM` moves, and in what order.
 ///
 /// ```
-/// let m = kevy_store::ListMoveMany { count: 2, exact: false, bulk: true };
+/// let m = kevy_store::ListMoveMany::at_most(2).in_bulk();
 /// assert!(m.bulk && !m.exact);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct ListMoveMany {
     /// At most this many (`COUNT`), or exactly this many (`EXACTLY`).
     pub count: usize,
@@ -25,13 +26,45 @@ pub struct ListMoveMany {
 }
 
 impl ListMoveMany {
+    /// `COUNT n`: up to `n` elements, each pushed in the order it was taken.
+    ///
+    /// ```
+    /// let m = kevy_store::ListMoveMany::at_most(3);
+    /// assert_eq!((m.count, m.exact, m.bulk), (3, false, false));
+    /// ```
+    #[must_use]
+    pub const fn at_most(count: usize) -> Self {
+        Self { count, exact: false, bulk: false }
+    }
+
+    /// `EXACTLY n`: `n` elements, or none when the source holds fewer.
+    ///
+    /// ```
+    /// let m = kevy_store::ListMoveMany::exactly(3);
+    /// assert_eq!((m.count, m.exact, m.bulk), (3, true, false));
+    /// ```
+    #[must_use]
+    pub const fn exactly(count: usize) -> Self {
+        Self { count, exact: true, bulk: false }
+    }
+
+    /// `BULK`: the moved elements keep the order they had in the source.
+    ///
+    /// ```
+    /// assert!(kevy_store::ListMoveMany::exactly(2).in_bulk().bulk);
+    /// ```
+    #[must_use]
+    pub const fn in_bulk(self) -> Self {
+        Self { bulk: true, ..self }
+    }
+
     /// The order elements taken from `from`'s end (in the order they were
     /// taken) are pushed onto `to`'s end, one by one: `OBO` as taken, `BULK`
     /// laid so the block keeps the order it had in the source.
     ///
     /// ```
     /// use kevy_store::{ListEnd, ListMoveMany};
-    /// let bulk = ListMoveMany { count: 2, exact: false, bulk: true };
+    /// let bulk = ListMoveMany::at_most(2).in_bulk();
     /// let taken = vec![b"c".to_vec(), b"b".to_vec()]; // taken from the right
     /// assert_eq!(bulk.push_order(taken, ListEnd::Right, ListEnd::Right), [b"b".to_vec(), b"c".to_vec()]);
     /// ```
@@ -62,10 +95,10 @@ impl Store {
     /// use kevy_store::{ListEnd, ListMoveMany, Store};
     /// let mut s = Store::new();
     /// s.rpush(b"s", &[b"a", b"b", b"c"])?;
-    /// let obo = ListMoveMany { count: 2, exact: false, bulk: false };
+    /// let obo = ListMoveMany::at_most(2);
     /// let moved = s.lmovem(b"s", b"d", ListEnd::Left, ListEnd::Left, obo)?;
     /// assert_eq!(moved, Some(vec![b"b".to_vec(), b"a".to_vec()]));
-    /// let exact = ListMoveMany { count: 2, exact: true, bulk: true };
+    /// let exact = ListMoveMany::exactly(2).in_bulk();
     /// assert_eq!(s.lmovem(b"s", b"d", ListEnd::Left, ListEnd::Left, exact)?, None);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
@@ -94,7 +127,7 @@ impl Store {
             return self.lmovem_whole(src, from, to, how, len).map(Some);
         }
         let mut taken = Vec::with_capacity(n);
-        self.list_pop_each(src, n, from == ListEnd::Left, |e| taken.push(e.into_owned()))?;
+        self.list_pop_each(src, n, from, |e| taken.push(e.into_owned()))?;
         let pushes = how.push_order(taken, from, to);
         let refs: Vec<&[u8]> = pushes.iter().map(Vec::as_slice).collect();
         match to {

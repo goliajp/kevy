@@ -25,6 +25,21 @@ pub enum NackMode {
     Fatal,
 }
 
+/// What `XNACK` does with an ID the group does not hold pending.
+///
+/// ```
+/// assert_ne!(kevy_store::NackUnpending::Skip, kevy_store::NackUnpending::Release);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum NackUnpending {
+    /// Leave it: only pending IDs are released.
+    Skip,
+    /// `FORCE`: an ID the stream holds is made a released entry, its
+    /// delivery count starting at 0.
+    Release,
+}
+
 impl NackMode {
     fn count_after(self, count: u64) -> u64 {
         match self {
@@ -38,9 +53,8 @@ impl NackMode {
 impl crate::Store {
     /// `XNACK key group SILENT|FAIL|FATAL IDS n id… [RETRYCOUNT n]
     /// [FORCE]`: each pending ID released to the group, its delivery count
-    /// moved as `mode` says or set to `retry`. With `force`, an ID the
-    /// group does not hold pending but the stream holds is made a released
-    /// entry, its count starting at 0. How many IDs were released, or
+    /// moved as `mode` says or set to `retry`; an ID the group does not
+    /// hold pending is handled as `unpending` says. How many IDs were released, or
     /// `None` when the key or the group is missing.
     ///
     /// ```
@@ -49,10 +63,10 @@ impl crate::Store {
     /// let id = StreamId::new(1, 0);
     /// s.xadd(b"s", XAddIdSpec::Explicit(id), vec![(b"f".to_vec(), b"v".to_vec())], MissingStream::Create, 0)?;
     /// s.xgroup_create(b"s", b"g", GroupCreateMode::AtId(StreamId::MIN), MissingStream::Refuse)?;
-    /// assert_eq!(s.xnack(b"s", b"g", &[id], NackMode::Fail, None, false)?, Some(0), "not pending");
-    /// assert_eq!(s.xnack(b"s", b"g", &[id], NackMode::Fail, Some(4), true)?, Some(1));
+    /// assert_eq!(s.xnack(b"s", b"g", &[id], NackMode::Fail, None, NackUnpending::Skip)?, Some(0), "not pending");
+    /// assert_eq!(s.xnack(b"s", b"g", &[id], NackMode::Fail, Some(4), NackUnpending::Release)?, Some(1));
     /// assert_eq!(s.stream_group_peek(b"s", b"g").unwrap().pending_entry(id).unwrap().delivery_count, 4);
-    /// assert_eq!(s.xnack(b"s", b"nope", &[id], NackMode::Fail, None, false)?, None);
+    /// assert_eq!(s.xnack(b"s", b"nope", &[id], NackMode::Fail, None, NackUnpending::Skip)?, None);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     pub fn xnack(
@@ -62,7 +76,7 @@ impl crate::Store {
         ids: &[StreamId],
         mode: NackMode,
         retry: Option<u64>,
-        force: bool,
+        unpending: NackUnpending,
     ) -> Result<Option<u64>, StoreError> {
         let mut released = 0u64;
         {
@@ -77,7 +91,7 @@ impl crate::Store {
                         g.disown(&p);
                         p.delivery_count
                     }
-                    None if force && present => 0,
+                    None if unpending == NackUnpending::Release && present => 0,
                     None => continue,
                 };
                 let row = PelEntry {
@@ -117,7 +131,10 @@ mod tests {
         s.xreadgroup(b"s", b"g", b"c", ReadGroupId::New, Some(4), AckMode::Pending, 10).unwrap();
         s.xreadgroup(b"s", b"g", b"", ReadGroupId::New, None, AckMode::Pending, 10).unwrap();
         let ids = [id(1, 0), id(2, 0), id(3, 0), id(4, 0)];
-        assert_eq!(s.xnack(b"s", b"g", &ids, NackMode::Silent, None, false).unwrap(), Some(4));
+        assert_eq!(
+            s.xnack(b"s", b"g", &ids, NackMode::Silent, None, NackUnpending::Skip).unwrap(),
+            Some(4)
+        );
         let counts = |s: &Store| {
             let g = s.stream_group_peek(b"s", b"g").unwrap();
             (g.consumer(b"").unwrap().pending_count(), g.consumer(b"c").unwrap().pending_count())

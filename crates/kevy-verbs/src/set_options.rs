@@ -123,8 +123,25 @@ pub(crate) fn deadline(ttl: Ttl<'_>, cmd: &str) -> Result<Option<Deadline>, Stri
 /// checks an expire time: positive, and — from now, for a relative one —
 /// still an `i64`.
 pub(crate) fn expire_ms(raw: &[u8], secs: bool, relative: bool, cmd: &str) -> Result<u64, String> {
-    let n = arg_i64(raw).ok_or_else(|| ERR_NOT_INT.to_string())?;
-    let invalid = || format!("ERR invalid expire time in '{cmd}' command");
+    checked_expire_ms(raw, secs, relative).map_err(|e| match e {
+        ExpireError::NotInteger => ERR_NOT_INT.to_string(),
+        ExpireError::Invalid => format!("ERR invalid expire time in '{cmd}' command"),
+    })
+}
+
+/// Why an expire time was refused.
+pub(crate) enum ExpireError {
+    NotInteger,
+    Invalid,
+}
+
+pub(crate) fn checked_expire_ms(
+    raw: &[u8],
+    secs: bool,
+    relative: bool,
+) -> Result<u64, ExpireError> {
+    let n = arg_i64(raw).ok_or(ExpireError::NotInteger)?;
+    let invalid = || ExpireError::Invalid;
     if n <= 0 || (secs && n > i64::MAX / 1000) {
         return Err(invalid());
     }

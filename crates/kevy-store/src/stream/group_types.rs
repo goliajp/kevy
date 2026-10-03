@@ -106,7 +106,7 @@ impl PelEntry {
     /// # s.xgroup_create(b"s", b"g", GroupCreateMode::AtId(StreamId::MIN), MissingStream::Refuse)?;
     /// # s.xreadgroup(b"s", b"g", b"alice", ReadGroupId::New, None, AckMode::Pending, 100)?;
     /// let id = StreamId::new(1, 0);
-    /// s.xnack(b"s", b"g", &[id], NackMode::Silent, None, false)?;
+    /// s.xnack(b"s", b"g", &[id], NackMode::Silent, None, NackUnpending::Skip)?;
     /// assert!(s.stream_group_peek(b"s", b"g").unwrap().pending_entry(id).unwrap().is_released());
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
