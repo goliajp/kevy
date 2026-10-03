@@ -69,16 +69,15 @@ impl Store {
             return false;
         }
         let wall_now = crate::stream::now_unix_ns();
-        let deadline_ns = deadline_ms.saturating_mul(1_000_000);
-        if deadline_ns <= wall_now {
+        if u128::from(deadline_ms) * 1_000_000 <= u128::from(wall_now) {
             // Past deadline: delete now, just like Redis EXPIREAT in the past.
             self.remove_entry(key);
             return true;
         }
-        let remaining = Duration::from_nanos(deadline_ns - wall_now);
         if let Some(e) = self.map.get_mut(key) {
             let had = e.expire_at_ns.is_some();
-            e.expire_at_ns = pack_deadline(deadline_at(now, remaining));
+            e.expire_at_ns =
+                pack_deadline(crate::clock::deadline_at_unix_ms(deadline_ms, now, wall_now));
             let delta = i64::from(e.expire_at_ns.is_some()) - i64::from(had);
             self.adjust_expires(delta);
         }
@@ -93,18 +92,8 @@ impl Store {
     /// key is observed as `None`, not silently rehomed).
     pub fn take_with_ttl(&mut self, key: &[u8]) -> Option<(Value, Option<u64>)> {
         let now = now_ns();
-        if !self.reap(key, now) {
-            return None;
-        }
-        // A cold stub cannot leave this shard (its ColdRef names THIS
-        // shard's vlog) — materialize before shipping. `remove_entry`
-        // then credits nothing (the value is hot after promotion).
-        if matches!(self.map.get(key).map(|e| &e.value), Some(Value::Cold(_))) {
-            self.promote_in_place(key);
-        }
-        let entry = self.remove_entry(key)?;
-        let ttl_ms = entry.expire_at_ns.map(|ns| remaining_ms(ns, now));
-        Some((entry.value, ttl_ms))
+        let (value, at) = self.take_entry(key, now)?;
+        Some((value, at.map(|ns| remaining_ms(ns, now))))
     }
 
     /// Clone `key`'s whole entry — value plus remaining TTL — without
@@ -117,18 +106,8 @@ impl Store {
     /// still let the closure read its own writes afterwards.
     pub fn clone_with_ttl(&mut self, key: &[u8]) -> Option<(Value, Option<u64>)> {
         let now = now_ns();
-        if !self.reap(key, now) {
-            return None;
-        }
-        let entry = self.map.get(key)?;
-        let ttl_ms = entry.expire_at_ns.map(|ns| remaining_ms(ns, now));
-        // Cloning a cold stub would alias its vlog record (two stubs,
-        // one dead-note each — double credit). COPY-class callers get a
-        // freshly materialized value instead; the original stays cold.
-        if let Some(fresh) = self.tier_peek_value(key, &entry.value) {
-            return Some((fresh, ttl_ms));
-        }
-        Some((entry.value.clone(), ttl_ms))
+        let (value, at) = self.clone_entry(key, now)?;
+        Some((value, at.map(|ns| remaining_ms(ns, now))))
     }
 
     /// Cross-shard RENAME step 2: write `value` at `key` on this
@@ -270,12 +249,8 @@ impl Store {
     /// assert_eq!(s.deadline_unix_ms(b"missing"), None);
     /// ```
     pub fn deadline_unix_ms(&self, key: &[u8]) -> Option<u64> {
-        let at = self.map.get(key)?.expire_at_ns?.get();
-        let (now, unix) = (now_ns(), crate::now_unix_ms());
-        Some(match at.checked_sub(now) {
-            Some(ahead) => unix.saturating_add(ahead / 1_000_000),
-            None => unix.saturating_sub((now - at) / 1_000_000),
-        })
+        let at = self.map.get(key)?.expire_at_ns?;
+        Some(crate::clock::deadline_unix_ms(at, now_ns(), crate::stream::now_unix_ns()))
     }
 
     /// Remaining TTL in ms: `-2` no key, `-1` no expiry, else `>= 0`.

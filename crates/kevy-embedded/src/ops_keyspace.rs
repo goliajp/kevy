@@ -41,7 +41,7 @@ impl Store {
         ensure_writable(self)?;
         // the source's lock is released before the destination's is
         // taken: the two keys may live on one shard
-        let cloned = self.wshard(src).store.clone_with_ttl(src);
+        let cloned = self.wshard(src).store.clone_with_deadline(src);
         let Some((value, ttl_ms)) = cloned else {
             return Ok(false);
         };
@@ -51,7 +51,7 @@ impl Store {
             return Ok(false);
         }
         let frames = placed_frames(&g, dst, &value, ttl_ms);
-        g.store.put_with_ttl(dst.to_vec(), value, ttl_ms);
+        g.store.put_with_deadline(dst.to_vec(), value, ttl_ms);
         commit_copy(&mut g, [b"COPY", src, dst], frames, replaced)?;
         Ok(true)
     }
@@ -211,10 +211,10 @@ fn placed_frames(
     g: &Inner,
     dst: &[u8],
     value: &kevy_store::Value,
-    ttl_ms: Option<u64>,
+    deadline: Option<u64>,
 ) -> Option<Vec<u8>> {
     crate::store_glue::records_writes(g)
-        .then(|| kevy_persist::value_as_v1_frames(dst, value, ttl_ms))
+        .then(|| kevy_persist::value_as_v1_frames_at(dst, value, deadline))
 }
 
 #[cfg(not(feature = "persist"))]

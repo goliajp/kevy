@@ -128,7 +128,7 @@ impl<C: Commands> Shard<C> {
     /// Same-shard `COPY`: clone the source's value and remaining TTL,
     /// then place it. One op, so it is atomic exactly as Redis's is.
     pub(crate) fn op_copy(&mut self, src: &[u8], dst: Vec<u8>, replace: bool) -> Part {
-        let Some((value, ttl_ms)) = self.store.clone_with_ttl(src) else {
+        let Some((value, ttl_ms)) = self.store.clone_with_deadline(src) else {
             return Part::CopyPutDone { stored: false };
         };
         self.op_copy_put(dst, value, ttl_ms, replace)
@@ -148,7 +148,7 @@ impl<C: Commands> Shard<C> {
             return Part::CopyPutDone { stored: false };
         }
         self.log_value_placed(&dst, &value, ttl_ms);
-        self.store.put_with_ttl(dst.clone(), value, ttl_ms);
+        self.store.put_with_deadline(dst.clone(), value, ttl_ms);
         self.note_key_mutated(&dst);
         if self.generic_events_on() {
             self.notify_keyspace_event(b"copy_to", &dst);

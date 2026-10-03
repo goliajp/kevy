@@ -65,7 +65,7 @@ impl<C: Commands> Shard<C> {
         let mut copies = kevy_store::Store::new();
         for (key, g) in got {
             if let Gathered::Value(Some((value, ttl_ms))) = g {
-                copies.put_with_ttl(key, value, ttl_ms);
+                copies.put_with_deadline(key, value, ttl_ms);
             }
         }
         let Some(c) = self.conns.get_mut(&conn_id) else { return };
@@ -113,7 +113,7 @@ impl<C: Commands> Shard<C> {
         copies: &mut kevy_store::Store,
         reply: Vec<u8>,
     ) {
-        let op = match copies.clone_with_ttl(&dst) {
+        let op = match copies.clone_with_deadline(&dst) {
             Some((value, _)) => Op::StoreValue {
                 key: dst.clone(),
                 value,
@@ -148,12 +148,12 @@ impl<C: Commands> Shard<C> {
         class: Option<crate::NotifyKind>,
         keep_ttl: bool,
     ) -> Part {
-        let ttl_ms = keep_ttl.then(|| self.store.pttl(&key)).and_then(|ms| u64::try_from(ms).ok());
-        self.log_value_placed(&key, &value, ttl_ms);
+        let deadline = keep_ttl.then(|| self.store.deadline_unix_ms(&key)).flatten();
+        self.log_value_placed(&key, &value, deadline);
         if keep_ttl {
             self.store.put_keep_ttl(key.clone(), value);
         } else {
-            self.store.put_with_ttl(key.clone(), value, None);
+            self.store.put_with_deadline(key.clone(), value, None);
         }
         self.note_key_mutated(&key);
         if let Some(class) = class {

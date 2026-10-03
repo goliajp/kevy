@@ -112,6 +112,7 @@ mod hash_ttl_read;
 pub use hash_ttl::{HExpireCode, HExpireCond};
 mod elements;
 mod keyspace;
+mod keyspace_deadline;
 mod keyspace_load;
 mod keyspace_map;
 mod list;
@@ -425,6 +426,8 @@ mod tests;
 mod tests_bit_in_place;
 #[cfg(test)]
 mod tests_collection_scan;
+#[cfg(test)]
+mod tests_far_deadline;
 #[cfg(test)]
 mod tests_list_seg;
 #[cfg(test)]

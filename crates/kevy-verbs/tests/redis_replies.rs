@@ -214,3 +214,11 @@ fn hash_field_ttl_commands_match_redis() {
 fn integer_arguments_are_read_strictly() {
     assert_eq!(run_table(include_str!("data/redis_int_args.txt")), 106);
 }
+
+/// Deadlines past what nanoseconds since the epoch can hold (about 2554),
+/// up to `i64::MAX` milliseconds: set by each command that sets one, read
+/// back exactly, compared by `GT` / `LT`, carried by `RENAME` and `COPY`.
+#[test]
+fn far_deadlines_match_redis() {
+    assert_eq!(run_table(include_str!("data/redis_far_deadlines.txt")), 81);
+}

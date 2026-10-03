@@ -53,9 +53,9 @@ pub(super) fn dispatch(s: &Store, up: &[u8], argv: &[Vec<u8>], out: &mut Vec<u8>
     };
     let mut copies = kevy_store::Store::new();
     for key in &argv[keys] {
-        let copy = s.wshard(key).store.clone_with_ttl(key);
+        let copy = s.wshard(key).store.clone_with_deadline(key);
         if let Some((value, ttl_ms)) = copy {
-            copies.put_with_ttl(key.clone(), value, ttl_ms);
+            copies.put_with_deadline(key.clone(), value, ttl_ms);
         }
     }
     kevy_verbs::exec(&mut copies, up, &args, out);
@@ -68,9 +68,9 @@ fn zrangestore(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
     let args = Args::new(argv);
     let mut copies = kevy_store::Store::new();
     if argv.len() >= 5
-        && let Some((value, ttl_ms)) = s.wshard(&argv[2]).store.clone_with_ttl(&argv[2])
+        && let Some((value, ttl_ms)) = s.wshard(&argv[2]).store.clone_with_deadline(&argv[2])
     {
-        copies.put_with_ttl(argv[2].clone(), value, ttl_ms);
+        copies.put_with_deadline(argv[2].clone(), value, ttl_ms);
     }
     let mark = out.len();
     kevy_verbs::exec(&mut copies, b"ZRANGESTORE", &args, out);

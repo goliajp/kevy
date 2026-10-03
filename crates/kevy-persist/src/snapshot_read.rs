@@ -138,13 +138,11 @@ pub fn load_snapshot_with_aux<R: Read>(
     keep: impl Fn(&[u8]) -> bool,
 ) -> io::Result<Option<crate::Argv>> {
     let version = read_snapshot_header(&mut r)?;
-    // v3+ stores absolute Unix-ms deadlines; convert each to remaining ms
-    // against one `now` read so the load is internally consistent. A deadline
-    // already past becomes `Some(0)` → loaded then immediately reaped (lazy
-    // get / active reaper), matching "expired key is gone". v2 ttls are
-    // already remaining, so pass them through.
+    // v3+ stores absolute Unix-ms deadlines: the key is loaded without one
+    // and then given it exactly, as PEXPIREAT gives it (one already past
+    // removes the key, matching "expired key is gone"). v2 ttls are
+    // remaining ms, loaded as they are.
     let absolute_ttl = version >= VERSION_ABSOLUTE_TTL;
-    let now = kevy_store::now_unix_ms();
 
     // In-load demotion: the loader drives entries straight
     // into the hot map, so a snapshot bigger than the tier budget must
@@ -167,13 +165,15 @@ pub fn load_snapshot_with_aux<R: Read>(
             continue;
         }
         let raw_ttl = read_ttl(&mut r)?;
-        let ttl = if absolute_ttl {
-            raw_ttl.map(|deadline| deadline.saturating_sub(now))
-        } else {
-            raw_ttl
-        };
         let key = read_bytes(&mut r)?;
-        load_record(store, &mut r, op, version, key, ttl, &keep)?;
+        match raw_ttl.filter(|_| absolute_ttl) {
+            Some(deadline) => {
+                let name = key.clone();
+                load_record(store, &mut r, op, version, key, None, &keep)?;
+                store.expire_at_unix_ms(&name, deadline);
+            }
+            None => load_record(store, &mut r, op, version, key, raw_ttl, &keep)?,
+        }
     }
 }
 

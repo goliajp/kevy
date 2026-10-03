@@ -357,7 +357,7 @@ impl AtomicCtx<'_> {
         if self.touched.contains(key) {
             return;
         }
-        let prior = self.inner.store.clone_with_ttl(key);
+        let prior = self.inner.store.clone_with_deadline(key);
         self.touched.insert(key.to_vec());
         self.undo.push((key.to_vec(), prior));
     }
@@ -463,7 +463,7 @@ pub(crate) const ATOMIC_OPS: &[&str] = &[
 fn rollback(g: &mut Inner, undo: Vec<UndoEntry>) {
     for (key, prior) in undo.into_iter().rev() {
         match prior {
-            Some((value, ttl_ms)) => g.store.put_with_ttl(key, value, ttl_ms),
+            Some((value, ttl_ms)) => g.store.put_with_deadline(key, value, ttl_ms),
             None => {
                 let k: &[u8] = &key;
                 g.store.del(&[k]);

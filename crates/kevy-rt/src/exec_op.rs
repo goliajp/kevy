@@ -145,7 +145,7 @@ impl<C: Commands> Shard<C> {
                             Ok(pairs) => Gathered::Scored(pairs),
                             Err(_) => Gathered::WrongType,
                         },
-                        GatherKind::Value => Gathered::Value(self.store.clone_with_ttl(&k)),
+                        GatherKind::Value => Gathered::Value(self.store.clone_with_deadline(&k)),
                     };
                     results.push((k, g));
                 }
@@ -325,7 +325,7 @@ impl<C: Commands> Shard<C> {
             }
             Op::BitOpResult { key, value } => self.op_bitop_result(key, &value),
             Op::Copy { src, dst, replace } => self.op_copy(&src, dst, replace),
-            Op::CopyRead(src) => Part::CopyRead(self.store.clone_with_ttl(&src)),
+            Op::CopyRead(src) => Part::CopyRead(self.store.clone_with_deadline(&src)),
             Op::CopyPut { dst, value, ttl_ms, replace } => {
                 self.op_copy_put(dst, value, ttl_ms, replace)
             }
@@ -334,7 +334,7 @@ impl<C: Commands> Shard<C> {
                 // entry out of this shard. The orchestrator on the
                 // origin shard chains the value into a follow-up
                 // `Op::RenamePut` on the destination shard.
-                match self.store.take_with_ttl(&src) {
+                match self.store.take_with_deadline(&src) {
                     Some((value, ttl_ms)) => {
                         self.note_key_mutated(&src);
                         Part::RenameTaken { value, ttl_ms }
@@ -353,7 +353,7 @@ impl<C: Commands> Shard<C> {
                     return Part::RenamePutDone { refused: Some((value, ttl_ms)) };
                 }
                 self.log_value_placed(&dst, &value, ttl_ms);
-                self.store.put_with_ttl(dst.clone(), value, ttl_ms);
+                self.store.put_with_deadline(dst.clone(), value, ttl_ms);
                 self.note_key_mutated(&dst);
                 // The gap this used to document ("cross-shard RENAME
                 // works in-memory but is not replayed through AOF") is

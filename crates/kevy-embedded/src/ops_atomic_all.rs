@@ -69,7 +69,7 @@ impl<'a> AtomicAllShards<'a> {
             return;
         }
         let i = self.idx(key);
-        let prior = self.guards[i].store.clone_with_ttl(key);
+        let prior = self.guards[i].store.clone_with_deadline(key);
         self.touched.insert(key.to_vec());
         self.undo.push((i, key.to_vec(), prior));
     }
@@ -452,7 +452,7 @@ fn rollback_all(guards: &mut [RwLockWriteGuard<'_, Inner>], undo: Vec<ShardUndoE
     for (idx, key, prior) in undo.into_iter().rev() {
         let g = &mut guards[idx];
         match prior {
-            Some((value, ttl_ms)) => g.store.put_with_ttl(key, value, ttl_ms),
+            Some((value, ttl_ms)) => g.store.put_with_deadline(key, value, ttl_ms),
             None => {
                 let k: &[u8] = &key;
                 g.store.del(&[k]);

@@ -409,6 +409,11 @@ pub(crate) fn freeze_and_serialize(shards: &crate::store::Shards) -> (Vec<u8>, u
                 kevy_persist::SnapshotSource::for_each_entry(v, &mut f);
             }
         }
+        fn for_each_entry_at(&self, mut f: impl FnMut(&[u8], &kevy_store::Value, Option<u64>)) {
+            for v in self.0 {
+                kevy_persist::SnapshotSource::for_each_entry_at(v, &mut f);
+            }
+        }
         fn for_each_hash_ttl(&self, mut f: impl FnMut(&[u8], &[u8], u64)) {
             for v in self.0 {
                 kevy_persist::SnapshotSource::for_each_hash_ttl(v, &mut f);

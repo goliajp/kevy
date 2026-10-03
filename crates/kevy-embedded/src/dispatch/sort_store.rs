@@ -9,8 +9,8 @@ pub(super) fn sort_store(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
     let args = Args::new(argv);
     let Some(at) = kevy_verbs::sort::store_destination(&args) else { return };
     let mut copies = kevy_store::Store::new();
-    if let Some((value, ttl_ms)) = s.wshard(&argv[1]).store.clone_with_ttl(&argv[1]) {
-        copies.put_with_ttl(argv[1].clone(), value, ttl_ms);
+    if let Some((value, ttl_ms)) = s.wshard(&argv[1]).store.clone_with_deadline(&argv[1]) {
+        copies.put_with_deadline(argv[1].clone(), value, ttl_ms);
     }
     let mark = out.len();
     kevy_verbs::exec(&mut copies, b"SORT", &args, out);
@@ -46,8 +46,8 @@ pub(super) fn pfmerge(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
     let args = Args::new(argv);
     let mut copies = kevy_store::Store::new();
     for key in &argv[1..] {
-        if let Some((value, ttl_ms)) = s.wshard(key).store.clone_with_ttl(key) {
-            copies.put_with_ttl(key.clone(), value, ttl_ms);
+        if let Some((value, ttl_ms)) = s.wshard(key).store.clone_with_deadline(key) {
+            copies.put_with_deadline(key.clone(), value, ttl_ms);
         }
     }
     let mark = out.len();
@@ -57,7 +57,7 @@ pub(super) fn pfmerge(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
     }
     let dst = &argv[1];
     let Some(bytes) = copies.get(dst).ok().flatten().map(|b| b.into_owned()) else { return };
-    let Some((value, _)) = copies.clone_with_ttl(dst) else { return };
+    let Some((value, _)) = copies.clone_with_deadline(dst) else { return };
     let mut g = s.wshard(dst);
     g.store.put_keep_ttl(dst.clone(), value);
     let recorded = crate::store::commit_write(&mut g, &[b"SET", dst, &bytes])

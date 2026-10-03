@@ -70,7 +70,7 @@ impl<C: Commands> Shard<C> {
         &mut self,
         key: &[u8],
         value: &kevy_store::Value,
-        ttl_ms: Option<u64>,
+        deadline: Option<u64>,
     ) {
         if self.aof.is_none() && self.replicate.is_none() {
             return;
@@ -79,7 +79,7 @@ impl<C: Commands> Shard<C> {
         argv.push(b"DEL");
         argv.push(key);
         self.log_effect(&argv);
-        let buf = kevy_persist::value_as_v1_frames(key, value, ttl_ms);
+        let buf = kevy_persist::value_as_v1_frames_at(key, value, deadline);
         let mut pos = 0usize;
         while pos < buf.len() {
             argv.clear();

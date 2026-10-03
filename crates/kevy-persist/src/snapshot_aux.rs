@@ -53,6 +53,9 @@ impl<S: SnapshotSource> SnapshotSource for WithAux<'_, S> {
     fn for_each_entry(&self, f: impl FnMut(&[u8], &Value, Option<u64>)) {
         self.src.for_each_entry(f);
     }
+    fn for_each_entry_at(&self, f: impl FnMut(&[u8], &Value, Option<u64>)) {
+        self.src.for_each_entry_at(f);
+    }
     fn for_each_hash_ttl(&self, f: impl FnMut(&[u8], &[u8], u64)) {
         self.src.for_each_hash_ttl(f);
     }

@@ -290,8 +290,7 @@ impl Store {
         match self.map.get(key).and_then(|e| e.expire_at_ns) {
             None => -1,
             Some(ns) => {
-                let at = crate::stream::now_unix_ns().saturating_add(ns.get().saturating_sub(now));
-                (at.saturating_add(500_000) / 1_000_000) as i64
+                crate::clock::deadline_unix_ms(ns, now, crate::stream::now_unix_ns()) as i64
             }
         }
     }

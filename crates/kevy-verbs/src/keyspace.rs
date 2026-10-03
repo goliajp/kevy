@@ -231,7 +231,7 @@ fn ttl<A: ArgvView + ?Sized>(
         wrong_args(out, cmd);
     } else {
         let ms = store.pttl(&args[1]);
-        encode_integer(out, if in_secs && ms >= 0 { (ms + 500) / 1000 } else { ms });
+        encode_integer(out, if in_secs && ms >= 0 { nearest_secs(ms) } else { ms });
     }
     Effect::Read
 }
@@ -249,7 +249,7 @@ fn expire_time<A: ArgvView + ?Sized>(
         wrong_args(out, cmd);
     } else {
         let ms = store.pexpire_time(&args[1]);
-        encode_integer(out, if in_secs && ms >= 0 { (ms + 500) / 1000 } else { ms });
+        encode_integer(out, if in_secs && ms >= 0 { nearest_secs(ms) } else { ms });
     }
     Effect::Read
 }
@@ -315,4 +315,10 @@ fn rename<A: ArgvView + ?Sized>(
         }
     }
     Effect::Write
+}
+
+/// Milliseconds to the nearest second, in a form that cannot overflow at
+/// `i64::MAX`.
+fn nearest_secs(ms: i64) -> i64 {
+    ms / 1000 + i64::from(ms % 1000 >= 500)
 }

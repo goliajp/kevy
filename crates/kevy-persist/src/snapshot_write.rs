@@ -98,14 +98,12 @@ pub fn write_snapshot_to_with_cursor<S: SnapshotSource, W: Write>(
         w.write_all(&at.generation.to_le_bytes())?;
         w.write_all(&at.offset.to_le_bytes())?;
     }
-    // The source yields *remaining* ms; v3 persists the absolute
-    // Unix-ms deadline (now + remaining) so the TTL survives a restart.
-    let now = kevy_store::now_unix_ms();
+    // v3 persists the absolute Unix-ms deadline, so the TTL survives a
+    // restart
     // Enumeration is infallible; capture the first write error to surface.
     let mut err: Option<io::Error> = None;
     let mut group_reads = Vec::new();
-    src.for_each_entry(|key, value, ttl| {
-        let deadline = ttl.map(|ms| now.saturating_add(ms));
+    src.for_each_entry_at(|key, value, deadline| {
         if err.is_none()
             && let Err(e) = write_entry(&mut w, key, value, deadline)
         {

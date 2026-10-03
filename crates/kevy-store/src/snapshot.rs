@@ -16,7 +16,7 @@
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
 use crate::value::Value;
-use crate::{SmallBytes, Store, now_ns, remaining_ms};
+use crate::{SmallBytes, Store, now_ns};
 
 /// A frozen, `Send` view of one store's live entries at a single instant.
 ///
@@ -35,7 +35,11 @@ use crate::{SmallBytes, Store, now_ns, remaining_ms};
 /// ```
 #[derive(Debug)]
 pub struct SnapshotView {
+    /// Each entry with its deadline in Unix ms.
     entries: Vec<(SmallBytes, Value, Option<u64>)>,
+    /// The wall clock, in Unix ms, when the view was taken: what
+    /// [`Self::each`]'s remaining milliseconds count from.
+    taken_ms: u64,
     /// Hash field TTLs frozen with the view.
     hfttl: Vec<(SmallBytes, SmallBytes, u64)>,
     /// Tiering view pinning: every vlog file that existed at
@@ -60,11 +64,29 @@ const _: () = {
 };
 
 impl SnapshotView {
-    /// Visit every entry as `(key, &value, ttl_ms)` — the same shape as
+    /// Visit every entry as `(key, &value, ttl_ms)`, the milliseconds that
+    /// were left when the view was taken — the same shape as
     /// [`Store::snapshot_each`], so serializers take either source.
     pub fn each<F: FnMut(&[u8], &Value, Option<u64>)>(&self, mut f: F) {
-        for (k, v, ttl) in &self.entries {
-            f(k.as_slice(), v, *ttl);
+        for (k, v, at) in &self.entries {
+            f(k.as_slice(), v, at.map(|at| at.saturating_sub(self.taken_ms)));
+        }
+    }
+
+    /// Visit every entry as `(key, &value, deadline)`, the deadline in Unix
+    /// ms — the same shape as [`Store::snapshot_each_at`].
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.set(b"k", b"v".to_vec(), None, kevy_store::SetCondition::Always);
+    /// s.expire_at_unix_ms(b"k", 99_999_999_999_999);
+    /// let mut seen = Vec::new();
+    /// s.collect_snapshot().each_at(|_, _, at| seen.push(at));
+    /// assert_eq!(seen, [Some(99_999_999_999_999)]);
+    /// ```
+    pub fn each_at<F: FnMut(&[u8], &Value, Option<u64>)>(&self, mut f: F) {
+        for (k, v, at) in &self.entries {
+            f(k.as_slice(), v, *at);
         }
     }
 
@@ -148,18 +170,18 @@ impl Store {
     /// Freeze a point-in-time [`SnapshotView`] of every live entry.
     ///
     /// O(n) shallow: per entry one key clone + one [`Value`] clone (string
-    /// bytes copied, collections refcount-bumped) + the TTL resolved to
-    /// remaining millis. Expired-but-unreaped entries are skipped, matching
+    /// bytes copied, collections refcount-bumped) + the deadline resolved to
+    /// Unix millis. Expired-but-unreaped entries are skipped, matching
     /// [`Store::snapshot_each`].
     pub fn collect_snapshot(&self) -> SnapshotView {
-        let now = now_ns();
+        let (now, wall) = (now_ns(), crate::stream::now_unix_ns());
         let mut entries = Vec::with_capacity(self.map.len());
         for (k, e) in self.map.iter() {
             if e.is_expired_at(now) {
                 continue;
             }
-            let ttl = e.expire_at_ns.map(|ns| remaining_ms(ns, now));
-            entries.push((k.clone(), e.value.clone(), ttl));
+            let at = e.expire_at_ns.map(|d| crate::clock::deadline_unix_ms(d, now, wall));
+            entries.push((k.clone(), e.value.clone(), at));
         }
         let mut hfttl = Vec::new();
         self.hash_ttl_each(|k, f, d| {
@@ -167,6 +189,7 @@ impl Store {
         });
         SnapshotView {
             entries,
+            taken_ms: wall / 1_000_000,
             hfttl,
             // View pinning: capture ALL current vlog file pins with
             // the view — the frozen stubs above can only reference

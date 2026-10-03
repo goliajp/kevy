@@ -267,6 +267,21 @@ fn score_entry(e: &Entry, word: Option<u64>, policy: EvictionPolicy, now: u64, c
 mod tests {
     use super::*;
 
+    /// volatile-ttl takes the soonest deadline first: one kept as Unix ms,
+    /// past what the monotonic nanoseconds reach, comes after every other.
+    #[test]
+    fn a_far_deadline_is_evicted_after_a_near_one() {
+        let now = now_ns();
+        let v = || crate::Value::Str(crate::SmallBytes::from_slice(b"v"));
+        let near = crate::deadline_at(now, core::time::Duration::from_secs(60));
+        let wall = crate::stream::now_unix_ns();
+        let far = crate::clock::deadline_at_unix_ms(99_999_999_999_999, now, wall);
+        let score = |at: u64| {
+            score_entry(&Entry::new(v(), Some(at)), None, EvictionPolicy::VolatileTtl, now, 0)
+        };
+        assert!(score(near) < score(far));
+    }
+
     #[test]
     fn lfu_increment_eventually_saturates() {
         let mut c = LFU_INIT_VAL;

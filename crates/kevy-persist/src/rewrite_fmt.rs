@@ -47,6 +47,18 @@ pub(crate) fn emit<W: Write, A: kevy_resp::ArgvView + ?Sized>(
     }
 }
 
+/// Whether `value` is a seg-backed stub, its segment noted. Its row's data
+/// does NOT re-enter the log — the segment's trailing SEGMENTED frame
+/// re-establishes the stub at replay (demote-or-insert).
+fn noted_seg_stub(value: &kevy_store::Value, cold_seqs: &mut Vec<u32>) -> bool {
+    let kevy_store::Value::Cold(c) = value else { return false };
+    let Some((seq, _)) = c.seg_parts() else { return false };
+    if !cold_seqs.contains(&seq) {
+        cold_seqs.push(seq);
+    }
+    true
+}
+
 /// Serialize `src`'s whole state to a fresh compacted AOF at `path`
 /// (fsynced): the rewrite image — always the v2 checksummed-record
 /// format. Returns the keys written and the file's size.
@@ -79,24 +91,21 @@ pub fn dump_aof<S: crate::SnapshotSource>(path: &Path, src: &S) -> io::Result<cr
     let mut err: Option<io::Error> = None;
     let mut cold_seqs: Vec<u32> = Vec::new();
     let mut since_drop: u64 = 0;
-    src.for_each_entry(|key, value, ttl_ms| {
+    src.for_each_entry_at(|key, value, deadline| {
         if err.is_some() {
             return;
         }
-        // Seg-backed stub: the row's data does NOT re-enter the log —
-        // its segment's trailing SEGMENTED frame re-establishes the
-        // stub at replay (demote-or-insert).
-        if let kevy_store::Value::Cold(c) = value
-            && let Some((seq, _)) = c.seg_parts()
-        {
-            if !cold_seqs.contains(&seq) {
-                cold_seqs.push(seq);
-            }
+        if noted_seg_stub(value, &mut cold_seqs) {
             return;
         }
-        if let Err(e) =
-            write_value_as_commands(&mut w, key, value, ttl_ms, crate::AofFormat::V2, &mut scratch)
-        {
+        if let Err(e) = write_value_as_commands(
+            &mut w,
+            key,
+            value,
+            deadline,
+            crate::AofFormat::V2,
+            &mut scratch,
+        ) {
             err = Some(e);
         } else {
             keys += 1;
@@ -200,12 +209,12 @@ pub fn dump_store_to_buf<S: crate::SnapshotSource>(
         let _ = crate::log_base::write_image_base(&mut buf, &mut scratch);
     }
     let mut keys = 0u64;
-    src.for_each_entry(|key, value, ttl_ms| {
+    src.for_each_entry_at(|key, value, deadline| {
         let _ = crate::rewrite_frames::write_value_into_vec(
             &mut buf,
             key,
             value,
-            ttl_ms,
+            deadline,
             fmt,
             &mut scratch,
         );
@@ -233,7 +242,7 @@ pub(crate) fn write_value_as_commands<W: Write>(
     w: &mut W,
     key: &[u8],
     value: &Value,
-    ttl_ms: Option<u64>,
+    deadline: Option<u64>,
     fmt: crate::AofFormat,
     scratch: &mut Vec<u8>,
 ) -> io::Result<()> {
@@ -338,21 +347,20 @@ pub(crate) fn write_value_as_commands<W: Write>(
             _ = crate::rewrite_stream_fmt::stream_as_commands(w, key, s, fmt, scratch)?
         }
     }
-    write_pexpireat(w, key, ttl_ms, fmt, scratch)
+    write_pexpireat(w, key, deadline, fmt, scratch)
 }
 
-/// `ms` is remaining; emit an absolute `PEXPIREAT` deadline so a replay
-/// of the rewritten AOF reconstructs the original instant instead of
-/// re-anchoring to replay-time (which would silently extend the TTL).
+/// The deadline (Unix ms) as an absolute `PEXPIREAT`, so a replay of the
+/// rewritten AOF reconstructs the original instant instead of re-anchoring
+/// to replay-time (which would silently extend the TTL).
 fn write_pexpireat<W: Write>(
     w: &mut W,
     key: &[u8],
-    ttl_ms: Option<u64>,
+    deadline: Option<u64>,
     fmt: crate::AofFormat,
     scratch: &mut Vec<u8>,
 ) -> io::Result<()> {
-    let Some(ms) = ttl_ms else { return Ok(()) };
-    let deadline = kevy_store::now_unix_ms().saturating_add(ms);
+    let Some(deadline) = deadline else { return Ok(()) };
     write_verb_items(w, b"PEXPIREAT", key, 1, [deadline.to_string().into_bytes()], fmt, scratch)
 }
 
