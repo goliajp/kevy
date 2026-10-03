@@ -26,21 +26,44 @@ impl Refusal {
     }
 }
 
+/// What a command a script may run is, for the checks that follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ScriptCmd {
+    /// Runs without blocking from a script.
+    pub(crate) blocking: bool,
+    /// Writes: refused in a read-only script and gated on the role.
+    pub(crate) writes: bool,
+    /// Does not write but may replicate: refused in a read-only script too.
+    pub(crate) may_replicate: bool,
+    /// May run while the replica refuses reads.
+    pub(crate) stale: bool,
+}
+
 #[derive(Clone, Copy)]
 struct Rule {
     arity: i32,
     noscript: bool,
-    blocking: bool,
+    cmd: ScriptCmd,
     /// Redis's row, when the command has subcommands to look up.
     container: Option<&'static CmdSpec>,
 }
 
 impl Rule {
     fn of(s: &'static CmdSpec) -> Rule {
+        let has = |f: &str| s.flags.contains(&f);
+        // COMMAND INFO does not list Redis's may_replicate flag; these are
+        // the commands kevy shares that carry it (found by running each
+        // non-write command in a `no-writes` script)
+        let may_replicate = matches!(s.name, "publish" | "pfcount");
         Rule {
             arity: s.arity,
-            noscript: s.flags.contains(&"noscript"),
-            blocking: s.flags.contains(&"blocking"),
+            noscript: has("noscript"),
+            cmd: ScriptCmd {
+                blocking: has("blocking"),
+                writes: has("write"),
+                may_replicate,
+                stale: has("stale"),
+            },
             container: (!s.subs.is_empty()).then_some(s),
         }
     }
@@ -56,7 +79,12 @@ fn rules() -> &'static HashMap<&'static [u8], Rule> {
                 let rule = spec(m.name.as_bytes()).map(Rule::of).unwrap_or(Rule {
                     arity: i32::from(m.arity),
                     noscript: m.flags.contains(&"noscript"),
-                    blocking: m.flags.contains(&"blocking"),
+                    cmd: ScriptCmd {
+                        blocking: m.flags.contains(&"blocking"),
+                        writes: crate::cmd::is_write_verb(m.name.as_bytes()),
+                        may_replicate: false,
+                        stale: false,
+                    },
                     container: None,
                 });
                 (m.name.as_bytes(), rule)
@@ -65,9 +93,8 @@ fn rules() -> &'static HashMap<&'static [u8], Rule> {
     })
 }
 
-/// Check `argv` as `redis.call` received it. `Ok(true)` is a blocking
-/// command, which a script runs without blocking.
-pub(crate) fn check(argv: &[&[u8]]) -> Result<bool, Refusal> {
+/// Check `argv` as `redis.call` received it.
+pub(crate) fn check(argv: &[&[u8]]) -> Result<ScriptCmd, Refusal> {
     let verb = argv[0];
     let mut buf = [0u8; 32];
     let Some(upper) = buf.get_mut(..verb.len()) else {
@@ -88,7 +115,7 @@ pub(crate) fn check(argv: &[&[u8]]) -> Result<bool, Refusal> {
     if rule.noscript {
         return Err(Refusal::NoScript);
     }
-    Ok(rule.blocking)
+    Ok(rule.cmd)
 }
 
 #[cfg(test)]
@@ -103,7 +130,11 @@ mod tests {
         assert_eq!(check(&[b"CONFIG", b"NOPE"]), Err(Refusal::Unknown));
         assert_eq!(check(&[b"CONFIG", b"GET", b"x"]), Err(Refusal::NoScript));
         assert_eq!(check(&[b"XINFO"]), Err(Refusal::Arity));
-        assert_eq!(check(&[b"GeT", b"k"]), Ok(false));
-        assert_eq!(check(&[b"BLPOP", b"k", b"0"]), Ok(true));
+        let get = check(&[b"GeT", b"k"]).unwrap();
+        assert!(!get.blocking && !get.writes);
+        assert!(check(&[b"BLPOP", b"k", b"0"]).unwrap().blocking);
+        let publish = check(&[b"PUBLISH", b"c", b"m"]).unwrap();
+        assert!(!publish.writes && publish.may_replicate);
+        assert!(check(&[b"ECHO", b"e"]).unwrap().stale && !check(&[b"GET", b"k"]).unwrap().stale);
     }
 }

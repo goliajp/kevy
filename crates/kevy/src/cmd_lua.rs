@@ -177,7 +177,7 @@ fn cmd_eval<A: ArgvView + ?Sized>(
             return reply;
         }
         ctx.state.catalogs.scripts.note_eval(sha, script);
-        run(h, store, sha, script, &keys, &argv, read_only)
+        run(ctx, h, store, &Call { sha, script, keys: &keys, argv: &argv, read_only })
     });
     match reply {
         Some(bytes) => out.extend_from_slice(&bytes),
@@ -185,20 +185,84 @@ fn cmd_eval<A: ArgvView + ?Sized>(
     }
 }
 
-fn run(
-    h: &mut LuaHost<Store>,
-    store: &mut Store,
+/// One script run: which script, its keys and arguments, and whether the
+/// command was the `_RO` form.
+struct Call<'a> {
     sha: [u8; 20],
-    script: &[u8],
-    keys: &[&[u8]],
-    argv: &[&[u8]],
+    script: &'a [u8],
+    keys: &'a [&'a [u8]],
+    argv: &'a [&'a [u8]],
     read_only: bool,
-) -> Vec<u8> {
-    if read_only {
-        h.eval_known_ro(store, sha, script, keys, argv)
+}
+
+fn run(ctx: &Ctx<'_>, h: &mut LuaHost<Store>, store: &mut Store, c: &Call<'_>) -> Vec<u8> {
+    let flags = match kevy_lua::script_flags(c.script) {
+        Ok(f) => f,
+        Err(reply) => return reply,
+    };
+    let gates = match before_run(ctx, store, flags, c.read_only) {
+        Ok(g) => g,
+        Err(reply) => return reply,
+    };
+    let read_only = c.read_only || flags.is_some_and(|f| f.no_writes());
+    crate::cmd_lua_call::with_gates(gates, || {
+        if read_only {
+            h.eval_known_ro(store, c.sha, c.script, c.keys, c.argv)
+        } else {
+            h.eval_known(store, c.sha, c.script, c.keys, c.argv)
+        }
+    })
+}
+
+/// The role gates as this shard sees them now and, for a script whose
+/// shebang declares its flags, Redis's checks before it runs, in Redis's
+/// order. A script without a shebang meets the gates command by command.
+fn before_run(
+    ctx: &Ctx<'_>,
+    store: &mut Store,
+    flags: Option<kevy_lua::ScriptFlags>,
+    read_only: bool,
+) -> Result<crate::cmd_lua_call::ScriptGates, Vec<u8>> {
+    let bits = ctx.shard.gate_bits(ctx.state);
+    let repl = &ctx.state.replication;
+    let write = if bits & crate::state::WRITE_GATED == 0 {
+        None
     } else {
-        h.eval_known(store, sha, script, keys, argv)
+        let lag = ctx.state.config().replication.min_replicas_max_lag_ms;
+        repl.write_denied_reply(|| ctx.shard.healthy_replica_count(lag))
+    };
+    let read = if bits & crate::state::READ_GATED == 0 { None } else { repl.read_denied_reply() };
+    let Some(f) = flags else {
+        return Ok(crate::cmd_lua_call::ScriptGates { write, read, allow_oom: false });
+    };
+    if f.no_cluster() && ctx.state.config().cluster.enabled {
+        return Err(b"-ERR Can not run script on cluster, 'no-cluster' flag is set.\r\n".to_vec());
     }
+    if let (false, Some(r)) = (f.allow_stale(), &read) {
+        return Err(r.clone());
+    }
+    if !f.no_writes() {
+        if let Some(w) = write.as_ref().filter(|w| w.starts_with(b"-READONLY")) {
+            return Err(w.clone());
+        }
+        if read_only {
+            return Err(
+                b"-ERR Can not execute a script with write flag using *_ro command.\r\n".to_vec()
+            );
+        }
+        if let Some(w) = &write {
+            return Err(w.clone());
+        }
+        if !f.allow_oom() && store.precheck_needed() && store.precheck_for_write().is_err() {
+            let text = if store.memory_refused() {
+                crate::mem_guard::OVER_BUDGET_ERR
+            } else {
+                crate::cmd::OOM_ERR
+            };
+            return Err(format!("-{text}\r\n").into_bytes());
+        }
+    }
+    Ok(crate::cmd_lua_call::ScriptGates { write, read, allow_oom: f.allow_oom() })
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -228,7 +292,8 @@ fn cmd_evalsha<A: ArgvView + ?Sized>(
         encode_error(out, "NOSCRIPT No matching script. Please use EVAL.");
         return;
     };
-    match with_host(ctx, |h| run(h, store, sha, &source, &keys, &argv, read_only)) {
+    let call = Call { sha, script: &source, keys: &keys, argv: &argv, read_only };
+    match with_host(ctx, |h| run(ctx, h, store, &call)) {
         Some(bytes) => out.extend_from_slice(&bytes),
         None => emit_reentry_err(out),
     }
@@ -374,3 +439,7 @@ fn cross_slot_check(ctx: &Ctx<'_>, keys: &[&[u8]]) -> Option<Vec<u8>> {
     }
     None
 }
+
+#[cfg(test)]
+#[path = "cmd_lua_tests.rs"]
+mod tests;

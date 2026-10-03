@@ -171,7 +171,11 @@ fn dispatch_with_proto<A: ArgvView + ?Sized>(
     // OOM precheck for memory-growing writes only. Gated on the write gate
     // so the default unlimited case skips both calls.
     let is_grow = is_growing_write_verb(cmd);
-    if store.precheck_needed() && is_grow && store.precheck_for_write().is_err() {
+    if store.precheck_needed()
+        && is_grow
+        && store.precheck_for_write().is_err()
+        && !crate::cmd_lua_call::script_allows_oom(store)
+    {
         encode_error(out, oom_reply(store));
         return;
     }
@@ -248,7 +252,7 @@ fn tier1_set<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8
     // not-taken branch.
     let start = out.len();
     let effect = if store.precheck_needed() {
-        if store.precheck_for_write().is_err() {
+        if store.precheck_for_write().is_err() && !crate::cmd_lua_call::script_allows_oom(store) {
             encode_error(out, oom_reply(store));
             if kevy_rt::propagation::notify_wanted() {
                 crate::notify_policy::note(b"SET", args, &Effect::Unchanged, b"-", store);

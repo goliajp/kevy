@@ -69,6 +69,18 @@ pub mod sha1;
 /// Re-export so callers can name the dialect without depending on
 /// luna-core directly.
 pub use luna_core::version::LuaVersion;
+pub use shebang::ScriptFlags;
+
+/// The flags `script`'s `#!lua` line declares: `Ok(None)` for a script
+/// without one, `Err` with the error reply for a line Redis would refuse.
+///
+/// ```
+/// assert!(kevy_lua::script_flags(b"#!lua flags=no-writes\nreturn 1").unwrap().unwrap().no_writes());
+/// assert_eq!(kevy_lua::script_flags(b"#!lua flags=bogus\n").unwrap_err(), b"-ERR Unexpected flag in script shebang: bogus\r\n");
+/// ```
+pub fn script_flags(script: &[u8]) -> Result<Option<ScriptFlags>, Reply> {
+    shebang::parse(script).map(|(sh, _)| sh.flags).map_err(|msg| errfmt::err_line(&msg))
+}
 
 pub(crate) use dispatch::{DISPATCH_KEY, DispatchHandle, DispatchSlot};
 use pool::dialect_slot;

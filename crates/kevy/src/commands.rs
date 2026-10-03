@@ -231,11 +231,16 @@ impl Commands for KevyCommands {
     }
 
     #[inline]
+    fn write_denied_for<A: ArgvView + ?Sized>(&self, args: &A) -> Option<Vec<u8>> {
+        // the cached bit answers "certainly allowed" with one epoch load
+        if self.gate_bits() & crate::state::WRITE_GATED == 0 {
+            return None;
+        }
+        self.write_denied_gated_for(args)
+    }
+
+    #[inline]
     fn write_denied(&self) -> Option<Vec<u8>> {
-        // Two-tier verdict: the cached bit answers "certainly
-        // allowed" with a single epoch load; only a raised gate walks
-        // the precise fence-ordering judge (which may lock the quiesce
-        // slot / count replicas to render the exact error).
         if self.gate_bits() & crate::state::WRITE_GATED == 0 {
             return None;
         }
@@ -315,46 +320,7 @@ impl Commands for KevyCommands {
     }
 
     fn live_runtime_config(&self) -> kevy_rt::LiveRuntimeConfig {
-        // Per-tick (every 100 ms by default) re-read of the shared config.
-        // When no explicit config was ever installed (tests, hand-rolled
-        // `Runtime`s in examples), return all-None so the builder's
-        // explicit `with_appendfsync` / `with_auto_aof_rewrite` choices
-        // aren't silently clobbered by `Config::default()` values. Once an
-        // explicit config exists, every field is wrapped in `Some` so the
-        // shard re-applies CONFIG SET changes within one tick.
-        if !self.state().config_is_explicit() {
-            // The promotion counter still flows — it doesn't
-            // clobber any builder choice, and an embedded promotion
-            // must fence feed generations too.
-            let mut live = kevy_rt::LiveRuntimeConfig::default();
-            live.promotion_epoch = self.state().replication.promotion_epoch();
-            return live;
-        }
-        let cfg = self.state().config();
-        let hz = cfg.expiry.hz;
-        let tick_ms =
-            if hz == 0 { Some(0) } else { Some((1000u64 / u64::from(hz)).clamp(1, 10_000)) };
-        let mut live = kevy_rt::LiveRuntimeConfig::default();
-        live.appendfsync = Some(cfg.persistence.appendfsync);
-        live.auto_aof_rewrite_pct = Some(cfg.persistence.auto_aof_rewrite_percentage);
-        live.auto_aof_rewrite_min_size = Some(cfg.persistence.auto_aof_rewrite_min_size);
-        live.auto_aof_rewrite_bytes = Some(cfg.persistence.auto_aof_rewrite_bytes);
-        live.auto_aof_rewrite_interval_secs = Some(cfg.persistence.auto_aof_rewrite_interval_secs);
-        live.tick_interval_ms = tick_ms;
-        // A flag string with an unknown char can't be installed —
-        // config admission validates it — so the fallback default
-        // (notifications OFF) is unreachable in practice and safe
-        // if a foreign path ever slips one through.
-        live.notify_flags = Some(
-            cfg.notification
-                .notify_keyspace_events
-                .parse::<kevy_config::NotificationFlags>()
-                .unwrap_or_default(),
-        );
-        live.slowlog_slower_than_micros = Some(cfg.slowlog.slower_than_micros);
-        live.slowlog_max_len = Some(cfg.slowlog.max_len);
-        live.promotion_epoch = self.state().replication.promotion_epoch();
-        live
+        commands_tick::live_runtime_config(self)
     }
 
     fn hello_reply<A: ArgvView + ?Sized>(

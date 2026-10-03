@@ -696,10 +696,13 @@ fn shebang_unknown_version_returns_resp_error() {
 }
 
 #[test]
-fn shebang_with_extra_keys_doesnt_break_routing() {
+fn shebang_flags_beside_version_keep_routing() {
     let mut b = Bridge::with_no_dispatch();
-    let reply = b.eval(b"#!lua version=5.3 flags=no-writes name=mylib\nreturn 5 // 2", &[], &[]);
+    let reply = b.eval(b"#!lua version=5.3 flags=no-writes\nreturn 5 // 2", &[], &[]);
     assert_eq!(reply, b":2\r\n");
+    // `name=` belongs to FUNCTION LOAD; an EVAL script is refused it, as in Redis
+    let reply = b.eval(b"#!lua name=mylib\nreturn 1", &[], &[]);
+    assert_eq!(reply, b"-ERR Unknown lua shebang option: name=mylib\r\n");
 }
 
 #[test]

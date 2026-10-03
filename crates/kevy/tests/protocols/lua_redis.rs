@@ -67,3 +67,10 @@ fn run_table(table: &str) -> usize {
 fn script_errors_and_replies_match_redis() {
     assert_eq!(run_table(include_str!("data/redis_lua_errors.txt")), 274);
 }
+
+/// The `#!lua` line as Redis reads it, its flags, and `EVAL_RO` against
+/// a script that declares it may write.
+#[test]
+fn shebang_lines_match_redis() {
+    assert_eq!(run_table(include_str!("data/redis_lua_shebang.txt")), 60);
+}

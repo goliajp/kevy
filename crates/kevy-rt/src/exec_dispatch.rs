@@ -75,7 +75,7 @@ impl<C: Commands> Shard<C> {
         // read the role refuses. They were two blocks with identical
         // bodies; the only thing that differed was which question to ask.
         let denied = if meta.is_write {
-            self.commands.write_denied()
+            self.commands.write_denied_for(args)
         } else {
             self.commands.read_denied(args)
         };

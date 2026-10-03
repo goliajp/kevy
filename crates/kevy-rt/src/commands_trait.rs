@@ -155,6 +155,31 @@ pub trait Commands: Clone + Send + 'static {
         None
     }
 
+    /// [`Commands::write_denied`] for one command: a command that weighs
+    /// the gate itself — a script, which may never write — is let through
+    /// here. The default asks [`Commands::write_denied`].
+    ///
+    /// ```
+    /// # use kevy_rt::{ArgvView, Commands, Route, Store, TxnKind};
+    /// # #[derive(Clone)]
+    /// # struct Minimal;
+    /// # impl Commands for Minimal {
+    /// #     fn route<A: ArgvView + ?Sized>(&self, _a: &A) -> Route { Route::Local }
+    /// #     fn dispatch<A: ArgvView + ?Sized>(&self, _s: &mut Store, _a: &A) -> Vec<u8> {
+    /// #         b"+OK\r\n".to_vec()
+    /// #     }
+    /// #     fn is_quit<A: ArgvView + ?Sized>(&self, _a: &A) -> bool { false }
+    /// #     fn is_write<A: ArgvView + ?Sized>(&self, _a: &A) -> bool { false }
+    /// #     fn txn_kind<A: ArgvView + ?Sized>(&self, _a: &A) -> TxnKind { TxnKind::Other }
+    /// # }
+    /// let argv = kevy_rt::Argv::from(vec![b"SET".to_vec(), b"k".to_vec(), b"v".to_vec()]);
+    /// // the default asks `write_denied`, which refuses nothing
+    /// assert_eq!(Minimal.write_denied_for(&argv), None);
+    /// ```
+    fn write_denied_for<A: ArgvView + ?Sized>(&self, _args: &A) -> Option<Vec<u8>> {
+        self.write_denied()
+    }
+
     #[doc = include_str!("commands_docs/read_denied.md")]
     fn read_denied<A: ArgvView + ?Sized>(&self, _args: &A) -> Option<Vec<u8>> {
         None

@@ -17,6 +17,16 @@ impl KevyCommands {
         })
     }
 
+    /// A raised write gate for one command: a script weighs the gates
+    /// itself, before it runs or command by command, as Redis does.
+    #[cold]
+    pub(crate) fn write_denied_gated_for<A: ArgvView + ?Sized>(&self, args: &A) -> Option<Vec<u8>> {
+        let script = args
+            .get(0)
+            .is_some_and(|v| v.eq_ignore_ascii_case(b"EVAL") || v.eq_ignore_ascii_case(b"EVALSHA"));
+        if script { None } else { self.write_denied_gated() }
+    }
+
     /// A raised read gate: a stale or still-loading replica refuses reads.
     /// The staleness deadline is a time condition and the loading flag
     /// flips mid-window, so the live values are read every time.

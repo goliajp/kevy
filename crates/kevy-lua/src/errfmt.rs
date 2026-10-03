@@ -54,6 +54,14 @@ pub(crate) fn push_line(out: &mut Vec<u8>, text: &[u8]) {
     out.extend(text.iter().map(|&b| if b == b'\r' || b == b'\n' { b' ' } else { b }));
 }
 
+/// `-ERR <text>` with CR / LF in the text as spaces.
+pub(crate) fn err_line(text: &[u8]) -> Vec<u8> {
+    let mut out = b"-ERR ".to_vec();
+    push_line(&mut out, text);
+    out.extend_from_slice(b"\r\n");
+    out
+}
+
 /// The error reply for a script that raised `e`. Text: a table's `err`
 /// field (a string or a number), `ERR unknown error` for a table without
 /// one, `ERR <tostring>` for anything else. Tail: the innermost Lua frame
@@ -121,10 +129,7 @@ pub(crate) fn compile_error(e: &SyntaxError) -> Vec<u8> {
     text.extend_from_slice(e.line.to_string().as_bytes());
     text.extend_from_slice(b": ");
     text.extend_from_slice(&e.msg);
-    let mut out = b"-ERR ".to_vec();
-    push_line(&mut out, &text);
-    out.extend_from_slice(b"\r\n");
-    out
+    err_line(&text)
 }
 
 #[cfg(test)]

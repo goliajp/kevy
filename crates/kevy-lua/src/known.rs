@@ -82,8 +82,7 @@ impl Bridge {
         sha1: &ScriptSha1,
         script: &[u8],
     ) -> Result<(&mut pool::VmSlot, Value), Reply> {
-        let (sh, body) =
-            shebang::parse(script).map_err(|e| resp::err(format!("{e}").as_bytes()))?;
+        let (sh, body) = shebang::parse(script).map_err(|msg| errfmt::err_line(&msg))?;
         if !self.allow[dialect_slot(sh.version)] {
             let msg =
                 format!("dialect {} disabled by [lua] allow_dialects", version_tag(sh.version));

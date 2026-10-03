@@ -6,18 +6,49 @@ use kevy_resp::Argv;
 use kevy_store::Store;
 use std::sync::Arc;
 
-/// EVAL_RO / EVALSHA_RO write rejection: a read-only script calling
-/// a write verb answers the error Redis gives.
-fn read_only_violation(argv: &[&[u8]], read_only: bool) -> Option<Vec<u8>> {
-    if !read_only {
-        return None;
-    }
-    let cmd = argv.first()?;
-    let mut buf = [0u8; 32];
-    if crate::cmd::is_write_verb(crate::cmd::upper_verb(cmd, &mut buf)) {
+/// What the running script's commands meet beyond their own checks: the
+/// role gates as the shard saw them when the script started, and whether
+/// the script may write past `maxmemory`.
+#[derive(Default)]
+pub(crate) struct ScriptGates {
+    pub(crate) write: Option<Vec<u8>>,
+    pub(crate) read: Option<Vec<u8>>,
+    pub(crate) allow_oom: bool,
+}
+
+thread_local! {
+    static GATES: std::cell::RefCell<ScriptGates> = std::cell::RefCell::default();
+}
+
+/// Run `f` with `gates` in force for its `redis.call`s.
+pub(crate) fn with_gates<R>(gates: ScriptGates, f: impl FnOnce() -> R) -> R {
+    GATES.with(|g| *g.borrow_mut() = gates);
+    let r = f();
+    GATES.with(|g| *g.borrow_mut() = ScriptGates::default());
+    r
+}
+
+/// A script declared `allow-oom`: its writes skip the `maxmemory` refusal
+/// (kevy's own memory guard still refuses).
+pub(crate) fn script_allows_oom(store: &Store) -> bool {
+    !store.memory_refused() && GATES.with(|g| g.borrow().allow_oom)
+}
+
+/// The refusals Redis makes after the command checks, in its order: a
+/// write from a read-only script, a write the role refuses, a command not
+/// flagged `stale` on a replica that refuses reads.
+fn gate_refusal(cmd: crate::script_rules::ScriptCmd, read_only: bool) -> Option<Vec<u8>> {
+    if (cmd.writes || cmd.may_replicate) && read_only {
         return Some(b"-ERR Write commands are not allowed from read-only scripts.\r\n".to_vec());
     }
-    None
+    GATES.with(|g| {
+        let g = g.borrow();
+        match (&g.write, &g.read) {
+            (Some(w), _) if cmd.writes => Some(w.clone()),
+            (_, Some(r)) if !cmd.stale => Some(r.clone()),
+            _ => None,
+        }
+    })
 }
 
 /// Cross-shard inner-call enforcement. Under `--threads > 1`, EVAL
@@ -58,11 +89,11 @@ pub(crate) fn lua_redis_call(
     argv: &[&[u8]],
     read_only: bool,
 ) -> Vec<u8> {
-    let blocking = match crate::script_rules::check(argv) {
-        Ok(b) => b,
+    let cmd = match crate::script_rules::check(argv) {
+        Ok(c) => c,
         Err(refusal) => return refusal.reply().to_vec(),
     };
-    if let Some(err) = read_only_violation(argv, read_only) {
+    if let Some(err) = gate_refusal(cmd, read_only) {
         return err;
     }
     if argv[0].eq_ignore_ascii_case(b"PUBLISH") {
@@ -89,7 +120,7 @@ pub(crate) fn lua_redis_call(
     crate::dispatch::dispatch_into(&ctx, store, &a, &mut out);
     // a blocking command in a script never blocks: with nothing to serve
     // it answers as if its timeout had passed
-    if blocking && out.is_empty() {
+    if cmd.blocking && out.is_empty() {
         out.extend_from_slice(b"*-1\r\n");
     }
     // The runtime logs/replicates the OUTER EVAL frame (whole-script

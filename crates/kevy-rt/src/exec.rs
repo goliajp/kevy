@@ -97,7 +97,7 @@ impl<C: Commands> Shard<C> {
         // `seq` is already assigned by handle_command — resolve it
         // directly (immediate_reply would double-assign and wedge the
         // emit order).
-        if is_write && let Some(err) = self.commands.write_denied() {
+        if is_write && let Some(err) = self.commands.write_denied_for(args) {
             self.push_pending_single(conn_id, false);
             self.fold(conn_id, seq, Part::Reply(SmallReply::from_vec(err)));
             return;
