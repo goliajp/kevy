@@ -65,5 +65,5 @@ fn run_table(table: &str) -> usize {
 /// script may not run, and blocking commands that do not block.
 #[test]
 fn script_errors_and_replies_match_redis() {
-    assert_eq!(run_table(include_str!("data/redis_lua_errors.txt")), 266);
+    assert_eq!(run_table(include_str!("data/redis_lua_errors.txt")), 274);
 }

@@ -25,6 +25,7 @@ EVAL	\nreturn 1 + {}	0	=>	-ERR user_script:2: attempt to perform arithmetic on a
 EVAL	return ("x"):rep(-1) .. nil	0	=>	-ERR user_script:1: attempt to concatenate a nil value script: 3e8f73b02282d95af7e178e6732d914abae3ff22, on @user_script:1.\r\n
 EVAL	local t = setmetatable({}, {__index=function() error("meta") end})\nreturn t.x	0	=>	-ERR user_script:1: meta script: a28b03387ea345769b97507324b78fdd6440c6a5, on @user_script:1.\r\n
 EVAL	return (function() error("t") end)()	0	=>	-ERR user_script:1: t script: a043bd36ef7175306090d2417546a9b21d035ef5, on @user_script:1.\r\n
+EVAL	\nreturn string.rep()	0	=>	-ERR user_script:2: bad argument #1 to 'rep' (string expected, got no value) script: 5982bb3e3c2ec3aa9d04ad56abd4928d2208392b, on @user_script:2.\r\n
 EVAL	return tostring(nil) .. {}	0	=>	-ERR user_script:1: attempt to concatenate a table value script: 32e3a6083dea8c7a99d0f7bb0443796c0caab6a9, on @user_script:1.\r\n
 EVAL	local ok, e = pcall(error, "x") return e	0	=>	$1\r\nx\r\n
 EVAL	local ok, e = pcall(error, "x", 0) return e	0	=>	$1\r\nx\r\n
@@ -36,11 +37,18 @@ EVAL	local ok, e = pcall(error, {err=7}) return e	0	=>	:7\r\n
 EVAL	local ok, e = xpcall(function() error({err="Q y"}) end, function(m) return m end) return type(e)	0	=>	$5\r\ntable\r\n
 EVAL	local ok, e = xpcall(function() error("z") end, function(m) return "H:" .. m end) return e	0	=>	$18\r\nH:user_script:1: z\r\n
 EVAL	return select("#", pcall(error))	0	=>	:2\r\n
+EVAL	error(42)	0	=>	-ERR user_script:1: 42 script: acc7142a53d840846449a0a8c6055f5a674809fd, on @user_script:1.\r\n
+EVAL	error(42, 0)	0	=>	-ERR 42 script: 9fe47c33acc5912b95672ac556c0252784113f7b, on @user_script:1.\r\n
+EVAL	error(1.5)	0	=>	-ERR user_script:1: 1.5 script: 660bab571284196b0f42ea4388a3e08ee28cff0b, on @user_script:1.\r\n
+EVAL	local ok, e = pcall(error, 42) return type(e)	0	=>	$6\r\nstring\r\n
 EVAL	return +	0	=>	-ERR Error compiling script (new function): user_script:1: unexpected symbol near '+'\r\n
 EVAL	return (	0	=>	-ERR Error compiling script (new function): user_script:1: unexpected symbol near '<eof>'\r\n
+EVAL	return "unfinished	0	=>	-ERR Error compiling script (new function): user_script:1: unfinished string near '<eof>'\r\n
 EVAL	x = = 1	0	=>	-ERR Error compiling script (new function): user_script:1: unexpected symbol near '='\r\n
+EVAL	\n\nfor	0	=>	-ERR Error compiling script (new function): user_script:3: '<name>' expected near '<eof>'\r\n
 EVAL	local function f() return end end	0	=>	-ERR Error compiling script (new function): user_script:1: '<eof>' expected near 'end'\r\n
 EVAL	return 1; return 2	0	=>	-ERR Error compiling script (new function): user_script:1: '<eof>' expected near 'return'\r\n
+EVAL	goto x	0	=>	-ERR Error compiling script (new function): user_script:1: '=' expected near 'x'\r\n
 EVAL	return error("k1")	1	key1	=>	-ERR user_script:1: k1 script: f2ef99fb8b1ef4a3bf9c93b2dc85282e11e95bf9, on @user_script:1.\r\n
 
 SET	s	x	=>	+OK\r\n
