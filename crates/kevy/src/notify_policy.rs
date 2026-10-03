@@ -329,9 +329,26 @@ fn written<A: ArgvView + ?Sized>(cmd: &[u8], args: &A, reply: &[u8]) -> Option<N
             one(NotifyKind::Hash, if deleted { "hdel" } else { "hexpire" }, &args[1])
         }
         b"LMOVE" | b"BLMOVE" => moved(args, &args[3], &args[4]),
+        b"LMOVEM" | b"BLMOVEM" => moved_many(args),
         b"RPOPLPUSH" | b"BRPOPLPUSH" => moved(args, b"RIGHT", b"LEFT"),
         _ => None,
     }
+}
+
+/// Several moved: as a move announces them, except that within one list
+/// the pop comes before the push.
+fn moved_many<A: ArgvView + ?Sized>(args: &A) -> Option<Notify> {
+    let n = moved(args, &args[3], &args[4]);
+    if args[1] != args[2] {
+        return n;
+    }
+    n.map(|n| match n {
+        Notify::Events(mut ev) => {
+            ev.reverse();
+            Notify::Events(ev)
+        }
+        other => other,
+    })
 }
 
 /// A move announces the push onto the destination, then the pop off the

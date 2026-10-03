@@ -446,7 +446,7 @@ impl<C: Commands> Shard<C> {
 
     /// Whether the store queued an emptied-`key` event, taken back so the
     /// move can publish it after its own; other queued events go out now.
-    fn hold_emptied(&mut self, key: &[u8]) -> bool {
+    pub(crate) fn hold_emptied(&mut self, key: &[u8]) -> bool {
         if !self.store.has_notify_events() {
             return false;
         }

@@ -35,7 +35,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - [WASM / browser](docs/wasm.md) · [Electron apps](docs/electron.md) · [Tauri apps](docs/tauri.md) · [IoT / embedded tiers](docs/iot.md)
 - [Error contract](docs/error-replies.md) · [Tuning](docs/tuning.md)
 
-## Verbs (262 total)
+## Verbs (264 total)
 
 ### scan
 
@@ -315,6 +315,9 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - `BLMOVE source destination LEFT|RIGHT LEFT|RIGHT timeout` [write,blocking] — Blocking LMOVE: move an element between two lists, waiting for the source to have one.
   - complexity: O(1) to serve
   - compat: differs: a cross-shard move is not atomic — see BRPOPLPUSH
+- `BLMOVEM source destination LEFT|RIGHT LEFT|RIGHT timeout [COUNT count | EXACTLY count  OBO | BULK]` [write,blocking] — Blocking LMOVEM: move several elements between two lists, waiting until there are enough to move.
+  - complexity: O(N) elements moved
+  - compat: differs: a source and a destination on different shards are moved in steps — taken, then pushed, put back if the destination refuses them — so the move is not atomic across them; keep both keys on one shard with a {hashtag} for the atomic form
 - `BLMPOP timeout numkeys key [key ...] LEFT|RIGHT [COUNT count]` [write,blocking] — Blocking LMPOP: pop from the first non-empty list, waiting for one.
   - complexity: O(N + M) — N keys tried, M elements popped
   - compat: differs: same multi-key priority deviation as BLPOP
@@ -336,6 +339,9 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - `LMOVE source destination LEFT|RIGHT LEFT|RIGHT` [write] — Atomically move an element between two lists.
   - complexity: O(1)
   - compat: differs: a cross-shard move is not atomic — see BRPOPLPUSH
+- `LMOVEM source destination LEFT|RIGHT LEFT|RIGHT [COUNT count | EXACTLY count  OBO | BULK]` [write] — Move several elements between two lists, one by one or as a block.
+  - complexity: O(N) elements moved
+  - compat: differs: a source and a destination on different shards are moved in steps — taken, then pushed, put back if the destination refuses them — so the move is not atomic across them; keep both keys on one shard with a {hashtag} for the atomic form
 - `LMPOP numkeys key [key ...] LEFT|RIGHT [COUNT count]` [write] — Pop elements from the first non-empty list among the keys.
   - complexity: O(N + M) — N keys tried, M elements popped
   - compat: differs: keys on different shards are tried one after another, so the pop is not atomic across them; co-locate the keys with a {hashtag} for Redis's atomic form

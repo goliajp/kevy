@@ -129,6 +129,8 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
             }
             Effect::Write
         }
+        b"LMOVEM" => return Some(crate::lmovem::lmovem(store, args, out)),
+        b"BLMOVEM" => return Some(crate::lmovem::blmovem(store, args, out)),
         b"RPOPLPUSH" | b"BRPOPLPUSH" | b"LMOVE" | b"BLMOVE" | b"LPOS" => {
             return list_move::exec(cmd, store, args, out);
         }

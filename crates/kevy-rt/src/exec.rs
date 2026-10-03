@@ -122,6 +122,14 @@ impl<C: Commands> Shard<C> {
             Route::SetMove if args.len() != 4 => Route::Local,
             Route::MSetNx if args.len() < 3 || args.len().is_multiple_of(2) => Route::Local,
             Route::MSetNx if self.pairs_one_shard(args, 1..args.len()) => Route::Single(1),
+            Route::ListMoveMany => match kevy_verbs::lmovem::parse_lmovem(args, 5) {
+                Ok(_) if args.len() >= 5 && self.shard_of(&args[1]) != self.shard_of(&args[2]) => {
+                    Route::ListMoveMany
+                }
+                // one shard, or a malformed call that runs there to be refused
+                _ if args.len() >= 2 => Route::Single(1),
+                _ => Route::Local,
+            },
             Route::MSetEx => match kevy_verbs::msetex::parse_msetex(args) {
                 Ok(m) if !self.pairs_one_shard(args, m.pairs.clone()) => Route::MSetEx,
                 // a malformed call runs where it came, to answer its error
@@ -173,6 +181,10 @@ impl<C: Commands> Shard<C> {
             }
             Route::MSetEx => {
                 self.start_msetex(conn_id, seq, args, is_quit, cluster_conn);
+                self.hold_if_pending(conn_id, seq);
+            }
+            Route::ListMoveMany => {
+                self.start_list_move_many(conn_id, seq, args);
                 self.hold_if_pending(conn_id, seq);
             }
             Route::PubSub => {

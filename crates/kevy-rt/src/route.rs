@@ -407,6 +407,16 @@ pub enum Route {
     /// assert_ne!(Route::MSetEx, Route::MSetNx);
     /// ```
     MSetEx,
+    /// `LMOVEM source destination …` with its keys on different shards:
+    /// taken, pushed, and put back if the destination refuses them — not
+    /// atomic across the shards. Keys on one shard run there as sent.
+    ///
+    /// ```
+    /// use kevy_rt::Route;
+    ///
+    /// assert_ne!(Route::ListMoveMany, Route::MSetEx);
+    /// ```
+    ListMoveMany,
     /// `SMOVE src dst member`. Keys on one shard run there as sent; keys
     /// apart move the member in three steps — the destination's type, the
     /// source's checks and removal, the destination's add — putting the

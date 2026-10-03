@@ -250,6 +250,8 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("LLEN",         RD, NG,   None,            None,    SERVER | ESTORE | ATOMIC),
     op("LMOVE",        WR, GROW, Some(N::List),   None,    SERVER | REPLAY),
     op("BLMOVE",       WR, GROW, None,            None,    SERVER | REPLAY),
+    op("LMOVEM",       WR, GROW, None,            None,    SERVER | REPLAY),
+    op("BLMOVEM",      WR, GROW, None,            None,    SERVER | REPLAY),
     op("LMPOP",        WR, NG,   None,            None,    SERVER | ESTORE | REPLAY),
     op("BLMPOP",       WR, NG,   None,            None,    SERVER | REPLAY),
     op("LPOP",         WR, NG,   Some(N::List),   None,    SERVER | ESTORE | REPLAY),

@@ -46,6 +46,7 @@ mod keyspace;
 mod lcs;
 mod list;
 mod list_move;
+pub mod lmovem;
 pub mod mpop;
 pub mod msetex;
 pub mod multikey;

@@ -336,3 +336,97 @@ fn a_queue_drain_moves_every_job_exactly_once() {
     );
     assert_eq!(call(&mut c, &[b"RPOPLPUSH", b"queue:wait", b"queue:active"]), b"$-1\r\n");
 }
+
+/// `LMOVEM` across shards, every direction in both orders, against what a
+/// Redis 8.10.2 server answers for `a b c d e` moved three at a time.
+#[test]
+fn lmovem_moves_several_across_shards() {
+    let srv = Server::start(SHARDS);
+    let mut c = srv.connect();
+    type Case = (&'static [u8], &'static [u8], &'static [u8], &'static str);
+    let cases: [Case; 8] = [
+        (b"LEFT", b"RIGHT", b"OBO", "abc"),
+        (b"LEFT", b"RIGHT", b"BULK", "abc"),
+        (b"LEFT", b"LEFT", b"OBO", "cba"),
+        (b"LEFT", b"LEFT", b"BULK", "abc"),
+        (b"RIGHT", b"LEFT", b"OBO", "cde"),
+        (b"RIGHT", b"LEFT", b"BULK", "cde"),
+        (b"RIGHT", b"RIGHT", b"OBO", "edc"),
+        (b"RIGHT", b"RIGHT", b"BULK", "cde"),
+    ];
+    let list = |s: &str| {
+        let mut r = format!("*{}\r\n", s.len()).into_bytes();
+        s.chars().for_each(|ch| r.extend(format!("$1\r\n{ch}\r\n").bytes()));
+        r
+    };
+    for (from, to, order, want) in cases {
+        call(&mut c, &[b"DEL", b"mv:src", b"mv:dst"]);
+        call(&mut c, &[b"RPUSH", b"mv:src", b"a", b"b", b"c", b"d", b"e"]);
+        let got = call(&mut c, &[b"LMOVEM", b"mv:src", b"mv:dst", from, to, b"COUNT", b"3", order]);
+        let name = String::from_utf8_lossy(&[from, to, order].concat()).into_owned();
+        assert_eq!(got, list(want), "{name}");
+        assert_eq!(call(&mut c, &[b"LRANGE", b"mv:dst", b"0", b"-1"]), list(want), "{name}");
+    }
+    call(&mut c, &[b"DEL", b"mv:src", b"mv:dst"]);
+    call(&mut c, &[b"RPUSH", b"mv:src", b"a", b"b", b"c"]);
+    let exact =
+        [&b"LMOVEM"[..], b"mv:src", b"mv:dst", b"LEFT", b"RIGHT", b"EXACTLY", b"9", b"BULK"];
+    assert_eq!(call(&mut c, &exact), b"*-1\r\n", "fewer than EXACTLY asks moves none");
+    call(&mut c, &[b"SET", b"mv:dst", b"not-a-list"]);
+    let r =
+        call(&mut c, &[b"LMOVEM", b"mv:src", b"mv:dst", b"RIGHT", b"LEFT", b"COUNT", b"2", b"OBO"]);
+    assert!(r.starts_with(b"-WRONGTYPE"), "{r:?}");
+    assert_eq!(
+        call(&mut c, &[b"LRANGE", b"mv:src", b"0", b"-1"]),
+        list("abc"),
+        "put back in order"
+    );
+    assert_eq!(call(&mut c, &[b"LMOVEM", b"mv:none", b"mv:dst", b"LEFT", b"RIGHT"]), b"*-1\r\n");
+}
+
+/// A parked `BLMOVEM` whose destination is on another shard: woken by a
+/// push, it moves what it asked for; under `EXACTLY` it keeps waiting until
+/// there are enough; it times out with a null array.
+#[test]
+fn blmovem_parks_and_moves_across_shards() {
+    let srv = Server::start(SHARDS);
+    let mut c = srv.connect();
+    let mut w = srv.connect();
+    call(&mut c, &[b"DEL", b"mv:src", b"mv:dst"]);
+    let park =
+        [&b"BLMOVEM"[..], b"mv:src", b"mv:dst", b"LEFT", b"RIGHT", b"5", b"COUNT", b"3", b"BULK"];
+    w.write_all(&req(&park)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    call(&mut c, &[b"RPUSH", b"mv:src", b"a", b"b"]);
+    assert_eq!(read_reply(&mut w), b"*2\r\n$1\r\na\r\n$1\r\nb\r\n", "woken with what was there");
+    assert_eq!(call(&mut c, &[b"LRANGE", b"mv:dst", b"0", b"-1"]), b"*2\r\n$1\r\na\r\n$1\r\nb\r\n");
+
+    call(&mut c, &[b"DEL", b"mv:src", b"mv:dst"]);
+    let exact =
+        [&b"BLMOVEM"[..], b"mv:src", b"mv:dst", b"RIGHT", b"LEFT", b"5", b"EXACTLY", b"3", b"OBO"];
+    w.write_all(&req(&exact)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    call(&mut c, &[b"RPUSH", b"mv:src", b"a"]);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(call(&mut c, &[b"LLEN", b"mv:src"]), b":1\r\n", "one is not three: still waiting");
+    call(&mut c, &[b"RPUSH", b"mv:src", b"b", b"c"]);
+    assert_eq!(read_reply(&mut w), b"*3\r\n$1\r\na\r\n$1\r\nb\r\n$1\r\nc\r\n");
+    assert_eq!(
+        call(&mut c, &[b"LRANGE", b"mv:dst", b"0", b"-1"]),
+        b"*3\r\n$1\r\na\r\n$1\r\nb\r\n$1\r\nc\r\n"
+    );
+
+    let timed = [&b"BLMOVEM"[..], b"mv:none", b"mv:dst", b"LEFT", b"RIGHT", b"0.1"];
+    assert_eq!(call(&mut w, &timed), b"*-1\r\n");
+
+    // both keys on one shard: the in-shard wake, EXACTLY waiting the same
+    let local =
+        [&b"BLMOVEM"[..], b"{t}s", b"{t}d", b"LEFT", b"LEFT", b"5", b"EXACTLY", b"2", b"BULK"];
+    w.write_all(&req(&local)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    call(&mut c, &[b"RPUSH", b"{t}s", b"x"]);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(call(&mut c, &[b"LLEN", b"{t}s"]), b":1\r\n", "one is not two: still waiting");
+    call(&mut c, &[b"RPUSH", b"{t}s", b"y"]);
+    assert_eq!(read_reply(&mut w), b"*2\r\n$1\r\nx\r\n$1\r\ny\r\n");
+}

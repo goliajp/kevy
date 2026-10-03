@@ -153,6 +153,8 @@ pub(crate) fn is_growing_write_verb(cmd: &[u8]) -> bool {
             | b"BRPOPLPUSH"
             | b"LMOVE"
             | b"BLMOVE"
+            | b"LMOVEM"
+            | b"BLMOVEM"
             | b"ZRANGESTORE"
             | b"SORT"
             | b"SMOVE"

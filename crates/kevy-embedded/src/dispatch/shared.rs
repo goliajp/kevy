@@ -24,6 +24,7 @@ use crate::store::{Inner, Store, commit_write, ensure_writable};
 /// the embedded surface.
 pub(super) const SERVER_ONLY: &[&[u8]] = &[
     b"BLMOVE",
+    b"BLMOVEM",
     b"BLMPOP",
     b"BLPOP",
     b"BRPOP",
@@ -34,6 +35,7 @@ pub(super) const SERVER_ONLY: &[&[u8]] = &[
     b"FLUSHDB",
     b"HMSET",
     b"LMOVE",
+    b"LMOVEM",
     b"LPOS",
     b"PSETEX",
     b"RPOPLPUSH",

@@ -106,7 +106,7 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         b"CLIENT" => client_route(args),
         b"PING" | b"ECHO" | b"QUIT" | b"COMMAND" | b"CONFIG" | b"INFO" | b"CLUSTER" | b"DEBUG"
         | b"SHUTDOWN" | b"SELECT" | b"BLPOP" | b"BRPOP" | b"BZPOPMIN" | b"BRPOPLPUSH"
-        | b"BZPOPMAX" | b"BZMPOP" | b"BLMPOP" | b"BLMOVE"
+        | b"BZPOPMAX" | b"BZMPOP" | b"BLMPOP" | b"BLMOVE" | b"BLMOVEM"
         // Replication admin: answered from the conn's own shard —
         // args[1] is a host (REPLICAOF/SLAVEOF) or absent (ROLE),
         // never a key to route by.
@@ -227,6 +227,7 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         // `Route::Local` and is served through the park/wake path, which has
         // its own destination-routing fix (see `cmd_block`).
         b"RPOPLPUSH" if args.len() == 3 => Route::ListMove { from: ListEnd::Right, to: ListEnd::Left },
+        b"LMOVEM" => Route::ListMoveMany,
         b"LMOVE" if args.len() == 5 => {
             let end = |a: &[u8]| if a.eq_ignore_ascii_case(b"LEFT") { ListEnd::Left } else { ListEnd::Right };
             Route::ListMove { from: end(&args[3]), to: end(&args[4]) }

@@ -314,6 +314,9 @@ impl<C: Commands> Shard<C> {
                 Part::Reply(SmallReply::from_vec(out))
             }
             Op::ListMoveTake { key, from_left } => self.op_list_move_take(&key, from_left),
+            op @ (Op::ListMoveManyTake { .. }
+            | Op::ListMoveManyPush { .. }
+            | Op::ListMoveManyRestore { .. }) => self.op_list_move_many(op),
             Op::ListMovePush { key, value, to_left } => {
                 self.op_list_move_push(&key, value, to_left)
             }

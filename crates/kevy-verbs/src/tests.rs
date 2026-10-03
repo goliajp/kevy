@@ -439,3 +439,54 @@ fn xnack_is_recorded_as_it_ran() {
     let mut s = start();
     assert_eq!(run(&mut s, "XNACK s g SILENT IDS 1 9-0").0, Some(Effect::Unchanged));
 }
+
+/// `LMOVEM` is recorded as the take and the pushes — and, when one list
+/// moved whole onto itself, the deadline it kept — so a replay on the
+/// state it started from leaves the same lists and deadline.
+#[test]
+fn lmovem_records_what_it_moved() {
+    let cases: &[(&str, &[&str])] = &[
+        ("LMOVEM s d LEFT LEFT COUNT 2 OBO", &["LPOP s 2", "LPUSH d a b"]),
+        ("LMOVEM s d RIGHT LEFT COUNT 2 BULK", &["RPOP s 2", "LPUSH d c b"]),
+        ("LMOVEM s s LEFT RIGHT COUNT 2 BULK", &["LPOP s 2", "RPUSH s a b"]),
+        (
+            "LMOVEM s s RIGHT LEFT COUNT 9 OBO",
+            &["RPOP s 3", "LPUSH s c b a", "PEXPIREAT s 9999999999999"],
+        ),
+        ("LMOVEM s d LEFT RIGHT EXACTLY 4 OBO", &[]),
+    ];
+    let words = |s: &str| s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>();
+    let start = || {
+        let mut s = Store::new();
+        run(&mut s, "RPUSH s a b c");
+        run(&mut s, "PEXPIREAT s 9999999999999");
+        s
+    };
+    for &(cmd, want) in cases {
+        let (mut live, mut replayed) = (start(), start());
+        let frames = match run(&mut live, cmd).0 {
+            Some(Effect::Records(f)) => f,
+            Some(Effect::Record(f)) => vec![f],
+            _ => Vec::new(),
+        };
+        // a deadline read back as unix time may be one millisecond early:
+        // the store keeps it on a monotonic clock
+        let ms = |f: &Vec<Vec<u8>>| String::from_utf8_lossy(&f[2]).parse::<u64>().unwrap();
+        let mut want: Vec<Vec<Vec<u8>>> = want.iter().map(|w| words(w)).collect();
+        if let (Some(g), Some(w)) = (frames.last(), want.last_mut())
+            && g[0] == b"PEXPIREAT"
+        {
+            assert!(ms(w).abs_diff(ms(g)) <= 1, "{cmd}: deadline {g:?}");
+            w[2] = g[2].clone();
+        }
+        assert_eq!(frames, want, "{cmd}");
+        for f in &frames {
+            run(&mut replayed, &String::from_utf8(f.join(&b' ')).unwrap());
+        }
+        for read in ["LRANGE s 0 -1", "LRANGE d 0 -1"] {
+            assert_eq!(run(&mut live, read).1, run(&mut replayed, read).1, "{cmd}: {read}");
+        }
+        let at = |s: &Store| s.deadline_unix_ms(b"s").unwrap_or(0);
+        assert!(at(&live).abs_diff(at(&replayed)) <= 1, "{cmd}: deadline");
+    }
+}

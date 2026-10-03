@@ -96,6 +96,12 @@ pub(crate) enum Part {
     ListMovePushed {
         refused: Option<Vec<u8>>,
     },
+    /// Cross-shard `LMOVEM` step 1: the elements taken, in the order taken;
+    /// `None` for nothing to move; `Err(())` for a source that is not a
+    /// list. The flag says the take emptied the source.
+    ListMoveManyTaken(Result<Option<Vec<Vec<u8>>>, ()>, bool),
+    /// Cross-shard `LMOVEM` step 2: whether the destination took them.
+    ListMoveManyPushed(bool),
     /// `SLOWLOG GET` partial: this shard's ring buffer contents (in
     /// FIFO order — oldest first). Origin sorts by timestamp DESC and
     /// truncates per the `Get(count)` request.

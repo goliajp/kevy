@@ -130,6 +130,7 @@ mod exec_fold;
 mod exec_geostore;
 mod exec_hold;
 mod exec_listmove;
+mod exec_listmovem;
 mod exec_msetex;
 mod exec_msetnx;
 mod exec_mutated;
@@ -154,6 +155,7 @@ mod inbox;
 mod lua_wake_bridge;
 mod message;
 mod message_agg;
+mod message_inbound;
 mod message_kinds;
 mod message_part;
 // Private in every normal build. A `--cfg loom` build publishes it so

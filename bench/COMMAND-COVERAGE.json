@@ -708,10 +708,7 @@
       "reason": "MUST, and a data type rather than three verbs: sparse/dense register encoding plus a Value arm. Twelve years old and wrapped by every client library, which makes it likelier to be reached than the array type."
     },
     "Redis 8.6/8.10 additions": {
-      "prefixes": [
-        "LMOVEM",
-        "BLMOVEM"
-      ],
+      "prefixes": [],
       "rfc": "2026-09-07-compat-surface",
       "reason": "each sits on machinery that exists. This is the lane a future Redis release's new verbs land in, which is what makes keeping up a recurring cheap operation instead of a project."
     }

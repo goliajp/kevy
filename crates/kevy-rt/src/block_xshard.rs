@@ -195,8 +195,27 @@ impl<C: Commands> Shard<C> {
         let Some(seq) = self.conns.get(&conn).map(|c| c.next_emit + c.pending.len() as u64) else {
             return false;
         };
+        if let Some(how) = self.list_move_many_how(conn, key) {
+            let end =
+                |left| if left { kevy_store::ListEnd::Left } else { kevy_store::ListEnd::Right };
+            let ends = (end(from_left), end(to_left));
+            self.start_list_move_many_inner(conn, seq, (src, dst), ends, how, true);
+            return true;
+        }
         self.start_list_move_inner(conn, seq, &src, &dst, from_left, to_left, true);
         true
+    }
+
+    /// The count a parked `BLMOVEM` asks for, read off its serve replay
+    /// (`BLMOVEM src dst from to 0 [COUNT n | EXACTLY n  OBO | BULK]`);
+    /// `None` for a parked `BLMOVE` / `BRPOPLPUSH`.
+    fn list_move_many_how(&self, conn: u64, key: &[u8]) -> Option<kevy_store::ListMoveMany> {
+        let ob = self.origin_blocks.get(&conn)?;
+        let serve = &ob.keys.iter().find(|k| k.key == key)?.serve_argv;
+        if !serve.get(0)?.eq_ignore_ascii_case(b"BLMOVEM") {
+            return None;
+        }
+        kevy_verbs::lmovem::parse_lmovem(serve, 6).ok().map(|p| p.2)
     }
 
     /// `(source, destination, from_left, to_left)` when this conn is parked

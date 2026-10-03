@@ -298,7 +298,7 @@ const SCRIPT_STRINGS: &[(&str, &[&str])] = &[
 ];
 
 /// The 7.4 commands — `INCREX`, the hash commands that read or write
-/// fields with their TTLs, `XDELEX` / `XACKDEL`, `XNACK`, `MSETEX` — and
+/// fields with their TTLs, `XDELEX` / `XACKDEL`, `XNACK`, `MSETEX`, `LMOVEM` — and
 /// the stream group commands, whose events Redis names by what they did
 /// (Redis 8.10.2's events, in order).
 const SCRIPT_V74: &[(&str, &[&str])] = &[
@@ -435,6 +435,14 @@ const SCRIPT_V74: &[(&str, &[&str])] = &[
             "expired({mx}b)",
         ],
     ),
+    ("RPUSH lms a b c d", &["rpush(lms)"]),
+    ("LMOVEM lms lmd LEFT RIGHT", &["rpush(lmd)", "lpop(lms)"]),
+    ("LMOVEM lms lmd RIGHT LEFT COUNT 2 OBO", &["lpush(lmd)", "rpop(lms)"]),
+    ("LMOVEM lms lmd LEFT LEFT COUNT 5 BULK", &["lpush(lmd)", "lpop(lms)", "del(lms)"]),
+    ("LMOVEM lms lmd LEFT RIGHT", &[]),
+    ("LMOVEM lmd lmd LEFT RIGHT COUNT 2 BULK", &["lpop(lmd)", "rpush(lmd)"]),
+    ("LMOVEM lmd lmd RIGHT LEFT COUNT 9 OBO", &["rpop(lmd)", "lpush(lmd)"]),
+    ("LMOVEM lmd lmx LEFT RIGHT EXACTLY 9 BULK", &[]),
 ];
 
 fn run_script(nshards: usize, script: &[(&str, &[&str])]) {

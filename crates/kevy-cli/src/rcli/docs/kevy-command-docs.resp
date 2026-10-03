@@ -1,4 +1,4 @@
-*524
+*528
 $4
 KEYS
 *14
@@ -2785,6 +2785,40 @@ $5
 write
 $8
 blocking
+$7
+BLMOVEM
+*14
+$7
+summary
+$97
+Blocking LMOVEM: move several elements between two lists, waiting until there are enough to move.
+$5
+since
+$5
+7.6.0
+$5
+group
+$4
+list
+$6
+syntax
+$98
+BLMOVEM source destination LEFT|RIGHT LEFT|RIGHT timeout [COUNT count | EXACTLY count  OBO | BULK]
+$10
+complexity
+$19
+O(N) elements moved
+$6
+compat
+$247
+differs: a source and a destination on different shards are moved in steps — taken, then pushed, put back if the destination refuses them — so the move is not atomic across them; keep both keys on one shard with a {hashtag} for the atomic form
+$5
+flags
+*2
+$5
+write
+$8
+blocking
 $6
 BLMPOP
 *14
@@ -3012,6 +3046,38 @@ $6
 compat
 $60
 differs: a cross-shard move is not atomic — see BRPOPLPUSH
+$5
+flags
+*1
+$5
+write
+$6
+LMOVEM
+*14
+$7
+summary
+$66
+Move several elements between two lists, one by one or as a block.
+$5
+since
+$5
+7.6.0
+$5
+group
+$4
+list
+$6
+syntax
+$89
+LMOVEM source destination LEFT|RIGHT LEFT|RIGHT [COUNT count | EXACTLY count  OBO | BULK]
+$10
+complexity
+$19
+O(N) elements moved
+$6
+compat
+$247
+differs: a source and a destination on different shards are moved in steps — taken, then pushed, put back if the destination refuses them — so the move is not atomic across them; keep both keys on one shard with a {hashtag} for the atomic form
 $5
 flags
 *1

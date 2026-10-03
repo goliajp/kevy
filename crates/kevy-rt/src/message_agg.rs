@@ -255,6 +255,8 @@ pub(crate) enum Agg {
         /// (we're still in Take phase).
         put_stored: Option<bool>,
     },
+    /// Cross-shard `LMOVEM` orchestrator (see [`crate::exec_listmovem`]).
+    ListMoveMany(Box<crate::exec_listmovem::ManyMove>),
     /// Cross-shard `RPOPLPUSH` / `LMOVE` / `BRPOPLPUSH` orchestrator.
     ///
     /// Three steps, and the third only on failure:

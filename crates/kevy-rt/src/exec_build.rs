@@ -57,6 +57,7 @@ impl<C: Commands> Shard<C> {
             | Route::SetMove
             | Route::MSetNx
             | Route::MSetEx
+            | Route::ListMoveMany
             | Route::PubSub
             | Route::Slowlog(_) => {
                 eprintln!(

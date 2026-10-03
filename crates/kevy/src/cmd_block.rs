@@ -37,6 +37,7 @@ pub(crate) fn block_hint_for_verb<A: ArgvView + ?Sized>(upper: &[u8], args: &A) 
         b"BZMPOP" => mpop_hint(BlockKind::Bzmpop, args),
         b"BLMPOP" => mpop_hint(BlockKind::Blmpop, args),
         b"BLMOVE" => blmove_hint(args),
+        b"BLMOVEM" => blmovem_hint(args),
         // BRPOPLPUSH src dst timeout — single-key park on `src`.
         b"BRPOPLPUSH" => brpoplpush_hint(args),
         b"XREAD" => xread_block_hint(args),
@@ -78,6 +79,21 @@ fn brpoplpush_hint<A: ArgvView + ?Sized>(args: &A) -> BlockHint {
 fn blmove_hint<A: ArgvView + ?Sized>(args: &A) -> BlockHint {
     let side = |a: &[u8]| a.eq_ignore_ascii_case(b"LEFT") || a.eq_ignore_ascii_case(b"RIGHT");
     if args.len() != 6 || !side(&args[3]) || !side(&args[4]) {
+        return BlockHint::None;
+    }
+    match timeout_ms(&args[5]) {
+        Some(timeout_ms) => {
+            BlockHint::Block { kind: BlockKind::Blmove, keys: vec![args[1].to_vec()], timeout_ms }
+        }
+        None => BlockHint::None,
+    }
+}
+
+/// `BLMOVEM source destination from to timeout [COUNT n | EXACTLY n  OBO |
+/// BULK]` — parks on `source`, as `BLMOVE` does. A malformed call gets no
+/// hint, so its command answers the error.
+fn blmovem_hint<A: ArgvView + ?Sized>(args: &A) -> BlockHint {
+    if args.len() < 6 || kevy_verbs::lmovem::parse_lmovem(args, 6).is_err() {
         return BlockHint::None;
     }
     match timeout_ms(&args[5]) {

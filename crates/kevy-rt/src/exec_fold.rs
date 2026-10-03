@@ -187,6 +187,11 @@ impl<C: Commands> Shard<C> {
                 (Agg::SetMove { answer, .. }, Part::Int(n)) => *answer = n,
                 (Agg::MSetNx { existing, .. }, Part::Int(n)) => *existing += n,
                 (Agg::MSetEx { existing, .. }, Part::Int(n)) => *existing += n,
+                (Agg::ListMoveMany(m), Part::ListMoveManyTaken(r, emptied)) => {
+                    m.taken = Some(r);
+                    m.emptied = emptied;
+                }
+                (Agg::ListMoveMany(m), Part::ListMoveManyPushed(ok)) => m.pushed = Some(ok),
                 (Agg::CopyOrchestrator { stored, .. }, Part::CopyPutDone { stored: st }) => {
                     *stored = Some(st);
                 }
@@ -222,6 +227,7 @@ impl<C: Commands> Shard<C> {
                         | Agg::SetMove { .. }
                         | Agg::MSetNx { .. }
                         | Agg::MSetEx { .. }
+                        | Agg::ListMoveMany(_)
                         | Agg::BitOpGather { .. }
                         | Agg::ZStoreGather { .. }
                         | Agg::GeoStore { .. }
@@ -256,6 +262,7 @@ impl<C: Commands> Shard<C> {
                 Agg::MSetEx { pairs, ttl, cond, keys, existing } => {
                     self.finalize_msetex(conn_id, seq, (pairs, ttl, cond, keys, existing));
                 }
+                Agg::ListMoveMany(m) => self.finalize_list_move_many(conn_id, seq, *m),
                 Agg::SetMove { step, src, dst, member, answer } => {
                     self.finalize_set_move(conn_id, seq, step, (src, dst, member), answer);
                 }
