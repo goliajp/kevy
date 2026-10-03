@@ -87,8 +87,8 @@ fn r_acl_check_cmd(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
     }
 }
 
-/// `redis.setresp(2 | 3)`: the protocol the script's calls reply in; the
-/// replies stay RESP2 for now.
+/// `redis.setresp(2 | 3)`: the protocol the script's calls reply in, for
+/// the rest of this run.
 fn r_setresp(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
     if nargs != 1 {
         return Err(raise(vm, b"redis.setresp() requires one argument."));
@@ -97,6 +97,7 @@ fn r_setresp(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
     if v != 2 && v != 3 {
         return Err(raise(vm, b"RESP version must be 2 or 3."));
     }
+    dispatch::with_current(|run| run.resp3.set(v == 3));
     Ok(0)
 }
 

@@ -31,7 +31,9 @@ impl Bridge {
             f: std::rc::Rc::clone(&self.dispatch),
             read_only: self.read_only.get(),
             hooks: self.hooks,
+            resp3: std::cell::Cell::new(false),
         };
+        let resp3 = self.resp3_replies;
         let (slot, f) = match self.prepare(&sha1, script) {
             Ok(t) => t,
             Err(reply) => return reply,
@@ -40,7 +42,7 @@ impl Bridge {
         match dispatch::with_run(run, || slot.vm.call_value(f, &[])) {
             Ok(results) => {
                 let first = results.first().copied().unwrap_or(Value::Nil);
-                marshal::value(&mut slot.vm, first)
+                marshal::value(&mut slot.vm, first, resp3)
             }
             Err(e) => errfmt::raised(&mut slot.vm, &e, &sha1::hex(&sha1), slot.fmt),
         }

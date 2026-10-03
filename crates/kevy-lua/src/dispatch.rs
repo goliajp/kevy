@@ -56,6 +56,8 @@ pub(crate) struct Run {
     pub(crate) f: DispatchHandle,
     pub(crate) read_only: bool,
     pub(crate) hooks: Hooks,
+    /// `redis.setresp(3)`: the script's calls are answered in RESP3.
+    pub(crate) resp3: std::cell::Cell<bool>,
 }
 
 /// What the host lends a run besides its dispatch (see the setters on
@@ -107,11 +109,18 @@ pub(crate) fn redis_call(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaErr
 }
 
 /// The `pcall` form: an error reply is returned as the same error object
-/// `redis.call` would raise.
+/// `redis.call` would raise; one the command answered with is also marked
+/// `ignore_error_stats_update`, as Redis marks it, unlike a complaint
+/// about the arguments.
 pub(crate) fn redis_pcall(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
+    let checked = command_args(vm, fs, nargs).is_ok();
     let reply = invoke_dispatch(vm, fs, nargs);
     if reply.starts_with(b"-") {
         let t = errfmt::error_object(vm, &reply);
+        if checked && let Value::Table(t) = t {
+            let marked = errfmt::marked(vm, t);
+            return Ok(vm.nat_return(fs, &[marked]));
+        }
         return Ok(vm.nat_return(fs, &[t]));
     }
     let v = parse_resp_value(vm, &reply, &mut 0)?;
@@ -169,7 +178,11 @@ fn number_arg(f: f64) -> Vec<u8> {
 /// Parse a single RESP value starting at `bytes[*pos]`, advancing
 /// `*pos`. Recursive on arrays. Returns Lua-side Value per the
 /// marshaling table.
-fn parse_resp_value(vm: &mut Vm, bytes: &[u8], pos: &mut usize) -> Result<Value, LuaError> {
+pub(crate) fn parse_resp_value(
+    vm: &mut Vm,
+    bytes: &[u8],
+    pos: &mut usize,
+) -> Result<Value, LuaError> {
     if *pos >= bytes.len() {
         return Err(LuaError(Value::Str(vm.heap.intern(b"redis.call: empty RESP reply"))));
     }
@@ -195,13 +208,13 @@ fn parse_resp_value(vm: &mut Vm, bytes: &[u8], pos: &mut usize) -> Result<Value,
         }
         b'$' => parse_bulk(vm, bytes, pos),
         b'*' => parse_array(vm, bytes, pos),
-        _ => Err(LuaError(Value::Str(vm.heap.intern(b"redis.call: unknown RESP type tag")))),
+        _ => crate::resp3_parse::value(vm, tag, bytes, pos),
     }
 }
 
 /// Read one CRLF line and parse it as a decimal integer; `msg` is the
 /// error payload for a malformed line.
-fn parse_int_line(
+pub(crate) fn parse_int_line(
     vm: &mut Vm,
     bytes: &[u8],
     pos: &mut usize,
@@ -251,7 +264,7 @@ fn parse_array(vm: &mut Vm, bytes: &[u8], pos: &mut usize) -> Result<Value, LuaE
 
 /// Read until `\r\n`, advancing `pos` past the CRLF. Returns the
 /// bytes before the CRLF.
-fn read_line(bytes: &[u8], pos: &mut usize) -> Result<Vec<u8>, LuaError> {
+pub(crate) fn read_line(bytes: &[u8], pos: &mut usize) -> Result<Vec<u8>, LuaError> {
     let start = *pos;
     while *pos + 1 < bytes.len() {
         if bytes[*pos] == b'\r' && bytes[*pos + 1] == b'\n' {

@@ -188,7 +188,7 @@ fn dispatch_with_proto<A: ArgvView + ?Sized>(
         || kevy_verbs::geo::exec_read_only(cmd, store, args, out)
         || internal_record(ctx, cmd, store, args, out)
         // EVAL / EVALSHA / EVAL_RO / EVALSHA_RO / SCRIPT.
-        || crate::cmd_lua::dispatch_lua(ctx, cmd, store, args, out)
+        || crate::cmd_lua::dispatch_lua(ctx, cmd, store, args, out, proto_v3)
         || crate::dispatch_replay::dispatch_multikey_stub(cmd, out);
     if !handled {
         crate::cmd::unhandled_verb(out, name, args.len());

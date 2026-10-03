@@ -1,45 +1,5 @@
-//! Minimal RESP2 encoder for kevy-lua. Hand-rolled because the
-//! reply set we need is a tiny subset of `kevy-resp` and keeping it
-//! self-contained avoids a circular dependency hazard during P1-P4
-//! development.
-//!
-//! P5+ may switch to the full `kevy-resp` encoder once the bridge
-//! command surface settles. The encoded bytes are wire-equivalent
-//! either way.
-//!
-//! This module is **pure** — encoders only, no interpreter types. The
-//! Lua-aware marshaling (table → array, `{ok=}` / `{err=}`
-//! recognition) lives in the parent module's `marshal` function
-//! which composes these encoders.
-
-/// `:N\r\n` — RESP integer.
-pub(crate) fn integer(n: i64) -> Vec<u8> {
-    format!(":{n}\r\n").into_bytes()
-}
-
-/// `$-1\r\n` — RESP nil bulk.
-pub(crate) fn nil_bulk() -> Vec<u8> {
-    b"$-1\r\n".to_vec()
-}
-
-/// `$N\r\nBYTES\r\n` — RESP bulk string. Binary-safe.
-pub(crate) fn bulk(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len() + 16);
-    out.push(b'$');
-    out.extend_from_slice(bytes.len().to_string().as_bytes());
-    out.extend_from_slice(b"\r\n");
-    out.extend_from_slice(bytes);
-    out.extend_from_slice(b"\r\n");
-    out
-}
-
-/// `*N\r\n` — RESP array header. The N elements follow, each
-/// individually encoded. N = -1 produces the null-array form
-/// `*-1\r\n` (kevy never emits this from EVAL, but it's part of the
-/// RESP2 grammar).
-pub(crate) fn array_header(n: i64) -> Vec<u8> {
-    format!("*{n}\r\n").into_bytes()
-}
+//! The error replies the bridge writes itself, outside a script's
+//! result (which `marshal` writes).
 
 /// `-ERR <msg>\r\n` — RESP simple error. Caller should not include
 /// the `ERR ` prefix unless they want a custom kind (e.g. `WRONGTYPE`,
@@ -81,29 +41,5 @@ mod tests {
     fn err_passthrough_for_kind_prefix() {
         assert_eq!(err(b"NOSCRIPT no script"), b"-NOSCRIPT no script\r\n");
         assert_eq!(err(b"WRONGTYPE bad"), b"-WRONGTYPE bad\r\n");
-    }
-
-    #[test]
-    fn bulk_binary_safe() {
-        let r = bulk(&[0, 1, 2, 0xff]);
-        assert_eq!(r, b"$4\r\n\x00\x01\x02\xff\r\n");
-    }
-
-    #[test]
-    fn bulk_empty_string() {
-        assert_eq!(bulk(b""), b"$0\r\n\r\n");
-    }
-
-    #[test]
-    fn integer_max_min() {
-        assert_eq!(integer(i64::MAX), format!(":{}\r\n", i64::MAX).into_bytes());
-        assert_eq!(integer(i64::MIN), format!(":{}\r\n", i64::MIN).into_bytes());
-    }
-
-    #[test]
-    fn array_header_shapes() {
-        assert_eq!(array_header(0), b"*0\r\n");
-        assert_eq!(array_header(3), b"*3\r\n");
-        assert_eq!(array_header(-1), b"*-1\r\n");
     }
 }

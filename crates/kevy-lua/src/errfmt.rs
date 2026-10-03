@@ -23,6 +23,16 @@ pub(crate) fn error_object(vm: &mut Vm, raw: &[u8]) -> Value {
     Value::Table(vm.new_table().with("err", s).build())
 }
 
+/// An error object with `ignore_error_stats_update = true` beside its
+/// `err`.
+pub(crate) fn marked(
+    vm: &mut Vm,
+    t: luna_core::runtime::heap::Gc<luna_core::runtime::Table>,
+) -> Value {
+    let err = t.get(Value::Str(vm.heap.intern(b"err")));
+    Value::Table(vm.new_table().with("err", err).with("ignore_error_stats_update", true).build())
+}
+
 fn error_text_of(raw: &[u8]) -> Vec<u8> {
     let (code, msg): (&[u8], &[u8]) = match raw.strip_prefix(b"-") {
         Some(rest) => match rest.iter().position(|&b| b == b' ') {

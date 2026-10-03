@@ -157,11 +157,17 @@ fn run_inner(
     let shard = ShardCtx::default();
     shard.set_shard_id(my_shard);
     let ctx = Ctx { state, shard: &shard };
-    crate::dispatch::dispatch_into(&ctx, store, &a, &mut out);
+    // the protocol the script asked its calls to be answered in
+    let resp3 = kevy_lua::calls_want_resp3();
+    if resp3 {
+        crate::dispatch::dispatch_into_resp3(&ctx, store, &a, &mut out);
+    } else {
+        crate::dispatch::dispatch_into(&ctx, store, &a, &mut out);
+    }
     // a blocking command in a script never blocks: with nothing to serve
     // it answers as if its timeout had passed
     if cmd.blocking && out.is_empty() {
-        out.extend_from_slice(b"*-1\r\n");
+        out.extend_from_slice(if resp3 { b"_\r\n" } else { b"*-1\r\n" });
     }
     // a write that took effect is kept for the script's record; any other
     // command's record is dropped

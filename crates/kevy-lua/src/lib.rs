@@ -59,6 +59,7 @@ mod marshal;
 mod pool;
 mod redislib;
 mod resp;
+mod resp3_parse;
 mod settings;
 mod shebang;
 mod structlib;
@@ -80,6 +81,24 @@ pub mod sha1;
 /// luna-core directly.
 pub use luna_core::version::LuaVersion;
 pub use shebang::ScriptFlags;
+
+/// Whether the running script has asked, with `redis.setresp(3)`, for
+/// its `redis.call`s to be answered in RESP3: the host's dispatch answers
+/// in the protocol this names. `false` outside a script, and until the
+/// script asks.
+///
+/// ```
+/// let mut b = kevy_lua::Bridge::new(|_argv: &[&[u8]], _ro: bool| {
+///     if kevy_lua::calls_want_resp3() { b"%0\r\n".to_vec() } else { b"*0\r\n".to_vec() }
+/// });
+/// assert_eq!(b.eval(b"return type(redis.call('HGETALL', 'h').map)", &[], &[]), b"$3\r\nnil\r\n");
+/// assert_eq!(b.eval(b"redis.setresp(3) return type(redis.call('HGETALL', 'h').map)", &[], &[]), b"$5\r\ntable\r\n");
+/// assert!(!kevy_lua::calls_want_resp3());
+/// ```
+#[must_use]
+pub fn calls_want_resp3() -> bool {
+    dispatch::with_current(|run| run.resp3.get()).unwrap_or(false)
+}
 
 /// The flags `script`'s `#!lua` line declares: `Ok(None)` for a script
 /// without one, `Err` with the error reply for a line Redis would refuse.
@@ -196,6 +215,8 @@ pub struct Bridge {
     hooks: dispatch::Hooks,
     /// `redis.REDIS_VERSION`, set before the VMs are built.
     version: &'static str,
+    /// Results are written in RESP3, for a client that speaks it.
+    resp3_replies: bool,
     /// Per-Vm instruction budget applied at construction time
     /// (`Vm::sandbox(...).with_instr_budget(N)`). Default 200 M
     /// (the original hard-coded value). The kevy
@@ -266,6 +287,7 @@ impl Bridge {
                 check: |_| Ok(()),
             },
             version: "7.4.0",
+            resp3_replies: false,
             allow: [true; N_DIALECTS],
             script_cache: std::collections::HashMap::new(),
             instr_budget: DEFAULT_INSTR_BUDGET,

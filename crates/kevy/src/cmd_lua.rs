@@ -92,28 +92,31 @@ fn emit_reentry_err(out: &mut Vec<u8>) {
 /// Dispatch entry for Lua-scripting commands. Returns `true` when
 /// the command was recognised (handler ran, reply appended to
 /// `out`).
+/// EVAL and its kind; `resp3` when the client speaks RESP3, which the
+/// script's result is written in.
 pub(crate) fn dispatch_lua<A: ArgvView + ?Sized>(
     ctx: &Ctx<'_>,
     cmd: &[u8],
     store: &mut Store,
     args: &A,
     out: &mut Vec<u8>,
+    resp3: bool,
 ) -> bool {
     match cmd {
         b"EVAL" => {
-            cmd_eval(ctx, store, args, out, /* read_only */ false);
+            cmd_eval(ctx, store, args, out, Mode { read_only: false, resp3 });
             true
         }
         b"EVAL_RO" => {
-            cmd_eval(ctx, store, args, out, /* read_only */ true);
+            cmd_eval(ctx, store, args, out, Mode { read_only: true, resp3 });
             true
         }
         b"EVALSHA" => {
-            cmd_evalsha(ctx, store, args, out, /* read_only */ false);
+            cmd_evalsha(ctx, store, args, out, Mode { read_only: false, resp3 });
             true
         }
         b"EVALSHA_RO" => {
-            cmd_evalsha(ctx, store, args, out, /* read_only */ true);
+            cmd_evalsha(ctx, store, args, out, Mode { read_only: true, resp3 });
             true
         }
         b"SCRIPT" => {
@@ -128,13 +131,22 @@ pub(crate) fn dispatch_lua<A: ArgvView + ?Sized>(
 // EVAL / EVAL_RO
 // ─────────────────────────────────────────────────────────────────────
 
+/// How a script runs: read-only (`_RO`), and in which protocol its result
+/// is written.
+#[derive(Clone, Copy)]
+struct Mode {
+    read_only: bool,
+    resp3: bool,
+}
+
 fn cmd_eval<A: ArgvView + ?Sized>(
     ctx: &Ctx<'_>,
     store: &mut Store,
     args: &A,
     out: &mut Vec<u8>,
-    read_only: bool,
+    mode: Mode,
 ) {
+    let read_only = mode.read_only;
     if args.len() < 3 {
         wrong_args(out, if read_only { "eval_ro" } else { "eval" });
         return;
@@ -150,7 +162,7 @@ fn cmd_eval<A: ArgvView + ?Sized>(
             return reply;
         }
         ctx.state.catalogs.scripts.note_eval(sha, script);
-        run(ctx, h, store, &Call { sha, script, keys: &keys, argv: &argv, read_only })
+        run(ctx, h, store, &Call { sha, script, keys: &keys, argv: &argv, mode })
     });
     match reply {
         Some(bytes) => out.extend_from_slice(&bytes),
@@ -165,7 +177,7 @@ struct Call<'a> {
     script: &'a [u8],
     keys: &'a [&'a [u8]],
     argv: &'a [&'a [u8]],
-    read_only: bool,
+    mode: Mode,
 }
 
 fn run(ctx: &Ctx<'_>, h: &mut LuaHost<Store>, store: &mut Store, c: &Call<'_>) -> Vec<u8> {
@@ -173,7 +185,7 @@ fn run(ctx: &Ctx<'_>, h: &mut LuaHost<Store>, store: &mut Store, c: &Call<'_>) -
         Ok(f) => f,
         Err(reply) => return reply,
     };
-    let mut gates = match before_run(ctx, store, flags, c.read_only) {
+    let mut gates = match before_run(ctx, store, flags, c.mode.read_only) {
         Ok(g) => g,
         Err(reply) => return reply,
     };
@@ -181,7 +193,8 @@ fn run(ctx: &Ctx<'_>, h: &mut LuaHost<Store>, store: &mut Store, c: &Call<'_>) -
     use crate::state::{IDX_NONEMPTY, TABLE_NONEMPTY, VIEW_NONEMPTY};
     gates.upkeep = bits & (IDX_NONEMPTY | TABLE_NONEMPTY | VIEW_NONEMPTY) != 0;
     let upkeep = gates.upkeep;
-    let read_only = c.read_only || flags.is_some_and(|f| f.no_writes());
+    let read_only = c.mode.read_only || flags.is_some_and(|f| f.no_writes());
+    h.set_resp3_replies(c.mode.resp3);
     // the script is recorded by what its writes did, not by its text
     kevy_rt::propagation::script_begin();
     let reply = crate::cmd_lua_call::with_gates(gates, || {
@@ -292,8 +305,9 @@ fn cmd_evalsha<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,
     out: &mut Vec<u8>,
-    read_only: bool,
+    mode: Mode,
 ) {
+    let read_only = mode.read_only;
     if args.len() < 3 {
         wrong_args(out, if read_only { "evalsha_ro" } else { "evalsha" });
         return;
@@ -310,7 +324,7 @@ fn cmd_evalsha<A: ArgvView + ?Sized>(
         encode_error(out, "NOSCRIPT No matching script. Please use EVAL.");
         return;
     };
-    let call = Call { sha, script: &source, keys: &keys, argv: &argv, read_only };
+    let call = Call { sha, script: &source, keys: &keys, argv: &argv, mode };
     match with_host(ctx, |h| run(ctx, h, store, &call)) {
         Some(bytes) => out.extend_from_slice(&bytes),
         None => emit_reentry_err(out),

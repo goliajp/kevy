@@ -68,6 +68,21 @@ impl Bridge {
         self.version = version;
     }
 
+    /// Write scripts' results in RESP3, for a client that has switched to
+    /// it with `HELLO 3`; RESP2 by default. Set before each call that runs
+    /// a script for a client.
+    ///
+    /// ```
+    /// let mut b = kevy_lua::Bridge::with_no_dispatch();
+    /// b.set_resp3_replies(true);
+    /// assert_eq!(b.eval(b"return {double = 1.5}", &[], &[]), b",1.5\r\n");
+    /// b.set_resp3_replies(false);
+    /// assert_eq!(b.eval(b"return {double = 1.5}", &[], &[]), b"$3\r\n1.5\r\n");
+    /// ```
+    pub fn set_resp3_replies(&mut self, on: bool) {
+        self.resp3_replies = on;
+    }
+
     /// Override the per-Vm instruction budget (~5 s ≈ 200 M instr by
     /// default). `0` disables the cap (unlimited execution).
     ///
