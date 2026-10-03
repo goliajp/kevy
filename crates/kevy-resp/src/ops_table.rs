@@ -360,6 +360,8 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("GEOPOS",       RD, NG,   None,            None,    SERVER),
     op("GEORADIUS",    WR, GROW, None,            None,    SERVER | REPLAY),
     op("GEORADIUSBYMEMBER", WR, GROW, None,       None,    SERVER | REPLAY),
+    op("GEORADIUS_RO", RD, NG,   None,            None,    SERVER),
+    op("GEORADIUSBYMEMBER_RO", RD, NG, None,      None,    SERVER),
     op("GEOSEARCH",    RD, NG,   None,            None,    SERVER),
     op("GEOSEARCHSTORE", WR, GROW, None,          None,    SERVER | REPLAY),
     // ---- keyspace -------------------------------------------------------

@@ -39,7 +39,7 @@ use std::rc::Rc;
 /// Dispatch callable shape. The `read_only` flag is set by
 /// [`crate::Bridge::eval_ro`] / [`crate::Bridge::evalsha_ro`]; the
 /// dispatcher is responsible for rejecting write commands with
-/// `-READONLY can't write against a read-only script\r\n` (kevy-rt
+/// `-ERR Write commands are not allowed from read-only scripts.\r\n` (kevy-rt
 /// owns the canonical command-flag table and does this check
 /// natively). Tests provide a minimal in-memory dispatcher that
 /// hard-codes a few write commands.

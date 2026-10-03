@@ -203,7 +203,7 @@ fn eval_ro_blocks_set() {
         &mut store,
         &argv(&[b"EVAL_RO", b"return redis.call('SET', KEYS[1], 'v')", b"1", b"k"]),
     );
-    assert!(reply.starts_with(b"-READONLY "));
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed from read-only scripts."));
 }
 
 #[test]
@@ -225,7 +225,7 @@ fn eval_ro_blocks_del() {
         &mut store,
         &argv(&[b"EVAL_RO", b"return redis.call('DEL', KEYS[1])", b"1", b"k"]),
     );
-    assert!(reply.starts_with(b"-READONLY "));
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed from read-only scripts."));
     // Key still present.
     assert_eq!(dispatch(&mut store, &argv(&[b"EXISTS", b"k"])), b":1\r\n");
 }
@@ -237,8 +237,8 @@ fn eval_ro_blocks_incrby_via_pcall_returns_err_table() {
         &mut store,
         &argv(&[b"EVAL_RO", b"return redis.pcall('INCRBY', KEYS[1], 5)", b"1", b"counter"]),
     );
-    // pcall catches the error → {err = "READONLY ..."} → -READONLY ...
-    assert!(reply.starts_with(b"-READONLY "));
+    // pcall catches the error → {err = "ERR Write ..."} → -ERR Write ...
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed from read-only scripts."));
 }
 
 #[test]
@@ -251,7 +251,7 @@ fn evalsha_ro_blocks_write_in_cached_script() {
     );
     let sha_hex = load_reply[5..45].to_vec();
     let ro = dispatch(&mut store, &argv(&[b"EVALSHA_RO", &sha_hex, b"1", b"k", b"v"]));
-    assert!(ro.starts_with(b"-READONLY "));
+    assert!(ro.starts_with(b"-ERR Write commands are not allowed from read-only scripts."));
     // Same SHA via writeable EVALSHA works.
     let rw = dispatch(&mut store, &argv(&[b"EVALSHA", &sha_hex, b"1", b"k", b"v"]));
     assert_eq!(rw, b"+OK\r\n");
@@ -264,7 +264,7 @@ fn eval_writeable_resumes_after_eval_ro() {
         &mut store,
         &argv(&[b"EVAL_RO", b"return redis.call('SET', KEYS[1], 'v')", b"1", b"k"]),
     );
-    assert!(r1.starts_with(b"-READONLY "));
+    assert!(r1.starts_with(b"-ERR Write commands are not allowed from read-only scripts."));
     // The next non-RO EVAL writes fine — the read_only flag was
     // cleared by the LuaHost::eval_ro RAII guard.
     let r2 = dispatch(

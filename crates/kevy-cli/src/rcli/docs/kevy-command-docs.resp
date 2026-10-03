@@ -1,4 +1,4 @@
-*528
+*536
 $4
 KEYS
 *14
@@ -6071,6 +6071,70 @@ flags
 *1
 $5
 write
+$20
+GEORADIUSBYMEMBER_RO
+*14
+$7
+summary
+$76
+Legacy radius search around an existing member, read-only: STORE is refused.
+$5
+since
+$5
+7.6.0
+$5
+group
+$3
+geo
+$6
+syntax
+$114
+GEORADIUSBYMEMBER_RO key member radius m|km|mi|ft [WITHCOORD] [WITHDIST] [WITHHASH] [COUNT count [ANY]] [ASC|DESC]
+$10
+complexity
+$34
+O(log N + C), as GEORADIUSBYMEMBER
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$8
+readonly
+$12
+GEORADIUS_RO
+*14
+$7
+summary
+$70
+Legacy radius search around a coordinate, read-only: STORE is refused.
+$5
+since
+$5
+7.6.0
+$5
+group
+$3
+geo
+$6
+syntax
+$118
+GEORADIUS_RO key longitude latitude radius m|km|mi|ft [WITHCOORD] [WITHDIST] [WITHHASH] [COUNT count [ANY]] [ASC|DESC]
+$10
+complexity
+$26
+O(log N + C), as GEORADIUS
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$8
+readonly
 $9
 GEOSEARCH
 *14
@@ -7531,6 +7595,70 @@ flags
 *1
 $5
 write
+$10
+EVALSHA_RO
+*14
+$7
+summary
+$75
+Run a cached Lua script by its SHA1 digest, refusing any write it attempts.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+script
+$6
+syntax
+$55
+EVALSHA_RO sha1 numkeys [key [key ...]] [arg [arg ...]]
+$10
+complexity
+$41
+O(1) cache lookup, then identical to EVAL
+$6
+compat
+$73
+differs: same instruction-budget model as EVAL (no -BUSY, no SCRIPT KILL)
+$5
+flags
+*1
+$8
+readonly
+$7
+EVAL_RO
+*14
+$7
+summary
+$61
+Run a Lua script server-side, refusing any write it attempts.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+script
+$6
+syntax
+$54
+EVAL_RO script numkeys [key [key ...]] [arg [arg ...]]
+$10
+complexity
+$43
+O(compile + the script's own work), as EVAL
+$6
+compat
+$134
+differs: same instruction-budget model as EVAL (no -BUSY, no SCRIPT KILL); a redis.call touching another shard's key returns CROSSSLOT
+$5
+flags
+*1
+$8
+readonly
 $6
 SCRIPT
 *14

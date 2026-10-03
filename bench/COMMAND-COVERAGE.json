@@ -680,16 +680,6 @@
       "rfc": "2026-09-07-compat-surface",
       "reason": "MUST: the other half of a family kevy already implements. BZPOPMIN answers and BZPOPMAX does not; ZPOPMIN answers and ZPOPMAX does not. A half-built family passes a smoke test and fails in production."
     },
-    "read-only aliases": {
-      "prefixes": [
-        "EVAL_RO",
-        "EVALSHA_RO",
-        "GEORADIUS_RO",
-        "GEORADIUSBYMEMBER_RO"
-      ],
-      "rfc": "2026-09-07-compat-surface",
-      "reason": "MUST: free aliases over implementations that already exist; they exist so a client can route a read to a replica."
-    },
     "SORT": {
       "prefixes": [
         "SORT",

@@ -45,7 +45,7 @@ fn make_lua_host(state: Arc<RuntimeState>, my_shard: usize) -> LuaHost<Store> {
 /// The `redis.call` dispatch closure body: enforcement checks, then
 /// route the inner argv through `crate::dispatch::dispatch_into`.
 /// EVAL_RO / EVALSHA_RO write rejection: a read-only script calling
-/// a write verb answers -READONLY (Redis semantics).
+/// a write verb answers the error Redis gives.
 fn read_only_violation(argv: &[&[u8]], read_only: bool) -> Option<Vec<u8>> {
     if !read_only {
         return None;
@@ -53,7 +53,7 @@ fn read_only_violation(argv: &[&[u8]], read_only: bool) -> Option<Vec<u8>> {
     let cmd = argv.first()?;
     let mut buf = [0u8; 32];
     if crate::cmd::is_write_verb(crate::cmd::upper_verb(cmd, &mut buf)) {
-        return Some(b"-READONLY can't write against a read-only script\r\n".to_vec());
+        return Some(b"-ERR Write commands are not allowed from read-only scripts.\r\n".to_vec());
     }
     None
 }

@@ -208,7 +208,7 @@ impl Bridge {
     /// command name at index 0) plus a `read_only` flag and must
     /// return RESP reply bytes. When `read_only` is true the
     /// dispatcher MUST reject write commands with
-    /// `-READONLY can't write against a read-only script\r\n` so
+    /// `-ERR Write commands are not allowed from read-only scripts.\r\n` so
     /// `EVAL_RO` / `EVALSHA_RO` deliver Redis semantics. kevy-rt
     /// owns the canonical command-flag table and does this check
     /// natively in production; tests provide a stub dispatcher
@@ -356,7 +356,7 @@ impl Bridge {
     /// Read-only variant of [`Bridge::eval`]. The dispatcher receives
     /// `read_only = true` for every `redis.call` from this script;
     /// kevy-rt rejects write commands with
-    /// `-READONLY can't write against a read-only script\r\n`.
+    /// `-ERR Write commands are not allowed from read-only scripts.\r\n`.
     /// Redis 7.0+ `EVAL_RO`.
     ///
     /// All other semantics (KEYS / ARGV / SHA1 cache fill /
@@ -366,14 +366,14 @@ impl Bridge {
     /// // the host sees the read-only flag and refuses writes under it
     /// let mut b = kevy_lua::Bridge::new(|argv: &[&[u8]], read_only: bool| {
     ///     if read_only && argv[0] == b"SET" {
-    ///         b"-READONLY can't write against a read-only script\r\n".to_vec()
+    ///         b"-ERR Write commands are not allowed from read-only scripts.\r\n".to_vec()
     ///     } else {
     ///         b"+OK\r\n".to_vec()
     ///     }
     /// });
     /// let script = b"return redis.pcall('SET', KEYS[1], 'v')";
     /// assert_eq!(b.eval(script, &[b"k"], &[]), b"+OK\r\n");
-    /// assert!(b.eval_ro(script, &[b"k"], &[]).starts_with(b"-READONLY"));
+    /// assert!(b.eval_ro(script, &[b"k"], &[]).starts_with(b"-ERR Write commands are not allowed"));
     /// ```
     pub fn eval_ro(&mut self, script: &[u8], keys: &[&[u8]], args: &[&[u8]]) -> Reply {
         self.read_only.set(true);

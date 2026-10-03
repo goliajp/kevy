@@ -343,7 +343,7 @@ fn make_stub_dispatch() -> (StubStore, impl Fn(&[&[u8]], bool) -> Vec<u8> + 'sta
         }
         let cmd: Vec<u8> = argv[0].iter().map(|b| b.to_ascii_uppercase()).collect();
         if read_only && is_write_command(&cmd) {
-            return b"-READONLY can't write against a read-only script\r\n".to_vec();
+            return b"-ERR Write commands are not allowed from read-only scripts.\r\n".to_vec();
         }
         let store = &mut *store_in.borrow_mut();
         match cmd.as_slice() {
@@ -780,8 +780,8 @@ fn eval_ro_blocks_write_command() {
     let (_store, dispatch) = make_stub_dispatch();
     let mut b = Bridge::new(dispatch);
     let reply = b.eval_ro(b"return redis.call('SET', KEYS[1], 'v')", &[b"k"], &[]);
-    // SET → -READONLY ... → raised as Lua error → wrapped as -READONLY.
-    assert!(reply.starts_with(b"-READONLY "));
+    // SET → -ERR Write ... → raised as Lua error → surfaced as the same error.
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed"));
 }
 
 #[test]
@@ -790,7 +790,7 @@ fn eval_ro_blocks_del_command() {
     store.borrow_mut().insert(b"k".to_vec(), b"v".to_vec());
     let mut b = Bridge::new(dispatch);
     let reply = b.eval_ro(b"return redis.call('DEL', KEYS[1])", &[b"k"], &[]);
-    assert!(reply.starts_with(b"-READONLY "));
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed"));
     // Key still present.
     assert!(store.borrow().contains_key(&b"k".to_vec()));
 }
@@ -800,8 +800,8 @@ fn eval_ro_pcall_returns_err_table_on_write() {
     let (_store, dispatch) = make_stub_dispatch();
     let mut b = Bridge::new(dispatch);
     let reply = b.eval_ro(b"return redis.pcall('SET', KEYS[1], 'v')", &[b"k"], &[]);
-    // pcall caught the error → {err = "READONLY ..."} → -READONLY ...
-    assert!(reply.starts_with(b"-READONLY "));
+    // pcall caught the error → {err = "ERR Write ..."} → -ERR Write ...
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed"));
 }
 
 #[test]
@@ -810,7 +810,7 @@ fn eval_following_eval_ro_resumes_write_access() {
     let mut b = Bridge::new(dispatch);
     // First call read-only → blocked.
     let r1 = b.eval_ro(b"return redis.call('SET', 'k', 'v')", &[], &[]);
-    assert!(r1.starts_with(b"-READONLY "));
+    assert!(r1.starts_with(b"-ERR Write commands are not allowed"));
     // Second call without _ro → write works.
     let r2 = b.eval(b"return redis.call('SET', 'k', 'v')", &[], &[]);
     assert_eq!(r2, b"+OK\r\n");
@@ -822,7 +822,7 @@ fn evalsha_ro_blocks_write_in_cached_script() {
     let mut b = Bridge::new(dispatch);
     let sha = b.script_load(b"return redis.call('SET', KEYS[1], ARGV[1])");
     let reply = b.evalsha_ro(sha, &[b"k"], &[b"v"]);
-    assert!(reply.starts_with(b"-READONLY "));
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed"));
     // Same script via regular EVALSHA writes fine.
     let reply2 = b.evalsha(sha, &[b"k"], &[b"v"]);
     assert_eq!(reply2, b"+OK\r\n");
