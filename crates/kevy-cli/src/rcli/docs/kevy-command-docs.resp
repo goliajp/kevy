@@ -1,4 +1,4 @@
-*504
+*506
 $4
 KEYS
 *14
@@ -1490,6 +1490,38 @@ $6
 syntax
 $25
 INCRBYFLOAT key increment
+$10
+complexity
+$4
+O(1)
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$6
+INCREX
+*14
+$7
+summary
+$97
+Increment a number within bounds, optionally saturating, and set its expiration in the same call.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+string
+$6
+syntax
+$187
+INCREX key [BYINT increment | BYFLOAT increment] [SATURATE] [LBOUND min] [UBOUND max] [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | PERSIST] [ENX]
 $10
 complexity
 $4

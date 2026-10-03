@@ -28,6 +28,7 @@ pub(crate) const ESTORE_OPS: &[&str] = &[
     "INCR",
     "INCRBY",
     "INCRBYFLOAT",
+    "INCREX",
     "LCS",
     "LPUSHX",
     "MGET",

@@ -40,12 +40,37 @@ fn events<A: ArgvView + ?Sized>(
         return Some(Notify::Suppress);
     }
     popped(cmd, args, effect)
+        .or_else(|| increx(cmd, args, effect))
         .or_else(|| deadlines(cmd, args, store))
         .or_else(|| written(cmd, args, reply))
 }
 
 fn one(class: NotifyKind, event: &'static str, key: &[u8]) -> Option<Notify> {
     Some(Notify::Events(vec![(class, event, key.to_vec())]))
+}
+
+/// `INCREX`, read off the `SET` or `DEL` it is recorded as: the increment,
+/// then `expire` for a deadline it set or `persist` for one it removed;
+/// only `del` when its deadline had passed.
+fn increx<A: ArgvView + ?Sized>(cmd: &[u8], args: &A, effect: &Effect) -> Option<Notify> {
+    let Effect::Record(r) = effect else { return None };
+    if cmd != b"INCREX" {
+        return None;
+    }
+    let key = &args[1];
+    if r[0] == b"DEL" {
+        return one(NotifyKind::Generic, "del", key);
+    }
+    // an option value equal to `BYFLOAT` would have failed to parse
+    let float = (2..args.len()).any(|i| args[i].eq_ignore_ascii_case(b"BYFLOAT"));
+    let mut ev =
+        vec![(NotifyKind::String, if float { "incrbyfloat" } else { "incrby" }, key.to_vec())];
+    match r.get(3).map(Vec::as_slice) {
+        Some(b"PXAT") => ev.push((NotifyKind::Generic, "expire", key.to_vec())),
+        None => ev.push((NotifyKind::Generic, "persist", key.to_vec())),
+        _ => {}
+    }
+    Some(Notify::Events(ev))
 }
 
 /// The writes that may set a deadline: `expire` after what they wrote, or

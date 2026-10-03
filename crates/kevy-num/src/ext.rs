@@ -43,6 +43,17 @@ enum Value {
 }
 
 impl LongDouble {
+    /// The largest finite value, `LDBL_MAX`; its negation is the lowest.
+    ///
+    /// ```
+    /// use kevy_num::LongDouble;
+    /// let big = LongDouble::parse_exact(b"1.1897314953572317650e4932").unwrap();
+    /// assert_eq!(LongDouble::MAX.compare(&big), Some(core::cmp::Ordering::Equal));
+    /// assert!(!(LongDouble::MAX + LongDouble::MAX).is_finite());
+    /// ```
+    pub const MAX: LongDouble =
+        LongDouble { negative: false, value: Value::Finite { m: u64::MAX, e: MAX_EXP } };
+
     /// `b` as a long double when all of it is one `strtold` literal: no
     /// white space around it, not NaN, and inside the format's range.
     /// Infinities pass.
@@ -78,6 +89,38 @@ impl LongDouble {
     /// ```
     pub fn is_finite(&self) -> bool {
         matches!(self.value, Value::Zero | Value::Finite { .. })
+    }
+
+    /// How the two values order, as C compares two `long double`s: `-0`
+    /// and `0` are equal, and a NaN orders with nothing.
+    ///
+    /// ```
+    /// use core::cmp::Ordering;
+    /// use kevy_num::LongDouble;
+    /// let (a, b) = (LongDouble::from(-0.0), LongDouble::from(0.0));
+    /// assert_eq!(a.compare(&b), Some(Ordering::Equal));
+    /// assert_eq!(LongDouble::from(1.5).compare(&b), Some(Ordering::Greater));
+    /// assert_eq!(LongDouble::from(f64::NAN).compare(&b), None);
+    /// ```
+    pub fn compare(&self, o: &LongDouble) -> Option<core::cmp::Ordering> {
+        use core::cmp::Ordering;
+        let magnitude = |v: &LongDouble| match v.value {
+            Value::Zero => Some((0u8, 0i64, 0u64)),
+            Value::Finite { m, e } => Some((1, e, m)),
+            Value::Infinite => Some((2, 0, 0)),
+            Value::NotANumber => None,
+        };
+        let (a, b) = (magnitude(self)?, magnitude(o)?);
+        if a.0 == 0 && b.0 == 0 {
+            return Some(Ordering::Equal);
+        }
+        let sign = |v: &LongDouble, m: (u8, i64, u64)| v.negative && m.0 != 0;
+        Some(match (sign(self, a), sign(o, b)) {
+            (false, false) => a.cmp(&b),
+            (true, true) => b.cmp(&a),
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+        })
     }
 
     /// Append the value as C's `printf("%.<decimals>Lf")` prints it.
@@ -141,6 +184,22 @@ impl From<f64> for LongDouble {
             Value::Finite { m: f << lz, e: e - i64::from(lz) }
         };
         LongDouble { negative, value }
+    }
+}
+
+/// The same value with the other sign; exact.
+///
+/// ```
+/// use kevy_num::LongDouble;
+/// let mut out = Vec::new();
+/// (-LongDouble::from(2.5)).write_fixed(&mut out, 1);
+/// assert_eq!(out, b"-2.5");
+/// ```
+impl core::ops::Neg for LongDouble {
+    type Output = LongDouble;
+
+    fn neg(self) -> LongDouble {
+        LongDouble { negative: !self.negative, value: self.value }
     }
 }
 

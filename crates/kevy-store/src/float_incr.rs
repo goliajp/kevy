@@ -12,7 +12,7 @@ use crate::{Entry, Store, StoreError};
 
 /// The text Redis stores for `v`: `%.17Lf` without trailing zeros or a
 /// bare point, and a negative zero as `0`.
-fn human(v: LongDouble) -> Vec<u8> {
+pub(crate) fn human(v: LongDouble) -> Vec<u8> {
     let mut out = Vec::with_capacity(24);
     v.write_fixed(&mut out, 17);
     if out.contains(&b'.') {

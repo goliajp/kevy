@@ -222,6 +222,7 @@ c("hvals", 2, &["readonly"], 1, 1, 1, &["@read", "@hash", "@slow"], &["nondeterm
 c("incr", 2, &["write", "denyoom", "fast"], 1, 1, 1, &["@write", "@string", "@fast"], &[], &[k("", &["RW", "access", "update"], Begin::Index(1), Find::Range(0, 1, 0))], &[]),
 c("incrby", 3, &["write", "denyoom", "fast"], 1, 1, 1, &["@write", "@string", "@fast"], &[], &[k("", &["RW", "access", "update"], Begin::Index(1), Find::Range(0, 1, 0))], &[]),
 c("incrbyfloat", 3, &["write", "denyoom", "fast"], 1, 1, 1, &["@write", "@string", "@fast"], &[], &[k("", &["RW", "access", "update"], Begin::Index(1), Find::Range(0, 1, 0))], &[]),
+c("increx", -2, &["write", "denyoom", "fast"], 1, 1, 1, &["@write", "@string", "@fast"], &[], &[k("", &["RW", "access", "update"], Begin::Index(1), Find::Range(0, 1, 0))], &[]),
 c("info", -1, &["loading", "stale"], 0, 0, 0, &["@slow", "@dangerous"], &["nondeterministic_output", "request_policy:all_shards", "response_policy:special"], &[], &[]),
 c("keys", 2, &["readonly"], 0, 0, 0, &["@keyspace", "@read", "@slow", "@dangerous"], &["request_policy:all_shards", "nondeterministic_output_order"], &[], &[]),
 c("lcs", -3, &["readonly"], 1, 2, 1, &["@read", "@string", "@slow"], &[], &[k("", &["RO", "access"], Begin::Index(1), Find::Range(1, 1, 0))], &[]),

@@ -252,3 +252,41 @@ fn zadd_and_set_options_match_in_any_case() {
     assert_eq!(run(&mut s, "SET k v Nx").1, b"$-1\r\n");
     assert!(run(&mut s, "SET k v bogus").1.starts_with(b"-ERR syntax"));
 }
+
+/// `INCREX` is recorded as a `SET` (or `DEL`) that, replayed on the state
+/// it started from, leaves the same value and deadline.
+#[test]
+fn increx_is_recorded_as_the_set_it_amounts_to() {
+    let cases: &[(&str, Option<&str>)] = &[
+        ("INCREX k BYINT 2", Some("SET k 7 KEEPTTL")),
+        ("INCREX k BYINT 2 EX 50 ENX", Some("SET k 7 KEEPTTL")),
+        ("INCREX k BYINT 2 PERSIST", Some("SET k 7")),
+        ("INCREX k BYFLOAT 0.5 PXAT 99999999999999", Some("SET k 5.5 PXAT 99999999999999")),
+        ("INCREX k BYINT 2 PXAT 1", Some("DEL k")),
+        ("INCREX k BYINT 2 UBOUND 6 EX 50", None),
+    ];
+    for &(cmd, want) in cases {
+        let start = || {
+            let mut s = Store::new();
+            run(&mut s, "SET k 5 PXAT 99999999999000");
+            s
+        };
+        let (mut live, mut replayed) = (start(), start());
+        let (effect, _) = run(&mut live, cmd);
+        match (effect, want) {
+            (Some(Effect::Record(r)), Some(w)) => {
+                let w: Vec<Vec<u8>> = w.split(' ').map(|a| a.as_bytes().to_vec()).collect();
+                assert_eq!(r, w, "{cmd}");
+                let line = String::from_utf8(r.join(&b' ')).unwrap();
+                run(&mut replayed, &line);
+            }
+            (effect, None) => assert_eq!(effect, Some(Effect::Unchanged), "{cmd}"),
+            (effect, _) => panic!("{cmd}: {effect:?}"),
+        }
+        assert_eq!(live.get(b"k").unwrap(), replayed.get(b"k").unwrap(), "{cmd}");
+        // each store reads the clock to turn its deadline back into unix time
+        let (a, b) = (live.deadline_unix_ms(b"k"), replayed.deadline_unix_ms(b"k"));
+        assert_eq!(a.is_some(), b.is_some(), "{cmd}");
+        assert!(a.zip(b).is_none_or(|(a, b)| a.abs_diff(b) <= 1), "{cmd}: {a:?} {b:?}");
+    }
+}

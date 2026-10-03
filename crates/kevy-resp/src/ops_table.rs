@@ -185,6 +185,7 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("INCR",         WR, GROW, Some(N::String), None,    SERVER | ESTORE | PIPE | ATOMIC | REPLAY),
     op("INCRBY",       WR, GROW, Some(N::String), None,    SERVER | ESTORE | PIPE | ATOMIC | REPLAY),
     op("INCRBYFLOAT",  WR, GROW, Some(N::String), None,    SERVER | ESTORE | REPLAY),
+    op("INCREX",       WR, GROW, Some(N::String), None,    SERVER | ESTORE | REPLAY),
     op("MGET",         RD, NG,   None,            None,    SERVER | ESTORE),
     op("MSET",         WR, GROW, None,            None,    SERVER | ESTORE | REPLAY),
     op("MSETNX",       WR, GROW, None,            None,    SERVER | ESTORE | REPLAY),

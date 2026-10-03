@@ -26,7 +26,7 @@ pub(crate) enum Cond<'a> {
 
 /// What becomes of the deadline.
 #[derive(Clone, Copy)]
-enum Ttl<'a> {
+pub(crate) enum Ttl<'a> {
     Clear,
     Keep,
     Persist,
@@ -52,7 +52,7 @@ struct Opts<'a> {
 /// A deadline the options asked for: milliseconds from now, or a unix
 /// time in milliseconds.
 #[derive(Clone, Copy)]
-enum Deadline {
+pub(crate) enum Deadline {
     In(u64),
     At(u64),
 }
@@ -107,7 +107,7 @@ fn parse<A: ArgvView + ?Sized>(args: &A, from: usize, set: bool) -> Option<Opts<
 /// The deadline `ttl` names, checked as Redis checks it: a positive
 /// number whose milliseconds, from now for the relative forms, still fit
 /// an `i64`.
-fn deadline(ttl: Ttl<'_>, cmd: &str) -> Result<Option<Deadline>, String> {
+pub(crate) fn deadline(ttl: Ttl<'_>, cmd: &str) -> Result<Option<Deadline>, String> {
     let (raw, secs, relative) = match ttl {
         Ttl::Ex(v) => (v, true, true),
         Ttl::Px(v) => (v, false, true),
@@ -129,7 +129,7 @@ fn deadline(ttl: Ttl<'_>, cmd: &str) -> Result<Option<Deadline>, String> {
     Ok(Some(if relative { Deadline::In(ms as u64) } else { Deadline::At(ms as u64) }))
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     kevy_store::now_unix_ms()
 }
 

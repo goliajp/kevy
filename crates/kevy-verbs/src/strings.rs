@@ -28,6 +28,7 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
         b"SET" => crate::set_options::set(store, args, out),
         b"DIGEST" => crate::digest::exec(store, args, out),
         b"DELEX" => crate::delex::delex(store, args, out),
+        b"INCREX" => crate::increx::increx(store, args, out),
         b"APPEND" => {
             if args.len() == 3 {
                 emit_int_result(store.append(&args[1], &args[2]).map(|n| n as i64), out);

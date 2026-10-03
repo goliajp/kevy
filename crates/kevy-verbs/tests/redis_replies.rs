@@ -158,3 +158,10 @@ fn stored_integers_parse_as_redis_parses_them() {
 fn delex_matches_redis() {
     assert_eq!(run_table(include_str!("data/redis_delex.txt")), 45);
 }
+
+/// `INCREX`: bounds, saturation, the deadline options and the order its
+/// errors come in.
+#[test]
+fn increx_matches_redis() {
+    assert_eq!(run_table(include_str!("data/redis_increx.txt")), 216);
+}

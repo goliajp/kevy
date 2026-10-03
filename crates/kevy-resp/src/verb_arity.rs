@@ -143,6 +143,7 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("INCR", 2),
     ("INCRBY", 3),
     ("INCRBYFLOAT", 3),
+    ("INCREX", -2),
     ("INFO", -1),
     ("KEYS", 2),
     ("LCS", -3),

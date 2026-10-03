@@ -40,6 +40,7 @@ pub mod geo;
 mod hash;
 mod hash_ttl;
 mod hll;
+mod increx;
 mod keyspace;
 mod lcs;
 mod list;

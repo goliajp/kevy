@@ -194,6 +194,7 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "INCR",
     "INCRBY",
     "INCRBYFLOAT",
+    "INCREX",
     "LCS",
     "LPUSHX",
     "MGET",

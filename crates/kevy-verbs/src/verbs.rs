@@ -153,6 +153,7 @@ registry! {
     b"INCR" WR,
     b"INCRBY" WR,
     b"INCRBYFLOAT" WR,
+    b"INCREX" WR,
     b"LCS" RD,
     b"LINDEX" RD,
     b"LINSERT" WR,

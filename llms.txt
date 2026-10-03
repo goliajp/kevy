@@ -35,7 +35,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - [WASM / browser](docs/wasm.md) · [Electron apps](docs/electron.md) · [Tauri apps](docs/tauri.md) · [IoT / embedded tiers](docs/iot.md)
 - [Error contract](docs/error-replies.md) · [Tuning](docs/tuning.md)
 
-## Verbs (252 total)
+## Verbs (253 total)
 
 ### scan
 
@@ -187,6 +187,9 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
   - complexity: O(1)
   - compat: full
 - `INCRBYFLOAT key increment` [write] — Increment the float value of a key by the given amount.
+  - complexity: O(1)
+  - compat: full
+- `INCREX key [BYINT increment | BYFLOAT increment] [SATURATE] [LBOUND min] [UBOUND max] [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | PERSIST] [ENX]` [write] — Increment a number within bounds, optionally saturating, and set its expiration in the same call.
   - complexity: O(1)
   - compat: full
 - `MGET key [key ...]` [readonly] — Return the values of multiple keys (cross-shard gather).
