@@ -269,6 +269,31 @@ fn stream_groups_snapshot_round_trip() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// A pending row `XNACK` released survives a snapshot released: no
+/// consumer named by the empty string is made for it, and the consumer
+/// that held it counts one fewer.
+#[test]
+fn released_pending_rows_snapshot_round_trip() {
+    let path = temp_file("released");
+    let mut src = grouped_stream_store();
+    let ids = [StreamId::new(1, 1), StreamId::new(2, 1)];
+    src.xnack(b"st", b"g", &ids, kevy_store::NackMode::Fatal, None, false).unwrap();
+    save_snapshot(&src, &path).unwrap();
+
+    let mut dst = Store::new();
+    load_snapshot(&mut dst, &path).unwrap();
+    let g = dst.stream_group_peek(b"st", b"g").unwrap();
+    for id in ids {
+        let p = g.pending_entry(id).unwrap();
+        assert!(p.is_released() && p.consumer.is_empty(), "{id:?}");
+        assert_eq!(p.delivery_count, i64::MAX.unsigned_abs(), "{id:?}");
+    }
+    assert!(g.consumer(b"").is_none());
+    assert_eq!(g.consumer(b"c1").unwrap().pending_count(), 0);
+    assert_eq!(g.consumer(b"c2").unwrap().pending_count(), 1);
+    let _ = std::fs::remove_file(&path);
+}
+
 /// A v3 file (pre-groups format) must still load — entries + scalars
 /// present, group map empty. Hand-encoded bytes pin the v3 layout.
 #[test]

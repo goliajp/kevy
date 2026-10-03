@@ -232,16 +232,18 @@ impl StreamData {
             let mut pel: BTreeMap<StreamId, PelEntry> = BTreeMap::new();
             for (ms, seq, consumer, delivery_time_ms, delivery_count) in lg.pel {
                 let consumer = SmallBytes::from_vec(consumer);
-                if consumers.get(consumer.as_slice()).is_none() {
-                    consumers.insert(consumer.clone(), ConsumerState::new(consumer.as_slice(), 0));
+                let row = PelEntry { consumer: consumer.clone(), delivery_time_ms, delivery_count };
+                // a released entry has no owner to make or to count it toward
+                if !row.is_released() {
+                    if consumers.get(consumer.as_slice()).is_none() {
+                        consumers
+                            .insert(consumer.clone(), ConsumerState::new(consumer.as_slice(), 0));
+                    }
+                    if let Some(cs) = consumers.get_mut(consumer.as_slice()) {
+                        cs.pel_count += 1;
+                    }
                 }
-                if let Some(cs) = consumers.get_mut(consumer.as_slice()) {
-                    cs.pel_count += 1;
-                }
-                pel.insert(
-                    StreamId::new(ms, seq),
-                    PelEntry { consumer, delivery_time_ms, delivery_count },
-                );
+                pel.insert(StreamId::new(ms, seq), row);
             }
             for (name, at) in lg.active {
                 if let Some(cs) = consumers.get_mut(name.as_slice()) {

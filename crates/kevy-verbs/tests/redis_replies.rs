@@ -173,6 +173,14 @@ fn stream_deletions_mind_group_references() {
     assert_eq!(run_table(include_str!("data/redis_stream_delex.txt")), 124);
 }
 
+/// `XNACK`: pending entries released to their group, and what the
+/// other group commands make of a released entry.
+#[cfg(feature = "streams-geo")]
+#[test]
+fn xnack_matches_redis() {
+    assert_eq!(run_table(include_str!("data/redis_xnack.txt")), 164);
+}
+
 /// `HGETDEL`, `HGETEX`, `HSETEX`: fields read or written with their TTLs,
 /// the option grammar and which errors come first.
 #[test]

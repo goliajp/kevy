@@ -713,7 +713,6 @@
         "BLMOVEM",
         "SUNIONCARD",
         "SDIFFCARD",
-        "XNACK",
         "MSETEX"
       ],
       "rfc": "2026-09-07-compat-surface",

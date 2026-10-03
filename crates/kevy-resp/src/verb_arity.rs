@@ -265,6 +265,7 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("XGROUP", -2),
     ("XINFO", -2),
     ("XLEN", 2),
+    ("XNACK", -7),
     ("XPENDING", -3),
     ("XRANGE", -4),
     ("XREAD", -4),

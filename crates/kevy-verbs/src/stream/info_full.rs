@@ -36,7 +36,7 @@ fn emit_group(
     limit: usize,
     proto: RespVersion,
 ) {
-    map_header(out, proto, 7);
+    map_header(out, proto, 8);
     field(out, "name");
     encode_bulk(out, name);
     field(out, "last-delivered-id");
@@ -44,13 +44,16 @@ fn emit_group(
     emit_read_and_lag(out, s, g, proto);
     field(out, "pel-count");
     encode_integer(out, g.pending_count() as i64);
+    field(out, "nacked-count");
+    encode_integer(out, g.pending_range(..).filter(|(_, p)| p.is_released()).count() as i64);
     field(out, "pending");
     encode_array_len(out, g.pending_count().min(limit) as i64);
     for (id, p) in g.pending_range(..).take(limit) {
         encode_array_len(out, 4);
         encode_id(out, id);
         encode_bulk(out, p.consumer.as_slice());
-        encode_integer(out, p.delivery_time_ms as i64);
+        // a released entry was delivered at no time
+        encode_integer(out, if p.is_released() { 0 } else { p.delivery_time_ms as i64 });
         encode_integer(out, i64::try_from(p.delivery_count).unwrap_or(i64::MAX));
     }
     field(out, "consumers");
@@ -62,7 +65,7 @@ fn emit_group(
 fn emit_consumers(out: &mut Vec<u8>, g: &ConsumerGroup, limit: usize, proto: RespVersion) {
     let consumers = sorted_consumers(g);
     let mut held: Vec<Vec<(StreamId, &PelEntry)>> = vec![Vec::new(); consumers.len()];
-    for (id, p) in g.pending_range(..) {
+    for (id, p) in g.pending_range(..).filter(|(_, p)| !p.is_released()) {
         let owner = consumers.binary_search_by_key(&p.consumer.as_slice(), |(name, _)| *name);
         if let Ok(i) = owner
             && held[i].len() < limit

@@ -67,11 +67,7 @@ impl StreamData {
                 let done = self.trim_entries(to, mode, false, &mut gone);
                 for (_, g) in self.groups.iter_mut() {
                     for id in &gone {
-                        if let Some(p) = g.pel.remove(id)
-                            && let Some(c) = g.consumers.get_mut(p.consumer.as_slice())
-                        {
-                            c.pel_count = c.pel_count.saturating_sub(1);
-                        }
+                        g.drop_pending(id);
                     }
                 }
                 done

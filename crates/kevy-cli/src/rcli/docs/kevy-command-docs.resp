@@ -1,4 +1,4 @@
-*516
+*518
 $4
 KEYS
 *14
@@ -5457,6 +5457,38 @@ flags
 *1
 $8
 readonly
+$5
+XNACK
+*14
+$7
+summary
+$99
+Release pending entries back to their consumer group unacknowledged, for another consumer to claim.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+stream
+$6
+syntax
+$87
+XNACK key group SILENT | FAIL | FATAL IDS numids id [id ...] [RETRYCOUNT count] [FORCE]
+$10
+complexity
+$53
+O(N log P) for N ids over a pending list of P entries
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
 $8
 XPENDING
 *14

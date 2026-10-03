@@ -336,6 +336,7 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("XGROUP",       WR, GROW, Some(N::Stream), None,    SERVER | REPLAY | REWRITE),
     op("XINFO",        RD, NG,   None,            None,    SERVER),
     op("XLEN",         RD, NG,   None,            None,    SERVER),
+    op("XNACK",        WR, NG,   Some(N::Stream), None,    SERVER | REPLAY),
     op("XPENDING",     RD, NG,   None,            None,    SERVER),
     op("XRANGE",       RD, NG,   None,            None,    SERVER),
     op("XREAD",        RD, NG,   None,            None,    SERVER),

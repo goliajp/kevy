@@ -206,6 +206,23 @@ pub struct PendingExtendedRow {
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     pub delivery_count: u64,
+    /// Whether no consumer owns the entry (`XNACK` released it): its
+    /// consumer is then empty and its idle time unbounded, which a reply
+    /// shows as `-1`.
+    ///
+    /// ```
+    /// # use kevy_store::*;
+    /// # let mut s = Store::new();
+    /// # let f = vec![(b"f".to_vec(), b"v".to_vec())];
+    /// # s.xadd(b"s", XAddIdSpec::AutoAll, f, MissingStream::Create, 1)?;
+    /// # s.xgroup_create(b"s", b"g", GroupCreateMode::AtId(StreamId::MIN), MissingStream::Refuse)?;
+    /// # s.xreadgroup(b"s", b"g", b"alice", ReadGroupId::New, None, AckMode::Pending, 100)?;
+    /// s.xnack(b"s", b"g", &[StreamId::new(1, 0)], NackMode::Fail, None, false)?;
+    /// let rows = s.xpending_extended(b"s", b"g", None, StreamId::MIN, StreamId::MAX, 10, None, 150)?.unwrap().rows;
+    /// assert!(rows[0].released && rows[0].consumer.is_empty());
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
+    pub released: bool,
 }
 
 impl StreamData {
@@ -218,7 +235,8 @@ impl StreamData {
             _ => None,
         };
         let mut counts: Vec<(Vec<u8>, u64)> = Vec::new();
-        for p in g.pel.values() {
+        // a released entry counts toward the total, toward no consumer
+        for p in g.pel.values().filter(|p| !p.is_released()) {
             if let Some((_, n)) = counts.iter_mut().find(|(name, _)| name == p.consumer.as_slice())
             {
                 *n += 1;
@@ -252,14 +270,14 @@ impl StreamData {
             if rows.len() >= count {
                 break;
             }
-            let idle = now_ms.saturating_sub(p.delivery_time_ms);
+            let idle = p.idle_at(now_ms);
             if let Some(min) = idle_min_ms
                 && idle < min
             {
                 continue;
             }
             if let Some(c) = consumer_filter
-                && p.consumer.as_slice() != c
+                && !p.owned_by(c)
             {
                 continue;
             }
@@ -268,6 +286,7 @@ impl StreamData {
                 consumer: p.consumer.to_vec(),
                 idle_ms: idle,
                 delivery_count: p.delivery_count,
+                released: p.is_released(),
             });
         }
         Some(PendingExtended { rows })

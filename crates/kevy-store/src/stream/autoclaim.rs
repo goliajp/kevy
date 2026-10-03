@@ -60,7 +60,7 @@ impl StreamData {
                 break;
             }
             attempts -= 1;
-            let idle = now_ms.saturating_sub(p.delivery_time_ms);
+            let idle = p.idle_at(now_ms);
             if !self.entries.contains_key(&id) {
                 // claim_one drops a pending entry the stream lost
                 claim_one(g, &self.entries, id, &owner, &opts, now_ms);

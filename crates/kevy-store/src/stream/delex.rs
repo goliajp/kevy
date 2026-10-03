@@ -34,10 +34,7 @@ impl StreamData {
 
     fn drop_refs(&mut self, id: StreamId, dropped: &mut Vec<DroppedRef>) {
         for (name, g) in self.groups.iter_mut() {
-            if let Some(p) = g.pel.remove(&id) {
-                if let Some(c) = g.consumers.get_mut(p.consumer.as_slice()) {
-                    c.pel_count = c.pel_count.saturating_sub(1);
-                }
+            if g.drop_pending(&id).is_some() {
                 dropped.push((name.to_vec(), id));
             }
         }

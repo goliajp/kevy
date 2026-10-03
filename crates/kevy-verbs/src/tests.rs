@@ -28,7 +28,7 @@ fn the_table_is_sorted_and_unique() {
 #[test]
 fn the_feature_rows_are_the_streams_geo_names() {
     let named = VERBS.iter().filter(|v| crate::is_streams_geo(v.name.as_bytes())).count();
-    assert_eq!(named, if cfg!(feature = "streams-geo") { 25 } else { 0 });
+    assert_eq!(named, if cfg!(feature = "streams-geo") { 26 } else { 0 });
     for name in ["GET", "GETEX", "EXPIRE", "PEXPIREAT", "HEXPIRE"] {
         assert!(!crate::is_streams_geo(name.as_bytes()), "{name}");
     }
@@ -389,4 +389,53 @@ fn stream_deletions_record_what_they_did() {
             assert_eq!(run(&mut live, read).1, run(&mut replayed, read).1, "{cmd}: {read}");
         }
     }
+}
+
+/// `XINFO STREAM … FULL` shows a released entry with no consumer and no
+/// delivery time, and counts it as `nacked-count`, as Redis 8.10.2 does.
+/// The stream's head is compared elsewhere: Redis adds idempotent-write
+/// fields there that kevy does not serve.
+#[cfg(feature = "streams-geo")]
+#[test]
+fn xinfo_full_shows_released_entries_as_redis_does() {
+    let mut s = Store::new();
+    for c in ["XADD s 1-0 f v", "XADD s 2-0 f v", "XGROUP CREATE s g 0"] {
+        run(&mut s, c);
+    }
+    run(&mut s, "XNACK s g FAIL IDS 1 1-0 FORCE RETRYCOUNT 3");
+    let reply = run(&mut s, "XINFO STREAM s FULL").1;
+    let at = reply.windows(10).position(|w| w == b"$6\r\ngroups").expect("a groups field");
+    let redis = b"$6\r\ngroups\r\n*1\r\n*16\r\n$4\r\nname\r\n$1\r\ng\r\n$17\r\nlast-delivered-id\r\n$3\r\n0-0\r\n$12\r\nentries-read\r\n$-1\r\n$3\r\nlag\r\n:2\r\n$9\r\npel-count\r\n:1\r\n$12\r\nnacked-count\r\n:1\r\n$7\r\npending\r\n*1\r\n*4\r\n$3\r\n1-0\r\n$0\r\n\r\n:0\r\n:3\r\n$9\r\nconsumers\r\n*0\r\n";
+    assert_eq!(String::from_utf8_lossy(&reply[at..]), String::from_utf8_lossy(redis));
+}
+
+/// `XNACK` reads no clock, so the command itself is its record: replayed
+/// on the state it started from, it leaves the same pending list.
+#[cfg(feature = "streams-geo")]
+#[test]
+fn xnack_is_recorded_as_it_ran() {
+    let start = || {
+        let mut s = Store::new();
+        for c in ["XADD s 1-0 f v", "XADD s 2-0 f v", "XADD s 3-0 f v", "XGROUP CREATE s g 0"] {
+            run(&mut s, c);
+        }
+        run(&mut s, "XREADGROUP GROUP g c COUNT 2 STREAMS s >");
+        s
+    };
+    for cmd in [
+        "XNACK s g SILENT IDS 2 1-0 9-0",
+        "XNACK s g FATAL IDS 1 2-0 RETRYCOUNT 4",
+        "XNACK s g FAIL IDS 1 3-0 FORCE",
+    ] {
+        let (mut live, mut replayed) = (start(), start());
+        assert_eq!(run(&mut live, cmd).0, Some(Effect::Write), "{cmd}");
+        run(&mut replayed, cmd);
+        // the summary counts each consumer's entries; the long idle bound
+        // lists exactly the released ones, whose idle time reads -1
+        for read in ["XPENDING s g", "XPENDING s g IDLE 99999999 - + 10"] {
+            assert_eq!(run(&mut live, read).1, run(&mut replayed, read).1, "{cmd}: {read}");
+        }
+    }
+    let mut s = start();
+    assert_eq!(run(&mut s, "XNACK s g SILENT IDS 1 9-0").0, Some(Effect::Unchanged));
 }

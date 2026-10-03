@@ -123,7 +123,9 @@ fn emit_pending_summary(out: &mut Vec<u8>, s: &kevy_store::PendingSummary) {
         encode_null_bulk(out);
         encode_null_bulk(out);
     }
-    if s.by_consumer.is_empty() {
+    // an empty list is null; one whose entries all are released lists no
+    // consumer
+    if s.total == 0 {
         encode_array_len(out, -1);
         return;
     }
@@ -141,7 +143,7 @@ fn emit_pending_extended(out: &mut Vec<u8>, rows: &[kevy_store::PendingExtendedR
         encode_array_len(out, 4);
         encode_bulk(out, &r.id.encode());
         encode_bulk(out, &r.consumer);
-        encode_integer(out, r.idle_ms as i64);
+        encode_integer(out, if r.released { -1 } else { r.idle_ms as i64 });
         encode_integer(out, i64::try_from(r.delivery_count).unwrap_or(i64::MAX));
     }
 }

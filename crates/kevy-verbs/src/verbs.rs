@@ -233,6 +233,8 @@ registry! {
     #[cfg(feature = "streams-geo")]
     b"XLEN" RD,
     #[cfg(feature = "streams-geo")]
+    b"XNACK" WR,
+    #[cfg(feature = "streams-geo")]
     b"XPENDING" RD,
     #[cfg(feature = "streams-geo")]
     b"XRANGE" RD,

@@ -17,7 +17,7 @@ use crate::value::SmallBytes;
 #[path = "group_types.rs"]
 mod types;
 pub(super) use types::delivered_again;
-pub use types::{ConsumerState, GroupCreateMode, PelEntry, ReadGroupId};
+pub use types::{ConsumerState, GroupCreateMode, PelEntry, RELEASED_DELIVERY, ReadGroupId};
 
 /// One consumer group's state. Sorted PEL plus a map of known
 /// consumers (with cached pel_count for O(1) XINFO answers).
@@ -108,6 +108,24 @@ impl ConsumerGroup {
     /// Iterate `(consumer_name, consumer)` pairs — `XINFO CONSUMERS`.
     pub fn consumers(&self) -> impl Iterator<Item = (&[u8], &ConsumerState)> {
         self.consumers.iter().map(|(k, v)| (k.as_slice(), v.as_ref()))
+    }
+
+    /// Take `id` off the pending list, and off its owner's count when it
+    /// has one.
+    pub(crate) fn drop_pending(&mut self, id: &StreamId) -> Option<PelEntry> {
+        let p = self.pel.remove(id)?;
+        self.disown(&p);
+        Some(p)
+    }
+
+    /// One pending entry fewer for `p`'s owner, when it has one.
+    pub(crate) fn disown(&mut self, p: &PelEntry) {
+        if p.is_released() {
+            return;
+        }
+        if let Some(cs) = self.consumers.get_mut(p.consumer.as_slice()) {
+            cs.pel_count = cs.pel_count.saturating_sub(1);
+        }
     }
 }
 
@@ -236,7 +254,7 @@ impl StreamData {
             return 0;
         };
         let dropped = g.pel.len();
-        g.pel.retain(|_, p| p.consumer.as_slice() != consumer);
+        g.pel.retain(|_, p| !p.owned_by(consumer));
         let dropped = dropped - g.pel.len();
         g.consumers.remove(consumer);
         dropped as u64
@@ -302,12 +320,7 @@ impl StreamData {
         };
         let mut n = 0u64;
         for id in ids {
-            if let Some(p) = g.pel.remove(id) {
-                if let Some(cs) = g.consumers.get_mut(p.consumer.as_slice()) {
-                    cs.pel_count = cs.pel_count.saturating_sub(1);
-                }
-                n += 1;
-            }
+            n += u64::from(g.drop_pending(id).is_some());
         }
         n
     }
@@ -337,7 +350,7 @@ fn replay_pel_entries(
         if hit.len() >= limit {
             break;
         }
-        if p.consumer != *consumer {
+        if !p.owned_by(consumer.as_slice()) {
             continue;
         }
         let fields = entries.get(id).map(|fv| {
@@ -370,7 +383,7 @@ fn record_deliveries(
     entries: &[(StreamId, &[(SmallBytes, SmallBytes)])],
     now_ms: u64,
 ) {
-    let mut new_for_consumer = 0usize;
+    let (mut new_for_consumer, mut taken) = (0usize, Vec::new());
     for (id, _) in entries {
         let entry = g.pel.entry(*id).or_insert_with(|| {
             new_for_consumer += 1;
@@ -378,16 +391,15 @@ fn record_deliveries(
         });
         // an entry already pending (the group was moved back) is delivered
         // afresh: to this consumer, once, now
-        if entry.consumer != *consumer {
-            if let Some(prev) = g.consumers.get_mut(entry.consumer.as_slice()) {
-                prev.pel_count = prev.pel_count.saturating_sub(1);
-            }
+        if !entry.owned_by(consumer.as_slice()) {
+            taken.push(entry.clone());
             entry.consumer = consumer.clone();
             new_for_consumer += 1;
         }
         entry.delivery_time_ms = now_ms;
         entry.delivery_count = 1;
     }
+    taken.iter().for_each(|p| g.disown(p));
     if let Some(cs) = g.consumers.get_mut(consumer.as_slice()) {
         cs.pel_count = cs.pel_count.saturating_add(new_for_consumer);
     }

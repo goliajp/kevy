@@ -325,6 +325,7 @@ c("xdelex", -5, &["write", "fast"], 1, 1, 1, &["@write", "@stream", "@fast"], &[
 c("xgroup", -2, &[], 0, 0, 0, &["@slow"], &[], &[], XGROUP_SUBS),
 c("xinfo", -2, &[], 0, 0, 0, &["@slow"], &[], &[], XINFO_SUBS),
 c("xlen", 2, &["readonly", "fast"], 1, 1, 1, &["@read", "@stream", "@fast"], &[], &[k("", &["RO"], Begin::Index(1), Find::Range(0, 1, 0))], &[]),
+c("xnack", -7, &["write", "fast"], 1, 1, 1, &["@write", "@stream", "@fast"], &[], &[k("", &["RW", "update"], Begin::Index(1), Find::Range(0, 1, 0))], &[]),
 c("xpending", -3, &["readonly"], 1, 1, 1, &["@read", "@stream", "@slow"], &["nondeterministic_output"], &[k("", &["RO", "access"], Begin::Index(1), Find::Range(0, 1, 0))], &[]),
 c("xrange", -4, &["readonly"], 1, 1, 1, &["@read", "@stream", "@slow"], &[], &[k("", &["RO", "access"], Begin::Index(1), Find::Range(0, 1, 0))], &[]),
 c("xread", -4, &["readonly", "blocking", "movablekeys"], 0, 0, 0, &["@read", "@stream", "@slow", "@blocking"], &[], &[k("Incomplete because a stream key named STREAMS (or options before it) can shift the STREAMS keyword; fall back to xreadGetKeys", &["RO", "access", "incomplete"], Begin::Keyword("STREAMS", 1), Find::Range(-1, 1, 2))], &[]),

@@ -298,7 +298,7 @@ const SCRIPT_STRINGS: &[(&str, &[&str])] = &[
 ];
 
 /// The 7.4 commands — `INCREX`, the hash commands that read or write
-/// fields with their TTLs, `XDELEX` / `XACKDEL` — and the stream group
+/// fields with their TTLs, `XDELEX` / `XACKDEL`, `XNACK` — and the stream group
 /// commands, whose events Redis names by what they did (Redis 8.10.2's
 /// events, in order).
 const SCRIPT_V74: &[(&str, &[&str])] = &[
@@ -409,6 +409,12 @@ const SCRIPT_V74: &[(&str, &[&str])] = &[
     ("XREADGROUP GROUP g1 c1 STREAMS sxd1 >", &[]),
     ("XDELEX sxd1 DELREF IDS 1 2-0", &["xdel(sxd1)"]),
     ("XDELEX sxd1 DELREF IDS 1 2-0", &[]),
+    ("XADD snk 1-0 f v", &["xadd(snk)"]),
+    ("XGROUP CREATE snk g 0", &["xgroup-create(snk)"]),
+    ("XREADGROUP GROUP g c STREAMS snk >", &["xgroup-createconsumer(snk)"]),
+    ("XNACK snk g SILENT IDS 1 1-0", &[]),
+    ("XNACK snk g SILENT IDS 1 9-0", &[]),
+    ("XNACK snk g FAIL IDS 1 1-0 FORCE", &[]),
 ];
 
 fn run_script(nshards: usize, script: &[(&str, &[&str])]) {

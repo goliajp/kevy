@@ -155,7 +155,7 @@ fn stream_groups<A: ArgvView + ?Sized>(
             let flags = kevy_verbs::aof::consumers_made(effect);
             keys.zip(flags).filter(|k| k.1).map(|k| made(&args[k.0])).collect()
         }
-        b"XACK" => Vec::new(),
+        b"XACK" | b"XNACK" => Vec::new(),
         b"XDEL" if reply == b":0\r\n" => Vec::new(),
         b"XADD" if kevy_verbs::aof::xadd_trimmed(effect) => vec![
             (NotifyKind::Stream, "xadd", args[1].to_vec()),

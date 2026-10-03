@@ -18,6 +18,7 @@ mod claim_record;
 mod delex;
 mod group;
 mod info;
+mod nack;
 pub use info::xinfo;
 mod opts;
 mod read;
@@ -52,6 +53,7 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
         b"XDEL" => cmd_xdel(store, args, out),
         b"XDELEX" => return Some(delex::cmd_xdelex(store, args, out)),
         b"XACKDEL" => return Some(delex::cmd_xackdel(store, args, out)),
+        b"XNACK" => return Some(nack::cmd_xnack(store, args, out)),
         b"XTRIM" => return Some(add::cmd_xtrim(store, args, out)),
         b"XSETID" => setid::cmd_xsetid(store, args, out),
         b"XREAD" => cmd_xread(store, args, out),

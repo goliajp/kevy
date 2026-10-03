@@ -262,6 +262,7 @@ mod group;
 mod lag;
 mod load;
 mod modes;
+mod nack;
 mod nodes;
 mod pending;
 mod restore;
@@ -270,9 +271,12 @@ mod store_add;
 mod trim_refs;
 pub use claim::{AutoclaimResult, XClaimOpts};
 pub use delex::DroppedRef;
-pub use group::{ConsumerGroup, ConsumerState, GroupCreateMode, PelEntry, ReadGroupId};
+pub use group::{
+    ConsumerGroup, ConsumerState, GroupCreateMode, PelEntry, RELEASED_DELIVERY, ReadGroupId,
+};
 pub use load::{LoadedGroup, LoadedPelEntry};
 pub use modes::{AckMode, ClaimMode, MissingStream};
+pub use nack::NackMode;
 pub use nodes::{APPROX_TRIM_LIMIT, TrimMode, TrimTo};
 pub use pending::{PendingExtended, PendingExtendedRow, PendingSummary};
 pub use store::{EntryBatch, GroupBatch};

@@ -400,18 +400,11 @@ pub(super) fn claim_one(
         return false;
     }
     if !entries.contains_key(&id) {
-        if let Some(p) = g.pel.remove(&id)
-            && let Some(cs) = g.consumers.get_mut(p.consumer.as_slice())
-        {
-            cs.pel_count = cs.pel_count.saturating_sub(1);
-        }
+        g.drop_pending(&id);
         return false;
     }
-    if let Some(existing) = g.pel.get(&id) {
-        let idle = now_ms.saturating_sub(existing.delivery_time_ms);
-        if idle < opts.min_idle_ms {
-            return false;
-        }
+    if g.pel.get(&id).is_some_and(|p| p.idle_at(now_ms) < opts.min_idle_ms) {
+        return false;
     }
     // a time past the claim's own, or an idle time reaching before the
     // epoch, is the claim's own time
@@ -444,10 +437,8 @@ pub(super) fn transfer_ownership_counts(
     new_owner: &SmallBytes,
 ) {
     match prev {
-        Some(p) if p.consumer != *new_owner => {
-            if let Some(cs) = g.consumers.get_mut(p.consumer.as_slice()) {
-                cs.pel_count = cs.pel_count.saturating_sub(1);
-            }
+        Some(p) if !p.owned_by(new_owner.as_slice()) => {
+            g.disown(p);
             if let Some(cs) = g.consumers.get_mut(new_owner.as_slice()) {
                 cs.pel_count = cs.pel_count.saturating_add(1);
             }

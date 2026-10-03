@@ -392,6 +392,8 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     #[cfg(feature = "streams-geo")]
     "XLEN",
     #[cfg(feature = "streams-geo")]
+    "XNACK",
+    #[cfg(feature = "streams-geo")]
     "XPENDING",
     #[cfg(feature = "streams-geo")]
     "XRANGE",
