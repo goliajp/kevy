@@ -191,6 +191,7 @@ mod runtime;
 mod runtime_builders;
 mod runtime_run;
 mod runtime_thread;
+mod script_record;
 mod shard;
 mod shard_flush;
 mod shard_lifecycle;

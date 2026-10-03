@@ -434,6 +434,46 @@ impl<T: 'static> LuaHost<T> {
         self.bridge.set_os_clock(clock);
     }
 
+    /// Forward [`kevy_lua::Bridge::set_log`].
+    ///
+    /// ```
+    /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
+    /// host.set_log(|_level, _msg| {});
+    /// ```
+    pub fn set_log(&mut self, log: fn(u8, &[u8])) {
+        self.bridge.set_log(log);
+    }
+
+    /// Forward [`kevy_lua::Bridge::set_repl_hook`].
+    ///
+    /// ```
+    /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
+    /// host.set_repl_hook(|_flags| {});
+    /// ```
+    pub fn set_repl_hook(&mut self, repl: fn(u8)) {
+        self.bridge.set_repl_hook(repl);
+    }
+
+    /// Forward [`kevy_lua::Bridge::set_command_check`].
+    ///
+    /// ```
+    /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
+    /// host.set_command_check(|_argv| Ok(()));
+    /// ```
+    pub fn set_command_check(&mut self, check: fn(&[&[u8]]) -> Result<(), &'static str>) {
+        self.bridge.set_command_check(check);
+    }
+
+    /// Forward [`kevy_lua::Bridge::set_redis_version`].
+    ///
+    /// ```
+    /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
+    /// host.set_redis_version("7.4.0");
+    /// ```
+    pub fn set_redis_version(&mut self, version: &'static str) {
+        self.bridge.set_redis_version(version);
+    }
+
     /// Forward [`kevy_lua::Bridge::set_allowed_dialects`].
     ///
     /// ```

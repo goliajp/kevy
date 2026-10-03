@@ -30,7 +30,7 @@ impl Bridge {
         let run = dispatch::Run {
             f: std::rc::Rc::clone(&self.dispatch),
             read_only: self.read_only.get(),
-            clock: self.clock,
+            hooks: self.hooks,
         };
         let (slot, f) = match self.prepare(&sha1, script) {
             Ok(t) => t,

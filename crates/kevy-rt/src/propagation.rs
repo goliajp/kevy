@@ -117,6 +117,21 @@ pub enum Propagate {
     /// assert_ne!(Propagate::Many(vec![set, del]), Propagate::AsIs);
     /// ```
     Many(Vec<Vec<Vec<u8>>>),
+    /// Record different frames to the AOF and to the replicas: a script
+    /// that sent some writes to one of them only (`redis.set_repl`).
+    ///
+    /// ```
+    /// use kevy_rt::propagation::Propagate;
+    /// let set = vec![b"SET".to_vec(), b"k".to_vec(), b"v".to_vec()];
+    /// let split = Propagate::Split { aof: vec![set], replicas: vec![] };
+    /// assert_ne!(split, Propagate::Suppress);
+    /// ```
+    Split {
+        /// What the AOF records.
+        aof: Vec<Vec<Vec<u8>>>,
+        /// What the replicas get.
+        replicas: Vec<Vec<Vec<u8>>>,
+    },
 }
 
 thread_local! {
@@ -137,80 +152,17 @@ thread_local! {
     static NOTIFY: Cell<Option<Notify>> = const { Cell::new(None) };
     /// Whether this shard publishes keyspace events at all.
     static NOTIFY_WANTED: Cell<bool> = const { Cell::new(false) };
-    /// Whether this shard records its writes at all (an AOF or replicas).
-    static RECORDS_WANTED: Cell<bool> = const { Cell::new(false) };
-    /// The frames of the script running on this thread, while one runs on
-    /// a shard that records its writes.
-    static SCRIPT: core::cell::RefCell<Option<Vec<Vec<Vec<u8>>>>> =
-        const { core::cell::RefCell::new(None) };
 }
 
-/// Tell this thread whether its shard records writes; set once, when the
-/// shard starts, since neither its AOF nor its replication feed changes
-/// afterwards.
-pub(crate) fn set_records_wanted(on: bool) {
-    RECORDS_WANTED.with(|c| c.set(on));
-}
+pub use crate::script_record::{script_begin, script_collect, script_end, script_set_repl};
 
-/// A script starts: from here its writes are recorded by their effects,
-/// as Redis records a script, so a replica or an AOF replay applies what
-/// the script did rather than running it again (whose `TIME`, random
-/// picks and clock would come out differently). Nothing is collected on
-/// a shard that records nothing.
-///
-/// ```
-/// use kevy_rt::propagation::{script_begin, script_end};
-/// script_begin();
-/// // a thread that is no shard records nothing, so the script leaves nothing
-/// script_end();
-/// # kevy_rt::propagation::discard_override();
-/// ```
-pub fn script_begin() {
-    if RECORDS_WANTED.with(Cell::get) {
-        SCRIPT.with(|s| *s.borrow_mut() = Some(Vec::new()));
-    }
-}
-
-/// A write the running script made succeeded: keep the frames it would be
-/// recorded by — its argv, the effect it set in its place, or the frames
-/// its deferred effect builds from the store as it is now. Off a
-/// recording shard, or outside a script, its record is dropped.
-///
-/// ```
-/// let store = kevy_rt::Store::new();
-/// let argv = kevy_rt::Argv::from(vec![b"SET".to_vec(), b"k".to_vec(), b"v".to_vec()]);
-/// // outside a script, on a thread that is no shard: nothing is kept
-/// kevy_rt::propagation::script_collect(&store, &argv);
-/// ```
-pub fn script_collect<A: kevy_resp::ArgvView + ?Sized>(store: &kevy_store::Store, argv: &A) {
+/// Take the record the command that just ran asked for, and its deferred
+/// effect, leaving none behind (for a script keeping its writes' records).
+pub(crate) fn take_for_script() -> (Propagate, Option<kevy_verbs::Effect>) {
     let over = OVERRIDE.with(Cell::take).unwrap_or(Propagate::AsIs);
     let deferred = DEFERRED.with(Cell::take);
     NOTIFY.with(Cell::take);
-    SCRIPT.with(|s| {
-        let mut s = s.borrow_mut();
-        let Some(frames) = s.as_mut() else { return };
-        match over {
-            Propagate::AsIs => frames.push((0..argv.len()).map(|i| argv[i].to_vec()).collect()),
-            Propagate::Replace(f) => frames.push(f),
-            Propagate::Many(fs) => frames.extend(fs),
-            Propagate::Suppress => {
-                if let Some(effect) = deferred {
-                    for f in kevy_verbs::aof::deferred_frames(store, argv, &effect) {
-                        frames.push((0..f.len()).map(|i| f[i].to_vec()).collect());
-                    }
-                }
-            }
-        }
-    });
-}
-
-/// The script ended, however it ended: the command that ran it is
-/// recorded by the frames its writes left, or not at all if it wrote
-/// nothing.
-pub fn script_end() {
-    if let Some(frames) = SCRIPT.with(|s| s.borrow_mut().take()) {
-        set_override(if frames.is_empty() { Propagate::Suppress } else { Propagate::Many(frames) });
-    }
+    (over, deferred)
 }
 
 /// Whether the shard running on this thread publishes keyspace events:

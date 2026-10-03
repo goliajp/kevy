@@ -23,6 +23,10 @@ impl<C: Commands> Shard<C> {
         prop: crate::propagation::Propagate,
         args: &A,
     ) {
+        if let crate::propagation::Propagate::Split { aof, replicas } = prop {
+            self.record_split(&aof, &replicas);
+            return;
+        }
         if let crate::propagation::Propagate::Many(frames) = prop {
             // a script's writes replay all or nothing, as EXEC's do
             let marked = frames.len() > 1;
@@ -106,6 +110,36 @@ impl<C: Commands> Shard<C> {
         match crate::propagation::take_override() {
             crate::propagation::Propagate::AsIs => {}
             prop => self.record_propagation_override(prop, args),
+        }
+    }
+
+    /// A script's writes sent to the AOF only, the replicas only, or both
+    /// (`redis.set_repl`): each list recorded where it goes, the AOF's
+    /// bracketed when it holds more than one.
+    fn record_split(&mut self, aof: &[Vec<Vec<u8>>], replicas: &[Vec<Vec<u8>>]) {
+        let as_argv = |frame: &Vec<Vec<u8>>| {
+            let mut argv = Argv::with_capacity(frame.len(), frame.iter().map(Vec::len).sum());
+            frame.iter().for_each(|part| argv.push(part));
+            argv
+        };
+        if self.aof.is_some() && !aof.is_empty() {
+            let marked = aof.len() > 1;
+            if marked {
+                self.aof_begin_group();
+            }
+            for frame in aof {
+                self.log_write(&as_argv(frame));
+            }
+            if marked {
+                self.aof_end_group_logged();
+            }
+        }
+        if let Some(src) = self.replicate.as_mut().map(|f| f.source_mut())
+            && !crate::replication_gate::is_applying_replicated()
+        {
+            for frame in replicas {
+                src.push_mutation(&as_argv(frame));
+            }
         }
     }
 

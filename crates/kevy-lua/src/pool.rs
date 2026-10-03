@@ -2,7 +2,7 @@
 //! lives in, how a sandbox VM is built on first use, and how the
 //! bridge reports itself.
 
-use crate::{Bridge, Reply, ScriptSha1, cjson, cmsgpack, dispatch, errfmt, host};
+use crate::{Bridge, Reply, ScriptSha1, cjson, cmsgpack, dispatch, errfmt};
 use luna_core::numeric::FloatFmt;
 use luna_core::runtime::value::Value;
 use luna_core::version::LuaVersion;
@@ -90,6 +90,8 @@ fn install_globals(vm: &mut Vm) {
     let clock = vm.native(dispatch::os_clock);
     let os = vm.table_of([("clock", clock)]);
     let _ = vm.set_global("os", Value::Table(os));
+    crate::bit::install(vm);
+    crate::structlib::install(vm);
     let _ = vm.eval_chunk(PCALL, "=kevy");
     let _ = vm.eval_chunk(GLOBALS, "=kevy");
 }
@@ -155,7 +157,7 @@ impl Bridge {
                 builder = builder.with_instr_budget(self.instr_budget);
             }
             let mut vm = builder.build();
-            host::install_redis_table(&mut vm);
+            crate::redislib::install(&mut vm, self.version);
             // BullMQ + Sidekiq Pro require the `cmsgpack` global.
             cmsgpack::install_cmsgpack(&mut vm);
             cjson::install_cjson(&mut vm);

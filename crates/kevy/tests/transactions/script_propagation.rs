@@ -92,3 +92,28 @@ fn a_scripts_writes_fail_the_watches_on_their_keys() {
         }
     });
 }
+
+/// `redis.set_repl` picks where a script's next writes are recorded: one
+/// sent to the replicas only, or nowhere, is gone from the AOF.
+#[test]
+fn set_repl_picks_where_a_scripts_writes_go() {
+    let dir = kevy_tmpdir::TmpDir::new("script-set-repl");
+    let port = free_port();
+    let script = b"redis.set_repl(redis.REPL_NONE) redis.call('SET', 'none', '1') \
+        redis.set_repl(redis.REPL_REPLICA) redis.call('SET', 'replica', '1') \
+        redis.set_repl(redis.REPL_AOF) redis.call('SET', 'aof', '1') \
+        redis.set_repl(redis.REPL_ALL) redis.call('SET', 'all', '1') return 1";
+    with_runtime(port, dir.path(), |p| {
+        let mut s = TcpStream::connect(("127.0.0.1", p)).unwrap();
+        assert_eq!(cmd(&mut s, &[b"EVAL", script, b"0"]), Resp::Int(1));
+    });
+    with_runtime(port, dir.path(), |p| {
+        let mut s = TcpStream::connect(("127.0.0.1", p)).unwrap();
+        for (key, kept) in
+            [(&b"none"[..], false), (b"replica", false), (b"aof", true), (b"all", true)]
+        {
+            let got = cmd(&mut s, &[b"EXISTS", key]);
+            assert_eq!(got, Resp::Int(i64::from(kept)), "{}", String::from_utf8_lossy(key));
+        }
+    });
+}

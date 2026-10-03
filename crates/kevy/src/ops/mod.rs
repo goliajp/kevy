@@ -20,6 +20,7 @@ pub(crate) mod client;
 pub(crate) mod cluster;
 pub(crate) mod config;
 mod info_sections;
+pub(crate) use info_sections::REDIS_COMPAT_VERSION;
 mod memory;
 pub(crate) mod replication;
 pub(crate) mod scope_move;

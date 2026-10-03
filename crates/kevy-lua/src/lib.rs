@@ -49,14 +49,19 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+mod args;
+mod bit;
 mod dispatch;
 mod errfmt;
 mod host;
 mod known;
 mod marshal;
 mod pool;
+mod redislib;
 mod resp;
+mod settings;
 mod shebang;
+mod structlib;
 
 mod cjson;
 mod cmsgpack;
@@ -181,8 +186,11 @@ pub struct Bridge {
     /// [`Bridge::evalsha_ro`] before running the script and cleared
     /// right after.
     read_only: Cell<bool>,
-    /// The clock behind `os.clock` (see [`Bridge::set_os_clock`]).
-    clock: fn() -> f64,
+    /// The host's hooks a run lends its natives (`os.clock`, `redis.log`,
+    /// `redis.set_repl`, `redis.acl_check_cmd`).
+    hooks: dispatch::Hooks,
+    /// `redis.REDIS_VERSION`, set before the VMs are built.
+    version: &'static str,
     /// Per-Vm instruction budget applied at construction time
     /// (`Vm::sandbox(...).with_instr_budget(N)`). Default 200 M
     /// (the original hard-coded value). The kevy
@@ -246,42 +254,17 @@ impl Bridge {
             vms: [const { None }; N_DIALECTS],
             dispatch: Rc::new(dispatch),
             read_only: Cell::new(false),
-            clock: uptime_secs,
+            hooks: dispatch::Hooks {
+                clock: uptime_secs,
+                log: |_, _| {},
+                repl: |_| {},
+                check: |_| Ok(()),
+            },
+            version: "7.4.0",
             allow: [true; N_DIALECTS],
             script_cache: std::collections::HashMap::new(),
             instr_budget: DEFAULT_INSTR_BUDGET,
         }
-    }
-
-    /// Set the clock behind `os.clock`, in seconds. Redis answers with
-    /// the CPU time the process has used, which only the host can read;
-    /// the default is the time since the process first ran a script.
-    ///
-    /// ```
-    /// let mut b = kevy_lua::Bridge::with_no_dispatch();
-    /// b.set_os_clock(|| 2.5);
-    /// assert_eq!(b.eval(b"return tostring(os.clock())", &[], &[]), b"$3\r\n2.5\r\n");
-    /// ```
-    pub fn set_os_clock(&mut self, clock: fn() -> f64) {
-        self.clock = clock;
-    }
-
-    /// Override the per-Vm instruction budget (~5 s ≈ 200 M instr by
-    /// default). `0` disables the cap (unlimited execution).
-    ///
-    /// Setting it does NOT affect already-spawned VMs in the pool —
-    /// you can pair the call with [`Bridge::script_flush`] to force
-    /// a respawn under the new budget, or leave existing VMs as-is
-    /// and only catch new dialects.
-    ///
-    /// ```
-    /// let mut b = kevy_lua::Bridge::with_no_dispatch();
-    /// b.set_instr_budget(10_000);
-    /// // a runaway script is stopped and reported, not left spinning
-    /// assert!(b.eval(b"while true do end", &[], &[]).starts_with(b"-"));
-    /// ```
-    pub fn set_instr_budget(&mut self, n: i64) {
-        self.instr_budget = n;
     }
 
     /// Bridge with a no-op dispatcher: every `redis.call` returns a

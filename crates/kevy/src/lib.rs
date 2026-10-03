@@ -66,6 +66,7 @@ mod cmd_index_query;
 mod cmd_index_reduce;
 mod cmd_lua;
 mod cmd_lua_call;
+mod cmd_lua_hooks;
 mod cmd_repl;
 mod cmd_resolve;
 mod cmd_table;

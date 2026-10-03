@@ -12,7 +12,8 @@ use crate::state::Ctx;
 pub(super) fn info_server(cfg: &Config, b: &mut String) {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     b.push_str("# Server\r\n");
-    b.push_str("redis_version:7.4.0\r\n"); // valkey-compat byte-for-byte sniffing
+    // valkey-compat byte-for-byte sniffing
+    b.push_str(&format!("redis_version:{}\r\n", REDIS_COMPAT_VERSION));
     b.push_str(&format!("kevy_version:{}\r\n", env!("CARGO_PKG_VERSION")));
     b.push_str("redis_mode:standalone\r\n");
     b.push_str(&format!("process_id:{}\r\n", std::process::id()));
@@ -34,6 +35,10 @@ pub(super) fn info_clients(cfg: &Config, totals: &crate::state::Totals, b: &mut 
     b.push_str(&format!("maxclients:{}\r\n", cfg.server.max_clients));
     b.push_str("\r\n");
 }
+
+/// The Redis version kevy reports to clients that sniff for one: `INFO`'s
+/// `redis_version` and a script's `redis.REDIS_VERSION`.
+pub(crate) const REDIS_COMPAT_VERSION: &str = "7.4.0";
 
 pub(super) fn info_memory(
     cfg: &Config,

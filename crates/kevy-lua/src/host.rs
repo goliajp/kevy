@@ -44,34 +44,6 @@ pub(crate) fn bind_keys_argv(vm: &mut Vm, keys: &[&[u8]], args: &[&[u8]]) {
     let _ = vm.set_global("ARGV", Value::Table(argv_t));
 }
 
-/// Install the `redis` host table once per Vm. Idempotent —
-/// re-installing is a noop because Lua's `redis = {...}` just
-/// rebinds the global.
-pub(crate) fn install_redis_table(vm: &mut Vm) {
-    // luna-core's `vm.table_of` chains a fixed-size set of
-    // (key, value) pairs into a freshly-allocated table. K=&str,
-    // V=Value both impl IntoValue.
-    // redis.call / redis.pcall dispatch through the host
-    // callback installed in the per-Vm userdata (see crate::dispatch).
-    let call_fn = vm.native(crate::dispatch::redis_call);
-    let pcall_fn = vm.native(crate::dispatch::redis_pcall);
-    let status_fn = vm.native(redis_status_reply);
-    let error_fn = vm.native(redis_error_reply);
-    let sha1_fn = vm.native(redis_sha1hex);
-    let log_fn = vm.native(redis_log);
-    let replicate_fn = vm.native(redis_replicate_commands);
-    let t = vm.table_of([
-        ("call", call_fn),
-        ("pcall", pcall_fn),
-        ("status_reply", status_fn),
-        ("error_reply", error_fn),
-        ("sha1hex", sha1_fn),
-        ("log", log_fn),
-        ("replicate_commands", replicate_fn),
-    ]);
-    let _ = vm.set_global("redis", Value::Table(t));
-}
-
 fn build_byte_array(
     vm: &mut Vm,
     items: &[&[u8]],
@@ -99,7 +71,7 @@ fn build_byte_array(
 
 /// `redis.status_reply(msg)` → `{ok = msg}`. Anything but exactly one
 /// string argument returns Redis's argument error object instead.
-fn redis_status_reply(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
+pub(crate) fn redis_status_reply(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
     let Some(msg) = only_string_arg(vm, fs, nargs) else {
         let e = errfmt::error_object(vm, b"wrong number or type of arguments");
         return Ok(vm.nat_return(fs, &[e]));
@@ -111,7 +83,7 @@ fn redis_status_reply(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError>
 
 /// `redis.error_reply(msg)` → the error object for `-msg` (a leading `-`
 /// is not doubled), so its first word becomes the error code.
-fn redis_error_reply(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
+pub(crate) fn redis_error_reply(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
     let Some(msg) = only_string_arg(vm, fs, nargs) else {
         let e = errfmt::error_object(vm, b"wrong number or type of arguments");
         return Ok(vm.nat_return(fs, &[e]));
@@ -126,7 +98,7 @@ fn redis_error_reply(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> 
 
 /// `redis.sha1hex(s)` — SHA1 hex digest of the argument, a number taken
 /// as Lua prints it. Anything but one argument raises.
-fn redis_sha1hex(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
+pub(crate) fn redis_sha1hex(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
     if nargs != 1 {
         return Err(LuaError(errfmt::error_object(vm, b"wrong number of arguments")));
     }
@@ -142,16 +114,10 @@ fn redis_sha1hex(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
     Ok(vm.nat_return(fs, &[v]))
 }
 
-/// `redis.log(level, msg)` — no-op stub. P5+ may wire to kevy's
-/// slowlog or stderr. Returning no values matches Redis.
-fn redis_log(_vm: &mut Vm, _fs: u32, _nargs: u32) -> Result<u32, LuaError> {
-    Ok(0)
-}
-
 /// `redis.replicate_commands()` — Redis 7+ always-on noop. The
 /// matching native fn keeps existing scripts that defensively call
 /// it (BullMQ, Redlock variants) running unchanged.
-fn redis_replicate_commands(vm: &mut Vm, fs: u32, _nargs: u32) -> Result<u32, LuaError> {
+pub(crate) fn redis_replicate_commands(vm: &mut Vm, fs: u32, _nargs: u32) -> Result<u32, LuaError> {
     Ok(vm.nat_return(fs, &[Value::Bool(true)]))
 }
 

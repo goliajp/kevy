@@ -1932,6 +1932,35 @@ fn a_replica_gets_a_scripts_effects() {
     let _ = handle.join();
 }
 
+/// `redis.set_repl`: a write sent to the replicas only reaches the
+/// replica, one sent to the AOF only, or nowhere, does not.
+#[test]
+fn a_replica_gets_only_the_writes_a_script_sends_it() {
+    let primary = Server::start(1);
+    let (port, stop, handle, _dir) = start_replica_of(&primary);
+    let mut writer = std::net::TcpStream::connect(("127.0.0.1", primary.port)).unwrap();
+    // the initial sync copies the primary's keys, so the script runs after it
+    send_resp(&mut writer, &[b"SET", b"synced", b"1"]);
+    assert_eq!(read_line(&mut writer), b"+OK\r\n");
+    assert!(replica_reads(port, b"synced", b"1"), "the replica never synced");
+    let script = b"redis.set_repl(redis.REPL_NONE) redis.call('SET', 'none', '1') \
+        redis.set_repl(redis.REPL_AOF) redis.call('SET', 'aof', '1') \
+        redis.set_repl(redis.REPL_REPLICA) redis.call('SET', 'replica', '1') \
+        redis.set_repl(redis.REPL_ALL) redis.call('SET', 'all', '1') return 1";
+    send_resp(&mut writer, &[b"EVAL", script, b"0"]);
+    assert_eq!(read_line(&mut writer), b":1\r\n");
+    assert!(replica_reads(port, b"all", b"1"), "the replica never got the script's writes");
+    assert!(replica_reads(port, b"replica", b"1"));
+    let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    for key in [&b"none"[..], b"aof"] {
+        send_resp(&mut c, &[b"EXISTS", key]);
+        assert_eq!(read_line(&mut c), b":0\r\n", "{}", String::from_utf8_lossy(key));
+    }
+    primary.shutdown();
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = handle.join();
+}
+
 // ════════════════════════════════════════════════════════════════════
 // WAIT / REPL.TOKEN / REPL.WAIT
 // ════════════════════════════════════════════════════════════════════

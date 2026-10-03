@@ -55,7 +55,22 @@ pub type DispatchHandle = Rc<DispatchFn>;
 pub(crate) struct Run {
     pub(crate) f: DispatchHandle,
     pub(crate) read_only: bool,
+    pub(crate) hooks: Hooks,
+}
+
+/// What the host lends a run besides its dispatch (see the setters on
+/// [`crate::Bridge`]).
+#[derive(Clone, Copy)]
+pub(crate) struct Hooks {
     pub(crate) clock: fn() -> f64,
+    pub(crate) log: fn(u8, &[u8]),
+    pub(crate) repl: fn(u8),
+    pub(crate) check: fn(&[&[u8]]) -> Result<(), &'static str>,
+}
+
+/// The running script's hooks and protocol, or `None` outside a run.
+pub(crate) fn with_current<R>(f: impl FnOnce(&Run) -> R) -> Option<R> {
+    RUN.with(|r| r.borrow().as_ref().map(f))
 }
 
 thread_local! {
@@ -72,7 +87,7 @@ pub(crate) fn with_run<R>(run: Run, f: impl FnOnce() -> R) -> R {
 
 /// `os.clock()`: seconds of CPU time, from the host's clock.
 pub(crate) fn os_clock(vm: &mut Vm, fs: u32, _nargs: u32) -> Result<u32, LuaError> {
-    let secs = RUN.with(|r| r.borrow().as_ref().map_or(0.0, |run| (run.clock)()));
+    let secs = with_current(|run| (run.hooks.clock)()).unwrap_or(0.0);
     Ok(vm.nat_return(fs, &[Value::Float(secs)]))
 }
 
@@ -115,23 +130,28 @@ fn invoke_dispatch(vm: &Vm, fs: u32, nargs: u32) -> Vec<u8> {
     else {
         return b"-ERR redis.call: kevy host dispatch not installed\r\n".to_vec();
     };
-    if nargs == 0 {
-        return b"-ERR Please specify at least one argument for this redis lib call\r\n".to_vec();
-    }
-    let mut argv: Vec<Vec<u8>> = Vec::with_capacity(nargs as usize);
-    for i in 0..nargs {
-        match vm.nat_arg(fs, nargs, i) {
-            Value::Str(s) => argv.push(s.as_bytes().to_vec()),
-            Value::Int(n) => argv.push(n.to_string().into_bytes()),
-            Value::Float(f) => argv.push(number_arg(f)),
-            _ => {
-                return b"-ERR Lua redis lib command arguments must be strings or integers\r\n"
-                    .to_vec();
-            }
-        }
-    }
+    let argv = match command_args(vm, fs, nargs) {
+        Ok(a) => a,
+        Err(msg) => return [b"-ERR ".as_slice(), msg, b"\r\n"].concat(),
+    };
     let arg_refs: Vec<&[u8]> = argv.iter().map(|v| v.as_slice()).collect();
     dispatch(&arg_refs, read_only)
+}
+
+/// The arguments of a `redis.call`-style line, or Redis's complaint about
+/// them: none at all, or one that is neither a string nor a number.
+pub(crate) fn command_args(vm: &Vm, fs: u32, nargs: u32) -> Result<Vec<Vec<u8>>, &'static [u8]> {
+    if nargs == 0 {
+        return Err(b"Please specify at least one argument for this redis lib call");
+    }
+    (0..nargs)
+        .map(|i| match vm.nat_arg(fs, nargs, i) {
+            Value::Str(s) => Ok(s.as_bytes().to_vec()),
+            Value::Int(n) => Ok(n.to_string().into_bytes()),
+            Value::Float(f) => Ok(number_arg(f)),
+            _ => Err(b"Lua redis lib command arguments must be strings or integers".as_slice()),
+        })
+        .collect()
 }
 
 /// A number argument as Redis writes it: as an integer when the double is

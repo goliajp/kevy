@@ -1,0 +1,62 @@
+EVAL	return {redis.LOG_DEBUG, redis.LOG_VERBOSE, redis.LOG_NOTICE, redis.LOG_WARNING}	0	=>	*4\r\n:0\r\n:1\r\n:2\r\n:3\r\n
+EVAL	return {redis.REPL_NONE, redis.REPL_AOF, redis.REPL_SLAVE, redis.REPL_REPLICA, redis.REPL_ALL}	0	=>	*5\r\n:0\r\n:1\r\n:2\r\n:2\r\n:3\r\n
+EVAL	return redis.log(redis.LOG_WARNING, "hi")	0	=>	$-1\r\n
+EVAL	return redis.log(redis.LOG_DEBUG, "a", "b", 3)	0	=>	$-1\r\n
+EVAL	return redis.log()	0	=>	-ERR redis.log() requires two arguments or more. script: 28e28bf25123668ac541f5eec91bf7ad3d2fe0bd, on @user_script:1.\r\n
+EVAL	return redis.log(1)	0	=>	-ERR redis.log() requires two arguments or more. script: f5438245431406aa19fc387d93c6d03a0d5bcb0f, on @user_script:1.\r\n
+EVAL	return redis.log(99, "x")	0	=>	-ERR Invalid log level. script: 794ec71b975f1c1904937bcbf367ff85f5c9a628, on @user_script:1.\r\n
+EVAL	return redis.log(-1, "x")	0	=>	-ERR Invalid log level. script: d46e75af0156d716c9376e5a3e3e4efc89f4034b, on @user_script:1.\r\n
+EVAL	return redis.log(4, "x")	0	=>	-ERR Invalid log level. script: 67bb11401ce85bbd70753e142b46d2e33060529f, on @user_script:1.\r\n
+EVAL	return redis.log(3.9, "x")	0	=>	$-1\r\n
+EVAL	return redis.log("x", "y")	0	=>	-ERR First argument must be a number (log level). script: 29fcf9151605ed057b9c1a5ba8b2a91241a9563e, on @user_script:1.\r\n
+EVAL	return redis.log("2", "y")	0	=>	$-1\r\n
+EVAL	return redis.log(1.5, "y")	0	=>	$-1\r\n
+EVAL	return redis.log(1, {})	0	=>	$-1\r\n
+EVAL	return redis.log(1, nil)	0	=>	$-1\r\n
+EVAL	return redis.set_repl(redis.REPL_ALL)	0	=>	$-1\r\n
+EVAL	return redis.set_repl(redis.REPL_NONE)	0	=>	$-1\r\n
+EVAL	return redis.set_repl(99)	0	=>	-ERR Invalid replication flags. Use REPL_AOF, REPL_REPLICA, REPL_ALL or REPL_NONE. script: fae934173b6296d6836d5d5f52e192640f8897d9, on @user_script:1.\r\n
+EVAL	return redis.set_repl(-1)	0	=>	-ERR Invalid replication flags. Use REPL_AOF, REPL_REPLICA, REPL_ALL or REPL_NONE. script: 745493868ce735be1a1f08a9d115f18086342e9b, on @user_script:1.\r\n
+EVAL	return redis.set_repl(4)	0	=>	-ERR Invalid replication flags. Use REPL_AOF, REPL_REPLICA, REPL_ALL or REPL_NONE. script: 8d47156a34a3fe4292a966984a489f54e1d07a62, on @user_script:1.\r\n
+EVAL	return redis.set_repl(3.9)	0	=>	$-1\r\n
+EVAL	return redis.set_repl()	0	=>	-ERR redis.set_repl() requires one argument. script: 9504533b41060c143a92eb2f8878e77d33b6dc33, on @user_script:1.\r\n
+EVAL	return redis.set_repl(1, 2)	0	=>	-ERR redis.set_repl() requires one argument. script: c9c67092b486cf34f4561d4502d9ef00d83cee35, on @user_script:1.\r\n
+EVAL	return redis.set_repl("x")	0	=>	$-1\r\n
+EVAL	return redis.set_repl("3")	0	=>	$-1\r\n
+EVAL	return redis.replicate_commands()	0	=>	:1\r\n
+EVAL	return redis.breakpoint()	0	=>	$-1\r\n
+EVAL	return redis.debug("x")	0	=>	$-1\r\n
+EVAL	return redis.debug()	0	=>	$-1\r\n
+EVAL	return {redis.breakpoint(1, 2)}	0	=>	*1\r\n$-1\r\n
+EVAL	return redis.acl_check_cmd("GET", "k")	0	=>	:1\r\n
+EVAL	return redis.acl_check_cmd("get")	0	=>	-ERR Wrong number of args for redis.acl_check_cmd() script: dc8bc1da7f695e13169a9974ea2ca0c425f965d0, on @user_script:1.\r\n
+EVAL	return redis.acl_check_cmd("SET")	0	=>	-ERR Wrong number of args for redis.acl_check_cmd() script: 376fed2a5057d7200578b649b86f0a7ec187a394, on @user_script:1.\r\n
+EVAL	return redis.acl_check_cmd("NOPE")	0	=>	-ERR Invalid command passed to redis.acl_check_cmd() script: 3f0517eac03b43ee84294cfa3f9c82dbf3ad6dd9, on @user_script:1.\r\n
+EVAL	return redis.acl_check_cmd()	0	=>	-ERR Please specify at least one argument for this redis lib call script: 1124f33ad66e7866b4e0c1499a4c20fb5eb9c180, on @user_script:1.\r\n
+EVAL	return redis.acl_check_cmd(5)	0	=>	-ERR Invalid command passed to redis.acl_check_cmd() script: e914c5d2c2c1b8942694f8ea226dfbba7f732cba, on @user_script:1.\r\n
+EVAL	return redis.acl_check_cmd("CONFIG", "GET", "x")	0	=>	:1\r\n
+EVAL	return redis.acl_check_cmd("CONFIG", "NOPE")	0	=>	-ERR Invalid command passed to redis.acl_check_cmd() script: 61072fd5ae899f8fbae98849f36925ab8edde1f7, on @user_script:1.\r\n
+EVAL	return redis.acl_check_cmd("SHUTDOWN")	0	=>	:1\r\n
+EVAL	return redis.acl_check_cmd({})	0	=>	-ERR Lua redis lib command arguments must be strings or integers script: 8b3d233cc233d15538b743edd3bc4603509e4325, on @user_script:1.\r\n
+EVAL	return redis.setresp(2)	0	=>	$-1\r\n
+EVAL	return redis.setresp(3)	0	=>	$-1\r\n
+EVAL	return redis.setresp()	0	=>	-ERR redis.setresp() requires one argument. script: 76da64e28014e7c9ad76db33c3918c53d81a3d7e, on @user_script:1.\r\n
+EVAL	return redis.setresp(4)	0	=>	-ERR RESP version must be 2 or 3. script: 921c0a48021d97dfd5884aeea41875972c7804d9, on @user_script:1.\r\n
+EVAL	return redis.setresp("3")	0	=>	$-1\r\n
+EVAL	return redis.setresp(1, 2)	0	=>	-ERR redis.setresp() requires one argument. script: d1a0c6879beebb620c0d14cc84c86e76d8f96bb0, on @user_script:1.\r\n
+EVAL	return redis.setresp(2.5)	0	=>	$-1\r\n
+EVAL	return redis.setresp("x")	0	=>	-ERR RESP version must be 2 or 3. script: a4555b09b271c1930dd362411ccc5f6d713029fb, on @user_script:1.\r\n
+EVAL	return redis.sha1hex("")	0	=>	$40\r\nda39a3ee5e6b4b0d3255bfef95601890afd80709\r\n
+EVAL	return redis.sha1hex(1.5)	0	=>	$40\r\naa8f289ebe6d4db1b4a1038b8931ec8c2b5399fb\r\n
+EVAL	return redis.sha1hex({})	0	=>	$40\r\nda39a3ee5e6b4b0d3255bfef95601890afd80709\r\n
+EVAL	return redis.sha1hex(nil)	0	=>	$40\r\nda39a3ee5e6b4b0d3255bfef95601890afd80709\r\n
+EVAL	return redis.sha1hex()	0	=>	-ERR wrong number of arguments script: 3c7ce947ae74a835cc575b6ee87fb27503cb7ba4, on @user_script:1.\r\n
+EVAL	return redis.sha1hex(1, 2)	0	=>	-ERR wrong number of arguments script: a97eea736fa048281600b66dea5d6467541c1f44, on @user_script:1.\r\n
+EVAL	return type(redis.REDIS_VERSION)	0	=>	$6\r\nstring\r\n
+EVAL	return type(redis.REDIS_VERSION_NUM)	0	=>	$6\r\nnumber\r\n
+EVAL	local r = {} for k, v in pairs(redis) do r[#r+1] = k .. ":" .. type(v) end table.sort(r) return r	0	=>	*23\r\n$16\r\nLOG_DEBUG:number\r\n$17\r\nLOG_NOTICE:number\r\n$18\r\nLOG_VERBOSE:number\r\n$18\r\nLOG_WARNING:number\r\n$20\r\nREDIS_VERSION:string\r\n$24\r\nREDIS_VERSION_NUM:number\r\n$15\r\nREPL_ALL:number\r\n$15\r\nREPL_AOF:number\r\n$16\r\nREPL_NONE:number\r\n$19\r\nREPL_REPLICA:number\r\n$17\r\nREPL_SLAVE:number\r\n$22\r\nacl_check_cmd:function\r\n$19\r\nbreakpoint:function\r\n$13\r\ncall:function\r\n$14\r\ndebug:function\r\n$20\r\nerror_reply:function\r\n$12\r\nlog:function\r\n$14\r\npcall:function\r\n$27\r\nreplicate_commands:function\r\n$17\r\nset_repl:function\r\n$16\r\nsetresp:function\r\n$16\r\nsha1hex:function\r\n$21\r\nstatus_reply:function\r\n
+EVAL	local r = {} for k, v in pairs(_G) do if k ~= "__redis__err__handler" then r[#r+1] = k .. ":" .. type(v) end end table.sort(r) return r	0	=>	*35\r\n$10\r\nARGV:table\r\n$10\r\nKEYS:table\r\n$8\r\n_G:table\r\n$15\r\n_VERSION:string\r\n$15\r\nassert:function\r\n$9\r\nbit:table\r\n$11\r\ncjson:table\r\n$14\r\ncmsgpack:table\r\n$23\r\ncollectgarbage:function\r\n$15\r\ncoroutine:table\r\n$14\r\nerror:function\r\n$15\r\ngcinfo:function\r\n$21\r\ngetmetatable:function\r\n$15\r\nipairs:function\r\n$13\r\nload:function\r\n$19\r\nloadstring:function\r\n$10\r\nmath:table\r\n$13\r\nnext:function\r\n$8\r\nos:table\r\n$14\r\npairs:function\r\n$14\r\npcall:function\r\n$17\r\nrawequal:function\r\n$15\r\nrawget:function\r\n$15\r\nrawset:function\r\n$11\r\nredis:table\r\n$15\r\nselect:function\r\n$21\r\nsetmetatable:function\r\n$12\r\nstring:table\r\n$12\r\nstruct:table\r\n$11\r\ntable:table\r\n$17\r\ntonumber:function\r\n$17\r\ntostring:function\r\n$13\r\ntype:function\r\n$15\r\nunpack:function\r\n$15\r\nxpcall:function\r\n
+EVAL	local r = {} for k, v in pairs(os) do r[#r+1] = k end table.sort(r) return r	0	=>	*1\r\n$5\r\nclock\r\n
+EVAL	local r = {} for k, v in pairs(coroutine) do r[#r+1] = k end table.sort(r) return r	0	=>	*6\r\n$6\r\ncreate\r\n$6\r\nresume\r\n$7\r\nrunning\r\n$6\r\nstatus\r\n$4\r\nwrap\r\n$5\r\nyield\r\n
+EVAL	local r = {} for k, v in pairs(bit) do r[#r+1] = k end table.sort(r) return r	0	=>	*12\r\n$7\r\narshift\r\n$4\r\nband\r\n$4\r\nbnot\r\n$3\r\nbor\r\n$5\r\nbswap\r\n$4\r\nbxor\r\n$6\r\nlshift\r\n$3\r\nrol\r\n$3\r\nror\r\n$6\r\nrshift\r\n$5\r\ntobit\r\n$5\r\ntohex\r\n
+EVAL	local r = {} for k, v in pairs(struct) do r[#r+1] = k end table.sort(r) return r	0	=>	*3\r\n$4\r\npack\r\n$4\r\nsize\r\n$6\r\nunpack\r\n

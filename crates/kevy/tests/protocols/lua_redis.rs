@@ -81,3 +81,16 @@ fn shebang_lines_match_redis() {
 fn globals_match_redis() {
     assert_eq!(run_table(include_str!("data/redis_lua_globals.txt")), 77);
 }
+
+/// The `bit` and `struct` libraries.
+#[test]
+fn bit_and_struct_match_redis() {
+    assert_eq!(run_table(include_str!("data/redis_lua_bit_struct.txt")), 337);
+}
+
+/// The `redis` table's members beyond the calls, and the full list of the
+/// globals and libraries a script sees.
+#[test]
+fn redis_table_matches_redis() {
+    assert_eq!(run_table(include_str!("data/redis_lua_redis_table.txt")), 62);
+}
