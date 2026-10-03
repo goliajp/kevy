@@ -225,6 +225,10 @@ fn before_run(
     flags: Option<kevy_lua::ScriptFlags>,
     read_only: bool,
 ) -> Result<crate::cmd_lua_call::ScriptGates, Vec<u8>> {
+    // a script the primary sent is applied as it ran there
+    if kevy_rt::ReplicatedApplyGuard::active() {
+        return Ok(crate::cmd_lua_call::ScriptGates::default());
+    }
     let bits = ctx.shard.gate_bits(ctx.state);
     let repl = &ctx.state.replication;
     let write = if bits & crate::state::WRITE_GATED == 0 {

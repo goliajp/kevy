@@ -121,6 +121,21 @@ impl ReplicatedApplyGuard {
         APPLYING_REPLICATED.with(|c| c.set(true));
         Self { prev }
     }
+
+    /// Whether this thread is inside a replicated-apply scope: the write
+    /// came from upstream, and the role gates that refuse clients must
+    /// let it through.
+    ///
+    /// ```
+    /// use kevy_rt::ReplicatedApplyGuard;
+    /// assert!(!ReplicatedApplyGuard::active());
+    /// let _applying = ReplicatedApplyGuard::enter();
+    /// assert!(ReplicatedApplyGuard::active());
+    /// ```
+    #[must_use]
+    pub fn active() -> bool {
+        is_applying_replicated()
+    }
 }
 
 impl Drop for ReplicatedApplyGuard {

@@ -1836,6 +1836,81 @@ fn replicaof_command_dynamically_attaches_to_primary() {
     drop(replica_dir);
 }
 
+/// A replica Runtime attached to `primary` with `REPLICAOF`: its client
+/// port, its stop flag, its thread and its data dir.
+fn start_replica_of(
+    primary: &Server,
+) -> (u16, Arc<AtomicBool>, std::thread::JoinHandle<()>, TmpDir) {
+    let commands = kevy::KevyCommands::sharded(1);
+    let receivers = commands.state().take_replica_inboxes().expect("fresh state");
+    let port = free_port_block(1) + 1;
+    let dir = TmpDir::new("kevy-script-replica");
+    let path = dir.path().to_path_buf();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_thread = stop.clone();
+    let handle = std::thread::spawn(move || {
+        let rt = kevy_rt::Runtime::builder(commands)
+            .bind([127, 0, 0, 1], port)
+            .shards(1)
+            .with_data_dir(path)
+            .with_aof(false)
+            .with_replica_inboxes(receivers);
+        let _ = rt.run(stop_thread);
+    });
+    wait_port(port, "server");
+    let mut admin = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let base = primary.replication_base.to_string();
+    send_resp(&mut admin, &[b"REPLICAOF", b"127.0.0.1", base.as_bytes()]);
+    assert_eq!(read_line(&mut admin), b"+OK\r\n");
+    (port, stop, handle, dir)
+}
+
+/// Poll `port` until `GET key` answers `want`.
+fn replica_reads(port: u16, key: &[u8], want: &[u8]) -> bool {
+    let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    for _ in 0..250 {
+        send_resp(&mut c, &[b"GET", key]);
+        let line = read_line(&mut c);
+        if line.starts_with(b"$")
+            && !line.starts_with(b"$-1")
+            && read_line(&mut c).strip_suffix(b"\r\n") == Some(want)
+        {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
+}
+
+/// A read-only replica applies the scripts its primary ran: the role gate
+/// that refuses a client's write inside a script lets the primary's through.
+#[test]
+fn a_replica_applies_its_primarys_scripts() {
+    let primary = Server::start(1);
+    let (port, stop, handle, _dir) = start_replica_of(&primary);
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    send_resp(&mut client, &[b"SET", b"direct", b"x"]);
+    let direct = read_line(&mut client);
+    assert!(
+        direct.starts_with(b"-READONLY"),
+        "the replica must be read-only: {:?}",
+        String::from_utf8_lossy(&direct)
+    );
+    let mut writer = std::net::TcpStream::connect(("127.0.0.1", primary.port)).unwrap();
+    send_resp(
+        &mut writer,
+        &[b"EVAL", b"return redis.call('SET', KEYS[1], ARGV[1])", b"1", b"sk", b"from-script"],
+    );
+    assert_eq!(read_line(&mut writer), b"+OK\r\n");
+    assert!(
+        replica_reads(port, b"sk", b"from-script"),
+        "the replica never applied the script's write"
+    );
+    primary.shutdown();
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = handle.join();
+}
+
 // ════════════════════════════════════════════════════════════════════
 // WAIT / REPL.TOKEN / REPL.WAIT
 // ════════════════════════════════════════════════════════════════════
