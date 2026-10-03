@@ -404,6 +404,23 @@ fn writes_no_hook_names_still_keep_the_index_honest() {
     let script = b"redis.call('HSET', KEYS[1], 'age', '70'); redis.call('HSET', 'w:{s}3', 'age', '71'); return 1";
     ok(&mut c, &[b"EVAL", script, b"1", b"w:{s}2"], "EVAL");
     clean(&mut c, "EVAL writing a row outside KEYS");
+    // and with no key handed at all: the script runs on the connection's
+    // shard, so the row is the first of a few that lands there
+    let landed = (b'a'..=b'z').find(|&tag| {
+        let script = format!("redis.call('HSET', 'w:{{{}}}9', 'age', '73'); return 1", tag as char);
+        cmd(&mut c, &[b"EVAL", script.as_bytes(), b"0"]).starts_with(b":1")
+    });
+    let tag = landed.expect("no row landed on the connection's shard") as char;
+    // read at once, before any tick: the index already has the new value
+    let script = format!("redis.call('HSET', 'w:{{{tag}}}9', 'age', '74'); return 1");
+    ok(&mut c, &[b"EVAL", script.as_bytes(), b"0"], "EVAL");
+    let r = cmd(&mut c, &[b"IDX.QUERY", b"w_age", b"RANGE", b"74", b"74"]);
+    let row = format!("w:{{{tag}}}9");
+    assert!(
+        String::from_utf8_lossy(&r).contains(&row),
+        "the index missed the script's write: {r:?}"
+    );
+    clean(&mut c, "EVAL naming no key");
 
     // a transaction
     ok(&mut c, &[b"MULTI"], "MULTI");

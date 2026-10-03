@@ -234,6 +234,20 @@ impl Store {
         self.watch_versions.get(key).copied().unwrap_or(0)
     }
 
+    /// Whether any connection watches a key here: with none, a writer
+    /// need not work out which keys to bump.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// assert!(!s.watching());
+    /// s.record_watch(b"k");
+    /// assert!(s.watching());
+    /// ```
+    #[must_use]
+    pub fn watching(&self) -> bool {
+        !self.watch_versions.is_empty()
+    }
+
     /// Bump the version of `key` if (and only if) it has been `WATCH`-ed at
     /// least once. Write-side call after every mutation. The empty check
     /// runs BEFORE the key is hashed — the common nothing-watched case

@@ -202,10 +202,14 @@ fn run(ctx: &Ctx<'_>, h: &mut LuaHost<Store>, store: &mut Store, c: &Call<'_>) -
         Ok(f) => f,
         Err(reply) => return reply,
     };
-    let gates = match before_run(ctx, store, flags, c.read_only) {
+    let mut gates = match before_run(ctx, store, flags, c.read_only) {
         Ok(g) => g,
         Err(reply) => return reply,
     };
+    let bits = ctx.shard.gate_bits(ctx.state);
+    use crate::state::{IDX_NONEMPTY, TABLE_NONEMPTY, VIEW_NONEMPTY};
+    gates.upkeep = bits & (IDX_NONEMPTY | TABLE_NONEMPTY | VIEW_NONEMPTY) != 0;
+    let upkeep = gates.upkeep;
     let read_only = c.read_only || flags.is_some_and(|f| f.no_writes());
     // the script is recorded by what its writes did, not by its text
     kevy_rt::propagation::script_begin();
@@ -217,7 +221,28 @@ fn run(ctx: &Ctx<'_>, h: &mut LuaHost<Store>, store: &mut Store, c: &Call<'_>) -
         }
     });
     kevy_rt::propagation::script_end();
+    if upkeep {
+        written_upkeep(ctx, store, bits);
+    }
     reply
+}
+
+/// What a write does to the indexes, tables and views kept beside the
+/// data, done for every key the script wrote.
+fn written_upkeep(ctx: &Ctx<'_>, store: &mut Store, bits: u32) {
+    use crate::state::{IDX_NONEMPTY, TABLE_NONEMPTY, VIEW_NONEMPTY};
+    let keys = crate::cmd_lua_call::take_written();
+    for key in &keys {
+        if bits & IDX_NONEMPTY != 0 {
+            crate::index_runtime::on_write(ctx, store, key);
+        }
+        if bits & TABLE_NONEMPTY != 0 {
+            crate::table_runtime::on_write(ctx, store, key);
+        }
+    }
+    if bits & VIEW_NONEMPTY != 0 && !keys.is_empty() {
+        crate::view_runtime::on_write(ctx);
+    }
 }
 
 /// The replies a write and a read would get from the role gates now:
@@ -250,7 +275,7 @@ fn before_run(
     }
     let (write, read) = role_gates(ctx);
     let Some(f) = flags else {
-        return Ok(crate::cmd_lua_call::ScriptGates { write, read, allow_oom: false });
+        return Ok(crate::cmd_lua_call::ScriptGates { write, read, ..Default::default() });
     };
     if f.no_cluster() && ctx.state.config().cluster.enabled {
         return Err(b"-ERR Can not run script on cluster, 'no-cluster' flag is set.\r\n".to_vec());
@@ -279,7 +304,12 @@ fn before_run(
             return Err(format!("-{text}\r\n").into_bytes());
         }
     }
-    Ok(crate::cmd_lua_call::ScriptGates { write, read, allow_oom: f.allow_oom() })
+    Ok(crate::cmd_lua_call::ScriptGates {
+        write,
+        read,
+        allow_oom: f.allow_oom(),
+        ..Default::default()
+    })
 }
 
 // ─────────────────────────────────────────────────────────────────────

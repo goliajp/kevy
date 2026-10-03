@@ -62,3 +62,33 @@ fn a_scripts_writes_replay_from_their_effects() {
         assert_eq!(bulk(cmd(&mut s, &[b"GET", b"after"])), b"kept");
     });
 }
+
+/// A write a script makes fails the transactions watching its key, whether
+/// or not the script was handed the key.
+#[test]
+fn a_scripts_writes_fail_the_watches_on_their_keys() {
+    let dir = kevy_tmpdir::TmpDir::new("script-watch");
+    with_runtime(free_port(), dir.path(), |p| {
+        for (script, numkeys, keys) in [
+            (&b"redis.call('SET', KEYS[1], 'x')"[..], &b"1"[..], &[&b"w"[..]][..]),
+            (b"redis.call('SET', KEYS[2], 'x')", b"2", &[b"other", b"w"]),
+            (b"redis.call('SET', 'w', 'x')", b"0", &[]),
+        ] {
+            let mut a = TcpStream::connect(("127.0.0.1", p)).unwrap();
+            let mut b = TcpStream::connect(("127.0.0.1", p)).unwrap();
+            cmd(&mut a, &[b"SET", b"w", b"0"]);
+            cmd(&mut a, &[b"WATCH", b"w"]);
+            cmd(&mut a, &[b"MULTI"]);
+            cmd(&mut a, &[b"SET", b"w", b"from-tx"]);
+            let mut eval: Vec<&[u8]> = vec![b"EVAL", script, numkeys];
+            eval.extend_from_slice(keys);
+            cmd(&mut b, &eval);
+            assert_eq!(
+                cmd(&mut a, &[b"EXEC"]),
+                Resp::Array(vec![]),
+                "{}",
+                String::from_utf8_lossy(script)
+            );
+        }
+    });
+}

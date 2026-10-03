@@ -14,10 +14,36 @@ pub(crate) struct ScriptGates {
     pub(crate) write: Option<Vec<u8>>,
     pub(crate) read: Option<Vec<u8>>,
     pub(crate) allow_oom: bool,
+    /// Indexes, tables or views are declared: the keys the script writes
+    /// are kept for their upkeep.
+    pub(crate) upkeep: bool,
 }
 
 thread_local! {
     static GATES: std::cell::RefCell<ScriptGates> = std::cell::RefCell::default();
+    static WRITTEN: std::cell::RefCell<Vec<Vec<u8>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The keys the script wrote, for the upkeep after it.
+pub(crate) fn take_written() -> Vec<Vec<u8>> {
+    WRITTEN.with(|w| std::mem::take(&mut *w.borrow_mut()))
+}
+
+/// A write by the script took effect: what any write does to the keys it
+/// names — a watch on one fails the transaction it guards — and, when
+/// there is upkeep to do, the keys kept for it.
+fn written(store: &mut Store, argv: &[&[u8]]) {
+    let upkeep = GATES.with(|g| g.borrow().upkeep);
+    if !store.watching() && !upkeep {
+        return;
+    }
+    let Some(spec) = crate::cmd_command_info::resolve(argv) else { return };
+    for (at, _) in crate::command_spec::keys_of(spec, argv) {
+        store.bump_if_watched(argv[at]);
+        if upkeep {
+            WRITTEN.with(|w| w.borrow_mut().push(argv[at].to_vec()));
+        }
+    }
 }
 
 /// Run `f` with `gates` in force for its `redis.call`s.
@@ -140,6 +166,7 @@ fn run_inner(
     // a write that took effect is kept for the script's record; any other
     // command's record is dropped
     if cmd.writes && !out.starts_with(b"-") {
+        written(store, argv);
         kevy_rt::propagation::script_collect(store, &a);
     } else {
         kevy_rt::propagation::discard_override();
