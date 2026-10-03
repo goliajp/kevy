@@ -286,6 +286,10 @@ fn reads_over_keys_on_different_shards_answer_as_on_one() {
     call(&mut c, &[b"SADD", b(&s[1]), b"b", b"c", b"d"]);
     call(&mut c, &[b"SADD", b(&s[2]), b"c", b"b"]);
     assert_eq!(call(&mut c, &[b"SINTERCARD", b"3", b(&s[0]), b(&s[1]), b(&s[2])]), b":2\r\n");
+    let (s0, s1, s2) = (b(&s[0]), b(&s[1]), b(&s[2]));
+    assert_eq!(call(&mut c, &[b"SUNIONCARD", b"3", s0, s1, s2]), b":4\r\n");
+    assert_eq!(call(&mut c, &[b"SDIFFCARD", b"3", s0, s1, s2]), b":1\r\n");
+    assert_eq!(call(&mut c, &[b"SUNIONCARD", b"3", s0, s1, s2, b"LIMIT", b"3"]), b":3\r\n");
     let z = apart("rz", 2);
     call(&mut c, &[b"ZADD", b(&z[0]), b"1", b"a", b"2", b"b"]);
     call(&mut c, &[b"ZADD", b(&z[1]), b"10", b"b", b"30", b"d"]);

@@ -35,7 +35,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - [WASM / browser](docs/wasm.md) · [Electron apps](docs/electron.md) · [Tauri apps](docs/tauri.md) · [IoT / embedded tiers](docs/iot.md)
 - [Error contract](docs/error-replies.md) · [Tuning](docs/tuning.md)
 
-## Verbs (259 total)
+## Verbs (261 total)
 
 ### scan
 
@@ -387,6 +387,9 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - `SDIFF key [key ...]` [readonly] — Return the difference of the given sets (cross-shard gather).
   - complexity: O(sum of the source cardinalities)
   - compat: full
+- `SDIFFCARD numkeys key [key ...] [LIMIT limit]` [readonly] — Return the size of the difference between the first set and the others, counting at most LIMIT.
+  - complexity: O(N) members of the first set, each probed in the other sets
+  - compat: differs: keys on different shards are copied to the shard the command came to and combined there, so the answer is not a point-in-time snapshot across them
 - `SDIFFSTORE destination key [key ...]` [write] — Store the difference of the given sets into destination.
   - complexity: O(sum of the source cardinalities) + O(result) to write the destination on its own shard
   - compat: full
@@ -426,6 +429,9 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - `SUNION key [key ...]` [readonly] — Return the union of the given sets (cross-shard gather).
   - complexity: O(sum of the source cardinalities)
   - compat: full
+- `SUNIONCARD numkeys key [key ...] [LIMIT limit]` [readonly] — Return the size of the union of the given sets, counting at most LIMIT.
+  - complexity: O(N·K) for N members over K sets: each member is probed in the sets before it, nothing is copied
+  - compat: differs: keys on different shards are copied to the shard the command came to and combined there, so the answer is not a point-in-time snapshot across them
 - `SUNIONSTORE destination key [key ...]` [write] — Store the union of the given sets into destination.
   - complexity: O(sum of the source cardinalities) + O(result)
   - compat: full

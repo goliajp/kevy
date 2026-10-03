@@ -209,6 +209,8 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "SETNX",
     "SETRANGE",
     "SINTERCARD",
+    "SDIFFCARD",
+    "SUNIONCARD",
     "SMISMEMBER",
     "SMOVE",
     "SORT",

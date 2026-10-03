@@ -181,6 +181,13 @@ fn xnack_matches_redis() {
     assert_eq!(run_table(include_str!("data/redis_xnack.txt")), 164);
 }
 
+/// `SUNIONCARD` / `SDIFFCARD`: the grammar `SINTERCARD` has, and every
+/// key's type checked before a missing one decides the answer.
+#[test]
+fn union_and_difference_cardinality_match_redis() {
+    assert_eq!(run_table(include_str!("data/redis_set_card.txt")), 51);
+}
+
 /// `HGETDEL`, `HGETEX`, `HSETEX`: fields read or written with their TTLs,
 /// the option grammar and which errors come first.
 #[test]

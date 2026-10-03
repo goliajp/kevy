@@ -155,7 +155,9 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         b"SORT" if let Some(dst) = kevy_verbs::sort::store_destination(args) => {
             Route::StoreFromCopies { first: 1, count: 1, dst }
         }
-        b"SINTERCARD" | b"ZINTER" | b"ZUNION" | b"ZDIFF" => read_across_route(upper, args),
+        b"SINTERCARD" | b"SUNIONCARD" | b"SDIFFCARD" | b"ZINTER" | b"ZUNION" | b"ZDIFF" => {
+            read_across_route(upper, args)
+        }
         b"SINTER" if args.len() >= 2 => Route::Gather(MultiOp::SInter),
         b"SUNION" if args.len() >= 2 => Route::Gather(MultiOp::SUnion),
         b"SDIFF" if args.len() >= 2 => Route::Gather(MultiOp::SDiff),
@@ -357,7 +359,7 @@ fn read_across_route<A: ArgvView + ?Sized>(upper: &[u8], args: &A) -> Route {
         return Route::Local;
     }
     let numkeys = match upper {
-        b"SINTERCARD" => parse_zintercard(args).map(|(n, _)| n).ok(),
+        b"SINTERCARD" | b"SUNIONCARD" | b"SDIFFCARD" => parse_zintercard(args).map(|(n, _)| n).ok(),
         b"ZDIFF" => parse_zdiff(args).map(|p| p.numkeys).ok(),
         _ => parse_zcombine(args).map(|p| p.numkeys).ok(),
     };

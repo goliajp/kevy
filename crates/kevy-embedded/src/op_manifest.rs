@@ -43,6 +43,8 @@ pub(crate) const ESTORE_OPS: &[&str] = &[
     "SETNX",
     "SETRANGE",
     "SINTERCARD",
+    "SDIFFCARD",
+    "SUNIONCARD",
     "SMISMEMBER",
     "SMOVE",
     "SORT",

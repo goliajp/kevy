@@ -194,6 +194,77 @@ impl Store {
     }
 }
 
+impl Store {
+    /// `SUNIONCARD`: how many distinct members the sets at `keys` hold
+    /// together, counting up to `limit` (0 for no limit). Every key's type
+    /// is checked first. Each set is walked in turn and a member counted
+    /// only when no set before it holds it, so nothing is copied; with
+    /// many keys that probes more than building the union would.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.sadd(b"a", &[b"1", b"2", b"3"])?;
+    /// s.sadd(b"b", &[b"3", b"4"])?;
+    /// assert_eq!(s.sunioncard(&[b"a", b"b"], 0)?, 4);
+    /// assert_eq!(s.sunioncard(&[b"a", b"b", b"none"], 2)?, 2);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
+    pub fn sunioncard(&mut self, keys: &[&[u8]], limit: usize) -> Result<usize, StoreError> {
+        for k in keys {
+            self.scard(k)?;
+        }
+        let value = |k: &[u8]| self.map.get(k).map(|e| &e.value);
+        let limit = if limit == 0 { usize::MAX } else { limit };
+        let mut n = 0;
+        for (i, k) in keys.iter().enumerate() {
+            let Some(walked) = value(k) else { continue };
+            each_member(walked, |m| {
+                if !keys[..i].iter().any(|e| value(e).is_some_and(|v| set_contains(v, m))) {
+                    n += 1;
+                }
+                n < limit
+            });
+            if n >= limit {
+                break;
+            }
+        }
+        Ok(n)
+    }
+
+    /// `SDIFFCARD`: how many members of the first set no other set at
+    /// `keys` holds, counting up to `limit` (0 for no limit). Every key's
+    /// type is checked first, the first set's absence included. Nothing
+    /// is copied.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.sadd(b"a", &[b"1", b"2", b"3"])?;
+    /// s.sadd(b"b", &[b"3", b"4"])?;
+    /// assert_eq!(s.sdiffcard(&[b"a", b"b"], 0)?, 2);
+    /// assert_eq!(s.sdiffcard(&[b"none", b"a"], 0)?, 0);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
+    pub fn sdiffcard(&mut self, keys: &[&[u8]], limit: usize) -> Result<usize, StoreError> {
+        for k in keys {
+            self.scard(k)?;
+        }
+        let value = |k: &[u8]| self.map.get(k).map(|e| &e.value);
+        let limit = if limit == 0 { usize::MAX } else { limit };
+        let mut n = 0;
+        if let Some((first, rest)) = keys.split_first()
+            && let Some(walked) = value(first)
+        {
+            each_member(walked, |m| {
+                if !rest.iter().any(|e| value(e).is_some_and(|v| set_contains(v, m))) {
+                    n += 1;
+                }
+                n < limit
+            });
+        }
+        Ok(n)
+    }
+}
+
 /// Membership in a set value; `false` for any other type.
 fn set_contains(v: &Value, m: &[u8]) -> bool {
     match v {

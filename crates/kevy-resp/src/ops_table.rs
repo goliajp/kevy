@@ -302,6 +302,8 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("ZUNION",       RD, NG,   None,            None,    SERVER | ESTORE),
     op("ZDIFF",        RD, NG,   None,            None,    SERVER | ESTORE),
     op("SINTERCARD",   RD, NG,   None,            None,    SERVER | ESTORE),
+    op("SDIFFCARD",    RD, NG,   None,            None,    SERVER | ESTORE),
+    op("SUNIONCARD",   RD, NG,   None,            None,    SERVER | ESTORE),
     op("LCS",          RD, NG,   None,            None,    SERVER | ESTORE),
     op("ZPOPMIN",      WR, NG,   Some(N::Zset),   None,    SERVER | ESTORE | REPLAY),
     op("ZPOPMAX",      WR, NG,   Some(N::Zset),   None,    SERVER | ESTORE | REPLAY),

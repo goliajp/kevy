@@ -25,7 +25,9 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
     let v2 = RespVersion::V2;
     match cmd {
         b"ZINTER" | b"ZUNION" | b"ZDIFF" => zcombine(store, args, out, v2),
-        b"SINTERCARD" => sintercard(store, args, out),
+        b"SINTERCARD" => card(store, args, out, "sintercard", Store::sintercard),
+        b"SUNIONCARD" => card(store, args, out, "sunioncard", Store::sunioncard),
+        b"SDIFFCARD" => card(store, args, out, "sdiffcard", Store::sdiffcard),
         b"LCS" => lcs(store, args, out, v2),
         _ => return None,
     }
@@ -88,18 +90,20 @@ fn emit_scored(out: &mut Vec<u8>, items: &[(Vec<u8>, f64)], withscores: bool, pr
     }
 }
 
-/// `SINTERCARD numkeys key… [LIMIT n]`: the size of the intersection,
-/// counting no further than `n` (0 = all). A missing key answers 0 at
-/// once, before the keys after it are looked at, as Redis does.
-fn sintercard<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) {
+type Card = fn(&mut Store, &[&[u8]], usize) -> Result<usize, kevy_store::StoreError>;
+
+/// `SINTERCARD` / `SUNIONCARD` / `SDIFFCARD numkeys key… [LIMIT n]`: the
+/// size of the intersection, union or difference, counting no further
+/// than `n` (0 = all).
+fn card<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>, name: &str, f: Card) {
     if args.len() < 3 {
-        return wrong_args(out, "sintercard");
+        return wrong_args(out, name);
     }
     let (numkeys, limit) = match parse_zintercard(args) {
         Ok(p) => p,
         Err(e) => return encode_error(out, e.as_wire()),
     };
-    match with_args(args, 2..2 + numkeys, |keys| store.sintercard(keys, limit)) {
+    match with_args(args, 2..2 + numkeys, |keys| f(store, keys, limit)) {
         Ok(n) => encode_integer(out, n as i64),
         Err(e) => store_err(out, e),
     }

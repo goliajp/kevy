@@ -1,4 +1,4 @@
-*518
+*522
 $4
 KEYS
 *14
@@ -3529,6 +3529,38 @@ flags
 *1
 $8
 readonly
+$9
+SDIFFCARD
+*14
+$7
+summary
+$95
+Return the size of the difference between the first set and the others, counting at most LIMIT.
+$5
+since
+$5
+7.6.0
+$5
+group
+$3
+set
+$6
+syntax
+$45
+SDIFFCARD numkeys key [key ...] [LIMIT limit]
+$10
+complexity
+$60
+O(N) members of the first set, each probed in the other sets
+$6
+compat
+$155
+differs: keys on different shards are copied to the shard the command came to and combined there, so the answer is not a point-in-time snapshot across them
+$5
+flags
+*1
+$8
+readonly
 $10
 SDIFFSTORE
 *14
@@ -3940,6 +3972,38 @@ $6
 compat
 $4
 full
+$5
+flags
+*1
+$8
+readonly
+$10
+SUNIONCARD
+*14
+$7
+summary
+$71
+Return the size of the union of the given sets, counting at most LIMIT.
+$5
+since
+$5
+7.6.0
+$5
+group
+$3
+set
+$6
+syntax
+$46
+SUNIONCARD numkeys key [key ...] [LIMIT limit]
+$10
+complexity
+$97
+O(N·K) for N members over K sets: each member is probed in the sets before it, nothing is copied
+$6
+compat
+$155
+differs: keys on different shards are copied to the shard the command came to and combined there, so the answer is not a point-in-time snapshot across them
 $5
 flags
 *1
