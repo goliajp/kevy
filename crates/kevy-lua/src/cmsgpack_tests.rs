@@ -11,7 +11,16 @@
 //! eighth site of this shape in the release, and the only one reachable
 //! over the wire.
 
-use super::elements_fit;
+use crate::cmsgpack_decode::{Decoder, Fail, elements_fit};
+use luna_core::runtime::value::Value;
+
+/// One value from the front of `bytes`, and how far the decoder read.
+fn decode(vm: &mut super::Vm, bytes: &[u8], cur: &mut usize) -> Result<Value, Fail> {
+    let mut d = Decoder { bytes, pos: 0, slots: 1 };
+    let v = d.value(vm);
+    *cur = d.pos;
+    v
+}
 
 /// An element count out of a msgpack header cannot size an allocation.
 ///
@@ -55,7 +64,7 @@ fn a_lying_array_header_is_still_an_error() {
     p.extend_from_slice(&u32::MAX.to_be_bytes());
     let mut vm = super::Vm::new(LuaVersion::Lua54);
     let mut cur = 0usize;
-    assert!(super::decode_value(&mut vm, &p, &mut cur, 0).is_err());
+    assert!(decode(&mut vm, &p, &mut cur).is_err());
 }
 
 /// Every msgpack tag the decoder claims to handle, decoded and checked.
@@ -73,7 +82,6 @@ fn a_lying_array_header_is_still_an_error() {
 /// (`0xd0`-`0xd3`) are here for exactly that.
 #[test]
 fn every_scalar_tag_decodes_to_its_value() {
-    use luna_core::runtime::value::Value;
     use luna_core::version::LuaVersion;
 
     /// `Value` has no `PartialEq`, and a local expectation type is better
@@ -90,7 +98,8 @@ fn every_scalar_tag_decodes_to_its_value() {
 
     fn agrees(got: &Value, want: &Want) -> bool {
         match (got, want) {
-            (Value::Int(a), Want::Int(b)) => a == b,
+            // every number is a Lua 5.1 number, as lua-cmsgpack pushes it
+            (Value::Float(a), Want::Int(b)) => *a == *b as f64,
             (Value::Float(a), Want::Float(b)) => a == b,
             (Value::Bool(a), Want::Bool(b)) => a == b,
             (Value::Nil, Want::Nil) => true,
@@ -110,8 +119,8 @@ fn every_scalar_tag_decodes_to_its_value() {
         ("uint8", &[0xcc, 0xff], Want::Int(255)),
         ("uint16", &[0xcd, 0xff, 0xff], Want::Int(65_535)),
         ("uint32", &[0xce, 0xff, 0xff, 0xff, 0xff], Want::Int(4_294_967_295)),
-        // u64 -> i64 by cast: > i64::MAX comes back negative, matching
-        // Redis, since Lua 5.1 has no unsigned type.
+        // pushed as a signed integer, as Redis does: past i64::MAX it is
+        // negative
         ("uint64 max", &[0xcf, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff], Want::Int(-1)),
         ("int8 -1", &[0xd0, 0xff], Want::Int(-1)),
         ("int16 -1", &[0xd1, 0xff, 0xff], Want::Int(-1)),
@@ -126,8 +135,8 @@ fn every_scalar_tag_decodes_to_its_value() {
     let mut vm = super::Vm::new(LuaVersion::Lua54);
     for (name, bytes, want) in cases {
         let mut cur = 0usize;
-        let got = super::decode_value(&mut vm, bytes, &mut cur, 0)
-            .unwrap_or_else(|e| panic!("{name}: {bytes:02x?} failed to decode: {e}"));
+        let got = decode(&mut vm, bytes, &mut cur)
+            .unwrap_or_else(|e| panic!("{name}: {bytes:02x?} failed to decode: {e:?}"));
         assert!(agrees(&got, want), "{name}: {bytes:02x?} decoded to {got:?}, wanted {want:?}");
         assert_eq!(cur, bytes.len(), "{name}: consumed {cur} of {} bytes", bytes.len());
     }
@@ -166,7 +175,7 @@ fn every_scalar_tag_refuses_a_short_read() {
         for cut in 1..full.len() {
             let mut cur = 0usize;
             assert!(
-                super::decode_value(&mut vm, &full[..cut], &mut cur, 0).is_err(),
+                decode(&mut vm, &full[..cut], &mut cur).is_err(),
                 "{:02x?} truncated to {cut} of {} bytes decoded as if whole",
                 full,
                 full.len()
@@ -192,7 +201,7 @@ fn reserved_and_unimplemented_tags_are_errors_not_nil() {
         let mut cur = 0usize;
         let bytes = [tag, 0, 0, 0, 0, 0, 0, 0, 0];
         assert!(
-            super::decode_value(&mut vm, &bytes, &mut cur, 0).is_err(),
+            decode(&mut vm, &bytes, &mut cur).is_err(),
             "tag 0x{tag:02x} must be an error, not a silently-decoded value"
         );
     }

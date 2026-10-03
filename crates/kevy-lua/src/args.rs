@@ -6,10 +6,13 @@ use luna_core::vm::error::LuaError;
 use luna_core::vm::exec::Vm;
 
 /// An error raised by a library function, prefixed with the position of
-/// the script line that called it, as `luaL_error` does.
+/// the script line that called it, as `luaL_error` does. A caller in
+/// kevy's own `=kevy` chunks stands where Redis has a C function (its
+/// `pcall`), which gives no position.
 pub(crate) fn raise(vm: &mut Vm, msg: &str) -> LuaError {
     let mut text = String::new();
-    if let Some(f) = luna_core::vm::inspect::frames_for_profile(vm).last() {
+    let frames = luna_core::vm::inspect::frames_for_profile(vm);
+    if let Some(f) = frames.last().filter(|f| f.source != "=kevy") {
         let src = f.source.strip_prefix(['@', '=']).unwrap_or(&f.source);
         text.push_str(&format!("{src}:{}: ", f.line));
     }
@@ -65,5 +68,36 @@ pub(crate) fn string(
                 .into_bytes())
         }
         _ => Err(type_error(vm, fs, nargs, i, name, "string")),
+    }
+}
+
+/// Argument `i` as `luaL_checkinteger` reads it: a number, truncated.
+pub(crate) fn integer(
+    vm: &mut Vm,
+    fs: u32,
+    nargs: u32,
+    i: u32,
+    name: &str,
+) -> Result<i64, LuaError> {
+    number(vm, fs, nargs, i, name).map(|f| f as i64)
+}
+
+/// Argument `i` as `luaL_checkoption` reads it: the index of the word in
+/// `options` it names.
+pub(crate) fn option(
+    vm: &mut Vm,
+    fs: u32,
+    nargs: u32,
+    i: u32,
+    name: &str,
+    options: &[&str],
+) -> Result<usize, LuaError> {
+    let word = string(vm, fs, nargs, i, name)?;
+    match options.iter().position(|o| o.as_bytes() == word.as_slice()) {
+        Some(at) => Ok(at),
+        None => {
+            let what = format!("invalid option '{}'", String::from_utf8_lossy(&word));
+            Err(bad(vm, i, name, &what))
+        }
     }
 }

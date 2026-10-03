@@ -64,7 +64,12 @@ mod shebang;
 mod structlib;
 
 mod cjson;
+mod cjson_decode;
+mod cjson_encode;
+mod cjson_strtod;
 mod cmsgpack;
+mod cmsgpack_decode;
+mod cmsgpack_encode;
 /// SHA-1 digest helpers. Exposed because the operator-side wire
 /// layer (kevy-rt's SCRIPT LOAD / EVALSHA codec) needs to convert
 /// between the 20-byte digest used as a cache key and the 40-char

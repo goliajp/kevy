@@ -94,3 +94,10 @@ fn bit_and_struct_match_redis() {
 fn redis_table_matches_redis() {
     assert_eq!(run_table(include_str!("data/redis_lua_redis_table.txt")), 62);
 }
+
+/// `cjson` and `cmsgpack`: their members, encoding and decoding, the
+/// errors, and `cjson`'s settings, which last until `SCRIPT FLUSH`.
+#[test]
+fn cjson_and_cmsgpack_match_redis() {
+    assert_eq!(run_table(include_str!("data/redis_lua_cjson_cmsgpack.txt")), 440);
+}

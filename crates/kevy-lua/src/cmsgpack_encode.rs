@@ -1,169 +1,130 @@
-//! The encode half of `cmsgpack` — split from the decode half at the
-//! 500-line house rule. Nothing here reads untrusted lengths; it walks a
-//! Lua table the script already built.
+//! Lua values as MessagePack, as lua-cmsgpack 0.4.0 writes them: a number
+//! that is a 64-bit integer in the smallest integer form (unsigned forms
+//! for 0 and up), any other as a float when a float holds it exactly and
+//! as a double otherwise; a table whose keys are exactly 1..n as an array
+//! (so `{}` too), any other as a map; a table nested 16 deep, and every
+//! value with no msgpack form, as nil.
 
 use luna_core::runtime::heap::Gc;
 use luna_core::runtime::table::Table;
 use luna_core::runtime::value::Value;
-use luna_core::vm::exec::Vm;
 
-use super::MAX_DEPTH;
+/// How deep tables nest before the next one is written as nil, so a table
+/// that holds itself still encodes.
+const MAX_NESTING: u32 = 16;
 
-pub(super) fn encode_value(
-    vm: &Vm,
-    v: &Value,
-    out: &mut Vec<u8>,
-    depth: u32,
-) -> Result<(), String> {
-    if depth >= MAX_DEPTH {
-        return Err("cmsgpack: max recursion depth exceeded".into());
-    }
+pub(crate) fn encode(v: Value, level: u32, out: &mut Vec<u8>) {
     match v {
-        Value::Nil => out.push(0xc0),
-        Value::Bool(b) => out.push(if *b { 0xc3 } else { 0xc2 }),
-        Value::Int(n) => encode_int(*n, out),
-        Value::Float(f) => encode_float(*f, out),
-        Value::Str(s) => encode_str(s.as_bytes(), out),
-        Value::Table(t) => encode_table(vm, *t, out, depth + 1)?,
-        _ => return Err("cmsgpack: unsupported Lua type".into()),
+        Value::Str(s) => bytes(s.as_bytes(), out),
+        Value::Bool(b) => out.push(if b { 0xc3 } else { 0xc2 }),
+        Value::Int(n) => int(n, out),
+        Value::Float(f) => number(f, out),
+        Value::Table(t) if level < MAX_NESTING => table(t, level, out),
+        _ => out.push(0xc0),
     }
-    Ok(())
 }
 
-fn encode_int(n: i64, out: &mut Vec<u8>) {
-    if (0..=0x7f).contains(&n) {
-        // positive fixint
-        out.push(n as u8);
-    } else if (-32..0).contains(&n) {
-        // negative fixint
-        out.push((n as i8) as u8);
-    } else if (-0x80..=0x7f).contains(&n) {
-        out.push(0xd0);
-        out.push(n as u8);
-    } else if (0..=0xff).contains(&n) {
-        out.push(0xcc);
-        out.push(n as u8);
-    } else if (-0x8000..=0x7fff).contains(&n) {
-        out.push(0xd1);
-        out.extend_from_slice(&(n as i16).to_be_bytes());
-    } else if (0..=0xffff).contains(&n) {
-        out.push(0xcd);
-        out.extend_from_slice(&(n as u16).to_be_bytes());
-    } else if (-0x8000_0000..=0x7fff_ffff).contains(&n) {
-        out.push(0xd2);
-        out.extend_from_slice(&(n as i32).to_be_bytes());
-    } else if (0..=0xffff_ffff).contains(&n) {
-        out.push(0xce);
-        out.extend_from_slice(&(n as u32).to_be_bytes());
-    } else if n >= 0 {
-        out.push(0xcf);
-        out.extend_from_slice(&(n as u64).to_be_bytes());
+/// `(int64_t)x == x` as x86 computes it: out of range, or NaN, converts
+/// to `INT64_MIN`.
+fn as_int64(x: f64) -> Option<i64> {
+    const TWO_63: f64 = 9_223_372_036_854_775_808.0;
+    let i = if x.is_nan() || !(-TWO_63..TWO_63).contains(&x) { i64::MIN } else { x as i64 };
+    (!x.is_infinite() && i as f64 == x).then_some(i)
+}
+
+fn number(f: f64, out: &mut Vec<u8>) {
+    if let Some(n) = as_int64(f) {
+        return int(n, out);
+    }
+    let single = f as f32;
+    if f64::from(single) == f {
+        out.push(0xca);
+        out.extend_from_slice(&single.to_bits().to_be_bytes());
     } else {
-        out.push(0xd3);
-        out.extend_from_slice(&n.to_be_bytes());
+        out.push(0xcb);
+        out.extend_from_slice(&f.to_bits().to_be_bytes());
     }
 }
 
-fn encode_float(f: f64, out: &mut Vec<u8>) {
-    // Redis cmsgpack: collapse integral floats to int family so that
-    // Lua 5.1's number type (always float) round-trips byte-identical
-    // through the integer path. Same rule kevy's RESP marshaling
-    // applies for the same reason.
-    if f.is_finite() && f.fract() == 0.0 && (i64::MIN as f64..=i64::MAX as f64).contains(&f) {
-        encode_int(f as i64, out);
+fn int(n: i64, out: &mut Vec<u8>) {
+    match n {
+        0..=127 => out.push(n as u8),
+        128..=0xff => out.extend([0xcc, n as u8]),
+        0x100..=0xffff => tagged(0xcd, &(n as u16).to_be_bytes(), out),
+        0x1_0000..=0xffff_ffff => tagged(0xce, &(n as u32).to_be_bytes(), out),
+        0x1_0000_0000.. => tagged(0xcf, &(n as u64).to_be_bytes(), out),
+        -32..=-1 => out.push(n as i8 as u8),
+        -128..=-33 => out.extend([0xd0, n as i8 as u8]),
+        -32768..=-129 => tagged(0xd1, &(n as i16).to_be_bytes(), out),
+        -2_147_483_648..=-32769 => tagged(0xd2, &(n as i32).to_be_bytes(), out),
+        _ => tagged(0xd3, &n.to_be_bytes(), out),
+    }
+}
+
+fn tagged(tag: u8, be: &[u8], out: &mut Vec<u8>) {
+    out.push(tag);
+    out.extend_from_slice(be);
+}
+
+fn bytes(s: &[u8], out: &mut Vec<u8>) {
+    let n = s.len();
+    match n {
+        0..=31 => out.push(0xa0 | n as u8),
+        32..=0xff => out.extend([0xd9, n as u8]),
+        0x100..=0xffff => tagged(0xda, &(n as u16).to_be_bytes(), out),
+        _ => tagged(0xdb, &(n as u32).to_be_bytes(), out),
+    }
+    out.extend_from_slice(s);
+}
+
+/// An array or map header: the fix form for up to 15, then 16 and 32 bits.
+fn header(n: usize, fix: u8, wide: u8, out: &mut Vec<u8>) {
+    match n {
+        0..=15 => out.push(fix | n as u8),
+        16..=0xffff => tagged(wide, &(n as u16).to_be_bytes(), out),
+        _ => tagged(wide + 1, &(n as u32).to_be_bytes(), out),
+    }
+}
+
+/// Whether every key is a positive integer (one that a C `int` holds) and
+/// they are exactly 1..n.
+fn is_array(t: &Table) -> bool {
+    let (mut count, mut max) = (0f64, 0f64);
+    let mut k = Value::Nil;
+    while let Ok(Some((key, _))) = t.next(k) {
+        let n = match key {
+            Value::Int(n) => n as f64,
+            Value::Float(f) => f,
+            _ => return false,
+        };
+        if n <= 0.0 || f64::from(n as i32) != n {
+            return false;
+        }
+        max = max.max(n);
+        count += 1.0;
+        k = key;
+    }
+    max == count
+}
+
+fn table(t: Gc<Table>, level: u32, out: &mut Vec<u8>) {
+    if is_array(&t) {
+        let len = t.len().max(0);
+        header(len as usize, 0x90, 0xdc, out);
+        for i in 1..=len {
+            encode(t.get_int(i), level + 1, out);
+        }
         return;
     }
-    out.push(0xcb);
-    out.extend_from_slice(&f.to_be_bytes());
-}
-
-fn encode_str(bytes: &[u8], out: &mut Vec<u8>) {
-    let len = bytes.len();
-    if len <= 31 {
-        out.push(0xa0 | (len as u8));
-    } else if len <= 0xff {
-        out.push(0xd9);
-        out.push(len as u8);
-    } else if len <= 0xffff {
-        out.push(0xda);
-        out.extend_from_slice(&(len as u16).to_be_bytes());
-    } else {
-        out.push(0xdb);
-        out.extend_from_slice(&(len as u32).to_be_bytes());
-    }
-    out.extend_from_slice(bytes);
-}
-
-fn encode_table(vm: &Vm, t: Gc<Table>, out: &mut Vec<u8>, depth: u32) -> Result<(), String> {
-    let t_ref = &*t;
-    let (n, total_entries, is_array) = table_shape(t_ref)?;
-    if is_array {
-        // Array header
-        if n <= 15 {
-            out.push(0x90 | (n as u8));
-        } else if n <= 0xffff {
-            out.push(0xdc);
-            out.extend_from_slice(&(n as u16).to_be_bytes());
-        } else {
-            out.push(0xdd);
-            out.extend_from_slice(&(n as u32).to_be_bytes());
-        }
-        for i in 1..=n {
-            let v = t_ref.get(Value::Int(i as i64));
-            encode_value(vm, &v, out, depth)?;
-        }
-    } else {
-        // Map header
-        let m = total_entries;
-        if m <= 15 {
-            out.push(0x80 | (m as u8));
-        } else if m <= 0xffff {
-            out.push(0xde);
-            out.extend_from_slice(&(m as u16).to_be_bytes());
-        } else {
-            out.push(0xdf);
-            out.extend_from_slice(&(m as u32).to_be_bytes());
-        }
-        let mut k = Value::Nil;
-        while let Some((nk, v)) = t_ref.next(k).map_err(|e| format!("table iter: {e:?}"))? {
-            encode_value(vm, &nk, out, depth)?;
-            encode_value(vm, &v, out, depth)?;
-            k = nk;
-        }
-    }
-    Ok(())
-}
-
-/// Array-shape detection: `len()` gives N if 1..=N are all non-nil.
-/// Confirm every key 1..=len is present (`len()` returns N even if
-/// there are extra non-integer keys). We treat a table as an array
-/// iff (a) len > 0 and (b) iterating from key 1..=N yields all
-/// non-nil values AND (c) total entry count == N (no extra keys).
-/// Returns `(len, total_entries, is_array)`.
-fn table_shape(t_ref: &Table) -> Result<(usize, usize, bool), String> {
-    let len = t_ref.len();
-    let mut total_entries = 0usize;
+    let mut entries = Vec::new();
     let mut k = Value::Nil;
-    while let Some((nk, _)) = t_ref.next(k).map_err(|e| format!("table iter: {e:?}"))? {
-        total_entries += 1;
-        k = nk;
+    while let Ok(Some((key, val))) = t.next(k) {
+        entries.push((key, val));
+        k = key;
     }
-    let n = len as usize;
-    let mut is_array = false;
-    if n > 0 && n == total_entries {
-        // Verify keys 1..=n are present.
-        let mut ok = true;
-        for i in 1..=n {
-            if matches!(t_ref.get(Value::Int(i as i64)), Value::Nil) {
-                ok = false;
-                break;
-            }
-        }
-        is_array = ok;
+    header(entries.len(), 0x80, 0xde, out);
+    for (key, val) in entries {
+        encode(key, level + 1, out);
+        encode(val, level + 1, out);
     }
-    Ok((n, total_entries, is_array))
 }
-
-// ─────────────────────────────────────────────────────────────────────
-// Decoder
-// ─────────────────────────────────────────────────────────────────────
