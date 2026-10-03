@@ -35,7 +35,12 @@ pub(super) fn info_clients(cfg: &Config, totals: &crate::state::Totals, b: &mut 
     b.push_str("\r\n");
 }
 
-pub(super) fn info_memory(cfg: &Config, totals: &crate::state::Totals, b: &mut String) {
+pub(super) fn info_memory(
+    cfg: &Config,
+    totals: &crate::state::Totals,
+    cached_scripts: usize,
+    b: &mut String,
+) {
     let used = totals.used_memory;
     let peak = totals.used_memory_peak;
     b.push_str("# Memory\r\n");
@@ -50,6 +55,7 @@ pub(super) fn info_memory(cfg: &Config, totals: &crate::state::Totals, b: &mut S
     ));
     b.push_str(&format!("maxmemory_policy:{}\r\n", eviction_str(cfg.memory.maxmemory_policy)));
     b.push_str(&format!("evicted_keys:{}\r\n", totals.evicted_keys));
+    b.push_str(&format!("number_of_cached_scripts:{cached_scripts}\r\n"));
     // The process, not the store size containers
     // from RSS — indexes, buffers and allocator overhead live outside
     // `used_memory`. 0 on platforms without a probe.
@@ -197,6 +203,7 @@ pub(super) fn info_stats(ctx: &Ctx<'_>, totals: &crate::state::Totals, b: &mut S
     // `# Memory`. Emitted in both so tools reading the Redis location
     // see it (additive — the Memory line stays where it was).
     b.push_str(&format!("evicted_keys:{}\r\n", totals.evicted_keys));
+    b.push_str(&format!("evicted_scripts:{}\r\n", ctx.state.catalogs.scripts.evicted()));
     // Redis's name for it. The count is of DECISIONS to close, which is
     // what makes "the server never noticed the cap" tellable from "it
     // noticed and the close had not reached the client yet".

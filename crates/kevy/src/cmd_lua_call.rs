@@ -1,0 +1,130 @@
+//! `redis.call` from a script: the checks Redis makes before a command
+//! runs, then the command against the shard's own store.
+
+use crate::state::{Ctx, RuntimeState, ShardCtx};
+use kevy_resp::Argv;
+use kevy_store::Store;
+use std::sync::Arc;
+
+/// EVAL_RO / EVALSHA_RO write rejection: a read-only script calling
+/// a write verb answers the error Redis gives.
+fn read_only_violation(argv: &[&[u8]], read_only: bool) -> Option<Vec<u8>> {
+    if !read_only {
+        return None;
+    }
+    let cmd = argv.first()?;
+    let mut buf = [0u8; 32];
+    if crate::cmd::is_write_verb(crate::cmd::upper_verb(cmd, &mut buf)) {
+        return Some(b"-ERR Write commands are not allowed from read-only scripts.\r\n".to_vec());
+    }
+    None
+}
+
+/// Cross-shard inner-call enforcement. Under `--threads > 1`, EVAL
+/// routes to KEYS[1]'s shard; the inner `redis.call` hits this same
+/// shard's Store. Calling on a key that lives on a different shard
+/// silently mis-routes — matches Redis Cluster's intended-disallowed
+/// behaviour, enforced loudly with CROSSSLOT instead of corrupting
+/// state (the same rule Redis Cluster applies via slot validation).
+fn cross_shard_violation(
+    state: &Arc<RuntimeState>,
+    my_shard: usize,
+    argv: &[&[u8]],
+) -> Option<Vec<u8>> {
+    let cfg = state.config();
+    let nshards = cfg.server.threads;
+    if nshards <= 1 {
+        return None;
+    }
+    let routing = if cfg.cluster.enabled {
+        kevy_persist::Routing::Slots
+    } else {
+        kevy_persist::Routing::KevyHash
+    };
+    // every key the command names, found as COMMAND GETKEYS finds them
+    let cmd = crate::cmd_command_info::resolve(argv)?;
+    let elsewhere = crate::command_spec::keys_of(cmd, argv)
+        .iter()
+        .any(|&(at, _)| kevy_rt::shard_of_key(argv[at], nshards, routing) != my_shard);
+    elsewhere.then(|| b"-CROSSSLOT Lua redis.call target key is on a different shard than the EVAL. Use {hashtag} to colocate keys, or run kevy --threads 1.\r\n".to_vec())
+}
+
+/// The `redis.call` dispatch closure body: Redis's checks, then the
+/// inner argv through `crate::dispatch::dispatch_into`.
+pub(crate) fn lua_redis_call(
+    state: &Arc<RuntimeState>,
+    my_shard: usize,
+    store: &mut Store,
+    argv: &[&[u8]],
+    read_only: bool,
+) -> Vec<u8> {
+    let blocking = match crate::script_rules::check(argv) {
+        Ok(b) => b,
+        Err(refusal) => return refusal.reply().to_vec(),
+    };
+    if let Some(err) = read_only_violation(argv, read_only) {
+        return err;
+    }
+    if argv[0].eq_ignore_ascii_case(b"PUBLISH") {
+        // its first argument is a channel, not a key: no shard check
+        return format!(":{}\r\n", kevy_rt::lua_publish(argv[1], argv[2])).into_bytes();
+    }
+    if let Some(err) = cross_shard_violation(state, my_shard, argv) {
+        return err;
+    }
+    let mut a = Argv::default();
+    for slice in argv {
+        a.push(slice);
+    }
+    let mut out = Vec::new();
+    // Inner calls dispatch with a fresh shard zone (the outer zone's
+    // Lua host is borrowed for the eval duration): the only shard-
+    // private state a redis.call-able verb can touch is the MOVE-
+    // SCOPE-INGEST prefix, and ingest bulks never contain EVAL. The
+    // shard id carries over so shard-identity readers (CLUSTER MYID)
+    // answer as the real shard.
+    let shard = ShardCtx::default();
+    shard.set_shard_id(my_shard);
+    let ctx = Ctx { state, shard: &shard };
+    crate::dispatch::dispatch_into(&ctx, store, &a, &mut out);
+    // a blocking command in a script never blocks: with nothing to serve
+    // it answers as if its timeout had passed
+    if blocking && out.is_empty() {
+        out.extend_from_slice(b"*-1\r\n");
+    }
+    // The runtime logs/replicates the OUTER EVAL frame (whole-script
+    // propagation); an inner nondeterministic verb (SPOP) must not
+    // leak its effect-frame override into the EVAL's own post-write
+    // housekeeping — that would replace the whole script's frame with
+    // a single SREM. Drop it here, per inner call.
+    kevy_rt::propagation::discard_override();
+    bridge_lua_wake_keys(argv, &out);
+    out
+}
+
+/// Bridge inner-EVAL writes to the runtime's BLOCK
+/// wake hook. `dispatch_into` hits the Store directly and
+/// bypasses `post_write_housekeeping` where wake_key normally
+/// fires. Push the affected key to a thread-local buffer so
+/// the runtime drains + wakes after the outer EVAL returns
+/// (see kevy_rt::lua_wake_bridge). Cheap: one match + push.
+fn bridge_lua_wake_keys(argv: &[&[u8]], out: &[u8]) {
+    if !out.is_empty()
+        && out[0] != b'-'
+        && let Some(verb) = argv.first()
+    {
+        let mut buf = [0u8; 32];
+        let upper = crate::cmd::upper_verb(verb, &mut buf);
+        // Single source: the wake set lives in cmd_block (grounded
+        // against the OP_TABLE); this used to be a hand-copied list.
+        if crate::cmd_block::wake_idx_for_verb(upper).is_some()
+            && let Some(key) = argv.get(1)
+        {
+            kevy_rt::push_lua_wake_key(key);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "cmd_lua_call_tests.rs"]
+mod tests;

@@ -640,6 +640,7 @@ dependencies = [
 name = "kevy-lua"
 version = "7.0.0"
 dependencies = [
+ "kevy-num",
  "luna-core",
 ]
 

@@ -24,12 +24,13 @@
 //! | RESP                      | Lua (`call`)                | Lua (`pcall`)            |
 //! |---------------------------|-----------------------------|--------------------------|
 //! | `+OK\r\n`                 | `{ok = "OK"}` table         | same                     |
-//! | `-ERR msg\r\n`            | raise Lua error (`call`)    | `{err = "msg"}` table    |
+//! | `-CODE msg\r\n`           | raise `{err = "CODE msg"}`  | `{err = "CODE msg"}`     |
 //! | `:N\r\n`                  | integer                     | same                     |
 //! | `$N\r\n…\r\n`             | string                      | same                     |
 //! | `$-1\r\n`                 | boolean `false`             | same                     |
 //! | `*N\r\n…`                 | 1-indexed table             | same                     |
 
+use crate::errfmt;
 use luna_core::runtime::value::Value;
 use luna_core::vm::error::LuaError;
 use luna_core::vm::exec::Vm;
@@ -80,35 +81,24 @@ pub(crate) const DISPATCH_KEY: &str = "__kevy_dispatch";
 // `redis.call` / `redis.pcall` — real implementations
 // ─────────────────────────────────────────────────────────────────────
 
-/// The `call` form: a `-ERR …` RESP reply (any reply starting with
-/// `-`) raises a Lua error so the script can `pcall` to catch.
+/// The `call` form: an error reply (one starting with `-`) is raised as
+/// Redis's error object `{err = "CODE msg"}`, which the script can catch.
 pub(crate) fn redis_call(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
-    let reply = invoke_dispatch(vm, fs, nargs)?;
+    let reply = invoke_dispatch(vm, fs, nargs);
     if reply.starts_with(b"-") {
-        // RESP error → raise Lua error with the message (skip the
-        // leading `-` and the trailing `\r\n`). Match Redis behaviour:
-        // the Lua-side error message reads the same as the wire form
-        // minus framing, including any kind prefix like `NOSCRIPT `.
-        let msg = error_payload(&reply);
-        let v = Value::Str(vm.heap.intern(&msg));
-        return Err(LuaError(v));
+        return Err(LuaError(errfmt::error_object(vm, &reply)));
     }
     let v = parse_resp_value(vm, &reply, &mut 0)?;
     Ok(vm.nat_return(fs, &[v]))
 }
 
-/// The `pcall` form: a `-ERR …` reply becomes a `{err = "msg"}`
-/// table that the marshaler can then surface as a RESP error. Lua
-/// errors raised from the dispatch fn itself also surface here (not
-/// reachable in the in-memory stub, but the contract is set for
-/// the kevy-rt integration).
+/// The `pcall` form: an error reply is returned as the same error object
+/// `redis.call` would raise.
 pub(crate) fn redis_pcall(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
-    let reply = invoke_dispatch(vm, fs, nargs)?;
+    let reply = invoke_dispatch(vm, fs, nargs);
     if reply.starts_with(b"-") {
-        let msg = error_payload(&reply);
-        let s = Value::Str(vm.heap.intern(&msg));
-        let t = vm.new_table().with("err", s).build();
-        return Ok(vm.nat_return(fs, &[Value::Table(t)]));
+        let t = errfmt::error_object(vm, &reply);
+        return Ok(vm.nat_return(fs, &[t]));
     }
     let v = parse_resp_value(vm, &reply, &mut 0)?;
     Ok(vm.nat_return(fs, &[v]))
@@ -118,59 +108,44 @@ pub(crate) fn redis_pcall(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaEr
 // helpers
 // ─────────────────────────────────────────────────────────────────────
 
-/// Read the dispatch userdata, collect args, dispatch, return reply.
-fn invoke_dispatch(vm: &mut Vm, fs: u32, nargs: u32) -> Result<Vec<u8>, LuaError> {
-    let (dispatch, read_only) = vm
+/// Check and collect the arguments, then dispatch. The argument checks
+/// answer as error replies, the way Redis words them.
+fn invoke_dispatch(vm: &mut Vm, fs: u32, nargs: u32) -> Vec<u8> {
+    let Some((dispatch, read_only)) = vm
         .userdata_borrow::<DispatchSlot>(DISPATCH_KEY)
         .map(|s| (Rc::clone(&s.f), Rc::clone(&s.read_only)))
-        .ok_or_else(|| {
-            LuaError(Value::Str(vm.heap.intern(b"redis.call: kevy host dispatch not installed")))
-        })?;
+    else {
+        return b"-ERR redis.call: kevy host dispatch not installed\r\n".to_vec();
+    };
     if nargs == 0 {
-        return Err(LuaError(Value::Str(
-            vm.heap.intern(b"redis.call: wrong number of arguments (no command)"),
-        )));
+        return b"-ERR Please specify at least one argument for this redis lib call\r\n".to_vec();
     }
     let mut argv: Vec<Vec<u8>> = Vec::with_capacity(nargs as usize);
     for i in 0..nargs {
-        let v = vm.nat_arg(fs, nargs, i);
-        argv.push(value_to_bytes(v));
-    }
-    let arg_refs: Vec<&[u8]> = argv.iter().map(|v| v.as_slice()).collect();
-    Ok(dispatch(&arg_refs, read_only.get()))
-}
-
-/// Lua Value → wire bytes for redis.call args. Strings pass through
-/// binary-safe; numbers stringify decimal; nil / bool / table / fn
-/// produce empty bytes (Redis semantics: redis.call args must be
-/// numbers or strings).
-fn value_to_bytes(v: Value) -> Vec<u8> {
-    match v {
-        Value::Str(s) => s.as_bytes().to_vec(),
-        Value::Int(n) => n.to_string().into_bytes(),
-        Value::Float(f) => {
-            if f.is_finite() && f.fract() == 0.0 && (i64::MIN as f64..=i64::MAX as f64).contains(&f)
-            {
-                (f as i64).to_string().into_bytes()
-            } else {
-                format!("{f}").into_bytes()
+        match vm.nat_arg(fs, nargs, i) {
+            Value::Str(s) => argv.push(s.as_bytes().to_vec()),
+            Value::Int(n) => argv.push(n.to_string().into_bytes()),
+            Value::Float(f) => argv.push(number_arg(f)),
+            _ => {
+                return b"-ERR Lua redis lib command arguments must be strings or integers\r\n"
+                    .to_vec();
             }
         }
-        _ => Vec::new(),
     }
+    let arg_refs: Vec<&[u8]> = argv.iter().map(|v| v.as_slice()).collect();
+    dispatch(&arg_refs, read_only.get())
 }
 
-/// Extract the RESP error payload from `-MSG\r\n` (strips `-` and
-/// `\r\n`). Used by both call (raise) and pcall (`{err = msg}`).
-fn error_payload(reply: &[u8]) -> Vec<u8> {
-    let mut s = reply;
-    if s.starts_with(b"-") {
-        s = &s[1..];
+/// A number argument as Redis writes it: as an integer when the double is
+/// one and lies within half of `i64`'s range, otherwise fpconv's digits.
+fn number_arg(f: f64) -> Vec<u8> {
+    const HALF: f64 = (i64::MAX / 2) as f64;
+    if (-HALF..=HALF).contains(&f) && (f as i64) as f64 == f {
+        return (f as i64).to_string().into_bytes();
     }
-    if s.ends_with(b"\r\n") {
-        s = &s[..s.len() - 2];
-    }
-    s.to_vec()
+    let mut out = Vec::with_capacity(24);
+    kevy_num::write_grisu2(&mut out, f);
+    out
 }
 
 /// Parse a single RESP value starting at `bytes[*pos]`, advancing
@@ -189,6 +164,12 @@ fn parse_resp_value(vm: &mut Vm, bytes: &[u8], pos: &mut usize) -> Result<Value,
             let s = Value::Str(vm.heap.intern(&line));
             let t = vm.new_table().with("ok", s).build();
             Ok(Value::Table(t))
+        }
+        b'-' => {
+            // An error inside an array (EXEC's) → {err="..."} table.
+            let line = read_line(bytes, pos)?;
+            let s = Value::Str(vm.heap.intern(&line));
+            Ok(Value::Table(vm.new_table().with("err", s).build()))
         }
         b':' => {
             // Integer.

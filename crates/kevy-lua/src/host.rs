@@ -24,6 +24,8 @@
     reason = "a VM that refuses a global fails the script with a better message"
 )]
 
+use crate::errfmt;
+use luna_core::numeric::{FloatFmt, Num, num_to_string_for};
 use luna_core::runtime::value::Value;
 use luna_core::vm::error::LuaError;
 use luna_core::vm::exec::Vm;
@@ -95,36 +97,44 @@ fn build_byte_array(
 // redis.* host functions
 // ─────────────────────────────────────────────────────────────────────
 
-/// `redis.status_reply(msg)` — wraps `msg` into `{ok = msg}` which
-/// marshals as a RESP simple string.
+/// `redis.status_reply(msg)` → `{ok = msg}`. Anything but exactly one
+/// string argument returns Redis's argument error object instead.
 fn redis_status_reply(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
-    let msg = first_arg_as_str_or(vm, fs, nargs, b"OK");
+    let Some(msg) = only_string_arg(vm, fs, nargs) else {
+        let e = errfmt::error_object(vm, b"wrong number or type of arguments");
+        return Ok(vm.nat_return(fs, &[e]));
+    };
     let s = Value::Str(vm.heap.intern(&msg));
     let t = vm.new_table().with("ok", s).build();
     Ok(vm.nat_return(fs, &[Value::Table(t)]))
 }
 
-/// `redis.error_reply(msg)` — wraps `msg` into `{err = msg}` which
-/// marshals as a RESP error.
+/// `redis.error_reply(msg)` → the error object for `-msg` (a leading `-`
+/// is not doubled), so its first word becomes the error code.
 fn redis_error_reply(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
-    let msg = first_arg_as_str_or(vm, fs, nargs, b"ERR");
-    let s = Value::Str(vm.heap.intern(&msg));
-    let t = vm.new_table().with("err", s).build();
-    Ok(vm.nat_return(fs, &[Value::Table(t)]))
+    let Some(msg) = only_string_arg(vm, fs, nargs) else {
+        let e = errfmt::error_object(vm, b"wrong number or type of arguments");
+        return Ok(vm.nat_return(fs, &[e]));
+    };
+    let e = if msg.starts_with(b"-") {
+        errfmt::error_object(vm, &msg)
+    } else {
+        errfmt::error_object(vm, &[b"-".as_slice(), &msg].concat())
+    };
+    Ok(vm.nat_return(fs, &[e]))
 }
 
-/// `redis.sha1hex(s)` — SHA1 hex digest of the argument. Used by
-/// scripts that pre-compute SCRIPT cache keys client-side.
+/// `redis.sha1hex(s)` — SHA1 hex digest of the argument, a number taken
+/// as Lua prints it. Anything but one argument raises.
 fn redis_sha1hex(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
-    let bytes = if nargs >= 1 {
-        match vm.nat_arg(fs, nargs, 0) {
-            Value::Str(s) => s.as_bytes().to_vec(),
-            Value::Int(n) => n.to_string().into_bytes(),
-            Value::Float(f) => format!("{f}").into_bytes(),
-            _ => Vec::new(),
-        }
-    } else {
-        Vec::new()
+    if nargs != 1 {
+        return Err(LuaError(errfmt::error_object(vm, b"wrong number of arguments")));
+    }
+    let bytes = match vm.nat_arg(fs, nargs, 0) {
+        Value::Str(s) => s.as_bytes().to_vec(),
+        Value::Int(n) => n.to_string().into_bytes(),
+        Value::Float(f) => num_to_string_for(Num::Float(f), FloatFmt::Legacy14).into_bytes(),
+        _ => Vec::new(),
     };
     let digest = crate::sha1::sha1(&bytes);
     let hex = crate::sha1::hex(&digest);
@@ -141,27 +151,22 @@ fn redis_log(_vm: &mut Vm, _fs: u32, _nargs: u32) -> Result<u32, LuaError> {
 /// `redis.replicate_commands()` — Redis 7+ always-on noop. The
 /// matching native fn keeps existing scripts that defensively call
 /// it (BullMQ, Redlock variants) running unchanged.
-fn redis_replicate_commands(_vm: &mut Vm, _fs: u32, _nargs: u32) -> Result<u32, LuaError> {
-    Ok(0)
+fn redis_replicate_commands(vm: &mut Vm, fs: u32, _nargs: u32) -> Result<u32, LuaError> {
+    Ok(vm.nat_return(fs, &[Value::Bool(true)]))
 }
 
 // ─────────────────────────────────────────────────────────────────────
 // helpers
 // ─────────────────────────────────────────────────────────────────────
 
-/// Try to read the first arg as a Lua string. Falls back to
-/// `default_msg` when the script passes `nil`, a non-string, or no
-/// args at all. Same lenient shape PUC's `addReplyStatus` /
-/// `addReplyErrorLength` use — scripts can call
-/// `redis.error_reply()` with no args and get back `-ERR\r\n`.
-fn first_arg_as_str_or(vm: &mut Vm, fs: u32, nargs: u32, default_msg: &[u8]) -> Vec<u8> {
-    if nargs == 0 {
-        return default_msg.to_vec();
+/// The argument of a call that takes exactly one string (a number does
+/// not count, as with Lua's `lua_type`).
+fn only_string_arg(vm: &mut Vm, fs: u32, nargs: u32) -> Option<Vec<u8>> {
+    if nargs != 1 {
+        return None;
     }
     match vm.nat_arg(fs, nargs, 0) {
-        Value::Str(s) => s.as_bytes().to_vec(),
-        Value::Int(n) => n.to_string().into_bytes(),
-        Value::Float(f) => format!("{f}").into_bytes(),
-        _ => default_msg.to_vec(),
+        Value::Str(s) => Some(s.as_bytes().to_vec()),
+        _ => None,
     }
 }

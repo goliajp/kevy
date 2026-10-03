@@ -37,6 +37,7 @@ workspace = true
 #      74 transitive cranelift + std-ecosystem crates. kevy must stay
 #      with `luna-core`.
 [dependencies]
+kevy-num = { path = "../kevy-num", version = "7.0.0" }
 luna-core = "=3.0.0"  # pinned exact: luna v3.0. Bridge surface
                        # (Vm/Value/Table/Gc/LuaError/LuaVersion)
                        # audited on each bump — build + the full

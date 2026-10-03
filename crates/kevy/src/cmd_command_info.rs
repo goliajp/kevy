@@ -173,7 +173,7 @@ fn unknown_spec(out: &mut Vec<u8>, proto: RespVersion) {
 
 /// The row `argv` names: a command, or a container command's subcommand.
 /// `None` is a command neither Redis nor kevy has.
-fn resolve(argv: &[&[u8]]) -> Option<&'static CmdSpec> {
+pub(crate) fn resolve(argv: &[&[u8]]) -> Option<&'static CmdSpec> {
     let name = std::str::from_utf8(argv[0]).ok()?;
     let top = spec(argv[0]).or_else(|| kevy_keyed(name));
     match top {

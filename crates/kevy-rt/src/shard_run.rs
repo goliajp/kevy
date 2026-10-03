@@ -91,6 +91,7 @@ impl<C: Commands> Shard<C> {
     // LOC-WAIVER: busy-poll reactor main loop (per-iter perf-sensitive).
     pub(crate) fn run(mut self, stop: Arc<AtomicBool>) -> io::Result<()> {
         self.announce_to_commands();
+        crate::lua_publish_bridge::install(self.pubsub.clone(), self.pubsub_patterns.clone());
         // Restore: the snapshot the AOF continues (none under a rewritten,
         // complete AOF), then the AOF. Replay goes straight to the store
         // (no re-logging).

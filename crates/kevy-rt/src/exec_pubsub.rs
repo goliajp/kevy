@@ -235,6 +235,27 @@ impl<C: Commands> Shard<C> {
         }
     }
 
+    /// Deliver what scripts published during the dispatch that just ran
+    /// (see [`crate::lua_publish_bridge`]).
+    pub(crate) fn deliver_script_publishes(&mut self) {
+        for (channel, msg) in crate::lua_publish_bridge::drain() {
+            let (_, bits) =
+                crate::lua_publish_bridge::receivers(&self.pubsub, &self.pubsub_patterns, &channel);
+            let m = std::sync::Arc::new((channel, msg));
+            for s in 0..self.nshards {
+                if bits & (1u64 << s) == 0 {
+                    continue;
+                }
+                if s == self.id {
+                    self.deliver_publish(&m.0, &m.1);
+                } else {
+                    self.publish_batch[s].push(m.clone());
+                    self.publish_batch_nonempty |= 1u64 << s;
+                }
+            }
+        }
+    }
+
     /// Append a pub/sub message to every local subscriber of `channel`
     /// (channel-precise frame) and every local `PSUBSCRIBE`r whose
     /// pattern matches (pmessage frame). Marks all touched conns dirty so

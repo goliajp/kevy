@@ -395,8 +395,9 @@ fn the_internal_record_verb_is_refused_from_a_client() {
         assert_eq!(c.call("XINTERNAL.PENDING s g c 1 1 1-0"), want);
         // the call splits on spaces, so the script has none
         let script = "return(redis.call('XINTERNAL.CONSUMERSEEN','s','g','c','1'))";
+        // a script knows only the public commands: the record verb is unknown
         let reply = c.call(&format!("EVAL {script} 0"));
-        assert!(reply.starts_with('-') && reply.contains("not accepted from a client"), "{reply}");
+        assert!(reply.starts_with("-ERR Unknown Redis command called from script"), "{reply}");
         assert_eq!(c.call("XINFO CONSUMERS s g"), "*0\r\n", "a refused record made a consumer");
     });
 }

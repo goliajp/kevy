@@ -11,16 +11,12 @@ use kevy_index::{
 };
 
 use super::RuntimeState;
+use super::scripts::ScriptCatalog;
 
 #[derive(Debug)]
 pub(crate) struct CatalogState {
-    /// Script cache shared across all shards: SCRIPT LOAD / EVAL write
-    /// here, EVALSHA reads here and forwards the source to the
-    /// per-shard `LuaHost` (so the per-shard VM pool still runs the
-    /// script — thread-locality preserved). Cross-shard by design:
-    /// a `SCRIPT LOAD` served on shard X must satisfy an `EVALSHA`
-    /// routed to shard Y.
-    pub(crate) scripts: Mutex<HashMap<[u8; 20], Vec<u8>>>,
+    /// The script cache every shard shares (see [`ScriptCatalog`]).
+    pub(crate) scripts: ScriptCatalog,
     /// The index catalog (IDX.CREATE / IDX.DROP / sidecar boot).
     /// `None` = never installed. Cold-path lock: the per-command hot
     /// path reads the generation below and each shard's cached
@@ -110,7 +106,7 @@ pub(crate) type UsageRow = (Vec<u8>, u64, i64, i64, Option<i64>);
 impl CatalogState {
     pub(crate) fn new() -> Self {
         Self {
-            scripts: Mutex::new(HashMap::new()),
+            scripts: ScriptCatalog::default(),
             index: RwLock::new(None),
             index_gen: AtomicU64::new(0),
             view: RwLock::new(None),

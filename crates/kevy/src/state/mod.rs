@@ -19,6 +19,7 @@ mod obs;
 mod progress;
 mod replication;
 mod scope;
+mod scripts;
 mod shard;
 
 pub(crate) use catalogs::{CatalogBase, CatalogChange, CatalogState};

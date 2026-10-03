@@ -439,6 +439,7 @@ impl<C: Commands> Shard<C> {
             for key in crate::lua_wake_bridge::drain_lua_wake_buffer() {
                 self.wake_key(&key);
             }
+            self.deliver_script_publishes();
         }
     }
 

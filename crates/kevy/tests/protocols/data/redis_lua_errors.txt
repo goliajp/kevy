@@ -1,0 +1,270 @@
+EVAL	error("boom")	0	=>	-ERR user_script:1: boom script: 872b3fcb081448525c6141cdfa3df8374d30d162, on @user_script:1.\r\n
+EVAL	error("boom", 0)	0	=>	-ERR boom script: 6d36be2ba591adb012b104a8949eb75a3e7284b5, on @user_script:1.\r\n
+EVAL	error("MYERR boom", 0)	0	=>	-ERR MYERR boom script: 09d9103fa4fb9a30b2d08ce524b119a63e899f4d, on @user_script:1.\r\n
+EVAL	error("-MYERR x", 0)	0	=>	-ERR -MYERR x script: 911710f04cf1f69d59776e1c9f1e5918d84d3ecf, on @user_script:1.\r\n
+EVAL	error("boom", 2)	0	=>	-ERR boom script: dcddbb1a59b8e74a2d1b29824184e9bca9f9e307, on @user_script:1.\r\n
+EVAL	error()	0	=>	-ERR nil script: aca90d914519fdb9825352bdc0befb59f7c8510f, on @user_script:1.\r\n
+EVAL	error(nil)	0	=>	-ERR nil script: c402aa49952c86c38f35fb311d54977d08f3bf01, on @user_script:1.\r\n
+EVAL	error(true)	0	=>	-ERR true script: 4fafe2149f68a1618a3eef40aeef55f5af6951da, on @user_script:1.\r\n
+EVAL	error(false)	0	=>	-ERR false script: cd88597c169df81a965d638cda3ccb1b59ac56c2, on @user_script:1.\r\n
+EVAL	error("")	0	=>	-ERR user_script:1:  script: 2d5d25d3b4d93b6e492b0558f624678d271e436d, on @user_script:1.\r\n
+EVAL	error({err="MY custom"})	0	=>	-MY custom script: 072df4c43d6cd88603d3d8901fd0011ec548a56c, on @user_script:1.\r\n
+EVAL	error({err="lower case"})	0	=>	-lower case script: 0770d2e0c99819da600edc3783cf37cf06143700, on @user_script:1.\r\n
+EVAL	error({err="-DASH x"})	0	=>	--DASH x script: ff807c2115394527f62b3136c9ed3078ec72c8dd, on @user_script:1.\r\n
+EVAL	error({err=42})	0	=>	-42 script: f98692516e355ccbc8de2b8d03d02ade8d53cba4, on @user_script:1.\r\n
+EVAL	error({err=1.5})	0	=>	-1.5 script: 97f21281fae4716fee52ac6f47ce8587482a3a43, on @user_script:1.\r\n
+EVAL	error({})	0	=>	-ERR unknown error script: 367bf7fe449ba40e54d99d9086aa3c2164008136, on @user_script:1.\r\n
+EVAL	error({foo="bar"})	0	=>	-ERR unknown error script: e726d6a8cb84b613cf65f9e036405b1de268ad4c, on @user_script:1.\r\n
+EVAL	error({err=true})	0	=>	-ERR unknown error script: 223bdc940921fdaac800f9272920aab9cbdd7b8b, on @user_script:1.\r\n
+EVAL	error({err="MY x", source="@zz", line=9})	0	=>	-MY x script: f54caa9e7d77a66b08e84cbc115dfea39b0fac95, on @user_script:1.\r\n
+EVAL	local function f()\n  error("deep")\nend\n\nf()	0	=>	-ERR user_script:2: deep script: 9c477741c857d207aad2259c2731e27c440b09cd, on @user_script:2.\r\n
+EVAL	local function g() error("L2", 2) end\n\ng()	0	=>	-ERR user_script:3: L2 script: 97ce803d2fe8da4773c8832e7f15bdfc4ec5c10c, on @user_script:1.\r\n
+EVAL	\n\nerror("l3", 0)	0	=>	-ERR l3 script: 6067801148f9bca4c4de57dde2d7b05db65097ba, on @user_script:3.\r\n
+EVAL	local x = nil; return x.y	0	=>	-ERR user_script:1: attempt to index local 'x' (a nil value) script: cf0efd7895bbde8aab6ffbb44ec6bca4bd5ef4c3, on @user_script:1.\r\n
+EVAL	\nreturn 1 + {}	0	=>	-ERR user_script:2: attempt to perform arithmetic on a table value script: 2bd6ff020b01819c344ee3ab3e25eafd2578e9d3, on @user_script:2.\r\n
+EVAL	return ("x"):rep(-1) .. nil	0	=>	-ERR user_script:1: attempt to concatenate a nil value script: 3e8f73b02282d95af7e178e6732d914abae3ff22, on @user_script:1.\r\n
+EVAL	local t = setmetatable({}, {__index=function() error("meta") end})\nreturn t.x	0	=>	-ERR user_script:1: meta script: a28b03387ea345769b97507324b78fdd6440c6a5, on @user_script:1.\r\n
+EVAL	return (function() error("t") end)()	0	=>	-ERR user_script:1: t script: a043bd36ef7175306090d2417546a9b21d035ef5, on @user_script:1.\r\n
+EVAL	return tostring(nil) .. {}	0	=>	-ERR user_script:1: attempt to concatenate a table value script: 32e3a6083dea8c7a99d0f7bb0443796c0caab6a9, on @user_script:1.\r\n
+EVAL	local ok, e = pcall(error, "x") return e	0	=>	$1\r\nx\r\n
+EVAL	local ok, e = pcall(error, "x", 0) return e	0	=>	$1\r\nx\r\n
+EVAL	local ok, e = pcall(function() local x = nil; return x.y end) return e	0	=>	$55\r\nuser_script:1: attempt to index local 'x' (a nil value)\r\n
+EVAL	local ok, e = pcall(error, {err="Q y"}) return e	0	=>	$3\r\nQ y\r\n
+EVAL	local ok, e = pcall(error, {err="Q y", x=1}) return type(e)	0	=>	$6\r\nstring\r\n
+EVAL	local ok, e = pcall(error, {foo="bar"}) return type(e)	0	=>	$5\r\ntable\r\n
+EVAL	local ok, e = pcall(error, {err=7}) return e	0	=>	:7\r\n
+EVAL	local ok, e = xpcall(function() error({err="Q y"}) end, function(m) return m end) return type(e)	0	=>	$5\r\ntable\r\n
+EVAL	local ok, e = xpcall(function() error("z") end, function(m) return "H:" .. m end) return e	0	=>	$18\r\nH:user_script:1: z\r\n
+EVAL	return select("#", pcall(error))	0	=>	:2\r\n
+EVAL	return +	0	=>	-ERR Error compiling script (new function): user_script:1: unexpected symbol near '+'\r\n
+EVAL	return (	0	=>	-ERR Error compiling script (new function): user_script:1: unexpected symbol near '<eof>'\r\n
+EVAL	x = = 1	0	=>	-ERR Error compiling script (new function): user_script:1: unexpected symbol near '='\r\n
+EVAL	local function f() return end end	0	=>	-ERR Error compiling script (new function): user_script:1: '<eof>' expected near 'end'\r\n
+EVAL	return 1; return 2	0	=>	-ERR Error compiling script (new function): user_script:1: '<eof>' expected near 'return'\r\n
+EVAL	return error("k1")	1	key1	=>	-ERR user_script:1: k1 script: f2ef99fb8b1ef4a3bf9c93b2dc85282e11e95bf9, on @user_script:1.\r\n
+
+SET	s	x	=>	+OK\r\n
+EVAL	return redis.call("NOPE")	0	=>	-ERR Unknown Redis command called from script script: bbef5c1f469d8ec64dce4b99d2519183dc19ae88, on @user_script:1.\r\n
+EVAL	\n\nreturn redis.call("NOPE")	0	=>	-ERR Unknown Redis command called from script script: 2d5c86f9b1b2f4fa0bbe0599b8211a33d5c70241, on @user_script:3.\r\n
+EVAL	local function f()\n  return redis.call("NOPE")\nend\nreturn f()	0	=>	-ERR Unknown Redis command called from script script: 1d3f6d5f609164e870e9a5ac50791247eb0fde9a, on @user_script:2.\r\n
+EVAL	return redis.call("GET")	0	=>	-ERR Wrong number of args calling Redis command from script script: 4c12bb532fd5cae04a031fc75bf1a8ff3f1d57b0, on @user_script:1.\r\n
+EVAL	return redis.call("SET", "a")	0	=>	-ERR Wrong number of args calling Redis command from script script: 1374136f96d93b16782551cefd701fe8a453235e, on @user_script:1.\r\n
+EVAL	return redis.call("HSET", "h")	0	=>	-ERR Wrong number of args calling Redis command from script script: 44de63fb8688ff84ce0e81b6360efecfe94b91e3, on @user_script:1.\r\n
+EVAL	return redis.call()	0	=>	-ERR Please specify at least one argument for this redis lib call script: 0a907e1429221a4d85516cab7fd219a82a9439d8, on @user_script:1.\r\n
+EVAL	return redis.pcall()	0	=>	-ERR Please specify at least one argument for this redis lib call\r\n
+EVAL	return redis.call("SET", "a", {})	0	=>	-ERR Lua redis lib command arguments must be strings or integers script: 43a6e2831182245130567dce2bb50d7e51d51f02, on @user_script:1.\r\n
+EVAL	return redis.call("SET", "a", nil)	0	=>	-ERR Lua redis lib command arguments must be strings or integers script: ce7063bcb0aabb87204806c712545cd47d5bef51, on @user_script:1.\r\n
+EVAL	return redis.call("SET", "a", true)	0	=>	-ERR Lua redis lib command arguments must be strings or integers script: bb89fe7ade26310fa1de2615b73124da2b08e3b7, on @user_script:1.\r\n
+EVAL	return redis.call({})	0	=>	-ERR Lua redis lib command arguments must be strings or integers script: 80747816df1f4411f7c442b928fce6a814214839, on @user_script:1.\r\n
+EVAL	return redis.call(nil)	0	=>	-ERR Lua redis lib command arguments must be strings or integers script: 99304b0aecba6a93ad3911cc253cf22c84ab4d15, on @user_script:1.\r\n
+EVAL	return redis.call(5)	0	=>	-ERR Unknown Redis command called from script script: 0807b14573f79091472bde23ba560be9eac143bf, on @user_script:1.\r\n
+EVAL	return redis.call(true)	0	=>	-ERR Lua redis lib command arguments must be strings or integers script: 0291cfba6f48d620fb0ece9a6b2378e7c9d9c4b5, on @user_script:1.\r\n
+EVAL	return redis.call("INCR", "s")	0	=>	-ERR value is not an integer or out of range script: a63df9b871b7d60a2731083674f54ac1b55ada3b, on @user_script:1.\r\n
+EVAL	return redis.call("LPUSH", "s", 1)	0	=>	-WRONGTYPE Operation against a key holding the wrong kind of value script: 1c0221ccce669301b505559dc5d80b11e3a60298, on @user_script:1.\r\n
+EVAL	return redis.pcall("LPUSH", "s", 1)	0	=>	-WRONGTYPE Operation against a key holding the wrong kind of value\r\n
+EVAL	return redis.pcall("NOPE")	0	=>	-ERR Unknown Redis command called from script\r\n
+EVAL	return redis.pcall("GET")	0	=>	-ERR Wrong number of args calling Redis command from script\r\n
+EVAL	return redis.pcall("SET", "a", {})	0	=>	-ERR Lua redis lib command arguments must be strings or integers\r\n
+EVAL	local ok, e = pcall(redis.call, "LPUSH", "s", 1) return e	0	=>	$65\r\nWRONGTYPE Operation against a key holding the wrong kind of value\r\n
+EVAL	local ok, e = pcall(redis.call, "LPUSH", "s", 1) return type(e)	0	=>	$6\r\nstring\r\n
+EVAL	local ok, e = pcall(redis.call, "LPUSH", "s", 1) error(e)	0	=>	-ERR user_script:1: WRONGTYPE Operation against a key holding the wrong kind of value script: 617aaf0ee33fb36148fc54c240839e67dfa9d9b2, on @user_script:1.\r\n
+EVAL	local ok, e = pcall(redis.call, "NOPE") return e	0	=>	$44\r\nERR Unknown Redis command called from script\r\n
+EVAL	local ok, e = pcall(function() redis.call("NOPE") end) return e	0	=>	$44\r\nERR Unknown Redis command called from script\r\n
+EVAL	local r = redis.pcall("NOPE") return r.err	0	=>	$44\r\nERR Unknown Redis command called from script\r\n
+EVAL	local r = redis.pcall("LPUSH", "s", 1) return type(r)	0	=>	$5\r\ntable\r\n
+EVAL	local r = redis.pcall("LPUSH", "s", 1) return r["err"]	0	=>	$65\r\nWRONGTYPE Operation against a key holding the wrong kind of value\r\n
+EVAL	local r = redis.pcall("LPUSH", "s", 1) error(r)	0	=>	-WRONGTYPE Operation against a key holding the wrong kind of value script: 6ee3ee445008440a356f0f238d52f6c92ac504f3, on @user_script:1.\r\n
+EVAL	local ok, e = pcall(redis.pcall) return {tostring(ok), type(e)}	0	=>	*2\r\n$4\r\ntrue\r\n$5\r\ntable\r\n
+EVAL	local ok, e = xpcall(function() redis.call("NOPE") end, function(m) return m end) return type(e)	0	=>	$5\r\ntable\r\n
+EVAL	local ok, e = xpcall(function() redis.call("NOPE") end, function(m) return m.err end) return e	0	=>	$44\r\nERR Unknown Redis command called from script\r\n
+EVAL	return redis.call("SET", "k", "v", "EX", "nope")	0	=>	-ERR value is not an integer or out of range script: ad4dac00bd889a767566949cdad56ce38d7a2974, on @user_script:1.\r\n
+EVAL	return redis.call("ZADD", "z", "abc", "m")	0	=>	-ERR value is not a valid float script: a5773dcc3cc7659065c30495f707528c3e7443c8, on @user_script:1.\r\n
+EVAL	return redis.call("ECHO", 3.0)	0	=>	$1\r\n3\r\n
+EVAL	return redis.call("ECHO", 1.5)	0	=>	$3\r\n1.5\r\n
+EVAL	return redis.call("ECHO", -1.5)	0	=>	$4\r\n-1.5\r\n
+EVAL	return redis.call("ECHO", 1e20)	0	=>	$5\r\n1e+20\r\n
+EVAL	return redis.call("ECHO", 1e21)	0	=>	$5\r\n1e+21\r\n
+EVAL	return redis.call("ECHO", 1e15)	0	=>	$16\r\n1000000000000000\r\n
+EVAL	return redis.call("ECHO", 1e16)	0	=>	$17\r\n10000000000000000\r\n
+EVAL	return redis.call("ECHO", 1e17)	0	=>	$18\r\n100000000000000000\r\n
+EVAL	return redis.call("ECHO", 123456789012345678)	0	=>	$18\r\n123456789012345680\r\n
+EVAL	return redis.call("ECHO", -0.0)	0	=>	$1\r\n0\r\n
+EVAL	return redis.call("ECHO", 1/0)	0	=>	$3\r\ninf\r\n
+EVAL	return redis.call("ECHO", -1/0)	0	=>	$4\r\n-inf\r\n
+EVAL	return redis.call("ECHO", 2^53)	0	=>	$16\r\n9007199254740992\r\n
+EVAL	return redis.call("ECHO", 2^63)	0	=>	$19\r\n9223372036854776000\r\n
+EVAL	return redis.call("ECHO", 2^64)	0	=>	$20\r\n18446744073709552000\r\n
+EVAL	return redis.call("ECHO", 0.1)	0	=>	$3\r\n0.1\r\n
+EVAL	return redis.call("ECHO", 1/3)	0	=>	$18\r\n0.3333333333333333\r\n
+EVAL	return redis.call("ECHO", 2/3)	0	=>	$18\r\n0.6666666666666666\r\n
+EVAL	return redis.call("ECHO", 1e-5)	0	=>	$7\r\n0.00001\r\n
+EVAL	return redis.call("ECHO", 1e-7)	0	=>	$4\r\n1e-7\r\n
+EVAL	return redis.call("ECHO", 0.0001)	0	=>	$6\r\n0.0001\r\n
+EVAL	return redis.call("ECHO", 123.456e-10)	0	=>	$10\r\n1.23456e-8\r\n
+EVAL	return redis.call("ECHO", 5e-324)	0	=>	$6\r\n5e-324\r\n
+EVAL	return redis.call("ECHO", 1.7976931348623157e308)	0	=>	$23\r\n1.7976931348623157e+308\r\n
+EVAL	return redis.call("ECHO", 100)	0	=>	$3\r\n100\r\n
+EVAL	return redis.call("ECHO", -7)	0	=>	$2\r\n-7\r\n
+EVAL	return redis.call("ECHO", 1234567.125)	0	=>	$11\r\n1234567.125\r\n
+EVAL	return redis.call("ECHO", 3.14159265358979)	0	=>	$16\r\n3.14159265358979\r\n
+EVAL	return redis.call("ECHO", 9.999999999999999e22)	0	=>	$23\r\n99999999999999990000000\r\n
+EVAL	return redis.call("ECHO", 12345678901234567890)	0	=>	$20\r\n12345678901234567000\r\n
+EVAL	return redis.call("SET", "n", 10) and redis.call("INCRBYFLOAT", "n", 0.5)	0	=>	$4\r\n10.5\r\n
+EVAL	return redis.call("set", "lc", "v")	0	=>	+OK\r\n
+EVAL	return redis.call("GeT", "lc")	0	=>	$1\r\nv\r\n
+EVAL	return redis.call("CONFIG", "NOPE")	0	=>	-ERR Unknown Redis command called from script script: c70166c7bfada2bffb349d1fe972f2ba1954ffc4, on @user_script:1.\r\n
+EVAL	return redis.call("XINFO", "NOPE", "x")	0	=>	-ERR Unknown Redis command called from script script: 8a660990df437d8c57e8830e22b5ae67c187c78e, on @user_script:1.\r\n
+
+EVAL	return #redis.call("TIME")	0	=>	:2\r\n
+EVAL	return -1e20	0	=>	:-9223372036854775808\r\n
+EVAL	return 9.2e18	0	=>	:9200000000000000000\r\n
+EVAL	return -9.3e18	0	=>	:-9223372036854775808\r\n
+EVAL	return 1e300	0	=>	:-9223372036854775808\r\n
+EVAL	return {1e20, 0/0, 3.9}	0	=>	*3\r\n:-9223372036854775808\r\n:-9223372036854775808\r\n:3\r\n
+EVAL	return 3.5	0	=>	:3\r\n
+EVAL	return 7 / 2	0	=>	:3\r\n
+EVAL	return -3.7	0	=>	:-3\r\n
+EVAL	return 1e20	0	=>	:-9223372036854775808\r\n
+EVAL	return -0.0	0	=>	:0\r\n
+EVAL	return 0/0	0	=>	:-9223372036854775808\r\n
+EVAL	return 1/0	0	=>	:-9223372036854775808\r\n
+EVAL	return 2^63	0	=>	:-9223372036854775808\r\n
+EVAL	return 1.0	0	=>	:1\r\n
+EVAL	return 42	0	=>	:42\r\n
+EVAL	return true	0	=>	:1\r\n
+EVAL	return false	0	=>	$-1\r\n
+EVAL	return nil	0	=>	$-1\r\n
+EVAL	return "str"	0	=>	$3\r\nstr\r\n
+EVAL	return {1, 2, {3, "x"}, false, 5}	0	=>	*5\r\n:1\r\n:2\r\n*2\r\n:3\r\n$1\r\nx\r\n$-1\r\n:5\r\n
+EVAL	return {1, nil, 3}	0	=>	*1\r\n:1\r\n
+EVAL	return {}	0	=>	*0\r\n
+EVAL	return {ok="FINE"}	0	=>	+FINE\r\n
+EVAL	return {ok=5}	0	=>	*0\r\n
+EVAL	return {err="RET x"}	0	=>	-RET x\r\n
+EVAL	return {err="ret lower"}	0	=>	-ret lower\r\n
+EVAL	return {err=""}	0	=>	-\r\n
+EVAL	return {err=5}	0	=>	*0\r\n
+EVAL	return {err="-X y"}	0	=>	--X y\r\n
+EVAL	return {err="E", ok="O"}	0	=>	-E\r\n
+EVAL	return {1, err="E"}	0	=>	-E\r\n
+EVAL	return {ok="O", 1}	0	=>	+O\r\n
+EVAL	return {err={}}	0	=>	*0\r\n
+EVAL	return redis.error_reply("MY x")	0	=>	-MY x\r\n
+EVAL	return redis.error_reply("my x")	0	=>	-my x\r\n
+EVAL	return redis.error_reply("-MY x")	0	=>	-MY x\r\n
+EVAL	return redis.error_reply("")	0	=>	-ERR \r\n
+EVAL	return redis.error_reply("nospace")	0	=>	-ERR nospace\r\n
+EVAL	return redis.error_reply("-NOSPACE")	0	=>	-ERR NOSPACE\r\n
+EVAL	return redis.error_reply("-")	0	=>	-ERR \r\n
+EVAL	return redis.error_reply("--X y")	0	=>	--X y\r\n
+EVAL	return redis.error_reply(5)	0	=>	-ERR wrong number or type of arguments\r\n
+EVAL	return redis.error_reply()	0	=>	-ERR wrong number or type of arguments\r\n
+EVAL	return redis.error_reply("a", "b")	0	=>	-ERR wrong number or type of arguments\r\n
+EVAL	return redis.error_reply({})	0	=>	-ERR wrong number or type of arguments\r\n
+EVAL	return redis.status_reply("FINE")	0	=>	+FINE\r\n
+EVAL	return redis.status_reply("")	0	=>	+\r\n
+EVAL	return redis.status_reply()	0	=>	-ERR wrong number or type of arguments\r\n
+EVAL	return redis.status_reply(5)	0	=>	-ERR wrong number or type of arguments\r\n
+EVAL	return redis.status_reply("a", "b")	0	=>	-ERR wrong number or type of arguments\r\n
+EVAL	return type(redis.error_reply("X y"))	0	=>	$5\r\ntable\r\n
+EVAL	return redis.error_reply("X y").err	0	=>	$3\r\nX y\r\n
+EVAL	return redis.status_reply("S").ok	0	=>	$1\r\nS\r\n
+EVAL	error(redis.error_reply("MY x"))	0	=>	-MY x script: 3285a8e7630ef631cbea59eb4e7ed369a369d4e4, on @user_script:1.\r\n
+EVAL	error(redis.error_reply("-NOSPACE"))	0	=>	-ERR NOSPACE script: ddcdd87c487b7239531bc637e2b39b66684eebb6, on @user_script:1.\r\n
+EVAL	error(redis.status_reply("OK"))	0	=>	-ERR unknown error script: e1127595b5e9dd5f59db315b21b466007233e5f7, on @user_script:1.\r\n
+EVAL	return {redis.error_reply("X y")}	0	=>	*1\r\n-X y\r\n
+EVAL	return {redis.status_reply("S"), 1}	0	=>	*2\r\n+S\r\n:1\r\n
+EVAL	return function() end	0	=>	$-1\r\n
+EVAL	return {function() end, 1}	0	=>	*2\r\n$-1\r\n:1\r\n
+EVAL	error("a\\nb")	0	=>	-ERR user_script:1: a b script: c25efb1b406ca92aafb584691c5e64cb33f0c894, on @user_script:1.\r\n
+EVAL	error("a\\r\\nb", 0)	0	=>	-ERR a  b script: d59dc2604780ee9d029b43ab4148ee881526ca6d, on @user_script:1.\r\n
+EVAL	error({err="A\\r\\nB"})	0	=>	-A  B script: c0a59d93e9215c1ab27e1a4c1eb3665df3ebc8de, on @user_script:1.\r\n
+EVAL	error({err="X\\n"})	0	=>	-X  script: 23e4438d74a2c7380c3dc87010ca3ab71e247479, on @user_script:1.\r\n
+EVAL	return {err="C\\nD"}	0	=>	-C D\r\n
+EVAL	return redis.error_reply("E\\nF")	0	=>	-ERR E F\r\n
+EVAL	return redis.error_reply("MY x\\r\\n")	0	=>	-MY x\r\n
+EVAL	return redis.error_reply("MY x\\n")	0	=>	-MY x\r\n
+EVAL	return redis.status_reply("A\\nB")	0	=>	+A B\r\n
+EVAL	return {ok="A\\r\\nB"}	0	=>	+A  B\r\n
+EVAL	error("tab\\there", 0)	0	=>	-ERR tab\there script: d579fe0e3b8d90719a8ddf2f95db8135d1f05e1d, on @user_script:1.\r\n
+EVAL	error(redis.error_reply("Q a\\nb"))	0	=>	-Q a b script: 97fb33fbffcd1d9facb36a4605a9047ec5ab5ffe, on @user_script:1.\r\n
+
+RPUSH	l	a	b	=>	:2\r\n
+XGROUP	CREATE	st	g	$	MKSTREAM	=>	+OK\r\n
+EVAL	return redis.call("EVAL", "return 1", 0)	0	=>	-ERR This Redis command is not allowed from script script: fb84d3469b9a28041d0dc716c4f0174d874cbb73, on @user_script:1.\r\n
+EVAL	return redis.call("EVALSHA", "x", 0)	0	=>	-ERR This Redis command is not allowed from script script: 3c3eb7f7e1afa9b5e3b6e29e3c028f9d4debdd3a, on @user_script:1.\r\n
+EVAL	return redis.call("EVAL_RO", "return 1", 0)	0	=>	-ERR This Redis command is not allowed from script script: ef4545da16377968937e77a2d1288696d5b6737d, on @user_script:1.\r\n
+EVAL	return redis.call("MULTI")	0	=>	-ERR This Redis command is not allowed from script script: 425c24f6c4ecab310492afa38262c1ff79efe3aa, on @user_script:1.\r\n
+EVAL	return redis.call("EXEC")	0	=>	-ERR This Redis command is not allowed from script script: 4e939b603283c1b92a66d740affedda49fa6ff10, on @user_script:1.\r\n
+EVAL	return redis.call("DISCARD")	0	=>	-ERR This Redis command is not allowed from script script: 6db404915b5590d3d29c17419962ca9f9ade4145, on @user_script:1.\r\n
+EVAL	return redis.call("WATCH", "k")	0	=>	-ERR This Redis command is not allowed from script script: 5cabb31f54c69a4c3d56e5516a8a3dd62be18b7e, on @user_script:1.\r\n
+EVAL	return redis.call("UNWATCH")	0	=>	-ERR This Redis command is not allowed from script script: d1eeeae71f2349a97bcde3f3321e21617a1760f8, on @user_script:1.\r\n
+EVAL	return redis.call("SUBSCRIBE", "c")	0	=>	-ERR This Redis command is not allowed from script script: d4d154e5ad0c9d78a7db96b2642e521836b9248a, on @user_script:1.\r\n
+EVAL	return redis.call("UNSUBSCRIBE")	0	=>	-ERR This Redis command is not allowed from script script: a4ac64d14ba432c0fcfcb863587dc4c523e50db1, on @user_script:1.\r\n
+EVAL	return redis.call("PUNSUBSCRIBE")	0	=>	-ERR This Redis command is not allowed from script script: d59e93f3f10fb8ddd5f9b70ca69d60618a549107, on @user_script:1.\r\n
+EVAL	return redis.call("SAVE")	0	=>	-ERR This Redis command is not allowed from script script: c5bfff2a340988d1ad41ea6f03e0a963d1cacba4, on @user_script:1.\r\n
+EVAL	return redis.call("BGSAVE")	0	=>	-ERR This Redis command is not allowed from script script: d104d0a0733d394e2a9043ab23fea44e4e3c2e46, on @user_script:1.\r\n
+EVAL	return redis.call("BGREWRITEAOF")	0	=>	-ERR This Redis command is not allowed from script script: 45975a769ef52b5d413a6b565b6a37697cde98ce, on @user_script:1.\r\n
+EVAL	return redis.call("DEBUG", "SLEEP", 0)	0	=>	-ERR This Redis command is not allowed from script script: e32504b8bc33ad7b501e5a6cc51b59fc4935d902, on @user_script:1.\r\n
+EVAL	return redis.call("SCRIPT", "FLUSH")	0	=>	-ERR This Redis command is not allowed from script script: 04474f6cccde0d3e6270470e48b87e25aa6d8f47, on @user_script:1.\r\n
+EVAL	return redis.call("SCRIPT", "LOAD", "return 1")	0	=>	-ERR This Redis command is not allowed from script script: 8eae83fb942b49379e36831e6d1b73ff421dfe1f, on @user_script:1.\r\n
+EVAL	return redis.call("SCRIPT", "EXISTS", "x")	0	=>	-ERR This Redis command is not allowed from script script: 78afc8e2eb607e6882d0f6671d5844c448aba34f, on @user_script:1.\r\n
+EVAL	return redis.call("SCRIPT", "KILL")	0	=>	-ERR This Redis command is not allowed from script script: 8976204f18fe94e6d36a3c2a6f4fcb93bef5d686, on @user_script:1.\r\n
+EVAL	return redis.call("CLIENT", "ID")	0	=>	-ERR This Redis command is not allowed from script script: a2414f9c67fb2f7000c190707eef822194e9a6bc, on @user_script:1.\r\n
+EVAL	return redis.call("CLIENT", "SETNAME", "x")	0	=>	-ERR This Redis command is not allowed from script script: d24b3a1bf9054e5f13bf40f2a17b91d872f177fc, on @user_script:1.\r\n
+EVAL	return redis.call("HELLO")	0	=>	-ERR This Redis command is not allowed from script script: 9182d57071b06af2ffe3183d1fdadf533efec623, on @user_script:1.\r\n
+EVAL	return redis.call("QUIT")	0	=>	-ERR This Redis command is not allowed from script script: 244b4c64ca32a9cda6a30f6c5fa6917d60049657, on @user_script:1.\r\n
+EVAL	return redis.call("RESET")	0	=>	-ERR This Redis command is not allowed from script script: 5fded5346ed7be1df244b0814a8c5136c9fa9d83, on @user_script:1.\r\n
+EVAL	return redis.call("REPLICAOF", "NO", "ONE")	0	=>	-ERR This Redis command is not allowed from script script: 3a394a6194e5fdb4117f2226e73a25cfade56f44, on @user_script:1.\r\n
+EVAL	return redis.call("SLAVEOF", "NO", "ONE")	0	=>	-ERR This Redis command is not allowed from script script: fb57e54ab6685d360ab517bcc3c09459b76a0c93, on @user_script:1.\r\n
+EVAL	return redis.call("FAILOVER")	0	=>	-ERR This Redis command is not allowed from script script: 1e04bd43f9e69a2694c166f5fb0bba0a1d1f4df5, on @user_script:1.\r\n
+EVAL	return redis.call("PING")	0	=>	+PONG\r\n
+EVAL	return redis.call("PUBLISH", "c", "m")	0	=>	:0\r\n
+EVAL	return redis.call("DBSIZE")	0	=>	:2\r\n
+EVAL	return redis.call("SELECT", 0)	0	=>	+OK\r\n
+EVAL	return redis.call("WAIT", 0, 0)	0	=>	:0\r\n
+EVAL	return redis.call("INFO", "nope")	0	=>	$0\r\n\r\n
+EVAL	return redis.call("CONFIG", "GET", "nope")	0	=>	-ERR This Redis command is not allowed from script script: 8d0ca61c395c32345d3c2ab2fd654f4eb43e03b6, on @user_script:1.\r\n
+EVAL	return redis.call("BLPOP", "l", 0)	0	=>	*2\r\n$1\r\nl\r\n$1\r\na\r\n
+EVAL	return redis.call("BLPOP", "empty", 0)	0	=>	$-1\r\n
+EVAL	return redis.call("BRPOP", "empty", 1)	0	=>	$-1\r\n
+EVAL	return redis.call("BLMOVE", "empty", "d", "LEFT", "RIGHT", 0)	0	=>	$-1\r\n
+EVAL	return redis.call("BRPOPLPUSH", "empty", "d", 0)	0	=>	$-1\r\n
+EVAL	return redis.call("BLMPOP", 0, 1, "empty", "LEFT")	0	=>	$-1\r\n
+EVAL	return redis.call("BZPOPMIN", "emptyz", 0)	0	=>	$-1\r\n
+EVAL	return redis.call("BZPOPMAX", "emptyz", 0)	0	=>	$-1\r\n
+EVAL	return redis.call("BZMPOP", 0, 1, "emptyz", "MIN")	0	=>	$-1\r\n
+EVAL	return redis.call("BLMOVEM", "empty", "d", "LEFT", "RIGHT", 0, "COUNT", 2, "BULK")	0	=>	$-1\r\n
+EVAL	return redis.call("BLMOVEM", "l", "d", "LEFT", "RIGHT", 0, "EXACTLY", 5, "BULK")	0	=>	$-1\r\n
+EVAL	return redis.call("XREAD", "BLOCK", 0, "STREAMS", "st", "$")	0	=>	$-1\r\n
+EVAL	return redis.call("XREAD", "BLOCK", 0, "STREAMS", "st", "0")	0	=>	$-1\r\n
+EVAL	return redis.call("XREADGROUP", "GROUP", "g", "c", "BLOCK", 0, "STREAMS", "st", ">")	0	=>	$-1\r\n
+EVAL	return redis.call("BLPOP", "l", "nope")	0	=>	-ERR timeout is not a float or out of range script: 4d45d33620a2cd81b1d04baaf871cc71e487b1fe, on @user_script:1.\r\n
+EVAL	return redis.call("BLPOP", "l", -1)	0	=>	-ERR timeout is negative script: 584251a815838fa89b5151da3e5e9ae4afae0b53, on @user_script:1.\r\n
+EVAL	return redis.pcall("SAVE")	0	=>	-ERR This Redis command is not allowed from script\r\n
+EVAL	local ok, e = pcall(redis.call, "MULTI") return e	0	=>	$49\r\nERR This Redis command is not allowed from script\r\n
+EVAL	\nreturn redis.call("MULTI")	0	=>	-ERR This Redis command is not allowed from script script: 473f337a45bfc62b993e9210972680eedeffaffe, on @user_script:2.\r\n
+LRANGE	l	0	-1	=>	*1\r\n$1\r\nb\r\n
+
+SCRIPT	LOAD	\n\nerror("L3")	=>	$40\r\nd78bc2a438459f0cf2b45121f8179f601d1d8c5b\r\n
+EVALSHA	d78bc2a438459f0cf2b45121f8179f601d1d8c5b	1	k	=>	-ERR user_script:3: L3 script: d78bc2a438459f0cf2b45121f8179f601d1d8c5b, on @user_script:3.\r\n
+EVALSHA_RO	d78bc2a438459f0cf2b45121f8179f601d1d8c5b	1	k	=>	-ERR user_script:3: L3 script: d78bc2a438459f0cf2b45121f8179f601d1d8c5b, on @user_script:3.\r\n
+SCRIPT	LOAD	return redis.call("SET", KEYS[1], 1)	=>	$40\r\n492690f94c6c4d47fbb6eb03029dcdfcf5a17028\r\n
+EVALSHA	492690f94c6c4d47fbb6eb03029dcdfcf5a17028	1	k	=>	+OK\r\n
+EVALSHA_RO	492690f94c6c4d47fbb6eb03029dcdfcf5a17028	1	k	=>	-ERR Write commands are not allowed from read-only scripts. script: 492690f94c6c4d47fbb6eb03029dcdfcf5a17028, on @user_script:1.\r\n
+EVAL_RO	\nreturn redis.call("SET", KEYS[1], 1)	1	k	=>	-ERR Write commands are not allowed from read-only scripts. script: 846ec734bc63ee4eda6f584e98476d452b572076, on @user_script:2.\r\n
+EVAL_RO	return redis.pcall("SET", KEYS[1], 1)	1	k	=>	-ERR Write commands are not allowed from read-only scripts.\r\n
+EVAL_RO	local ok, e = pcall(redis.call, "SET", KEYS[1], 1) return e	1	k	=>	$58\r\nERR Write commands are not allowed from read-only scripts.\r\n
+EVAL_RO	return redis.call("GET", KEYS[1])	1	k	=>	$1\r\n1\r\n
+EVAL	return 1	-1	=>	-ERR Number of keys can't be negative\r\n
+EVAL	return 1	x	=>	-ERR value is not an integer or out of range\r\n
+EVAL	return 1	2	a	=>	-ERR Number of keys can't be greater than number of args\r\n
+EVAL	return +	0	=>	-ERR Error compiling script (new function): user_script:1: unexpected symbol near '+'\r\n
+SCRIPT	EXISTS	1fd5091818ea327c4e55ed84125fdc6179ae44cf	=>	*1\r\n:0\r\n
+EVAL	error("x")	0	=>	-ERR user_script:1: x script: ada89932db851ca262f39d814ce59006e53278cc, on @user_script:1.\r\n
+SCRIPT	EXISTS	ada89932db851ca262f39d814ce59006e53278cc	=>	*1\r\n:1\r\n
+SCRIPT	LOAD	return +	=>	-ERR Error compiling script (new function): user_script:1: unexpected symbol near '+'\r\n
+SCRIPT	EXISTS	1fd5091818ea327c4e55ed84125fdc6179ae44cf	=>	*1\r\n:0\r\n
+EVALSHA	ffffffffffffffffffffffffffffffffffffffff	0	=>	-NOSCRIPT No matching script. Please use EVAL.\r\n
+EVALSHA	FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF	0	=>	-NOSCRIPT No matching script. Please use EVAL.\r\n
+EVALSHA	short	0	=>	-NOSCRIPT No matching script. Please use EVAL.\r\n

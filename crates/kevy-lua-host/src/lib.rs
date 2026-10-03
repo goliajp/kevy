@@ -309,6 +309,70 @@ impl<T: 'static> LuaHost<T> {
         self.bridge.evalsha_ro(sha1, keys, args)
     }
 
+    /// Forward [`kevy_lua::Bridge::eval_known`]: run a script whose
+    /// digest the caller already has and whose cache the caller keeps.
+    ///
+    /// ```
+    /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
+    /// let sha = kevy_lua::sha1::sha1(b"return 5");
+    /// assert_eq!(host.eval_known(&mut (), sha, b"return 5", &[], &[]), b":5\r\n");
+    /// ```
+    pub fn eval_known(
+        &mut self,
+        ctx: &mut T,
+        sha1: ScriptSha1,
+        script: &[u8],
+        keys: &[&[u8]],
+        args: &[&[u8]],
+    ) -> Reply {
+        let _guard = set_current(ctx);
+        self.bridge.eval_known(sha1, script, keys, args)
+    }
+
+    /// Forward [`kevy_lua::Bridge::eval_known_ro`].
+    ///
+    /// ```
+    /// let mut host = kevy_lua_host::LuaHost::<Vec<bool>>::new(|seen, _argv, ro| {
+    ///     seen.push(ro);
+    ///     b"+OK\r\n".to_vec()
+    /// });
+    /// let src = b"return redis.call('GET', 'k')";
+    /// let mut seen = Vec::new();
+    /// host.eval_known_ro(&mut seen, kevy_lua::sha1::sha1(src), src, &[], &[]);
+    /// assert_eq!(seen, [true]);
+    /// ```
+    pub fn eval_known_ro(
+        &mut self,
+        ctx: &mut T,
+        sha1: ScriptSha1,
+        script: &[u8],
+        keys: &[&[u8]],
+        args: &[&[u8]],
+    ) -> Reply {
+        let _guard = set_current(ctx);
+        self.bridge.eval_known_ro(sha1, script, keys, args)
+    }
+
+    /// Forward [`kevy_lua::Bridge::compile`].
+    ///
+    /// ```
+    /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
+    /// assert!(host.compile(kevy_lua::sha1::sha1(b"return +"), b"return +").is_err());
+    /// ```
+    pub fn compile(&mut self, sha1: ScriptSha1, script: &[u8]) -> Result<(), Reply> {
+        self.bridge.compile(sha1, script)
+    }
+
+    /// Forward [`kevy_lua::Bridge::retain`].
+    ///
+    /// ```
+    /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
+    /// host.retain(|_| true);
+    /// ```
+    pub fn retain(&mut self, keep: impl FnMut(&ScriptSha1) -> bool) {
+        self.bridge.retain(keep);
+    }
+
     /// SCRIPT LOAD — cache without running. No context needed.
     ///
     /// ```

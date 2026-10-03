@@ -123,7 +123,7 @@ fn build_info_body(
         info_clients(cfg, totals, &mut body);
     }
     if want_section(want, "memory") {
-        info_memory(cfg, totals, &mut body);
+        info_memory(cfg, totals, ctx.state.catalogs.scripts.len(), &mut body);
     }
     // `# Tiering`: present ONLY when tiering is on — an
     // untiered instance's INFO is byte-identical to pre-tiering

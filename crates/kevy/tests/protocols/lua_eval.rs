@@ -33,7 +33,7 @@ fn argv(parts: &[&[u8]]) -> Argv {
 /// Serialize the SCRIPT-cache-touching tests so they don't race —
 /// silent on light schedulers (local Mac dev) but reliably observed
 /// on a heavily-parallel CI runner.
-fn script_cache_gate() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn script_cache_gate() -> std::sync::MutexGuard<'static, ()> {
     static G: OnceLock<Mutex<()>> = OnceLock::new();
     G.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|p| p.into_inner())
 }

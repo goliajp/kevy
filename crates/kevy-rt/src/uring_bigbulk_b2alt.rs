@@ -250,6 +250,7 @@ impl<C: Commands> Shard<C> {
         for k in lua_wakes {
             self.wake_key(&k);
         }
+        self.deliver_script_publishes();
         if let Some(c) = self.conns.get_mut(&cid) {
             c.output.extend_from_slice(b"+OK\r\n");
         }

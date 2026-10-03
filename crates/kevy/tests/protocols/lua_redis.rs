@@ -1,0 +1,69 @@
+//! Scripts against the replies x86-64 Redis 8.10.2 gave to the same
+//! scripts. Each blank-line-separated group starts on an empty store and
+//! an empty script cache; arguments and replies escape a byte as `\xNN`,
+//! `\r`, `\n`, `\t` or `\\`.
+
+use kevy_resp::Argv;
+use kevy_store::Store;
+
+fn dispatch(store: &mut Store, args: &Argv) -> Vec<u8> {
+    thread_local! {
+        static KEVY: kevy::KevyCommands = kevy::KevyCommands::new();
+    }
+    KEVY.with(|k| k.dispatch(store, args))
+}
+
+fn unescape(s: &str) -> Vec<u8> {
+    let (mut out, b) = (Vec::new(), s.as_bytes());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'\\' {
+            out.push(b[i]);
+            i += 1;
+            continue;
+        }
+        let (byte, width) = match b[i + 1] {
+            b'r' => Some((b'\r', 2)),
+            b'n' => Some((b'\n', 2)),
+            b't' => Some((b'\t', 2)),
+            b'\\' => Some((b'\\', 2)),
+            b'x' => u8::from_str_radix(&s[i + 2..i + 4], 16).ok().map(|b| (b, 4)),
+            _ => None,
+        }
+        .expect("a known escape");
+        out.push(byte);
+        i += width;
+    }
+    out
+}
+
+fn run_table(table: &str) -> usize {
+    let _g = crate::lua_eval::script_cache_gate();
+    let (mut checked, mut wrong) = (0, Vec::new());
+    for group in table.split("\n\n") {
+        let mut store = Store::new();
+        dispatch(&mut store, &Argv::from(vec![b"SCRIPT".to_vec(), b"FLUSH".to_vec()]));
+        for line in group.lines() {
+            let (cmd, want) = line.split_once("\t=>\t").expect("a command, then its reply");
+            let argv: Vec<Vec<u8>> = cmd.split('\t').map(unescape).collect();
+            let out = dispatch(&mut store, &Argv::from(argv));
+            if out != unescape(want) {
+                wrong.push(format!(
+                    "{cmd}\n  kevy:  {}\n  redis: {want}",
+                    String::from_utf8_lossy(&out).escape_debug()
+                ));
+            }
+            checked += 1;
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {checked} differ:\n{}", wrong.len(), wrong.join("\n"));
+    checked
+}
+
+/// Errors a script raises or returns, `redis.call` / `redis.pcall`
+/// argument checks, number arguments, reply conversion, the commands a
+/// script may not run, and blocking commands that do not block.
+#[test]
+fn script_errors_and_replies_match_redis() {
+    assert_eq!(run_table(include_str!("data/redis_lua_errors.txt")), 266);
+}

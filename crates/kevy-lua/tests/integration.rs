@@ -82,8 +82,9 @@ fn eval_ok_table_is_simple_string() {
 #[test]
 fn eval_err_table_is_resp_error() {
     let mut b = Bridge::with_no_dispatch();
+    // written as is, as Redis does: no code is added
     let reply = b.eval(b"return {err = 'something broke'}", &[], &[]);
-    assert_eq!(reply, b"-ERR something broke\r\n");
+    assert_eq!(reply, b"-something broke\r\n");
 }
 
 #[test]
@@ -132,14 +133,14 @@ fn eval_nested_array() {
 fn eval_err_beats_ok_when_both_present() {
     let mut b = Bridge::with_no_dispatch();
     let reply = b.eval(b"return {ok = 'OK', err = 'oops'}", &[], &[]);
-    assert_eq!(reply, b"-ERR oops\r\n");
+    assert_eq!(reply, b"-oops\r\n");
 }
 
 #[test]
-fn eval_float_non_integral_is_bulk() {
+fn eval_float_non_integral_truncates() {
     let mut b = Bridge::with_no_dispatch();
-    let reply = b.eval(b"return 1.5", &[], &[]);
-    assert_eq!(reply, b"$3\r\n1.5\r\n");
+    assert_eq!(b.eval(b"return 1.5", &[], &[]), b":1\r\n");
+    assert_eq!(b.eval(b"return -1.5", &[], &[]), b":-1\r\n");
 }
 
 #[test]

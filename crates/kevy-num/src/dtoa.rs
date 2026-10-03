@@ -125,7 +125,7 @@ impl Fp {
 
 /// Append `v` as the fpconv library prints it: the Grisu2 digits as an
 /// integer, a plain decimal or scientific notation, chosen by the digits'
-/// count and exponent; `0`, `inf`, `-inf` and `nan` as themselves.
+/// count and exponent; `0`, `inf`, `-inf`, `nan` and `-nan` as themselves.
 ///
 /// ```
 /// let mut out = Vec::new();
@@ -134,10 +134,14 @@ impl Fp {
 ///     out.push(b' ');
 /// }
 /// assert_eq!(out, b"3 0.0001 1.2345e-4 1e+20 0.1 -2.5e-7 8.069999999999999e+29 ");
+/// out.clear();
+/// kevy_num::write_grisu2(&mut out, -f64::NAN);
+/// assert_eq!(out, b"-nan");
 /// ```
 pub fn write_grisu2(out: &mut Vec<u8>, v: f64) {
     if v.is_nan() {
-        return out.extend_from_slice(b"nan");
+        // fpconv writes the sign bit first, NaN included
+        return out.extend_from_slice(if v.is_sign_negative() { b"-nan" } else { b"nan" });
     }
     if v.is_infinite() {
         return out.extend_from_slice(if v > 0.0 { b"inf" } else { b"-inf" });

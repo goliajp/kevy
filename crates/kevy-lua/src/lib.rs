@@ -46,13 +46,13 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-use luna_core::runtime::value::Value;
-use luna_core::vm::exec::Vm;
 use std::cell::Cell;
 use std::rc::Rc;
 
 mod dispatch;
+mod errfmt;
 mod host;
+mod known;
 mod marshal;
 mod pool;
 mod resp;
@@ -71,7 +71,7 @@ pub mod sha1;
 pub use luna_core::version::LuaVersion;
 
 pub(crate) use dispatch::{DISPATCH_KEY, DispatchHandle, DispatchSlot};
-use pool::{dialect_slot, format_lua_error, version_tag};
+use pool::dialect_slot;
 
 /// Lua 5.1 / 5.2 / 5.3 / 5.4 / MacroLua / 5.5 — six fixed slots.
 /// `MacroLua` sits between `Lua54` and `Lua55` (it's a 5.4-superset
@@ -154,14 +154,14 @@ pub type ScriptSha1 = [u8; 20];
 /// ```
 /// let mut bridge = kevy_lua::Bridge::with_no_dispatch();
 /// // no shebang runs under Lua 5.1; `#!lua version=5.3` opts into 5.3
-/// assert_eq!(bridge.eval(b"return 7 / 2", &[], &[]), b"$3\r\n3.5\r\n");
+/// assert_eq!(bridge.eval(b"return tostring(7 / 2)", &[], &[]), b"$3\r\n3.5\r\n");
 /// assert_eq!(bridge.eval(b"#!lua version=5.3\nreturn 7 // 2", &[], &[]), b":3\r\n");
 /// ```
 pub struct Bridge {
     /// Lazily-spawned VM per dialect. First EVAL hitting a dialect
     /// creates the VM; reused for every subsequent script on that
     /// dialect. Six fixed slots indexed by [`dialect_slot`].
-    vms: [Option<Vm>; N_DIALECTS],
+    vms: [Option<pool::VmSlot>; N_DIALECTS],
     /// Host dispatch closure invoked by `redis.call` / `redis.pcall`.
     /// `Rc` so cheaply cloned into per-Vm userdata at construction
     /// time without consuming the original.
@@ -196,7 +196,7 @@ pub struct Bridge {
     /// owns its own Bridge, so we don't share a global cache. The
     /// trade-off (cache miss on first hit per shard) is dwarfed by
     /// the locking we'd otherwise need.
-    script_cache: std::collections::HashMap<ScriptSha1, Vec<u8>>,
+    script_cache: std::collections::HashMap<ScriptSha1, Rc<[u8]>>,
 }
 
 impl Bridge {
@@ -317,40 +317,9 @@ impl Bridge {
     /// assert!(b.eval(b"error('boom')", &[], &[]).starts_with(b"-"));
     /// ```
     pub fn eval(&mut self, script: &[u8], keys: &[&[u8]], args: &[&[u8]]) -> Reply {
-        // P4: peel off the `#!lua version=N` shebang first so we know
-        // which dialect Vm to route to before parsing the body.
-        let (sh, body) = match shebang::parse(script) {
-            Ok(t) => t,
-            Err(e) => return resp::err(format!("{e}").as_bytes()),
-        };
-        if !self.allow[dialect_slot(sh.version)] {
-            return resp::err(
-                format!("dialect {} disabled by [lua] allow_dialects", version_tag(sh.version))
-                    .as_bytes(),
-            );
-        }
-        let src = match std::str::from_utf8(body) {
-            Ok(s) => s,
-            Err(_) => return resp::err(b"script body is not valid UTF-8"),
-        };
-        // Redis EVAL semantics: every script that successfully runs
-        // (or even compiles) is added to the SCRIPT cache so a later
-        // EVALSHA can find it. We insert before running so a script
-        // that runs forever still gets a SCRIPT EXISTS hit (matches
-        // Redis behaviour).
         let digest = sha1::sha1(script);
-        self.script_cache.entry(digest).or_insert_with(|| script.to_vec());
-        let vm = self.vm_for(sh.version);
-        // Bind KEYS / ARGV freshly per invocation. The `redis` host
-        // table was installed once when the Vm was constructed.
-        host::bind_keys_argv(vm, keys, args);
-        match vm.eval(src) {
-            Ok(results) => {
-                let first = results.first().copied().unwrap_or(Value::Nil);
-                marshal::value(vm, first)
-            }
-            Err(e) => resp::err(format_lua_error(&e).as_bytes()),
-        }
+        self.script_cache.entry(digest).or_insert_with(|| script.into());
+        self.eval_known(digest, script, keys, args)
     }
 
     /// Read-only variant of [`Bridge::eval`]. The dispatcher receives
@@ -413,10 +382,10 @@ impl Bridge {
     /// assert!(b.evalsha([0; 20], &[], &[]).starts_with(b"-NOSCRIPT"));
     /// ```
     pub fn evalsha(&mut self, sha1: ScriptSha1, keys: &[&[u8]], args: &[&[u8]]) -> Reply {
-        let Some(script) = self.script_cache.get(&sha1).cloned() else {
+        let Some(script) = self.script_cache.get(&sha1).map(Rc::clone) else {
             return resp::err(b"NOSCRIPT No matching script. Please use EVAL.");
         };
-        self.eval(&script, keys, args)
+        self.eval_known(sha1, &script, keys, args)
     }
 
     /// Cache a script without running it. Returns the SHA1 digest;
@@ -430,7 +399,7 @@ impl Bridge {
     /// ```
     pub fn script_load(&mut self, script: &[u8]) -> ScriptSha1 {
         let digest = sha1::sha1(script);
-        self.script_cache.insert(digest, script.to_vec());
+        self.script_cache.insert(digest, script.into());
         digest
     }
 

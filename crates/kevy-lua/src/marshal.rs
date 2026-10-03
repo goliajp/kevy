@@ -15,11 +15,10 @@ use luna_core::vm::exec::Vm;
 /// | boolean true              | `:1\r\n`                        |
 /// | boolean false             | `$-1\r\n` (nil bulk)            |
 /// | integer                   | `:N\r\n`                        |
-/// | integral float            | `:N\r\n` (5.1 returns 1 as 1.0) |
-/// | non-integral float        | bulk string `$N\r\n<digits>\r\n`|
+/// | float                     | `:N\r\n`, truncated toward zero |
 /// | string                    | bulk string (binary-safe)       |
-/// | `{ok = "msg"}` table      | `+msg\r\n` (simple string)      |
-/// | `{err = "msg"}` table     | `-msg\r\n` (error, no `ERR `)   |
+/// | `{err = "msg"}` table     | `-msg\r\n`, CR / LF as spaces   |
+/// | `{ok = "msg"}` table      | `+msg\r\n`, CR / LF as spaces   |
 /// | array table {v1, v2, …}   | `*N\r\n` + N marshaled elems    |
 ///
 /// Array table iteration follows the Redis first-nil rule: the array
@@ -36,7 +35,7 @@ pub(crate) fn value(vm: &mut Vm, v: Value) -> Vec<u8> {
         Value::Bool(true) => resp::integer(1),
         Value::Bool(false) => resp::nil_bulk(),
         Value::Int(n) => resp::integer(n),
-        Value::Float(f) => resp::float(f),
+        Value::Float(f) => resp::integer(truncate(f)),
         Value::Str(s) => resp::bulk(s.as_bytes()),
         Value::Table(t) => table(vm, t),
         Value::Closure(_)
@@ -51,15 +50,15 @@ pub(crate) fn value(vm: &mut Vm, v: Value) -> Vec<u8> {
 /// semantics: check `err` first (PUC scripting.c also short-circuits
 /// on err), then `ok`, then array.
 fn table(vm: &mut Vm, t: Gc<Table>) -> Vec<u8> {
-    // 1. {err = "..."} — RESP error.
+    // 1. {err = "..."} — RESP error, written as is: no code is added.
     let err_key = Value::Str(vm.heap.intern(b"err"));
     if let Value::Str(s) = t.get(err_key) {
-        return resp::err(s.as_bytes());
+        return line_reply(b'-', s.as_bytes());
     }
     // 2. {ok = "..."} — RESP simple string.
     let ok_key = Value::Str(vm.heap.intern(b"ok"));
     if let Value::Str(s) = t.get(ok_key) {
-        return resp::simple_string(s.as_bytes());
+        return line_reply(b'+', s.as_bytes());
     }
     // 3. Otherwise array — iterate from index 1, stop at first nil.
     let mut items: Vec<Vec<u8>> = Vec::new();
@@ -77,4 +76,23 @@ fn table(vm: &mut Vm, t: Gc<Table>) -> Vec<u8> {
         out.extend_from_slice(&item);
     }
     out
+}
+
+fn line_reply(kind: u8, text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() + 3);
+    out.push(kind);
+    crate::errfmt::push_line(&mut out, text);
+    out.extend_from_slice(b"\r\n");
+    out
+}
+
+/// A float reply as Redis's `(long long)` cast on x86-64 gives it:
+/// truncated toward zero, and `i64::MIN` for NaN and anything outside
+/// `i64`'s range.
+fn truncate(f: f64) -> i64 {
+    const TWO_63: f64 = 9_223_372_036_854_775_808.0;
+    if f.is_nan() || !(-TWO_63..TWO_63).contains(&f) {
+        return i64::MIN;
+    }
+    f as i64
 }
