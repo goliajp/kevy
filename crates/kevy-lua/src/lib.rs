@@ -82,7 +82,7 @@ pub fn script_flags(script: &[u8]) -> Result<Option<ScriptFlags>, Reply> {
     shebang::parse(script).map(|(sh, _)| sh.flags).map_err(|msg| errfmt::err_line(&msg))
 }
 
-pub(crate) use dispatch::{DISPATCH_KEY, DispatchHandle, DispatchSlot};
+pub(crate) use dispatch::DispatchHandle;
 use pool::dialect_slot;
 
 /// Lua 5.1 / 5.2 / 5.3 / 5.4 / MacroLua / 5.5 — six fixed slots.
@@ -174,16 +174,15 @@ pub struct Bridge {
     /// creates the VM; reused for every subsequent script on that
     /// dialect. Six fixed slots indexed by [`dialect_slot`].
     vms: [Option<pool::VmSlot>; N_DIALECTS],
-    /// Host dispatch closure invoked by `redis.call` / `redis.pcall`.
-    /// `Rc` so cheaply cloned into per-Vm userdata at construction
-    /// time without consuming the original.
+    /// Host dispatch closure invoked by `redis.call` / `redis.pcall`,
+    /// lent to each run.
     dispatch: DispatchHandle,
     /// Read-only mode flag set by [`Bridge::eval_ro`] /
     /// [`Bridge::evalsha_ro`] before running the script and cleared
-    /// right after. `Rc<Cell<...>>` so every per-dialect Vm's
-    /// dispatch userdata sees the same bit without us having to
-    /// walk the pool. Shared with each `DispatchSlot`.
-    read_only: Rc<Cell<bool>>,
+    /// right after.
+    read_only: Cell<bool>,
+    /// The clock behind `os.clock` (see [`Bridge::set_os_clock`]).
+    clock: fn() -> f64,
     /// Per-Vm instruction budget applied at construction time
     /// (`Vm::sandbox(...).with_instr_budget(N)`). Default 200 M
     /// (the original hard-coded value). The kevy
@@ -246,11 +245,25 @@ impl Bridge {
         Self {
             vms: [const { None }; N_DIALECTS],
             dispatch: Rc::new(dispatch),
-            read_only: Rc::new(Cell::new(false)),
+            read_only: Cell::new(false),
+            clock: uptime_secs,
             allow: [true; N_DIALECTS],
             script_cache: std::collections::HashMap::new(),
             instr_budget: DEFAULT_INSTR_BUDGET,
         }
+    }
+
+    /// Set the clock behind `os.clock`, in seconds. Redis answers with
+    /// the CPU time the process has used, which only the host can read;
+    /// the default is the time since the process first ran a script.
+    ///
+    /// ```
+    /// let mut b = kevy_lua::Bridge::with_no_dispatch();
+    /// b.set_os_clock(|| 2.5);
+    /// assert_eq!(b.eval(b"return tostring(os.clock())", &[], &[]), b"$3\r\n2.5\r\n");
+    /// ```
+    pub fn set_os_clock(&mut self, clock: fn() -> f64) {
+        self.clock = clock;
     }
 
     /// Override the per-Vm instruction budget (~5 s ≈ 200 M instr by
@@ -460,3 +473,9 @@ const _: () = {
     const fn send_sync<T: Send + Sync>() {}
     send_sync::<FlushMode>();
 };
+
+/// Seconds since this process first asked, for a host without a CPU clock.
+fn uptime_secs() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}

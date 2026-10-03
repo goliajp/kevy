@@ -741,11 +741,10 @@ fn allow_dialects_default_5_1_always_works() {
 #[test]
 fn shebang_dialects_share_no_vm() {
     // Each dialect gets its own lazily-spawned Vm; their state
-    // doesn't bleed. A global set in 5.3 isn't visible from 5.5.
+    // doesn't bleed. A value stored in 5.3's globals isn't in 5.5's.
     let mut b = Bridge::with_no_dispatch();
-    let _ = b.eval(b"#!lua version=5.3\nmy_global = 42", &[], &[]);
-    let reply = b.eval(b"#!lua version=5.5\nreturn my_global", &[], &[]);
-    // 5.5 sees its own global table → my_global is nil → false → $-1.
+    let _ = b.eval(b"#!lua version=5.3\nrawset(_G, 'my_global', 42)", &[], &[]);
+    let reply = b.eval(b"#!lua version=5.5\nreturn rawget(_G, 'my_global')", &[], &[]);
     assert_eq!(reply, b"$-1\r\n");
 }
 

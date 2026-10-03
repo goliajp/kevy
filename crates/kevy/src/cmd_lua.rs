@@ -39,6 +39,8 @@ fn make_lua_host(state: Arc<RuntimeState>, my_shard: usize) -> LuaHost<Store> {
         crate::cmd_lua_call::lua_redis_call(&state, my_shard, store, argv, read_only)
     });
     apply_lua_config(&mut host, &cfg);
+    // os.clock is the process's CPU time, as C's clock() in Redis
+    host.set_os_clock(|| kevy_sys::process_cpu_ns().map_or(0.0, |ns| ns as f64 / 1e9));
     host
 }
 

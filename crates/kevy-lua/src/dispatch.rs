@@ -8,10 +8,11 @@
 //! ## Flow
 //!
 //! 1. `Bridge::new(dispatch)` stores `Rc<dyn Fn(&[&[u8]]) -> Vec<u8>>`.
-//! 2. `Bridge::vm_for` installs an `Rc::clone` as a userdata global
-//!    `"__kevy_dispatch"` once per Vm.
+//! 2. Each script runs inside [`with_run`], which puts the handle, the
+//!    read-only flag and the `os.clock` source where the natives find
+//!    them; nothing of the host's is visible to the script.
 //! 3. `redis_call` / `redis_pcall` native fns:
-//!    - read the dispatch handle via `vm.userdata_borrow`,
+//!    - read the dispatch handle from the running script's [`Run`],
 //!    - collect Lua arg values into `Vec<Vec<u8>>` (binary-safe via
 //!      `Value::Str(..).as_bytes()`),
 //!    - call the host fn with `&[&[u8]]`,
@@ -34,7 +35,7 @@ use crate::errfmt;
 use luna_core::runtime::value::Value;
 use luna_core::vm::error::LuaError;
 use luna_core::vm::exec::Vm;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// Dispatch callable shape. The `read_only` flag is set by
@@ -46,36 +47,34 @@ use std::rc::Rc;
 /// hard-codes a few write commands.
 pub type DispatchFn = dyn Fn(&[&[u8]], bool) -> Vec<u8>;
 
-/// The boxed handle Bridge owns + every per-dialect Vm holds via
-/// userdata. `Rc` so it's `Clone` for the install-per-Vm path and
-/// `Any + 'static` so the interpreter's userdata can store it.
+/// The boxed handle a [`crate::Bridge`] owns and lends to each run.
 pub type DispatchHandle = Rc<DispatchFn>;
 
-/// Wrapper that the interpreter's userdata can downcast back to. Carries:
-/// - `f`: the user-supplied dispatch callback;
-/// - `read_only`: shared mode flag set by `Bridge::eval_ro` /
-///   `evalsha_ro` before invoking `vm.eval` and cleared right after.
-///   Native fns read this when dispatching so the flag travels into
-///   the user's closure without changing the closure type.
-///
-/// `Rc<Cell<bool>>` so every per-dialect Vm sees the same mode bit
-/// without us having to walk the Vm pool when toggling.
-pub(crate) struct DispatchSlot {
-    pub f: DispatchHandle,
-    pub read_only: Rc<Cell<bool>>,
+/// What the running script's natives reach: the host's dispatch, whether
+/// the run is read-only, and the clock behind `os.clock`.
+pub(crate) struct Run {
+    pub(crate) f: DispatchHandle,
+    pub(crate) read_only: bool,
+    pub(crate) clock: fn() -> f64,
 }
 
-// luna-core's `pub trait LuaUserdata` is the `set_userdata` bound
-// (it replaced an earlier unbounded `T: Any + 'static`).
-// `DispatchSlot` carries no `Gc<…>` fields — `f` is `Rc<dyn Fn…>`,
-// `read_only` is `Rc<Cell<bool>>` — so the default no-op `trace` is
-// correct and the impl is a pure marker.
-impl luna_core::vm::LuaUserdata for DispatchSlot {}
+thread_local! {
+    static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
+}
 
-/// Global name we stash the dispatch userdata under. Scripts never
-/// reference it directly; the leading underscores match the
-/// "host-private global" convention.
-pub(crate) const DISPATCH_KEY: &str = "__kevy_dispatch";
+/// Run `f`, a script, with `run` in reach of its natives.
+pub(crate) fn with_run<R>(run: Run, f: impl FnOnce() -> R) -> R {
+    let prev = RUN.with(|r| r.replace(Some(run)));
+    let out = f();
+    RUN.with(|r| *r.borrow_mut() = prev);
+    out
+}
+
+/// `os.clock()`: seconds of CPU time, from the host's clock.
+pub(crate) fn os_clock(vm: &mut Vm, fs: u32, _nargs: u32) -> Result<u32, LuaError> {
+    let secs = RUN.with(|r| r.borrow().as_ref().map_or(0.0, |run| (run.clock)()));
+    Ok(vm.nat_return(fs, &[Value::Float(secs)]))
+}
 
 // ─────────────────────────────────────────────────────────────────────
 // `redis.call` / `redis.pcall` — real implementations
@@ -110,10 +109,9 @@ pub(crate) fn redis_pcall(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaEr
 
 /// Check and collect the arguments, then dispatch. The argument checks
 /// answer as error replies, the way Redis words them.
-fn invoke_dispatch(vm: &mut Vm, fs: u32, nargs: u32) -> Vec<u8> {
-    let Some((dispatch, read_only)) = vm
-        .userdata_borrow::<DispatchSlot>(DISPATCH_KEY)
-        .map(|s| (Rc::clone(&s.f), Rc::clone(&s.read_only)))
+fn invoke_dispatch(vm: &Vm, fs: u32, nargs: u32) -> Vec<u8> {
+    let Some((dispatch, read_only)) =
+        RUN.with(|r| r.borrow().as_ref().map(|run| (Rc::clone(&run.f), run.read_only)))
     else {
         return b"-ERR redis.call: kevy host dispatch not installed\r\n".to_vec();
     };
@@ -133,7 +131,7 @@ fn invoke_dispatch(vm: &mut Vm, fs: u32, nargs: u32) -> Vec<u8> {
         }
     }
     let arg_refs: Vec<&[u8]> = argv.iter().map(|v| v.as_slice()).collect();
-    dispatch(&arg_refs, read_only.get())
+    dispatch(&arg_refs, read_only)
 }
 
 /// A number argument as Redis writes it: as an integer when the double is

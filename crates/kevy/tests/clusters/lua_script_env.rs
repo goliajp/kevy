@@ -98,11 +98,11 @@ fn script_flush_resets_the_vm_on_every_shard() {
     let s = Server::start(4);
     let keys: Vec<String> = (0..16).map(|i| format!("k{i}")).collect();
     for k in &keys {
-        s.req(&[b"EVAL", b"seen = KEYS[1]", b"1", k.as_bytes()]);
+        s.req(&[b"EVAL", b"rawset(_G, 'seen', KEYS[1])", b"1", k.as_bytes()]);
     }
     assert_eq!(s.req(&[b"SCRIPT", b"FLUSH"]), b"+OK\r\n");
     for k in &keys {
-        let r = s.req(&[b"EVAL", b"return tostring(seen)", b"1", k.as_bytes()]);
+        let r = s.req(&[b"EVAL", b"return tostring(rawget(_G, 'seen'))", b"1", k.as_bytes()]);
         assert_eq!(r, b"$3\r\nnil\r\n", "the VM behind {k} kept a global across SCRIPT FLUSH");
     }
 }

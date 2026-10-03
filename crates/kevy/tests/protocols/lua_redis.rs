@@ -74,3 +74,10 @@ fn script_errors_and_replies_match_redis() {
 fn shebang_lines_match_redis() {
     assert_eq!(run_table(include_str!("data/redis_lua_shebang.txt")), 60);
 }
+
+/// The globals a script sees, and a script refused a new global or a
+/// read of a missing one, so nothing it leaves reaches the next script.
+#[test]
+fn globals_match_redis() {
+    assert_eq!(run_table(include_str!("data/redis_lua_globals.txt")), 77);
+}

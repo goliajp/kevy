@@ -423,6 +423,17 @@ impl<T: 'static> LuaHost<T> {
         self.bridge.set_instr_budget(n);
     }
 
+    /// Forward [`kevy_lua::Bridge::set_os_clock`].
+    ///
+    /// ```
+    /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
+    /// host.set_os_clock(|| 1.0);
+    /// assert_eq!(host.eval(&mut (), b"return os.clock()", &[], &[]), b":1\r\n");
+    /// ```
+    pub fn set_os_clock(&mut self, clock: fn() -> f64) {
+        self.bridge.set_os_clock(clock);
+    }
+
     /// Forward [`kevy_lua::Bridge::set_allowed_dialects`].
     ///
     /// ```

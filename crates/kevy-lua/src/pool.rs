@@ -2,14 +2,13 @@
 //! lives in, how a sandbox VM is built on first use, and how the
 //! bridge reports itself.
 
-use crate::{Bridge, DISPATCH_KEY, DispatchSlot, Reply, ScriptSha1, cjson, cmsgpack, errfmt, host};
+use crate::{Bridge, Reply, ScriptSha1, cjson, cmsgpack, dispatch, errfmt, host};
 use luna_core::numeric::FloatFmt;
 use luna_core::runtime::value::Value;
 use luna_core::version::LuaVersion;
 use luna_core::vm::exec::Vm;
 use luna_core::vm::host_roots::HostRootTicket;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 /// Redis's `pcall`: an error object caught with a string or number `err`
 /// field comes back as that field, the way pcall reported errors before
@@ -80,6 +79,36 @@ impl VmSlot {
     }
 }
 
+/// The globals Redis gives a script beyond the libraries: none of base
+/// Lua's that reach outside the script (`print`, `getfenv`, `setfenv`,
+/// `newproxy`), an `os` table with only `clock`, Redis's `pcall`, and a
+/// metatable on `_G` refusing a new global or a read of a missing one.
+fn install_globals(vm: &mut Vm) {
+    for name in ["print", "getfenv", "setfenv", "newproxy"] {
+        let _ = vm.set_global(name, Value::Nil);
+    }
+    let clock = vm.native(dispatch::os_clock);
+    let os = vm.table_of([("clock", clock)]);
+    let _ = vm.set_global("os", Value::Table(os));
+    let _ = vm.eval_chunk(PCALL, "=kevy");
+    let _ = vm.eval_chunk(GLOBALS, "=kevy");
+}
+
+/// Redis's guard on `_G`. Raised at level 2, the errors name the script's
+/// line, as Redis's do.
+const GLOBALS: &str = r##"
+local error, tostring, setmetatable = error, tostring, setmetatable
+setmetatable(_G, {
+  __index = function(_, k)
+    error("Script attempted to access nonexistent global variable '" .. tostring(k) .. "'", 2)
+  end,
+  __newindex = function()
+    error("Attempt to modify a readonly table", 2)
+  end,
+  __metatable = false,
+})
+"##;
+
 fn float_fmt(v: LuaVersion) -> FloatFmt {
     match v {
         LuaVersion::Lua51 | LuaVersion::Lua52 => FloatFmt::Legacy14,
@@ -116,8 +145,12 @@ impl Bridge {
     pub(crate) fn vm_for(&mut self, version: LuaVersion) -> &mut VmSlot {
         let slot = &mut self.vms[dialect_slot(version)];
         if slot.is_none() {
-            let mut builder =
-                Vm::sandbox(version).open_base().open_math().open_string().open_table();
+            let mut builder = Vm::sandbox(version)
+                .open_base()
+                .open_math()
+                .open_string()
+                .open_table()
+                .open_coroutine();
             if self.instr_budget > 0 {
                 builder = builder.with_instr_budget(self.instr_budget);
             }
@@ -126,19 +159,7 @@ impl Bridge {
             // BullMQ + Sidekiq Pro require the `cmsgpack` global.
             cmsgpack::install_cmsgpack(&mut vm);
             cjson::install_cjson(&mut vm);
-            // Install the dispatch handle as a userdata global.
-            // `redis.call` retrieves it via
-            // `vm.userdata_borrow::<DispatchSlot>(DISPATCH_KEY)`. We
-            // clone the Rc so each Vm holds an independent handle
-            // pointing at the shared closure.
-            let _ = vm.set_userdata(
-                DISPATCH_KEY,
-                DispatchSlot {
-                    f: Rc::clone(&self.dispatch),
-                    read_only: Rc::clone(&self.read_only),
-                },
-            );
-            let _ = vm.eval_chunk(PCALL, "=kevy");
+            install_globals(&mut vm);
             *slot = Some(VmSlot { vm, compiled: HashMap::new(), fmt: float_fmt(version) });
         }
         slot.as_mut().expect("just-inserted Vm")

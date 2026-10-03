@@ -3,7 +3,9 @@
 //! ahead of running, and drop what the caller no longer caches.
 
 use crate::pool::{dialect_slot, version_tag};
-use crate::{Bridge, Reply, ScriptSha1, errfmt, host, marshal, pool, resp, sha1, shebang};
+use crate::{
+    Bridge, Reply, ScriptSha1, dispatch, errfmt, host, marshal, pool, resp, sha1, shebang,
+};
 use luna_core::runtime::value::Value;
 
 impl Bridge {
@@ -25,12 +27,17 @@ impl Bridge {
         keys: &[&[u8]],
         args: &[&[u8]],
     ) -> Reply {
+        let run = dispatch::Run {
+            f: std::rc::Rc::clone(&self.dispatch),
+            read_only: self.read_only.get(),
+            clock: self.clock,
+        };
         let (slot, f) = match self.prepare(&sha1, script) {
             Ok(t) => t,
             Err(reply) => return reply,
         };
         host::bind_keys_argv(&mut slot.vm, keys, args);
-        match slot.vm.call_value(f, &[]) {
+        match dispatch::with_run(run, || slot.vm.call_value(f, &[])) {
             Ok(results) => {
                 let first = results.first().copied().unwrap_or(Value::Nil);
                 marshal::value(&mut slot.vm, first)
