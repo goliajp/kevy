@@ -205,8 +205,8 @@ mod source {
     /// non-decreasing value before TTL-sensitive operations and once per
     /// reaper tick. A regression would make deadlines compare wrong, so keep
     /// it monotonic. Keep it below 2^63 too: a deadline too far off for the
-    /// clock is stored above that ([`UNIX_MS_TAG`]) and a reading past it
-    /// would take every such deadline as due.
+    /// clock is stored with the top bit set, and a reading past 2^63 would
+    /// take every such deadline as due.
     #[inline]
     pub fn set_clock_ns(ns: u64) {
         MONO_NS.store(ns);
