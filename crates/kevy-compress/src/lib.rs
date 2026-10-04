@@ -27,12 +27,24 @@
 //!
 //!   | path | `decode` | [`Dict::decode`] |
 //!   |---|---|---|
-//!   | fast | 0.543 GB/s | **2.079 GB/s** |
-//!   | compaction | 0.045 GB/s | **1.265 GB/s** |
+//!   | fast | 0.388 GB/s | **2.124 GB/s** |
+//!   | compaction | 0.052 GB/s | **1.913 GB/s** |
 //!
 //!   `kevy-vlog` holds one `Dict` per file, so a cold read takes the
 //!   right column. `decode` stays for callers with nothing to hold it in,
 //!   and is honest about what it costs.
+//!
+//!   Held-out 4 KiB chunks of prose, which match little of a trained
+//!   dictionary, sit below the floor at the compaction level: about
+//!   0.65 GB/s through [`Dict`] (1.4 GB/s at the fast level). A chunk
+//!   averages 1,300 Huffman-coded literals and 460 matches of about 6
+//!   bytes. The literals are one bitstream, and each code's position
+//!   depends on the length of the one before it, so they decode one table
+//!   lookup at a time (about a third of the time, two symbols per lookup
+//!   where both fit); the matches take another third, the sequence loop
+//!   an eighth, and building the record's own table the rest. Crossing
+//!   1 GB/s there takes several interleaved literal streams, which is a
+//!   frame format older readers would refuse.
 //!
 //!   The earlier "order of magnitude above" reading came from
 //!   `examples/k1_sanity`, which trains the dictionary on the same value
@@ -46,8 +58,8 @@
 //!
 //!   | path | `encode` | [`Dict::encode`] |
 //!   |---|---|---|
-//!   | fast | 35.2 us/value | **0.47 us** |
-//!   | compaction | 38.4 us/value | **2.86 us** |
+//!   | fast | 12.5 us/value | **0.47 us** |
+//!   | compaction | 11.3 us/value | **1.72 us** |
 //!
 //!   The frames are identical either way — `examples/decode_budget`
 //!   asserts that before it reports a number, because a speedup that

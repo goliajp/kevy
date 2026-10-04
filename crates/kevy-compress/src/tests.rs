@@ -488,3 +488,38 @@ fn a_bit_flip_can_decode_to_something_else() {
         );
     }
 }
+
+/// Matches of every short period and length, a few bytes from the end
+/// of the output and running out of the dictionary into it: the decoder
+/// writes them in fixed steps past their end, which the next copy must
+/// overwrite.
+#[test]
+fn every_short_period_and_length_roundtrips() {
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut noise = |n: usize| {
+        (0..n)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x as u8
+            })
+            .collect::<Vec<u8>>()
+    };
+    let dict = noise(64);
+    for period in 1..=20 {
+        for len in 4..=48 {
+            let head = noise(period);
+            let mut input = noise(5);
+            for k in 0..period + len {
+                input.push(head[k % period]);
+            }
+            input.extend_from_slice(&noise(3));
+            input.extend_from_slice(&dict[dict.len() - period..]);
+            input.extend_from_slice(&dict[dict.len() - period..]);
+            for frame in [encode(&dict, &input), encode_high(&dict, &input)] {
+                assert_eq!(decode(&dict, &frame).unwrap(), input, "period {period} len {len}");
+            }
+        }
+    }
+}

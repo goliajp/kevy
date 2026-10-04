@@ -17,7 +17,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::DecodeError;
+mod decode;
+pub(crate) use decode::{DecodeTable, decode, read_bits, read_bits_with, validate_lens};
+#[cfg(test)]
+pub(crate) use decode::symbols_fit;
 
 /// Longest code we emit or accept. 12 bits keeps the decode table at
 /// 4096 entries (8 KiB) — L1-resident.
@@ -28,29 +31,9 @@ pub(crate) const HEADER_LEN: usize = 128;
 
 /// Build canonical code lengths for `hist`, length-limited to MAX_LEN.
 pub(crate) fn code_lengths(hist: &[u64; 256]) -> [u8; 256] {
-    // Huffman via repeated pairing over a sorted worklist. 256 symbols
-    // at compaction cadence: simplicity beats a heap.
-    let mut nodes: Vec<(u64, Vec<u8>)> = hist
-        .iter()
-        .enumerate()
-        .filter(|&(_, &c)| c > 0)
-        .map(|(s, &c)| (c, vec![s as u8]))
-        .collect();
-    let mut lens = [0u8; 256];
-    if nodes.len() == 1 {
-        lens[nodes[0].1[0] as usize] = 1;
+    let mut lens = huffman_depths(hist);
+    if lens.iter().filter(|&&l| l > 0).count() < 2 {
         return lens;
-    }
-    while nodes.len() > 1 {
-        nodes.sort_by_key(|(c, _)| core::cmp::Reverse(*c));
-        let (ca, syms_a) = nodes.pop().expect("len > 1");
-        let (cb, syms_b) = nodes.pop().expect("len > 1");
-        for &s in syms_a.iter().chain(&syms_b) {
-            lens[s as usize] += 1;
-        }
-        let mut merged = syms_a;
-        merged.extend_from_slice(&syms_b);
-        nodes.push((ca + cb, merged));
     }
     // Length-limit: push overlong codes up to MAX_LEN, then restore the
     // Kraft sum by lengthening the shallowest leaves that have room.
@@ -77,19 +60,126 @@ pub(crate) fn code_lengths(hist: &[u64; 256]) -> [u8; 256] {
     lens
 }
 
+/// `log2(x)` in 16 fractional bits, rounded down (`x >= 1`): the
+/// mantissa squared bit by bit.
+const fn log2_q16(x: u64) -> u64 {
+    let e = 63 - x.leading_zeros();
+    // the mantissa in [1, 2) as a Q62 fraction
+    let mut m = (x as u128) << (62 - e);
+    let mut frac = 0u64;
+    let mut i = 0;
+    while i < 16 {
+        m = (m * m) >> 62;
+        frac <<= 1;
+        if m >= 2 << 62 {
+            frac |= 1;
+            m >>= 1;
+        }
+        i += 1;
+    }
+    ((e as u64) << 16) | frac
+}
+
+const LOG2_TABLE_LEN: usize = 4097;
+
+/// [`log2_q16`] of 1..=4096, computed at build time.
+static LOG2_Q16: [u32; LOG2_TABLE_LEN] = {
+    let mut t = [0u32; LOG2_TABLE_LEN];
+    let mut x = 1;
+    while x < LOG2_TABLE_LEN {
+        t[x] = log2_q16(x as u64) as u32;
+        x += 1;
+    }
+    t
+};
+
+fn log2_floor(x: u64) -> u64 {
+    match usize::try_from(x) {
+        Ok(i) if i < LOG2_TABLE_LEN => u64::from(LOG2_Q16[i]),
+        _ => log2_q16(x),
+    }
+}
+
+/// A lower bound, in bits, on the Shannon entropy of `n` symbols counted
+/// in `hist` — `n·log2 n − Σ c·log2 c`, with the first term rounded down
+/// and every `log2 c` rounded up, so it never exceeds the true figure.
+fn entropy_floor_bits(hist: &[u64; 256], n: u64) -> u64 {
+    let total = u128::from(n) * u128::from(log2_floor(n));
+    let spent: u128 = hist
+        .iter()
+        .filter(|&&c| c > 0)
+        .map(|&c| u128::from(c) * u128::from(log2_floor(c) + 2))
+        .sum();
+    (total.saturating_sub(spent) >> 16) as u64
+}
+
+/// No prefix code beats the entropy: when even that, with the table,
+/// saves nothing, the code that would be built cannot either.
+fn cannot_shrink(hist: &[u64; 256], n: usize) -> bool {
+    HEADER_LEN as u64 + entropy_floor_bits(hist, n as u64) / 8 >= n as u64
+}
+
+/// Unlimited Huffman code lengths for `hist`: each merge takes the two
+/// nodes of least count, and of equal counts the one made last (symbols
+/// count as made in symbol order, before any merge). A heap of node
+/// numbers and a parent per node: a sorted worklist that carried each
+/// node's symbols re-sorted every node on every merge, which was nearly
+/// all of what the high level spent on a 400 B value.
+fn huffman_depths(hist: &[u64; 256]) -> [u8; 256] {
+    use alloc::collections::BinaryHeap;
+    use core::cmp::Reverse;
+    let syms: Vec<usize> = (0..256).filter(|&s| hist[s] > 0).collect();
+    let mut lens = [0u8; 256];
+    if syms.len() == 1 {
+        lens[syms[0]] = 1;
+        return lens;
+    }
+    let k = syms.len();
+    let mut parent = vec![0usize; 2 * k];
+    let mut heap: BinaryHeap<Reverse<(u64, Reverse<usize>)>> =
+        syms.iter().enumerate().map(|(i, &s)| Reverse((hist[s], Reverse(i)))).collect();
+    let mut next = k;
+    while heap.len() > 1 {
+        let Reverse((ca, Reverse(a))) = heap.pop().expect("two or more");
+        let Reverse((cb, Reverse(b))) = heap.pop().expect("two or more");
+        parent[a] = next;
+        parent[b] = next;
+        heap.push(Reverse((ca + cb, Reverse(next))));
+        next += 1;
+    }
+    // a parent is made after its children, so depths fill from the root
+    let mut depth = vec![0u8; next];
+    for i in (0..next - 1).rev() {
+        depth[i] = depth[parent[i]].saturating_add(1);
+    }
+    for (i, &s) in syms.iter().enumerate() {
+        lens[s] = depth[i];
+    }
+    lens
+}
+
 /// Canonical code assignment from lengths: shorter first, then symbol
 /// order — both sides derive identical codes from the header alone.
 pub(crate) fn canonical_codes(lens: &[u8; 256]) -> [u16; 256] {
+    // each length's first code from the counts of the shorter ones, then
+    // the symbols of a length take consecutive codes in symbol order
+    let mut count = [0u32; MAX_LEN as usize + 1];
+    for &l in lens {
+        count[usize::from(l)] += 1;
+    }
+    count[0] = 0;
+    let mut next = [0u32; MAX_LEN as usize + 1];
+    let mut code = 0u32;
+    for bits in 1..=MAX_LEN as usize {
+        code = (code + count[bits - 1]) << 1;
+        next[bits] = code;
+    }
     let mut codes = [0u16; 256];
-    let mut next: u32 = 0;
-    for bits in 1..=MAX_LEN {
-        for s in 0..256 {
-            if u32::from(lens[s]) == bits {
-                codes[s] = next as u16;
-                next += 1;
-            }
+    for (s, &l) in lens.iter().enumerate() {
+        if l > 0 {
+            codes[s] = next[usize::from(l)] as u16;
+            next[usize::from(l)] += 1;
         }
-        next <<= 1;
     }
     codes
 }
@@ -104,6 +194,9 @@ pub(crate) fn encode(input: &[u8]) -> Option<Vec<u8>> {
     let mut hist = [0u64; 256];
     for &b in input {
         hist[b as usize] += 1;
+    }
+    if cannot_shrink(&hist, input.len()) {
+        return None;
     }
     let lens = code_lengths(&hist);
     let coded_bits = cost_bits(&hist, &lens)?;
@@ -164,153 +257,158 @@ fn reverse(code: u16, len: u32) -> u16 {
     r
 }
 
-/// Decode `n` literal bytes from `[header][bitstream]`. Returns the
-/// literals and the total bytes consumed from `buf`.
-pub(crate) fn decode(buf: &[u8], n: usize) -> Result<(Vec<u8>, usize), DecodeError> {
-    let header = buf.get(..HEADER_LEN).ok_or(DecodeError)?;
-    let mut lens = [0u8; 256];
-    for (i, &b) in header.iter().enumerate() {
-        lens[i * 2] = b & 0x0f;
-        lens[i * 2 + 1] = b >> 4;
-    }
-    validate_lens(&lens, n)?;
-    let (out, used_bits) = read_bits(&buf[HEADER_LEN..], &lens, n)?;
-    Ok((out, HEADER_LEN + used_bits.div_ceil(8) as usize))
-}
-
-/// Kraft validation: an over-full code space lets two codes alias;
-/// reject instead of guessing.
-pub(crate) fn validate_lens(lens: &[u8; 256], n: usize) -> Result<(), DecodeError> {
-    // A length past MAX_LEN is not a code this format can express — the
-    // encoder length-limits to it — and it must be rejected BEFORE the
-    // Kraft sum, which subtracts the length from MAX_LEN. A header nibble
-    // carries 0..=15 and MAX_LEN is 12, so a corrupt or crafted header
-    // reaches that subtraction with 13, 14 or 15: a panic in a checked
-    // build, and in release a masked shift that feeds the sum an arbitrary
-    // number — defeating the over-full test this function exists to be.
-    // (`decode_arbitrary` crash-80b8440d, second run of a target that had
-    // been in the tree unrun.)
-    if lens.iter().any(|&l| u32::from(l) > MAX_LEN) {
-        return Err(DecodeError);
-    }
-    let kraft: u64 =
-        lens.iter().filter(|&&l| l > 0).map(|&l| 1u64 << (MAX_LEN - u32::from(l))).sum();
-    if kraft > (1u64 << MAX_LEN) || (n > 0 && kraft == 0) {
-        return Err(DecodeError);
-    }
-    Ok(())
-}
-
-/// Upper bound on the initial reservation for a symbol count read out of
-/// the frame — not a limit on the decode, which runs out of bits and
-/// returns `DecodeError` on its own.
-///
-/// A Huffman code is at least one bit, so n symbols need at least n bits
-/// and a stream of `len` bytes cannot honour a claim past `8 * len`.
-/// Reserving on the claim instead let CI's first run of `decode_arbitrary`
-/// ask for `malloc(10903093247)` — 10.9 GB — after the two sites in
-/// `decode.rs` had already been bounded. That is the first pass's lesson
-/// repeated: the fix had gone where the fuzzer pointed rather than
-/// everywhere a length out of the frame reaches an allocation.
-pub(crate) fn symbols_fit(n: usize, stream_len: usize) -> usize {
-    n.min(stream_len.saturating_mul(8).saturating_add(64))
-}
-
-/// The flat decode table `read_bits` indexes with the next `MAX_LEN` bits,
-/// reversed: entry -> `(symbol, code length)`.
-///
-/// Every code shorter than `MAX_LEN` owns a run of entries — one per value
-/// of the bits it does not constrain — which is why each symbol is written
-/// at `base`, `base + step`, `base + 2*step` and so on rather than once.
-fn build_decode_table(lens: &[u8; 256]) -> Vec<(u8, u8)> {
-    let codes = canonical_codes(lens);
-    let mut table = vec![(0u8, 0u8); 1 << MAX_LEN];
-    for s in 0..256 {
-        let l = u32::from(lens[s]);
-        if l == 0 {
-            continue;
-        }
-        let base = reverse(codes[s], l) as usize;
-        let step = 1usize << l;
-        let mut ix = base;
-        while ix < (1 << MAX_LEN) {
-            table[ix] = (s as u8, l as u8);
-            ix += step;
-        }
-    }
-    table
-}
-
-/// Decode `n` symbols from an LSB-first bitstream under `lens`;
-/// returns the bytes and the exact bits consumed.
-pub(crate) fn read_bits(
-    stream: &[u8],
-    lens: &[u8; 256],
-    n: usize,
-) -> Result<(Vec<u8>, u64), DecodeError> {
-    read_bits_with(stream, &DecodeTable::new(lens), n)
-}
-
-/// A built flat decode table, so the build can be paid once.
-///
-/// `build_decode_table` allocates 8 KiB and fills 4,096 strided entries,
-/// on top of `canonical_codes`'s 12x256 double loop. Under `read_bits`
-/// that ran once per record — for the dictionary-carried table (flag 2)
-/// the lengths are a per-file constant, so the whole thing was a pure
-/// function of something that does not change between records. Measured
-/// at 400 B values it was ~3.3 us of the 4.18 us a high-level decode
-/// took, and it is why `examples/decode_budget` reports 0.048 GB/s
-/// through compaction against a stated 1 GB/s floor.
-pub(crate) struct DecodeTable(Vec<(u8, u8)>);
-
-impl DecodeTable {
-    pub(crate) fn new(lens: &[u8; 256]) -> Self {
-        Self(build_decode_table(lens))
-    }
-}
-
-/// [`read_bits`] against a table someone else already built.
-pub(crate) fn read_bits_with(
-    stream: &[u8],
-    table: &DecodeTable,
-    n: usize,
-) -> Result<(Vec<u8>, u64), DecodeError> {
-    let table = &table.0;
-    // `n` is a count read out of the frame. A Huffman code is at least one
-    // bit, so n symbols need at least n bits and the stream cannot honour a
-    // claim past `8 * stream.len()`. Reserving on the claim let CI's first
-    // run of this target ask for malloc(10903093247) — 10.9 GB — after the
-    // two sites in decode.rs had already been bounded. That is the lesson
-    // of the first pass repeated: the fix went where the fuzzer pointed,
-    // not everywhere a length from the frame reaches an allocation.
-    let mut out = Vec::with_capacity(symbols_fit(n, stream.len()));
-    let (mut acc, mut nbits, mut pos) = (0u64, 0u32, 0usize);
-    let mut used_bits: u64 = 0;
-    for _ in 0..n {
-        while nbits < MAX_LEN && pos < stream.len() {
-            acc |= u64::from(stream[pos]) << nbits;
-            pos += 1;
-            nbits += 8;
-        }
-        let (sym, l) = table[(acc & ((1 << MAX_LEN) - 1)) as usize];
-        if l == 0 || u32::from(l) > nbits {
-            return Err(DecodeError);
-        }
-        out.push(sym);
-        acc >>= l;
-        nbits -= u32::from(l);
-        used_bits += u64::from(l);
-    }
-    // Consumed length by BIT accounting, not by prefetch position: the
-    // reader may have pulled bytes past the last code (harmless — they
-    // are the caller's next section), and the section boundary must
-    // land exactly.
-    Ok((out, used_bits))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The fixed-point log2 rounds down and stays within a step of the
+    /// float one; the entropy floor never passes the true entropy.
+    #[test]
+    fn the_entropy_floor_is_a_floor() {
+        for x in [1u64, 2, 3, 5, 255, 256, 4095, 4096, 4097, 65_537, 1 << 40, u64::MAX >> 1] {
+            let exact = (x as f64).log2() * 65_536.0;
+            let got = log2_floor(x) as f64;
+            assert!(got <= exact + 1e-6 && exact - got < 2.0, "{x}: {got} vs {exact}");
+        }
+        let mut seed = 3u64;
+        for _ in 0..2000 {
+            let mut h = [0u64; 256];
+            let n = 1 + (seed % 5000);
+            for _ in 0..n {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                h[((seed >> 33) % (1 + (seed >> 50) % 256)) as usize] += 1;
+            }
+            let exact: f64 = h.iter().filter(|&&c| c > 0).map(|&c| c as f64 * (n as f64 / c as f64).log2()).sum();
+            let floor = entropy_floor_bits(&h, n) as f64;
+            assert!(floor <= exact + 1e-6, "{floor} > {exact}");
+            assert!(exact - floor <= 2.0 * 256.0 / 65_536.0 * n as f64 + 2.0, "too loose: {floor} vs {exact}");
+        }
+    }
+
+    /// Whenever the floor turns a block away, the code it would have built
+    /// would have saved nothing either.
+    #[test]
+    fn the_floor_turns_away_only_blocks_the_code_could_not_shrink() {
+        let mut seed = 11u64;
+        let mut turned = 0;
+        for len in [130usize, 200, 400, 1000, 4096] {
+            for alphabet in [2u64, 16, 64, 128, 200, 256] {
+                for _ in 0..40 {
+                    let block: Vec<u8> = (0..len)
+                        .map(|_| {
+                            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                            ((seed >> 33) % alphabet) as u8
+                        })
+                        .collect();
+                    let mut hist = [0u64; 256];
+                    for &b in &block {
+                        hist[b as usize] += 1;
+                    }
+                    if cannot_shrink(&hist, len) {
+                        turned += 1;
+                        let lens = code_lengths(&hist);
+                        let bits = cost_bits(&hist, &lens).unwrap();
+                        assert!(HEADER_LEN + bits.div_ceil(8) as usize >= len, "{len} {alphabet}");
+                    }
+                }
+            }
+        }
+        assert!(turned > 100, "only {turned} blocks reached the check");
+    }
+
+    /// The counting form assigns the codes the per-length scan did.
+    #[test]
+    fn canonical_codes_match_the_per_length_scan() {
+        let scan = |lens: &[u8; 256]| {
+            let mut codes = [0u16; 256];
+            let mut next: u32 = 0;
+            for bits in 1..=MAX_LEN {
+                for s in 0..256 {
+                    if u32::from(lens[s]) == bits {
+                        codes[s] = next as u16;
+                        next += 1;
+                    }
+                }
+                next <<= 1;
+            }
+            codes
+        };
+        let mut seed = 5u64;
+        for _ in 0..500 {
+            let mut h = [0u64; 256];
+            for _ in 0..(1 + seed % 3000) {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                h[((seed >> 33) % (1 + (seed >> 52) % 256)) as usize] += 1 + (seed >> 40) % 50;
+            }
+            let lens = code_lengths(&h);
+            assert_eq!(canonical_codes(&lens), scan(&lens));
+        }
+    }
+
+    /// The worklist the heap replaced: a full stable sort by descending
+    /// count on every merge, the last two popped.
+    fn sorted_worklist_depths(hist: &[u64; 256]) -> [u8; 256] {
+        let mut nodes: Vec<(u64, Vec<u8>)> = hist
+            .iter()
+            .enumerate()
+            .filter(|&(_, &c)| c > 0)
+            .map(|(s, &c)| (c, vec![s as u8]))
+            .collect();
+        let mut lens = [0u8; 256];
+        if nodes.len() == 1 {
+            lens[nodes[0].1[0] as usize] = 1;
+            return lens;
+        }
+        while nodes.len() > 1 {
+            nodes.sort_by_key(|(c, _)| core::cmp::Reverse(*c));
+            let (ca, a) = nodes.pop().unwrap();
+            let (cb, b) = nodes.pop().unwrap();
+            for &s in a.iter().chain(&b) {
+                lens[s as usize] += 1;
+            }
+            let mut m = a;
+            m.extend_from_slice(&b);
+            nodes.push((ca + cb, m));
+        }
+        lens
+    }
+
+    /// The heap pairs exactly as the sorted worklist did, ties included,
+    /// so every frame the high level writes is the one it wrote before.
+    #[test]
+    fn the_heap_builds_the_worklists_lengths() {
+        let mut seed = 7u64;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed >> 33
+        };
+        let mut cases: Vec<[u64; 256]> = Vec::new();
+        for spread in [2u64, 4, 16, 1000, 1 << 20] {
+            for _ in 0..200 {
+                let mut h = [0u64; 256];
+                let used = 1 + (rnd() % 256) as usize;
+                for _ in 0..used {
+                    h[(rnd() % 256) as usize] += 1 + rnd() % spread;
+                }
+                cases.push(h);
+            }
+        }
+        cases.push([5u64; 256]);
+        let mut fib = [0u64; 256];
+        let (mut a, mut b) = (1u64, 1u64);
+        for c in fib.iter_mut().take(60) {
+            *c = a;
+            (a, b) = (b, a + b);
+        }
+        cases.push(fib);
+        let mut one = [0u64; 256];
+        one[42] = 9;
+        cases.push(one);
+        for h in &cases {
+            assert_eq!(huffman_depths(h), sorted_worklist_depths(h), "{h:?}");
+        }
+        assert!(cases.len() > 1000);
+    }
     use alloc::format;
 
     /// The prebuilt-table reader refuses rather than inventing symbols:
@@ -341,6 +439,27 @@ mod tests {
             }
         }
         assert!(hit_hole, "no byte landed in a hole, so the refusal never ran");
+        // the same through the path that reads four codes per refill
+        assert!(read_bits_with(&[0xff; 16], &holed, 8).is_err());
+        assert_eq!(read_bits_with(&[0; 16], &holed, 8).unwrap().0, [7; 8]);
+    }
+
+    /// Fibonacci counts make the tree as deep as it can be, so the length
+    /// limit leaves codes of exactly MAX_LEN, which the table must index.
+    #[test]
+    fn codes_of_the_longest_length_roundtrip() {
+        let (mut input, mut a, mut b) = (Vec::new(), 1usize, 1usize);
+        for s in 0..20u8 {
+            input.extend(core::iter::repeat_n(s, a));
+            (a, b) = (b, a + b);
+        }
+        let mut hist = [0u64; 256];
+        for &c in &input {
+            hist[usize::from(c)] += 1;
+        }
+        assert_eq!(code_lengths(&hist).iter().max(), Some(&(MAX_LEN as u8)));
+        let coded = encode(&input).expect("skewed input shrinks");
+        assert_eq!(decode(&coded, input.len()).unwrap().0, input);
     }
 
     #[test]
