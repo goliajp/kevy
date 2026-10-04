@@ -81,16 +81,28 @@ pub(crate) fn records_writes(inner: &Inner) -> bool {
 )]
 pub(crate) fn commit_write(inner: &mut Inner, parts: &[&[u8]]) -> KevyResult<()> {
     #[cfg(feature = "persist")]
+    if inner.aof.is_some()
+        && let Some(f) = clock_due(&inner.store, &mut inner.clock_marks[0], parts)
+    {
+        log_argv(&mut inner.aof, &f.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
+    }
+    #[cfg(feature = "persist")]
     log_argv(&mut inner.aof, parts)?;
     #[cfg(feature = "host-log")]
     crate::host_log::push(parts);
     #[cfg(all(feature = "replicate", not(target_arch = "wasm32")))]
-    if let Some(src) = &inner.writer_source {
-        crate::replica_source::push_into(src, parts);
-    }
-    #[cfg(all(feature = "replicate", not(target_arch = "wasm32")))]
-    if let Some(feed) = &inner.feed {
-        crate::store::Store::feed_push(feed, parts);
+    if inner.writer_source.is_some() || inner.feed.is_some() {
+        let clock = clock_due(&inner.store, &mut inner.clock_marks[1], parts);
+        let clock: Option<Vec<&[u8]>> =
+            clock.as_ref().map(|f| f.iter().map(Vec::as_slice).collect());
+        for frame in clock.iter().map(Vec::as_slice).chain([parts]) {
+            if let Some(src) = &inner.writer_source {
+                crate::replica_source::push_into(src, frame);
+            }
+            if let Some(feed) = &inner.feed {
+                crate::store::Store::feed_push(feed, frame);
+            }
+        }
     }
     if let Some(b) = &inner.blocker {
         b.wake_all();
@@ -125,4 +137,33 @@ pub(crate) fn commit_deadline(inner: &mut Inner, key: &[u8]) -> KevyResult<()> {
 
 pub(crate) fn store_err(e: StoreError) -> kevy_store::KevyError {
     kevy_store::KevyError::Store(e)
+}
+
+/// The clock record due on a stream ahead of `parts`, given the second and
+/// prefix epoch its last one carried (`mark`, updated): `XINTERNAL.CLOCK
+/// ms`, with the prefixes too when the stream has not had these. None
+/// without stamps, or when `parts` is itself a clock record.
+#[cfg(any(feature = "persist", all(feature = "replicate", not(target_arch = "wasm32"))))]
+pub(crate) fn clock_due(
+    store: &kevy_store::Store,
+    mark: &mut (u32, u32),
+    parts: &[&[u8]],
+) -> Option<Vec<Vec<u8>>> {
+    let secs = store.stamp_clock()?;
+    let (prefixes, epoch) = store.stamped_prefixes()?;
+    if (secs, epoch) == *mark {
+        return None;
+    }
+    let carry = epoch != mark.1;
+    *mark = (secs, epoch);
+    let clock = kevy_resp::ops_table::CLOCK.as_bytes();
+    if parts.first().is_some_and(|v| *v == clock) {
+        return None;
+    }
+    let mut frame = vec![clock.to_vec(), (u64::from(secs) * 1000).to_string().into_bytes()];
+    if carry {
+        frame.push(b"PREFIXES".to_vec());
+        frame.extend(prefixes.iter().cloned());
+    }
+    Some(frame)
 }

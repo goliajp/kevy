@@ -2,8 +2,10 @@
 //! were last written, kept in the keyspace table's stamp lane (four bytes a
 //! slot, allocated once a prefix is chosen).
 //!
-//! The owner sets the clock (wall time while serving, the logged time
-//! while replaying) and the prefixes; the store stamps on its own. A write
+//! The owner sets the prefixes and the clock: live (the wall clock, read
+//! as each row is written) while serving as a primary, or a fixed second
+//! while replaying a log or following a primary, set from their clock
+//! records. The store stamps on its own. A write
 //! is seen where every write is seen, as the row is about to change, but
 //! the slot a new key takes does not exist yet then. So the key waits,
 //! with the clock as it was, and is stamped at the next change of another
@@ -16,11 +18,31 @@ use kevy_map::KevyMap;
 use crate::nostd_prelude::*;
 use crate::{Entry, SmallBytes, Store};
 
+/// The rows under a prefix against their write stamps (see
+/// [`Store::row_freshness`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct RowFreshness {
+    /// Live keys under the prefix.
+    pub rows: u64,
+    /// Of those, the ones last written before the second the moment asked
+    /// about falls in (a stamp is a whole second).
+    pub not_written_since: u64,
+    /// Of those, the ones with no stamp: written before stamps were kept,
+    /// or replayed from a log that carried no clock. Counted apart from
+    /// old ones, since their age is not known.
+    pub unstamped: u64,
+    /// The earliest stamp among them, in Unix seconds; 0 when none has one.
+    pub oldest_secs: u32,
+}
+
 /// What the keyspace table carries while stamps are kept.
 #[derive(Debug, Default)]
 pub(crate) struct Stamps {
     prefixes: Vec<Vec<u8>>,
     clock: u32,
+    /// Read the wall clock at each write instead of `clock`.
+    live: bool,
     waiting: Option<(SmallBytes, u32)>,
     /// Bumped whenever the prefixes change, so a writer of clock records
     /// knows when to carry them again.
@@ -36,8 +58,13 @@ impl Stamps {
         }
         self.settle(map);
         if self.prefixes.iter().any(|p| key.starts_with(p)) {
-            self.waiting = Some((SmallBytes::from_slice(key), self.clock));
+            self.waiting = Some((SmallBytes::from_slice(key), self.now()));
         }
+    }
+
+    /// The second a write now gets.
+    fn now(&self) -> u32 {
+        if self.live { wall_secs() } else { self.clock }
     }
 
     /// Stamp the key that is waiting, if it still exists.
@@ -61,6 +88,11 @@ impl Stamps {
     }
 }
 
+/// The wall clock in whole Unix seconds.
+fn wall_secs() -> u32 {
+    u32::try_from(crate::stream::now_unix_ns() / 1_000_000_000).unwrap_or(u32::MAX)
+}
+
 impl Store {
     /// Keep a write stamp for every key under one of `prefixes` from now on;
     /// an empty list stops stamping. Keys already present keep the stamps
@@ -78,20 +110,20 @@ impl Store {
     /// ```
     pub fn set_stamped_prefixes(&mut self, prefixes: Vec<Vec<u8>>) {
         let map = &mut self.map;
-        let (clock, epoch) = match map.stamps_and_table() {
+        let (clock, live, epoch) = match map.stamps_and_table() {
             (Some(st), _) if st.prefixes == prefixes => return,
             (Some(st), table) => {
                 st.settle(table);
-                (st.clock, st.epoch.wrapping_add(1))
+                (st.clock, st.live, st.epoch.wrapping_add(1))
             }
-            (None, _) => (0, 1),
+            (None, _) => (0, false, 1),
         };
         if prefixes.is_empty() {
             map.stamps = None;
             return;
         }
         map.table_mut().enable_stamps();
-        map.stamps = Some(Box::new(Stamps { prefixes, clock, waiting: None, epoch }));
+        map.stamps = Some(Box::new(Stamps { prefixes, clock, live, waiting: None, epoch }));
     }
 
     /// The stamped prefixes and their epoch (it moves whenever they change),
@@ -110,13 +142,32 @@ impl Store {
     }
 
     /// The second written into stamps from now on (Unix time, or 0 for
-    /// "not known").
+    /// "not known"), until the clock is set again.
     pub fn set_stamp_clock(&mut self, secs: u32) {
         if let (Some(st), table) = self.map.stamps_and_table()
-            && st.clock != secs
+            && (st.live || st.clock != secs)
         {
             st.settle(table);
-            st.clock = secs;
+            (st.clock, st.live) = (secs, false);
+        }
+    }
+
+    /// Stamp each write with the wall clock as it happens, from now on.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.set_stamped_prefixes(vec![b"t:".to_vec()]);
+    /// s.set_stamp_clock_live();
+    /// s.hset(b"t:1", &[(b"f", b"v")])?;
+    /// assert!(s.row_stamp(b"t:1").is_some_and(|secs| secs > 1_700_000_000));
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
+    pub fn set_stamp_clock_live(&mut self) {
+        if let (Some(st), table) = self.map.stamps_and_table()
+            && !st.live
+        {
+            st.settle(table);
+            st.live = true;
         }
     }
 
@@ -130,7 +181,7 @@ impl Store {
     /// assert_eq!(s.stamp_clock(), Some(5));
     /// ```
     pub fn stamp_clock(&self) -> Option<u32> {
-        self.map.stamps.as_deref().map(|s| s.clock)
+        self.map.stamps.as_deref().map(Stamps::now)
     }
 
     /// The second `key` was last written; `Some(0)` when that is not known,
@@ -169,6 +220,49 @@ impl Store {
         {
             f(k, secs);
         }
+    }
+
+    /// How the live keys under `prefix` stand against their write stamps:
+    /// how many, how many last written before `since_ms` (Unix ms), how
+    /// many never stamped, and the oldest stamp. One pass over the table.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.set_stamped_prefixes(vec![b"t:".to_vec()]);
+    /// s.set_stamp_clock(100);
+    /// s.hset(b"t:1", &[(b"f", b"v")])?;
+    /// s.set_stamp_clock(200);
+    /// s.hset(b"t:2", &[(b"f", b"v")])?;
+    /// let f = s.row_freshness(b"t:", 150_000);
+    /// assert_eq!((f.rows, f.not_written_since, f.unstamped, f.oldest_secs), (2, 1, 0, 100));
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
+    pub fn row_freshness(&mut self, prefix: &[u8], since_ms: u64) -> RowFreshness {
+        let (st, table) = self.map.stamps_and_table();
+        if let Some(st) = st {
+            st.settle(table);
+        }
+        let now = crate::now_ns();
+        let mut f = RowFreshness::default();
+        for slot in 0..table.capacity() {
+            let Some((k, e)) = table.slot(slot) else { continue };
+            if !k.as_slice().starts_with(prefix) || e.is_expired_at(now) {
+                continue;
+            }
+            f.rows += 1;
+            match table.stamp(slot).unwrap_or(0) {
+                0 => f.unstamped += 1,
+                secs => {
+                    // a stamp is a whole second, so a row stamped in the
+                    // second `since_ms` falls in counts as written since
+                    f.not_written_since += u64::from((u64::from(secs) + 1) * 1000 <= since_ms);
+                    if f.oldest_secs == 0 || secs < f.oldest_secs {
+                        f.oldest_secs = secs;
+                    }
+                }
+            }
+        }
+        f
     }
 
     /// Set `key`'s stamp as it was recorded elsewhere (a snapshot, a

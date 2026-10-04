@@ -125,6 +125,7 @@ mod row_watch;
 mod row_watch_store;
 mod stamps;
 pub use row_watch::{RowChange, RowChanges, RowWatch};
+pub use stamps::RowFreshness;
 mod scan;
 pub mod seg_map;
 pub use notify::KeyspaceEvent;

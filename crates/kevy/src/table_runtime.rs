@@ -108,8 +108,8 @@ pub(crate) fn on_tick(ctx: &Ctx<'_>, store: &mut Store) {
     }
 }
 
-/// Keep a write stamp for the rows of every declared table, and move the
-/// stamp clock to the wall clock.
+/// Keep a write stamp for the rows of every declared table, dated by the
+/// wall clock as each is written.
 ///
 /// Runs every tick whether or not a table exists, so dropping the last
 /// table stops the stamping. A replica leaves the clock to the primary's
@@ -125,14 +125,8 @@ pub(crate) fn sync_stamps(ctx: &Ctx<'_>, store: &mut Store, replica: bool) {
         bf.stamps_generation = Some(generation);
     }
     if !replica {
-        store.set_stamp_clock(crate::table_runtime::unix_secs());
+        store.set_stamp_clock_live();
     }
-}
-
-/// Now, in whole Unix seconds.
-pub(crate) fn unix_secs() -> u32 {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    since.map_or(0, |d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX))
 }
 
 /// A snapshot load put rows in place without the write hook, after any

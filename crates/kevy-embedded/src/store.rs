@@ -178,6 +178,8 @@ impl Store {
     fn boot_ancillary(&self) -> KevyResult<()> {
         #[cfg(all(feature = "index", feature = "persist"))]
         self.settle_sidecars()?;
+        #[cfg(feature = "index")]
+        self.sync_table_stamps();
         #[cfg(all(feature = "listener", not(target_arch = "wasm32")))]
         if let Some(addr) = self.config.resp_listener {
             crate::listener::spawn(addr, self.downgrade())?;

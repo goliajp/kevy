@@ -140,28 +140,10 @@ pub(crate) fn since_arg(argv: &[Vec<u8>]) -> Option<Result<u64, ()>> {
 
 /// The table's rows on this shard against their write stamps:
 /// `[rows, not written since, never stamped, oldest stamp in seconds or
-/// 0]`. A row with no stamp (written before stamps were kept, or replayed
-/// from a log that carried no clock) is counted apart, not as old.
+/// 0]` (see `Store::row_freshness`).
 pub(crate) fn freshness(s: &mut Store, prefix: &[u8], since_ms: u64) -> [u64; 4] {
-    let mut f = [0u64; 4];
-    let mut walk = crate::key_walk::KeyWalk::new(prefix);
-    while !walk.is_done() {
-        for key in walk.next_batch(s, 1024) {
-            f[0] += 1;
-            match s.row_stamp(&key).unwrap_or(0) {
-                0 => f[2] += 1,
-                secs => {
-                    if u64::from(secs) * 1000 < since_ms {
-                        f[1] += 1;
-                    }
-                    if f[3] == 0 || u64::from(secs) < f[3] {
-                        f[3] = u64::from(secs);
-                    }
-                }
-            }
-        }
-    }
-    f
+    let f = s.row_freshness(prefix, since_ms);
+    [f.rows, f.not_written_since, f.unstamped, u64::from(f.oldest_secs)]
 }
 
 /// The shards' freshness counts, which start at byte `at` of each chunk:

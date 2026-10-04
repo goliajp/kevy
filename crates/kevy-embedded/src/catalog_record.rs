@@ -182,6 +182,7 @@ impl Store {
         let out = f();
         if self.guard.catalog.texts() != before {
             self.record_catalog()?;
+            self.sync_table_stamps();
         }
         out
     }

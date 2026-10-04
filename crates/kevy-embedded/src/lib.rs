@@ -157,6 +157,8 @@ mod ops_snapshot_view;
 #[cfg(feature = "index")]
 mod ops_table;
 #[cfg(feature = "index")]
+mod ops_table_stamps;
+#[cfg(feature = "index")]
 mod ops_view;
 mod ops_zset_algebra;
 mod ops_zset_flags;
@@ -252,6 +254,8 @@ pub use ops_view::ViewPage;
 // these from outside the workspace, which is what would have caught it.
 #[cfg(feature = "index")]
 pub use kevy_index::{IndexVerify, OrderPath, TableEnsure, TableIndex, TableSpec, TableVerify};
+#[cfg(feature = "index")]
+pub use kevy_store::RowFreshness;
 // `each_prefix` hands the callback a `kevy_store::Value` — same class of
 // gap: a public signature whose type the facade could not name.
 pub use kevy_store::Value;

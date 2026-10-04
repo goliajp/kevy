@@ -34,10 +34,11 @@ pub(super) fn dispatch(s: &Store, up: &[u8], argv: &[Vec<u8>], out: &mut Vec<u8>
             }
         }
         b"TABLE.VERIFY" => {
-            if argv.len() != 2 {
-                encode_error(out, "ERR usage: TABLE.VERIFY name");
+            let since = argv.len() == 4 && argv[2].eq_ignore_ascii_case(b"SINCE");
+            if argv.len() != 2 && !since {
+                encode_error(out, "ERR usage: TABLE.VERIFY name [SINCE unix-ms]");
             } else {
-                cmd_verify(s, &argv[1], out);
+                cmd_verify(s, &argv[1], argv.get(3).map(Vec::as_slice), out);
             }
         }
         _ => return false,
@@ -116,9 +117,10 @@ fn cmd_list(s: &Store, out: &mut Vec<u8>) {
     }
 }
 
-/// `TABLE.VERIFY name` — per compiled index the IDX.VERIFY sextet led
-/// by the index name, then the spot-check pair (the server's exact
-/// reply shape; embedded builds are synchronous, so never BUILDING).
+/// `TABLE.VERIFY name [SINCE unix-ms]` — per compiled index the IDX.VERIFY
+/// counters led by the index name, then the spot-check pair, then with
+/// `SINCE` the freshness row (the server's exact reply shape; embedded
+/// builds are synchronous, so never BUILDING).
 /// One index's ten counts, flattened into the order `LABELS` names them.
 ///
 /// The array and the label list are two halves of one table and are zipped
@@ -148,7 +150,7 @@ fn index_counts(per_index: Vec<kevy_index::IndexVerify>) -> Vec<(Vec<u8>, [u64; 
         .collect()
 }
 
-fn cmd_verify(s: &Store, name: &[u8], out: &mut Vec<u8>) {
+fn cmd_verify(s: &Store, name: &[u8], since: Option<&[u8]>, out: &mut Vec<u8>) {
     const LABELS: [&[u8]; 10] = [
         b"entries",
         b"bytes",
@@ -165,9 +167,15 @@ fn cmd_verify(s: &Store, name: &[u8], out: &mut Vec<u8>) {
         let n = String::from_utf8_lossy(name);
         return encode_error(out, &format!("ERR no such table '{n}' (TABLE.LIST enumerates them)"));
     };
+    let since = match since.map(|b| std::str::from_utf8(b).ok().and_then(|t| t.parse::<u64>().ok()))
+    {
+        Some(None) => return encode_error(out, "ERR SINCE takes a Unix time in milliseconds"),
+        Some(Some(ms)) => s.table_freshness(name, ms).ok(),
+        None => None,
+    };
     let spot = [report.spot_rows, report.spot_type_mismatches];
     let per_index = index_counts(report.per_index);
-    encode_array_len(out, (per_index.len() + 1) as i64);
+    encode_array_len(out, (per_index.len() + 1 + usize::from(since.is_some())) as i64);
     for (iname, sums) in &per_index {
         encode_array_len(out, 22);
         encode_bulk(out, b"index");
@@ -182,4 +190,22 @@ fn cmd_verify(s: &Store, name: &[u8], out: &mut Vec<u8>) {
     encode_bulk(out, spot[0].to_string().as_bytes());
     encode_bulk(out, b"spotcheck_type_mismatches");
     encode_bulk(out, spot[1].to_string().as_bytes());
+    if let Some(f) = since {
+        render_freshness(out, f);
+    }
+}
+
+/// The trailing freshness row, as the server writes it.
+fn render_freshness(out: &mut Vec<u8>, f: kevy_store::RowFreshness) {
+    let cells: [(&[u8], u64); 4] = [
+        (b"rows", f.rows),
+        (b"not_written_since", f.not_written_since),
+        (b"unstamped", f.unstamped),
+        (b"oldest_write_ms", u64::from(f.oldest_secs) * 1000),
+    ];
+    encode_array_len(out, 8);
+    for (label, v) in cells {
+        encode_bulk(out, label);
+        encode_bulk(out, v.to_string().as_bytes());
+    }
 }
