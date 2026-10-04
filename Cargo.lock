@@ -934,9 +934,9 @@ dependencies = [
 
 [[package]]
 name = "luna-core"
-version = "4.0.1"
+version = "4.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09c6f2ad8fb58768da60ce7ef3371a98a85e674de9a6ad169b31c06b9d97ce2e"
+checksum = "0162144beb06b927dce484b6447ca7ec6a62f331bbd257b6c16eab9186497c82"
 
 [[package]]
 name = "matchers"

@@ -38,7 +38,7 @@ workspace = true
 #      with `luna-core`.
 [dependencies]
 kevy-num = { path = "../kevy-num", version = "7.0.0" }
-luna-core = "=4.0.1"  # pinned exact: luna v4.0. Bridge surface
+luna-core = "=4.0.2"  # pinned exact: luna v4.0. Bridge surface
                        # (Vm/Value/Table/Gc/LuaError/LuaVersion)
                        # audited on each bump — build + the full
                        # kevy-lua test suite are the audit pass.
@@ -50,4 +50,4 @@ luna-core = "=4.0.1"  # pinned exact: luna v4.0. Bridge surface
 # so the dev `tests/*.rs` files can name the type directly. Must
 # match the regular [dependencies] pin to avoid pulling two luna-core
 # semver buckets into the workspace cache.
-luna-core = "=4.0.1"
+luna-core = "=4.0.2"
