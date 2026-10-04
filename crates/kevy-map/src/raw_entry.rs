@@ -175,7 +175,7 @@ impl<'a, K, V> RawOccupiedEntryMut<'a, K, V> {
     /// map keeps none.
     #[inline]
     pub fn aux(&self) -> Option<u64> {
-        self.map.aux.as_ref().map(|lane| lane[self.slot])
+        self.map.aux.as_ref().and_then(|l| l.words.as_ref()).map(|lane| lane[self.slot])
     }
 
     /// The stored value and the entry's side word, both to change.
@@ -184,7 +184,10 @@ impl<'a, K, V> RawOccupiedEntryMut<'a, K, V> {
         // SAFETY: see [`get`]. The value lives in the slot array and the
         // word in the side lane: two allocations, so the borrows are disjoint.
         let kv = unsafe { (*self.map.slots_ptr.as_ptr().add(self.slot)).assume_init_mut() };
-        (&mut kv.1, self.map.aux.as_mut().map(|lane| &mut lane[self.slot]))
+        (
+            &mut kv.1,
+            self.map.aux.as_mut().and_then(|l| l.words.as_mut()).map(|lane| &mut lane[self.slot]),
+        )
     }
 
     /// Shared access to the stored key.

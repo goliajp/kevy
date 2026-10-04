@@ -148,10 +148,10 @@ pub struct KevyMap<K, V> {
     /// THP-aligned storage); `false` when it came from the global allocator.
     /// Drives the dispatch in [`Drop`] between `munmap_2mb` and `dealloc`.
     pub(crate) mmap_backed: bool,
-    /// One owner word per slot, once [`Self::enable_aux`] asked for it.
-    /// Boxed twice so the field is one thin pointer: every map — each hash,
-    /// set and sorted set holds one — stays 56 bytes.
-    pub(crate) aux: Option<alloc_crate::boxed::Box<alloc_crate::boxed::Box<[u64]>>>,
+    /// The owner's side lanes ([`Self::enable_aux`], [`Self::enable_stamps`]).
+    /// Boxed so the field is one thin pointer: every map — each hash, set
+    /// and sorted set holds one — stays 56 bytes.
+    pub(crate) aux: Option<alloc_crate::boxed::Box<crate::aux::Lanes>>,
     /// Marker so dropck and variance treat us as owning `(K, V)` like a
     /// `Box<[MaybeUninit<(K, V)>]>` would.
     pub(crate) _marker: PhantomData<(K, V)>,

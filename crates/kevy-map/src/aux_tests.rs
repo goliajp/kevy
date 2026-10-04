@@ -83,7 +83,8 @@ fn without_a_lane_there_are_no_words_and_no_bytes() {
     assert_eq!((m.aux(slot), m.aux_mut(slot).is_some()), (None, false));
     let bare = m.footprint();
     m.enable_aux();
-    assert_eq!(m.footprint(), bare + crate::aux::lane_footprint(m.capacity()));
+    let words = crate::aux::Lanes { words: Some(Default::default()), stamps: None };
+    assert_eq!(m.footprint(), bare + words.footprint(m.capacity()));
     assert_eq!(m.aux(slot), Some(0));
 }
 
@@ -106,4 +107,37 @@ fn an_occupied_entry_reads_and_writes_its_word_in_one_probe() {
     let slot = m.find_slot(&3).unwrap();
     let (k, v, w) = m.slot_mut_aux(slot).unwrap();
     assert_eq!((*k, *v, w.copied()), (3, 31, Some(7)));
+}
+
+/// Words and stamps are kept apart, both move with their entry, both
+/// start at zero for a new entry, and both are counted.
+#[test]
+fn stamps_and_words_live_side_by_side() {
+    let mut m: KevyMap<u64, u64> = KevyMap::new();
+    m.insert(1, 10);
+    let bare = m.footprint();
+    assert!(m.enable_stamps());
+    assert!(!m.enable_stamps(), "a second call keeps the lane");
+    assert_eq!(m.aux(m.find_slot(&1).unwrap()), None, "no words were asked for");
+    m.enable_aux();
+    let words_and_stamps =
+        crate::aux::Lanes { words: Some(Default::default()), stamps: Some(Default::default()) };
+    assert_eq!(m.footprint(), bare + words_and_stamps.footprint(m.capacity()));
+    let slot = m.find_slot(&1).unwrap();
+    *m.stamp_mut(slot).unwrap() = 7;
+    *m.aux_mut(slot).unwrap() = 70;
+    for k in 2..500 {
+        m.insert(k, k);
+        let s = m.find_slot(&k).unwrap();
+        *m.stamp_mut(s).unwrap() = k as u32;
+    }
+    for k in 2..500 {
+        assert_eq!(m.stamp(m.find_slot(&k).unwrap()), Some(k as u32));
+    }
+    let slot = m.find_slot(&1).unwrap();
+    assert_eq!((m.stamp(slot), m.aux(slot)), (Some(7), Some(70)));
+    m.remove(&1);
+    assert_eq!(m.stamp(slot), None, "an emptied slot has no stamp");
+    m.insert(1, 11);
+    assert_eq!(m.stamp(m.find_slot(&1).unwrap()), Some(0));
 }
