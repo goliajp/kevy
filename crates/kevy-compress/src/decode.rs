@@ -239,7 +239,6 @@ fn read_len(payload: &[u8], p: &mut usize, nibble: usize) -> Result<usize, Decod
     }
 }
 
-
 /// Decode a high-level payload: `[varint lit_total][flag]
 /// [literal block][sequence stream]`. Literals come back as one bulk
 /// pass (Huffman table loop or a plain slice), then the byte-aligned
