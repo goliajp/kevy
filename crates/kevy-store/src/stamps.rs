@@ -1,0 +1,183 @@
+//! Row write stamps: for the keys under chosen prefixes, the second they
+//! were last written, kept in the keyspace table's stamp lane (four bytes a
+//! slot, allocated once a prefix is chosen).
+//!
+//! The owner sets the clock (wall time while serving, the logged time
+//! while replaying) and the prefixes; the store stamps on its own. A write
+//! is seen where every write is seen, as the row is about to change, but
+//! the slot a new key takes does not exist yet then. So the key waits,
+//! with the clock as it was, and is stamped at the next change of another
+//! key, the next clock change or the next read of a stamp — by then the
+//! write is done. A key gone by then is simply not stamped.
+
+use kevy_map::KevyMap;
+
+#[cfg(not(feature = "std"))]
+use crate::nostd_prelude::*;
+use crate::{Entry, SmallBytes, Store};
+
+/// What the keyspace table carries while stamps are kept.
+#[derive(Debug, Default)]
+pub(crate) struct Stamps {
+    prefixes: Vec<Vec<u8>>,
+    clock: u32,
+    waiting: Option<(SmallBytes, u32)>,
+}
+
+impl Stamps {
+    /// `key` is about to change.
+    #[inline]
+    pub(crate) fn note(&mut self, map: &mut KevyMap<SmallBytes, Entry>, key: &[u8]) {
+        if self.waiting.as_ref().is_some_and(|(k, _)| k.as_slice() == key) {
+            return;
+        }
+        self.settle(map);
+        if self.prefixes.iter().any(|p| key.starts_with(p)) {
+            self.waiting = Some((SmallBytes::from_slice(key), self.clock));
+        }
+    }
+
+    /// Stamp the key that is waiting, if it still exists.
+    pub(crate) fn settle(&mut self, map: &mut KevyMap<SmallBytes, Entry>) {
+        let Some((key, secs)) = self.waiting.take() else { return };
+        if let Some(slot) = map.find_slot(key.as_slice())
+            && let Some(s) = map.stamp_mut(slot)
+        {
+            *s = secs;
+        }
+    }
+
+    /// The whole keyspace went.
+    pub(crate) fn reset(&mut self) {
+        self.waiting = None;
+    }
+}
+
+impl Store {
+    /// Keep a write stamp for every key under one of `prefixes` from now on;
+    /// an empty list stops stamping. Keys already present keep the stamps
+    /// they have (0 for one never stamped).
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.set_stamped_prefixes(vec![b"t:".to_vec()]);
+    /// s.set_stamp_clock(1_700_000_000);
+    /// s.hset(b"t:1", &[(b"f", b"v")])?;
+    /// s.hset(b"other", &[(b"f", b"v")])?;
+    /// assert_eq!(s.row_stamp(b"t:1"), Some(1_700_000_000));
+    /// assert_eq!(s.row_stamp(b"other"), Some(0), "outside every prefix");
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
+    pub fn set_stamped_prefixes(&mut self, prefixes: Vec<Vec<u8>>) {
+        let map = &mut self.map;
+        let clock = match map.stamps_and_table() {
+            (Some(st), table) => {
+                st.settle(table);
+                st.clock
+            }
+            (None, _) => 0,
+        };
+        if prefixes.is_empty() {
+            map.stamps = None;
+            return;
+        }
+        map.table_mut().enable_stamps();
+        map.stamps = Some(Box::new(Stamps { prefixes, clock, waiting: None }));
+    }
+
+    /// The second written into stamps from now on (Unix time, or 0 for
+    /// "not known").
+    pub fn set_stamp_clock(&mut self, secs: u32) {
+        if let (Some(st), table) = self.map.stamps_and_table()
+            && st.clock != secs
+        {
+            st.settle(table);
+            st.clock = secs;
+        }
+    }
+
+    /// The second `key` was last written; `Some(0)` when that is not known,
+    /// `None` when there is no such key or no stamps are kept.
+    pub fn row_stamp(&mut self, key: &[u8]) -> Option<u32> {
+        let (st, table) = self.map.stamps_and_table();
+        if let Some(st) = st {
+            st.settle(table);
+        }
+        table.stamp(table.find_slot(key)?)
+    }
+
+    /// Set `key`'s stamp as it was recorded elsewhere (a snapshot); false
+    /// when there is no such key or no stamps are kept.
+    pub fn set_row_stamp(&mut self, key: &[u8], secs: u32) -> bool {
+        let (st, table) = self.map.stamps_and_table();
+        if let Some(st) = st {
+            st.settle(table);
+        }
+        let Some(slot) = table.find_slot(key) else { return false };
+        table.stamp_mut(slot).map(|s| *s = secs).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Store;
+
+    fn stamped() -> Store {
+        let mut s = Store::new();
+        s.set_stamped_prefixes(vec![b"t:".to_vec()]);
+        s
+    }
+
+    /// A write takes the clock as it was when the write happened, even when
+    /// the clock moves before anything reads the stamp.
+    #[test]
+    fn a_write_takes_the_clock_of_its_moment() {
+        let mut s = stamped();
+        s.set_stamp_clock(100);
+        s.hset(b"t:1", &[(b"f", b"v")]).unwrap();
+        s.set_stamp_clock(200);
+        s.hset(b"t:2", &[(b"f", b"v")]).unwrap();
+        assert_eq!(s.row_stamp(b"t:1"), Some(100));
+        assert_eq!(s.row_stamp(b"t:2"), Some(200));
+        s.set_stamp_clock(300);
+        s.hdel(b"t:1", &[b"f".as_slice(), b"g".as_slice()]).unwrap();
+        s.hset(b"t:2", &[(b"g", b"w")]).unwrap();
+        assert_eq!(s.row_stamp(b"t:1"), None, "the last field went, and the key with it");
+        assert_eq!(s.row_stamp(b"t:2"), Some(300));
+    }
+
+    /// A deleted key has no stamp; recreated, it is stamped afresh; a flush
+    /// forgets the key waiting to be stamped.
+    #[test]
+    fn deletes_renames_and_flushes() {
+        let mut s = stamped();
+        s.set_stamp_clock(10);
+        s.hset(b"t:a", &[(b"f", b"v")]).unwrap();
+        s.del(&[b"t:a".as_slice()]);
+        assert_eq!(s.row_stamp(b"t:a"), None);
+        s.set_stamp_clock(20);
+        s.hset(b"t:a", &[(b"f", b"v")]).unwrap();
+        s.rename(b"t:a", b"t:b");
+        assert_eq!(s.row_stamp(b"t:b"), Some(20), "the destination was written");
+        s.hset(b"t:c", &[(b"f", b"v")]).unwrap();
+        s.flushall();
+        s.hset(b"x", &[(b"f", b"v")]).unwrap();
+        assert_eq!(s.row_stamp(b"t:c"), None);
+        assert_eq!(s.row_stamp(b"x"), Some(0), "outside every prefix");
+    }
+
+    /// A stamp read back from a snapshot is set as recorded; stopping
+    /// stamping leaves writes unstamped.
+    #[test]
+    fn stamps_are_set_back_and_can_be_stopped() {
+        let mut s = stamped();
+        s.hset(b"t:1", &[(b"f", b"v")]).unwrap();
+        assert!(s.set_row_stamp(b"t:1", 1_700_000_000));
+        assert!(!s.set_row_stamp(b"t:none", 5));
+        assert_eq!(s.row_stamp(b"t:1"), Some(1_700_000_000));
+        s.set_stamped_prefixes(Vec::new());
+        s.set_stamp_clock(9);
+        s.hset(b"t:1", &[(b"f", b"w")]).unwrap();
+        assert_eq!(s.row_stamp(b"t:1"), Some(1_700_000_000), "no longer stamped");
+    }
+}

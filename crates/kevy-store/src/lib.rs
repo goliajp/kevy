@@ -123,6 +123,7 @@ mod notify;
 mod rng;
 mod row_watch;
 mod row_watch_store;
+mod stamps;
 pub use row_watch::{RowChange, RowChanges, RowWatch};
 mod scan;
 pub mod seg_map;
