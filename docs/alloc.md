@@ -48,6 +48,24 @@ rounds with the two builds rotated. Change against glibc:
 | `GET`, `SET` | level |
 | `INCR` | −2.2 % |
 
+Pub/sub with small messages is the one workload measured slower. lx64
+(x86-64 Linux), the same commit built both ways, a one-shard server,
+`kevy-pubsub-bench` with 50 subscribers on one channel and 200,000
+published messages, eight rounds per size with the two builds rotated:
+
+| Message size | glibc | kevy-alloc | Change |
+|---|---:|---:|---:|
+| 64 B | 23.1 M msg/s | 21.0 M msg/s | −9.2 % |
+| 16 B | 24.7 M msg/s | 22.9 M msg/s | −7.6 % |
+
+Every kevy-alloc round was below every glibc round at both sizes. A
+profile of this workload puts the gap in the delivery path:
+`deliver_publish` takes about 6 points more of the server's time on
+kevy-alloc, where the buffers for each delivered message land in
+memory laid out differently than glibc lays them out. A server whose
+traffic is mostly fan-out of small messages can build without the
+allocator (below) and compare on its own workload.
+
 The `INCR` figure is noise: an exact instruction count (callgrind, lx64,
 x86-64 Linux) puts it at 2015 instructions per command on kevy-alloc and
 2016 on glibc. On the same count, every write command costs as many
