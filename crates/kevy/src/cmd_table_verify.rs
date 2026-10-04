@@ -130,3 +130,73 @@ pub(crate) fn index_verify_counts(
         fresh[4],
     ])
 }
+
+/// `TABLE.VERIFY name SINCE unix-ms`: `Some(Ok(ms))`, `Some(Err(()))` for a
+/// time that is not a non-negative integer, `None` without the clause.
+pub(crate) fn since_arg(argv: &[Vec<u8>]) -> Option<Result<u64, ()>> {
+    let at = argv.get(3)?;
+    Some(std::str::from_utf8(at).ok().and_then(|s| s.parse::<u64>().ok()).ok_or(()))
+}
+
+/// The table's rows on this shard against their write stamps:
+/// `[rows, not written since, never stamped, oldest stamp in seconds or
+/// 0]`. A row with no stamp (written before stamps were kept, or replayed
+/// from a log that carried no clock) is counted apart, not as old.
+pub(crate) fn freshness(s: &mut Store, prefix: &[u8], since_ms: u64) -> [u64; 4] {
+    let mut f = [0u64; 4];
+    let mut walk = crate::key_walk::KeyWalk::new(prefix);
+    while !walk.is_done() {
+        for key in walk.next_batch(s, 1024) {
+            f[0] += 1;
+            match s.row_stamp(&key).unwrap_or(0) {
+                0 => f[2] += 1,
+                secs => {
+                    if u64::from(secs) * 1000 < since_ms {
+                        f[1] += 1;
+                    }
+                    if f[3] == 0 || u64::from(secs) < f[3] {
+                        f[3] = u64::from(secs);
+                    }
+                }
+            }
+        }
+    }
+    f
+}
+
+/// The shards' freshness counts, which start at byte `at` of each chunk:
+/// summed, but the oldest is the least of the shards' known ones.
+pub(crate) fn fold_freshness(chunks: &[Vec<u8>], at: usize) -> [u64; 4] {
+    let mut f = [0u64; 4];
+    for c in chunks {
+        let read = |i: usize| {
+            c.get(at + i * 8..at + i * 8 + 8)
+                .map_or(0, |w| u64::from_le_bytes(w.try_into().expect("eight bytes")))
+        };
+        for (i, slot) in f.iter_mut().enumerate().take(3) {
+            *slot += read(i);
+        }
+        let oldest = read(3);
+        if oldest != 0 && (f[3] == 0 || oldest < f[3]) {
+            f[3] = oldest;
+        }
+    }
+    f
+}
+
+/// The trailing freshness element: rows, `not_written_since`,
+/// `unstamped`, `oldest_write_ms` (0 when no row has a stamp).
+pub(crate) fn render_freshness(out: &mut Vec<u8>, f: [u64; 4]) {
+    use kevy_resp::{encode_array_len, encode_bulk};
+    let cells: [(&[u8], u64); 4] = [
+        (b"rows", f[0]),
+        (b"not_written_since", f[1]),
+        (b"unstamped", f[2]),
+        (b"oldest_write_ms", f[3] * 1000),
+    ];
+    encode_array_len(out, 8);
+    for (label, v) in cells {
+        encode_bulk(out, label);
+        encode_bulk(out, v.to_string().as_bytes());
+    }
+}

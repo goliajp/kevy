@@ -258,6 +258,8 @@ impl Commands for KevyCommands {
     }
 
     fn on_shard_tick(&self, store: &mut Store) {
+        let replica = self.state().replication.is_replica();
+        crate::table_runtime::sync_stamps(&self.ctx(), store, replica);
         let bits = self.gate_bits();
         if bits & crate::state::IDX_NONEMPTY != 0 {
             crate::index_runtime::on_tick(&self.ctx(), store);
@@ -280,7 +282,7 @@ impl Commands for KevyCommands {
         // CONFIG SET moves it, and a replica has to store rows the same way
         // its primary does or a failover changes the memory profile.
         store.set_packed_rows(cfg.server.packed_rows);
-        if !self.state().replication.is_replica() {
+        if !replica {
             store.tick_expire(cfg.expiry.sample as usize, 16);
             commands_tick::sweep_hash_field_ttls(self, store);
         }

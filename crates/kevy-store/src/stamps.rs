@@ -22,6 +22,9 @@ pub(crate) struct Stamps {
     prefixes: Vec<Vec<u8>>,
     clock: u32,
     waiting: Option<(SmallBytes, u32)>,
+    /// Bumped whenever the prefixes change, so a writer of clock records
+    /// knows when to carry them again.
+    epoch: u32,
 }
 
 impl Stamps {
@@ -70,19 +73,35 @@ impl Store {
     /// ```
     pub fn set_stamped_prefixes(&mut self, prefixes: Vec<Vec<u8>>) {
         let map = &mut self.map;
-        let clock = match map.stamps_and_table() {
+        let (clock, epoch) = match map.stamps_and_table() {
+            (Some(st), _) if st.prefixes == prefixes => return,
             (Some(st), table) => {
                 st.settle(table);
-                st.clock
+                (st.clock, st.epoch.wrapping_add(1))
             }
-            (None, _) => 0,
+            (None, _) => (0, 1),
         };
         if prefixes.is_empty() {
             map.stamps = None;
             return;
         }
         map.table_mut().enable_stamps();
-        map.stamps = Some(Box::new(Stamps { prefixes, clock, waiting: None }));
+        map.stamps = Some(Box::new(Stamps { prefixes, clock, waiting: None, epoch }));
+    }
+
+    /// The stamped prefixes and their epoch (it moves whenever they change),
+    /// while stamps are kept.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.set_stamped_prefixes(vec![b"t:".to_vec()]);
+    /// let (prefixes, epoch) = s.stamped_prefixes().unwrap();
+    /// assert_eq!(prefixes, [b"t:".to_vec()]);
+    /// s.set_stamped_prefixes(vec![b"t:".to_vec()]);
+    /// assert_eq!(s.stamped_prefixes().unwrap().1, epoch, "the same prefixes keep the epoch");
+    /// ```
+    pub fn stamped_prefixes(&self) -> Option<(&[Vec<u8>], u32)> {
+        self.map.stamps.as_deref().map(|s| (s.prefixes.as_slice(), s.epoch))
     }
 
     /// The second written into stamps from now on (Unix time, or 0 for
@@ -94,6 +113,19 @@ impl Store {
             st.settle(table);
             st.clock = secs;
         }
+    }
+
+    /// The clock stamps take, while stamps are kept.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// assert_eq!(s.stamp_clock(), None);
+    /// s.set_stamped_prefixes(vec![b"t:".to_vec()]);
+    /// s.set_stamp_clock(5);
+    /// assert_eq!(s.stamp_clock(), Some(5));
+    /// ```
+    pub fn stamp_clock(&self) -> Option<u32> {
+        self.map.stamps.as_deref().map(|s| s.clock)
     }
 
     /// The second `key` was last written; `Some(0)` when that is not known,

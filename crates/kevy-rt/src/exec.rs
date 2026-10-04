@@ -433,9 +433,16 @@ impl<C: Commands> Shard<C> {
 
     /// Append a mutating command to this shard's AOF, if enabled (best-effort).
     pub(crate) fn log<A: ArgvView + ?Sized>(&mut self, args: &A) {
-        if let Some(aof) = &mut self.aof
-            && let Err(e) = aof.append(args)
-        {
+        if self.aof.is_none() {
+            return;
+        }
+        let clock = self.aof_clock_due(args);
+        let Some(aof) = &mut self.aof else { return };
+        let appended = match &clock {
+            Some(c) => aof.append(c).and_then(|()| aof.append(args)),
+            None => aof.append(args),
+        };
+        if let Err(e) = appended {
             eprintln!("kevy: shard {} aof append failed: {e}", self.id);
         }
     }

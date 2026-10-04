@@ -255,6 +255,11 @@ fn op_verify(ctx: &Ctx<'_>, store: &mut Store, argv: &[Vec<u8>]) -> Vec<u8> {
     let (rows, mismatches) = spot_check(store, &spec);
     chunk.extend_from_slice(&rows.to_le_bytes());
     chunk.extend_from_slice(&mismatches.to_le_bytes());
+    if let Some(Ok(since)) = crate::cmd_table_verify::since_arg(argv) {
+        for v in crate::cmd_table_verify::freshness(store, &spec.prefix, since) {
+            chunk.extend_from_slice(&v.to_le_bytes());
+        }
+    }
     chunk
 }
 
@@ -376,8 +381,14 @@ fn reduce_verify(catalogs: &CatalogState, argv: &[Vec<u8>], chunks: &[Vec<u8>]) 
             }
         }
     }
+    let since = crate::cmd_table_verify::since_arg(argv);
+    if let Some(Err(())) = since {
+        encode_error(&mut out, "ERR SINCE takes a Unix time in milliseconds");
+        return out;
+    }
     let (sums, spot) = fold_verify_chunks(n, chunks);
-    render_verify(&mut out, &spec, &sums, spot);
+    let fresh = since.map(|_| crate::cmd_table_verify::fold_freshness(chunks, 5 + n * 80 + 16));
+    render_verify(&mut out, &spec, &sums, spot, fresh);
     out
 }
 
@@ -411,8 +422,15 @@ fn fold_verify_chunks(n: usize, chunks: &[Vec<u8>]) -> (Vec<[u64; 10]>, [u64; 2]
 /// The reply body: per compiled index a 22-element label/value row
 /// (ten fresh counters, led by the index name — the four newer
 /// additions ride at the end so a label-reading 4.0 consumer keeps
-/// working), then one 4-element spot-check row.
-fn render_verify(out: &mut Vec<u8>, spec: &TableSpec, sums: &[[u64; 10]], spot: [u64; 2]) {
+/// working), then one 4-element spot-check row, then with `SINCE` one
+/// 8-element freshness row.
+fn render_verify(
+    out: &mut Vec<u8>,
+    spec: &TableSpec,
+    sums: &[[u64; 10]],
+    spot: [u64; 2],
+    fresh: Option<[u64; 4]>,
+) {
     const LABELS: [&[u8]; 10] = [
         b"entries",
         b"bytes",
@@ -425,7 +443,7 @@ fn render_verify(out: &mut Vec<u8>, spec: &TableSpec, sums: &[[u64; 10]], spot: 
         b"rows",
         b"missing",
     ];
-    encode_array_len(out, (sums.len() + 1) as i64);
+    encode_array_len(out, (sums.len() + 1 + usize::from(fresh.is_some())) as i64);
     for (ispec, s) in spec.compile().unwrap_or_default().iter().zip(sums) {
         encode_array_len(out, 22);
         encode_bulk(out, b"index");
@@ -440,6 +458,9 @@ fn render_verify(out: &mut Vec<u8>, spec: &TableSpec, sums: &[[u64; 10]], spot: 
     encode_bulk(out, spot[0].to_string().as_bytes());
     encode_bulk(out, b"spotcheck_type_mismatches");
     encode_bulk(out, spot[1].to_string().as_bytes());
+    if let Some(f) = fresh {
+        crate::cmd_table_verify::render_freshness(out, f);
+    }
 }
 
 #[cfg(test)]

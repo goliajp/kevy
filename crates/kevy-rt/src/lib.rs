@@ -120,6 +120,7 @@ mod exec;
 mod exec_bitop;
 mod exec_build;
 mod exec_client_intercept;
+mod exec_clock;
 mod exec_copy;
 mod exec_crossslot;
 mod exec_dispatch;

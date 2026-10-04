@@ -31,6 +31,7 @@ fn is_server_write(cmd: &[u8]) -> bool {
             | b"SINTERSTORE"
             | b"SUNIONSTORE"
             | b"XINTERNAL.CATALOG"
+            | b"XINTERNAL.CLOCK"
             | b"XINTERNAL.CONSUMERSEEN"
             | b"XINTERNAL.PENDING"
             | b"ZDIFFSTORE"

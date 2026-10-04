@@ -237,11 +237,7 @@ impl<C: Commands> Shard<C> {
         if self.aof.is_some() {
             self.log_write(&view);
         }
-        if let Some(src) = self.replicate.as_mut().map(|f| f.source_mut())
-            && !crate::replication_gate::is_applying_replicated()
-        {
-            src.push_mutation(&view);
-        }
+        self.push_replicated(&view);
         self.maybe_notify_dispatch(&view, None);
         self.wake_key(&key);
         let _ok = self.store.set(&key, body, None, kevy_store::SetCondition::Always);

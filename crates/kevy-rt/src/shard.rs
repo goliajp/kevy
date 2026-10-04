@@ -221,6 +221,15 @@ pub(crate) struct Shard<C: Commands> {
     /// replication is on OR `feed_enabled` (FEED.* consumers need the
     /// backlog even with no replicas); `None` = both features off.
     pub(crate) replicate: Option<kevy_replicate::feed::FeedSource>,
+    /// The second of the last clock record written to the AOF, and to the
+    /// replication stream: a write whose store clock differs is preceded by
+    /// a new one (see `exec_clock`).
+    pub(crate) aof_clock: u32,
+    pub(crate) repl_clock: u32,
+    /// The store's stamp-prefix epoch each stream's last clock record
+    /// carried prefixes for; a newer one sends them again.
+    pub(crate) aof_epoch: u32,
+    pub(crate) repl_epoch: u32,
     /// Per-shard replication listener (per Issue Ledger I2): shard `i`
     /// binds at `replication_port_base + i`. `Some` only when the
     /// runtime was built with [`crate::Runtime::with_replication_listener`].

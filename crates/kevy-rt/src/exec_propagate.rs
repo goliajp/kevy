@@ -134,12 +134,8 @@ impl<C: Commands> Shard<C> {
                 self.aof_end_group_logged();
             }
         }
-        if let Some(src) = self.replicate.as_mut().map(|f| f.source_mut())
-            && !crate::replication_gate::is_applying_replicated()
-        {
-            for frame in replicas {
-                src.push_mutation(&as_argv(frame));
-            }
+        for frame in replicas {
+            self.push_replicated(&as_argv(frame));
         }
     }
 
@@ -147,11 +143,7 @@ impl<C: Commands> Shard<C> {
         if self.aof.is_some() {
             self.log_write(argv);
         }
-        if let Some(src) = self.replicate.as_mut().map(|f| f.source_mut())
-            && !crate::replication_gate::is_applying_replicated()
-        {
-            src.push_mutation(argv);
-        }
+        self.push_replicated(argv);
     }
 }
 

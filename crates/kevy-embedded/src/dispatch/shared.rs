@@ -46,9 +46,13 @@ pub(super) const SERVER_ONLY: &[&[u8]] = &[
 /// One single-key command; `false` = the verb is not served here.
 pub(super) fn dispatch(s: &Store, up: &[u8], argv: &[Vec<u8>], out: &mut Vec<u8>) -> bool {
     // an internal record verb is applied from a record, never from here
-    if [kevy_resp::ops_table::CONSUMER_SEEN, kevy_resp::ops_table::PENDING]
-        .iter()
-        .any(|v| up == v.as_bytes())
+    if [
+        kevy_resp::ops_table::CONSUMER_SEEN,
+        kevy_resp::ops_table::PENDING,
+        kevy_resp::ops_table::CLOCK,
+    ]
+    .iter()
+    .any(|v| up == v.as_bytes())
     {
         kevy_resp::encode_error(out, kevy_verbs::aof::INTERNAL_REFUSAL);
         return true;

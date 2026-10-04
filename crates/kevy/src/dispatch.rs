@@ -334,9 +334,10 @@ fn internal_record<A: ArgvView + ?Sized>(
     args: &A,
     out: &mut Vec<u8>,
 ) -> bool {
-    use kevy_resp::ops_table::{CATALOG, CONSUMER_SEEN, PENDING};
+    use kevy_resp::ops_table::{CATALOG, CLOCK, CONSUMER_SEEN, PENDING};
     let catalog = cmd == CATALOG.as_bytes();
-    if !catalog && cmd != CONSUMER_SEEN.as_bytes() && cmd != PENDING.as_bytes() {
+    let internal = [CONSUMER_SEEN, PENDING, CLOCK].iter().any(|v| cmd == v.as_bytes());
+    if !catalog && !internal {
         return false;
     }
     if !kevy_rt::applying_record() {
@@ -424,7 +425,7 @@ fn dispatch_conn<A: ArgvView + ?Sized>(
         // Well-formed LIST/VERIFY ride the extension fan-out; only a
         // malformed arity falls through to these usage arms.
         b"TABLE.LIST" => encode_error(out, "ERR usage: TABLE.LIST"),
-        b"TABLE.VERIFY" => encode_error(out, "ERR usage: TABLE.VERIFY name"),
+        b"TABLE.VERIFY" => encode_error(out, "ERR usage: TABLE.VERIFY name [SINCE unix-ms]"),
         b"ECHO" => {
             if args.len() == 2 {
                 encode_bulk(out, &args[1]);

@@ -362,6 +362,10 @@ impl<C: Commands> Runtime<C> {
                 inbound_dirty: shared.inbound_dirty.clone(),
                 data_dir: self.data_dir.clone(),
                 aof,
+                aof_clock: 0,
+                repl_clock: 0,
+                aof_epoch: 0,
+                repl_epoch: 0,
                 replicate: if self.enable_replication || self.feed_enabled {
                     let budget = if self.feed_enabled {
                         self.replication_buffer_size.max(self.feed_buffer_size)

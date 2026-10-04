@@ -143,6 +143,20 @@ pub const CONSUMER_SEEN: &str = "XINTERNAL.CONSUMERSEEN";
 /// ```
 pub const CATALOG: &str = "XINTERNAL.CATALOG";
 
+/// The internal record verb that dates the writes after it:
+/// `XINTERNAL.CLOCK unix-ms`. kevy writes one to the AOF and the
+/// replication stream ahead of a write whenever the second has moved since
+/// the last, while it keeps write stamps for table rows; replay and a
+/// replica stamp the rows written after it with that time. A client that
+/// sends it is refused.
+///
+/// ```
+/// use kevy_resp::ops_table::{CLOCK, spec, surface};
+/// let row = spec(CLOCK).unwrap();
+/// assert!(row.write && row.surfaces == surface::REPLAY, "applied, never served");
+/// ```
+pub const CLOCK: &str = "XINTERNAL.CLOCK";
+
 /// The internal record verb that puts back a pending entry of a stream
 /// consumer group, the entry it names still in the stream or not:
 /// `XINTERNAL.PENDING key group consumer delivery-ms delivery-count id`.
@@ -353,6 +367,7 @@ pub const OP_TABLE: &[OpSpec] = &[
     op(CONSUMER_SEEN,  WR, NG,   None,            None,    REPLAY),
     op(CATALOG,        WR, NG,   None,            None,    REPLAY),
     op(PENDING,        WR, NG,   None,            None,    REPLAY),
+    op(CLOCK,          WR, NG,   None,            None,    REPLAY),
     // ---- geo (zset-backed; embedded replay as streams) ----------------
     op("GEOADD",       WR, GROW, Some(N::Zset),   None,    SERVER | REPLAY),
     op("GEODIST",      RD, NG,   None,            None,    SERVER),

@@ -57,6 +57,8 @@ pub(crate) struct PackBackfill {
     tables: Vec<(Vec<u8>, ColumnNames)>,
     /// The generation `tables` was built from; `None` before the first.
     tables_generation: Option<u64>,
+    /// The generation the store's stamped prefixes were set from.
+    stamps_generation: Option<u64>,
 }
 
 impl PackBackfill {
@@ -104,6 +106,33 @@ pub(crate) fn on_tick(ctx: &Ctx<'_>, store: &mut Store) {
     for key in &keys {
         store.pack_row(key, &names);
     }
+}
+
+/// Keep a write stamp for the rows of every declared table, and move the
+/// stamp clock to the wall clock.
+///
+/// Runs every tick whether or not a table exists, so dropping the last
+/// table stops the stamping. A replica leaves the clock to the primary's
+/// clock records, which arrive in its stream ahead of the writes they
+/// date: a replica catching up dates rows by when they were written, not
+/// by when it caught up.
+pub(crate) fn sync_stamps(ctx: &Ctx<'_>, store: &mut Store, replica: bool) {
+    let mut bf = ctx.shard.packing.borrow_mut();
+    let generation = ctx.state.catalogs.table_gen();
+    if bf.stamps_generation != Some(generation) {
+        let prefixes: Vec<Vec<u8>> = bf.tables(ctx).iter().map(|(p, _)| p.clone()).collect();
+        store.set_stamped_prefixes(prefixes);
+        bf.stamps_generation = Some(generation);
+    }
+    if !replica {
+        store.set_stamp_clock(crate::table_runtime::unix_secs());
+    }
+}
+
+/// Now, in whole Unix seconds.
+pub(crate) fn unix_secs() -> u32 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX))
 }
 
 /// A snapshot load put rows in place without the write hook, after any
