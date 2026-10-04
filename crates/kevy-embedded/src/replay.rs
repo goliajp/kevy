@@ -73,6 +73,7 @@ pub(crate) fn replay_verbs() -> Vec<&'static str> {
         kevy_resp::ops_table::CONSUMER_SEEN,
         kevy_resp::ops_table::PENDING,
         kevy_resp::ops_table::CLOCK,
+        kevy_resp::ops_table::STAMPS,
     ];
     kevy_verbs::VERBS
         .iter()

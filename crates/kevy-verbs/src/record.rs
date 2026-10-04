@@ -389,7 +389,11 @@ pub fn apply_internal<A: ArgvView + ?Sized>(
         return true;
     }
     if verb.eq_ignore_ascii_case(kevy_resp::ops_table::CLOCK.as_bytes()) {
-        apply_clock(store, args, out);
+        crate::record_stamps::apply_clock(store, args, out);
+        return true;
+    }
+    if verb.eq_ignore_ascii_case(kevy_resp::ops_table::STAMPS.as_bytes()) {
+        crate::record_stamps::apply_stamps(store, args, out);
         return true;
     }
     if !verb.eq_ignore_ascii_case(CONSUMER_SEEN.as_bytes()) {
@@ -418,23 +422,6 @@ pub fn apply_internal<A: ArgvView + ?Sized>(
         Err(e) => crate::reply::store_err(out, e),
     }
     true
-}
-
-/// `XINTERNAL.CLOCK ms [PREFIXES prefix…]`: the stamped prefixes when
-/// carried, then the clock the writes after it are stamped with.
-fn apply_clock<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) {
-    let ms = args.get(1).and_then(crate::args::arg_u64);
-    let carried = args.len() > 2;
-    let tagged = args.get(2).is_some_and(|t| t.eq_ignore_ascii_case(b"PREFIXES"));
-    let Some(ms) = ms.filter(|_| !carried || tagged) else {
-        kevy_resp::encode_error(out, "ERR malformed internal clock record");
-        return;
-    };
-    if carried {
-        store.set_stamped_prefixes((3..args.len()).map(|i| args[i].to_vec()).collect());
-    }
-    store.set_stamp_clock(u32::try_from(ms / 1000).unwrap_or(u32::MAX));
-    kevy_resp::encode_simple_string(out, "OK");
 }
 
 /// `XINTERNAL.PENDING key group consumer delivery-ms delivery-count id`.

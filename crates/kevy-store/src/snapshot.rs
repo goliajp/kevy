@@ -42,6 +42,8 @@ pub struct SnapshotView {
     taken_ms: u64,
     /// Hash field TTLs frozen with the view.
     hfttl: Vec<(SmallBytes, SmallBytes, u64)>,
+    /// Row write stamps frozen with the view (only keys that have one).
+    stamps: Vec<(SmallBytes, u32)>,
     /// Tiering view pinning: every vlog file that existed at
     /// collect time. A cold stub cloned into the view can only
     /// reference these, and a pinned file survives compaction until the
@@ -87,6 +89,13 @@ impl SnapshotView {
     pub fn each_at<F: FnMut(&[u8], &Value, Option<u64>)>(&self, mut f: F) {
         for (k, v, at) in &self.entries {
             f(k.as_slice(), v, *at);
+        }
+    }
+
+    /// Visit the frozen row write stamps.
+    pub fn each_row_stamp<F: FnMut(&[u8], u32)>(&self, mut f: F) {
+        for (k, secs) in &self.stamps {
+            f(k.as_slice(), *secs);
         }
     }
 
@@ -187,8 +196,11 @@ impl Store {
         self.hash_ttl_each(|k, f, d| {
             hfttl.push((crate::SmallBytes::from_slice(k), crate::SmallBytes::from_slice(f), d));
         });
+        let mut stamps = Vec::new();
+        self.for_each_row_stamp(|k, secs| stamps.push((crate::SmallBytes::from_slice(k), secs)));
         SnapshotView {
             entries,
+            stamps,
             // rounded as the deadlines are, so the milliseconds left never
             // come out more than the key had
             taken_ms: (wall + 500_000) / 1_000_000,

@@ -117,59 +117,10 @@ const WR: bool = true; // write
 const GROW: bool = true;
 const NG: bool = false; // non-growing
 
-/// The internal record verb that carries a stream consumer's last contact
-/// with its group: `XINTERNAL.CONSUMERSEEN key group consumer unix-ms`.
-/// kevy writes it to the AOF, the replication stream and the feed, and
-/// applies it on replay and on a replica; a client that sends it is
-/// refused. It is not a Redis command and is not documented as one.
-///
-/// ```
-/// use kevy_resp::ops_table::{CONSUMER_SEEN, spec, surface};
-/// let row = spec(CONSUMER_SEEN).unwrap();
-/// assert!(row.write && row.surfaces == surface::REPLAY, "applied, never served");
-/// ```
-pub const CONSUMER_SEEN: &str = "XINTERNAL.CONSUMERSEEN";
-
-/// The internal record verb that carries the whole index, view and table
-/// catalog: `XINTERNAL.CATALOG lineage version index view table`. Every
-/// catalog command is recorded as one, and every snapshot and rewritten
-/// log keeps the current one; replay and a replica apply it when it is
-/// newer than what they hold. A client that sends it is refused.
-///
-/// ```
-/// use kevy_resp::ops_table::{CATALOG, spec, surface};
-/// let row = spec(CATALOG).unwrap();
-/// assert!(row.write && row.surfaces == surface::REPLAY, "applied, never served");
-/// ```
-pub const CATALOG: &str = "XINTERNAL.CATALOG";
-
-/// The internal record verb that dates the writes after it:
-/// `XINTERNAL.CLOCK unix-ms`. kevy writes one to the AOF and the
-/// replication stream ahead of a write whenever the second has moved since
-/// the last, while it keeps write stamps for table rows; replay and a
-/// replica stamp the rows written after it with that time. A client that
-/// sends it is refused.
-///
-/// ```
-/// use kevy_resp::ops_table::{CLOCK, spec, surface};
-/// let row = spec(CLOCK).unwrap();
-/// assert!(row.write && row.surfaces == surface::REPLAY, "applied, never served");
-/// ```
-pub const CLOCK: &str = "XINTERNAL.CLOCK";
-
-/// The internal record verb that puts back a pending entry of a stream
-/// consumer group, the entry it names still in the stream or not:
-/// `XINTERNAL.PENDING key group consumer delivery-ms delivery-count id`.
-/// A rewritten log writes one for each pending entry whose stream entry
-/// is gone, which no client command can make again. A client that sends
-/// it is refused.
-///
-/// ```
-/// use kevy_resp::ops_table::{PENDING, spec, surface};
-/// let row = spec(PENDING).unwrap();
-/// assert!(row.write && row.surfaces == surface::REPLAY, "applied, never served");
-/// ```
-pub const PENDING: &str = "XINTERNAL.PENDING";
+// The internal record verbs, kept in their own file for its length.
+#[path = "ops_internal.rs"]
+mod internal;
+pub use internal::{CATALOG, CLOCK, CONSUMER_SEEN, PENDING, STAMPS};
 
 /// The registry. One row per command. Kept grouped by type family and
 /// alphabetical inside each group so a missing row is easy to spot.
@@ -368,6 +319,7 @@ pub const OP_TABLE: &[OpSpec] = &[
     op(CATALOG,        WR, NG,   None,            None,    REPLAY),
     op(PENDING,        WR, NG,   None,            None,    REPLAY),
     op(CLOCK,          WR, NG,   None,            None,    REPLAY),
+    op(STAMPS,         WR, NG,   None,            None,    REPLAY),
     // ---- geo (zset-backed; embedded replay as streams) ----------------
     op("GEOADD",       WR, GROW, Some(N::Zset),   None,    SERVER | REPLAY),
     op("GEODIST",      RD, NG,   None,            None,    SERVER),

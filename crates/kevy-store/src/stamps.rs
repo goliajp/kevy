@@ -50,6 +50,11 @@ impl Stamps {
         }
     }
 
+    /// The key waiting to be stamped and the second it will get.
+    pub(crate) fn waiting(&self) -> Option<(&[u8], u32)> {
+        self.waiting.as_ref().map(|(k, s)| (k.as_slice(), *s))
+    }
+
     /// The whole keyspace went.
     pub(crate) fn reset(&mut self) {
         self.waiting = None;
@@ -138,13 +143,43 @@ impl Store {
         table.stamp(table.find_slot(key)?)
     }
 
-    /// Set `key`'s stamp as it was recorded elsewhere (a snapshot); false
-    /// when there is no such key or no stamps are kept.
+    /// Every key with a known stamp, as `(key, second)`; the key waiting
+    /// to be stamped is given with the clock its write saw.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.set_stamped_prefixes(vec![b"t:".to_vec()]);
+    /// s.set_stamp_clock(7);
+    /// s.hset(b"t:1", &[(b"f", b"v")])?;
+    /// let mut seen = Vec::new();
+    /// s.for_each_row_stamp(|k, secs| seen.push((k.to_vec(), secs)));
+    /// assert_eq!(seen, [(b"t:1".to_vec(), 7)]);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
+    pub fn for_each_row_stamp(&self, mut f: impl FnMut(&[u8], u32)) {
+        let waiting = self.map.stamps.as_deref().and_then(Stamps::waiting);
+        for (k, secs) in self.map.stamped() {
+            if waiting.is_none_or(|(w, _)| w != k.as_slice()) {
+                f(k.as_slice(), secs);
+            }
+        }
+        if let Some((k, secs)) = waiting
+            && secs != 0
+            && self.map.find_slot(k).is_some()
+        {
+            f(k, secs);
+        }
+    }
+
+    /// Set `key`'s stamp as it was recorded elsewhere (a snapshot, a
+    /// rewritten log); false when there is no such key. The stamp lane is
+    /// made if need be: a load runs before the prefixes are chosen.
     pub fn set_row_stamp(&mut self, key: &[u8], secs: u32) -> bool {
         let (st, table) = self.map.stamps_and_table();
         if let Some(st) = st {
             st.settle(table);
         }
+        table.enable_stamps();
         let Some(slot) = table.find_slot(key) else { return false };
         table.stamp_mut(slot).map(|s| *s = secs).is_some()
     }

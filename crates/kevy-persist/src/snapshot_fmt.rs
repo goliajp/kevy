@@ -60,6 +60,9 @@ pub(crate) const OP_AUX: u8 = 9;
 /// times, after `OP_EOF` and the aux frame (see `snapshot_group_reads`).
 /// Any version.
 pub(crate) const OP_GROUP_READS: u8 = 10;
+/// A run of row write stamps, after `OP_EOF`, the aux frame and the group
+/// reads (see `snapshot_stamps`). Any version.
+pub(crate) const OP_STAMPS: u8 = 11;
 
 /// BufWriter capacity for bulk snapshot / AOF-rewrite writes. The 8 KiB
 /// default made SAVE ~12 % of disk bandwidth (tens of thousands of small

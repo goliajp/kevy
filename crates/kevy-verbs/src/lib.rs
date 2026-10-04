@@ -54,6 +54,7 @@ mod multiread;
 mod record;
 mod record_group;
 mod record_read;
+mod record_stamps;
 pub mod reply;
 mod set;
 mod set_options;

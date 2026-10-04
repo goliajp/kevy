@@ -50,6 +50,7 @@ pub(super) fn dispatch(s: &Store, up: &[u8], argv: &[Vec<u8>], out: &mut Vec<u8>
         kevy_resp::ops_table::CONSUMER_SEEN,
         kevy_resp::ops_table::PENDING,
         kevy_resp::ops_table::CLOCK,
+        kevy_resp::ops_table::STAMPS,
     ]
     .iter()
     .any(|v| up == v.as_bytes())

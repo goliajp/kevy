@@ -334,9 +334,9 @@ fn internal_record<A: ArgvView + ?Sized>(
     args: &A,
     out: &mut Vec<u8>,
 ) -> bool {
-    use kevy_resp::ops_table::{CATALOG, CLOCK, CONSUMER_SEEN, PENDING};
+    use kevy_resp::ops_table::{CATALOG, CLOCK, CONSUMER_SEEN, PENDING, STAMPS};
     let catalog = cmd == CATALOG.as_bytes();
-    let internal = [CONSUMER_SEEN, PENDING, CLOCK].iter().any(|v| cmd == v.as_bytes());
+    let internal = [CONSUMER_SEEN, PENDING, CLOCK, STAMPS].iter().any(|v| cmd == v.as_bytes());
     if !catalog && !internal {
         return false;
     }

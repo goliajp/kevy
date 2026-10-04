@@ -137,6 +137,15 @@ fn finish_dump<S: crate::SnapshotSource>(
     if let Some(frame) = src.aux_frame() {
         emit(&mut w, &frame, crate::AofFormat::V2, scratch)?;
     }
+    let mut err = None;
+    crate::snapshot_stamps::for_each_frame(src, |f| {
+        if err.is_none() {
+            err = emit(&mut w, f, crate::AofFormat::V2, scratch).err();
+        }
+    });
+    if let Some(e) = err {
+        return Err(e);
+    }
     w.flush()?;
     let inner = w.into_inner().map_err(|e| io::Error::other(e.to_string()))?;
     let bytes = inner.metadata().map_or(0, |m| m.len());
@@ -225,6 +234,7 @@ pub fn dump_store_to_buf<S: crate::SnapshotSource>(
     if let Some(frame) = src.aux_frame() {
         let _ = emit(&mut buf, &frame, fmt, &mut scratch);
     }
+    crate::snapshot_stamps::for_each_frame(src, |f| drop(emit(&mut buf, f, fmt, &mut scratch)));
     (buf, keys)
 }
 

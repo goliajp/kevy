@@ -80,6 +80,7 @@ mod snapshot_fmt;
 mod snapshot_group_reads;
 mod snapshot_payload;
 mod snapshot_read;
+mod snapshot_stamps;
 mod snapshot_write;
 #[cfg(not(target_arch = "wasm32"))]
 mod stage_recover;
@@ -264,6 +265,25 @@ pub trait SnapshotSource {
     fn aux_frame(&self) -> Option<Argv> {
         None
     }
+
+    /// Visit every row write stamp as `(key, second)` (see
+    /// `kevy_store::Store::row_stamp`). A snapshot and a rewritten log
+    /// carry them, so a table's rows keep the time they were last written.
+    /// Default = none.
+    ///
+    /// ```
+    /// use kevy_persist::SnapshotSource;
+    ///
+    /// let mut store = kevy_store::Store::new();
+    /// store.set_stamped_prefixes(vec![b"t:".to_vec()]);
+    /// store.set_stamp_clock(9);
+    /// store.hset(b"t:1", &[(b"f", b"v")])?;
+    /// let mut seen = Vec::new();
+    /// SnapshotSource::for_each_row_stamp(&store, |k, secs| seen.push((k.to_vec(), secs)));
+    /// assert_eq!(seen, [(b"t:1".to_vec(), 9)]);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
+    fn for_each_row_stamp(&self, _f: impl FnMut(&[u8], u32)) {}
 }
 
 /// Hand `f` the entry with a vlog stub decoded into a transient hot value
@@ -322,6 +342,9 @@ impl SnapshotSource for Store {
     fn row_seg_files(&self) -> Vec<(u32, String)> {
         self.row_seg_files()
     }
+    fn for_each_row_stamp(&self, f: impl FnMut(&[u8], u32)) {
+        Store::for_each_row_stamp(self, f);
+    }
 }
 
 impl SnapshotSource for kevy_store::SnapshotView {
@@ -336,6 +359,9 @@ impl SnapshotSource for kevy_store::SnapshotView {
     }
     fn for_each_hash_ttl(&self, f: impl FnMut(&[u8], &[u8], u64)) {
         self.each_hash_ttl(f);
+    }
+    fn for_each_row_stamp(&self, f: impl FnMut(&[u8], u32)) {
+        self.each_row_stamp(f);
     }
 }
 

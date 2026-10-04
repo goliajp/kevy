@@ -13,6 +13,11 @@ use common::Wire;
 
 /// Run a two-shard server with an AOF on `dir` for the length of `body`.
 fn run(dir: &std::path::Path, body: impl FnOnce(&mut Wire)) {
+    run_with(dir, true, body);
+}
+
+/// [`run`], with or without the AOF.
+fn run_with(dir: &std::path::Path, aof: bool, body: impl FnOnce(&mut Wire)) {
     let port = kevy_testnet::free_port();
     let stop = Arc::new(AtomicBool::new(false));
     let (stop_t, dir_t) = (stop.clone(), dir.to_path_buf());
@@ -21,7 +26,7 @@ fn run(dir: &std::path::Path, body: impl FnOnce(&mut Wire)) {
             .bind([127, 0, 0, 1], port)
             .shards(2)
             .with_data_dir(dir_t)
-            .with_aof(true);
+            .with_aof(aof);
         rt.run(stop_t).unwrap();
     });
     kevy_testnet::assert_listening(port, "the server under test");
@@ -104,6 +109,62 @@ fn rows_not_written_since_a_moment_survive_a_restart() {
         let [rows, old, unstamped, oldest] = freshness(c, first_written - 5_000);
         assert_eq!((rows, old, unstamped), (11, 0, 1), "the replay dated every row it could");
         assert_eq!(oldest, first_written, "by the time it was written, not replayed");
+    });
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+/// Declare the table, let the shards pick it up, write ten rows; the
+/// oldest stamp.
+fn declare_and_write(c: &mut Wire) -> u64 {
+    let decl = "TABLE.DECLARE t PREFIX t: PK id COLUMN id i64 COLUMN v str";
+    let parts: Vec<&str> = decl.split(' ').collect();
+    assert_eq!(c.call(&parts), b"+OK\r\n");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let before = now_ms();
+    for i in 0..10 {
+        let key = format!("t:{i}");
+        assert_eq!(c.call(&["HSET", key.as_str(), "id", "1"]), b":1\r\n");
+    }
+    let [rows, _, unstamped, oldest] = freshness(c, before);
+    assert_eq!((rows, unstamped), (10, 0));
+    oldest
+}
+
+/// A rewritten log ends with the rows' stamps, so a restart from it keeps
+/// them.
+#[test]
+fn a_rewritten_log_keeps_the_stamps() {
+    let dir = kevy_tmpdir::unique_dir("table-fresh-rw");
+    let mut oldest = 0;
+    run(&dir, |c| {
+        oldest = declare_and_write(c);
+        assert_eq!(c.call(&["BGREWRITEAOF"]), b"+OK\r\n");
+        let stamped = |i: usize| {
+            let aof = std::fs::read(dir.join(format!("aof-{i}.aof"))).unwrap_or_default();
+            aof.windows(16).any(|w| w == b"XINTERNAL.STAMPS")
+        };
+        common::until("both shards' logs rewritten with stamps", || stamped(0) && stamped(1));
+    });
+    run(&dir, |c| {
+        let [rows, old, unstamped, back] = freshness(c, oldest);
+        assert_eq!((rows, old, unstamped, back), (10, 0, 0, oldest));
+    });
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+/// A snapshot carries the stamps: a server without an AOF restarts from
+/// it with every row dated as before.
+#[test]
+fn a_snapshot_keeps_the_stamps() {
+    let dir = kevy_tmpdir::unique_dir("table-fresh-snap");
+    let mut oldest = 0;
+    run_with(&dir, false, |c| {
+        oldest = declare_and_write(c);
+        assert_eq!(c.call(&["SAVE"]), b"+OK\r\n");
+    });
+    run_with(&dir, false, |c| {
+        let [rows, old, unstamped, back] = freshness(c, oldest);
+        assert_eq!((rows, old, unstamped, back), (10, 0, 0, oldest));
     });
     drop(std::fs::remove_dir_all(&dir));
 }

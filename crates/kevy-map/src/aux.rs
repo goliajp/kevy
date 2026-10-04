@@ -150,6 +150,24 @@ impl<K, V> KevyMap<K, V> {
         self.aux.as_mut()?.stamps.as_mut().filter(|_| full).map(|lane| &mut lane[slot])
     }
 
+    /// Every entry with a stamp other than zero, as `(key, stamp)`.
+    ///
+    /// ```
+    /// let mut m: kevy_map::KevyMap<u64, &str> = kevy_map::KevyMap::new();
+    /// m.insert(1, "a");
+    /// m.insert(2, "b");
+    /// m.enable_stamps();
+    /// *m.stamp_mut(m.find_slot(&2).unwrap()).unwrap() = 9;
+    /// assert_eq!(m.stamped().collect::<Vec<_>>(), [(&2, 9)]);
+    /// ```
+    pub fn stamped(&self) -> impl Iterator<Item = (&K, u32)> + '_ {
+        let lane = self.aux.as_ref().and_then(|l| l.stamps.as_deref()).unwrap_or(&[]);
+        lane.iter()
+            .enumerate()
+            .filter(|(_, s)| **s != 0)
+            .filter_map(move |(i, &s)| self.slot(i).map(|(k, _)| (k, s)))
+    }
+
     /// The entry at `slot` and its side word, to change: the value from the
     /// slot array, the word from the side lane (`None` when none is kept).
     #[inline]

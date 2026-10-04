@@ -122,6 +122,7 @@ pub fn write_snapshot_to_with_cursor<S: SnapshotSource, W: Write>(
     }
     w.write_all(&[OP_EOF])?;
     write_trailer(&mut w, src.aux_frame(), &group_reads)?;
+    crate::snapshot_stamps::write(&mut w, src)?;
     w.flush()?;
     Ok(())
 }
