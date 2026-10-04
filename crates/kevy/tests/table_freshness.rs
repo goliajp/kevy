@@ -168,3 +168,51 @@ fn a_snapshot_keeps_the_stamps() {
     });
     drop(std::fs::remove_dir_all(&dir));
 }
+
+/// `freshness` against `node`, once it holds all ten rows.
+fn caught_up(node: &common::node::Node, since: u64) -> [u64; 4] {
+    let mut c = node.wire();
+    let mut last = [0; 4];
+    common::until("the replica to hold every row", || {
+        let since = since.to_string();
+        // the catalog may not have reached it yet
+        if c.call(&["TABLE.VERIFY", "t", "SINCE", since.as_str()]).starts_with(b"-") {
+            return false;
+        }
+        last = freshness(&mut c, since.parse().unwrap());
+        last[0] == 10
+    });
+    last
+}
+
+/// A replica dates the rows by the primary's clock records on the
+/// stream, so it reports what the primary does.
+#[test]
+fn a_replica_dates_rows_as_its_primary_does() {
+    let (pdir, rdir) = (kevy_tmpdir::TmpDir::new("fresh-p"), kevy_tmpdir::TmpDir::new("fresh-r"));
+    let primary = common::node::Node::primary(2, &pdir);
+    let replica = common::node::Node::replica(&primary, 2, &rdir);
+    let mut p = primary.wire();
+    assert_eq!(p.call(&["SET", "probe", "1"]), b"+OK\r\n");
+    let mut r = replica.wire();
+    common::until("the replica to catch up", || r.call(&["GET", "probe"]) == b"$1\r\n1\r\n");
+    let oldest = declare_and_write(&mut p);
+    let on_primary = freshness(&mut p, oldest);
+    assert_eq!(caught_up(&replica, oldest), on_primary);
+    replica.stop();
+    primary.stop();
+}
+
+/// A replica that joins later takes the stamps in its full sync.
+#[test]
+fn a_full_sync_carries_the_stamps() {
+    let (pdir, rdir) = (kevy_tmpdir::TmpDir::new("fresh-p2"), kevy_tmpdir::TmpDir::new("fresh-r2"));
+    let primary = common::node::Node::primary(2, &pdir);
+    let mut p = primary.wire();
+    let oldest = declare_and_write(&mut p);
+    let on_primary = freshness(&mut p, oldest);
+    let replica = common::node::Node::replica(&primary, 2, &rdir);
+    assert_eq!(caught_up(&replica, oldest), on_primary);
+    replica.stop();
+    primary.stop();
+}
