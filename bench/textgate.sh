@@ -56,12 +56,11 @@ srv_pid = int(sys.argv[2])
 # POSITIONS=1 creates the index WITH POSITIONS and measures phrase-query
 # p95 instead of term p95 — the positional side-channel's memory (its
 # term in the IDX.VERIFY formula) and phrase latency are step 5's lx64
-# half. PREFIX=1 measures `word*` prefix-query p95 — the dictionary scan
-# cost that decides whether an ordered structure / FST is needed
-# (step 6). FIELDS=1 indexes a title beside the body and runs `IN title`
-# — the per-field channel's memory term and the scoped walk's latency
-# (step 7). VALUES=1 stores a price per document and runs `FILTER price
-# RANGE …` — the stored column's memory term and the filtered walk's
+# half. PREFIX=1 measures `word*` prefix-query p95 over the ordered term
+# dictionary. FIELDS=1 indexes a title beside the body and runs `IN title`
+# — the per-field lists' memory term and the scoped walk's latency.
+# VALUES=1 stores a price per document and runs `FILTER price RANGE …` —
+# the stored column's memory term and the filtered walk's
 # latency (step 8). ORDER=1 reuses that corpus for `SORT price ASC` and
 # `DISTINCT price`: both select by a stored value rather than by score, so
 # neither can use the impact buckets' ordering, and the cost of that is
@@ -206,55 +205,49 @@ print(f"textgate: text index built in {time.time()-t0:.1f}s")
 # one. Phrase latency is inherently above term latency (adjacency walk),
 # so it carries its own threshold.
 #
-# These thresholds are PROVISIONAL ceilings measured on a shared box
-# (background services inflate p95): they catch a gross regression, they
-# are not a tight SLA. A dedicated bench box — the perfgate discipline —
-# would set both lower; until then they are regression guards, not
-# promises. Retuned 2026-07-23 after the pass-1 `stats()` fix cut every
-# mode (term 27.6->3.2, phrase 87.4->23.4, scoped 124->57, ordered ->30.3,
-# filtered ->24.2, prefix 98->73): the old ceilings sat 6-13x above the
-# measured medians, which guards nothing. Each is now ~2.2x its median,
-# three rounds, spread under 1%.
+# Each threshold is three times the slowest median-connection p95 of five
+# runs per mode on the box (2026-10-04, with the ordered term dictionary
+# and the per-field impact lists): term 4.03ms, phrase 22.16, prefix 39.26,
+# scoped 8.59, filtered 25.69, ordered 31.61, typo 10.58. Every run passed
+# the memory clamp (formula/RSS 0.62-0.87). Widening one means measuring
+# again and saying why in the commit.
 if with_order:
     # SORT and DISTINCT both walk every candidate: the impact buckets are
     # ordered by score, which is not what either selects by.
     queries = [("w0 w1",), ("w512",), ("w3 w800",), ("w9000",), ("w0 w9000",)]
-    p95_limit = 70.0
+    p95_limit = 95.0
 elif with_values:
     # A filtered query gives up MaxScore pruning by design (the buckets
     # are ordered by an unfiltered score), so it walks every candidate.
     # That is the cost being measured, and it carries its own threshold.
     queries = [("w0 w1",), ("w512",), ("w3 w800",), ("w9000",), ("w0 w9000",)]
-    p95_limit = 55.0
+    p95_limit = 77.0
 elif with_fields:
-    # Scoped queries walk the per-field channel document by document
-    # (no impact-bucket pruning — the scoped frequency is not the one the
-    # buckets are ordered by), so their latency sits above a term query's.
+    # Scoped queries walk the per-field impact lists with the same
+    # MaxScore stop an unscoped query has.
     queries = [("w0 w1",), ("w512",), ("w3 w800",), ("w9000",), ("w0 w9000",)]
-    p95_limit = 120.0
+    p95_limit = 26.0
 elif with_typo:
-    # TYPO expands each bare term against the dictionary by edit distance,
-    # which is the same O(dictionary) walk a prefix does — with a DP per
-    # surviving candidate instead of a byte compare. Deliberately measured
-    # on the same 1M-term dictionary: this is the most expensive query
-    # shape the engine offers, and it shipped without a ceiling.
+    # TYPO expands each bare term by edit distance over the ordered term
+    # dictionary, skipping every prefix already over budget. Measured on
+    # the same 1M-term dictionary: the doc-marker tokens make it large on
+    # purpose.
     queries = [("w123",), ("w4567",), ("w89",), ("w2345",), ("w678",)]
-    p95_limit = 150.0
+    p95_limit = 32.0
 elif with_prefix:
-    # `word*` prefixes of varying breadth; the scan is O(dictionary)
-    # regardless, which is exactly the cost being weighed against an
-    # ordered structure. The doc-marker tokens make this a ~1M-term
-    # dictionary — a deliberate stress.
+    # `word*` prefixes of varying breadth, read as a range of the ordered
+    # term dictionary; the doc-marker tokens make it a ~1M-term dictionary,
+    # and `w1*` alone matches over 100k of them.
     queries = [("w1*",), ("w50*",), ("w9*",), ("w123*",), ("w7*",)]
-    p95_limit = 130.0
+    p95_limit = 118.0
 elif with_pos:
     queries = [('"w0 w1"',), ('"w2 w300"',), ('"w0 w9000"',),
                ('"w100 w4000"',), ('"w5 w50"',)]
-    p95_limit = 50.0
+    p95_limit = 67.0
 else:
     queries = [("w0 w1 w512",), (CJK_VOCAB[0] + CJK_VOCAB[70],), ("w3 w800 w4000",),
                (CJK_VOCAB[2] + " " + CJK_VOCAB[900],), ("w0 w9000",)]
-    p95_limit = 8.0
+    p95_limit = 12.0
 p95s = []
 for _ in range(6):
     c = connect(); cb = [b""]
@@ -273,8 +266,7 @@ for _ in range(6):
         if with_typo:
             args += ["TYPO", "1"]
         if with_fields:
-            # Scoped to the title: the per-field walk, which has no
-            # MaxScore pruning, so it carries its own threshold.
+            # Scoped to the title: the per-field walk.
             args += ["IN", "title"]
         r = cmd(c, cb, *args)
         lat.append(time.time() - t)
