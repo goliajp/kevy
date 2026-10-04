@@ -1,18 +1,15 @@
-//! Per-token, per-document byte blobs — the storage shape every physical
-//! side-channel to the BM25 postings shares.
+//! Per-token, per-document byte blobs — the storage shape of the
+//! position side-channel ([`crate::positions`]: where in a document each
+//! term occurred).
 //!
-//! Two side-channels hang off a segment: [`crate::positions`] (where in a
-//! document each term occurred) and [`crate::fields`] (how often it
-//! occurred in each field). Neither is on the ranking hot path, and both
-//! want the same thing: for one token, a small blob per document, cheap
-//! when the token is a hapax. So the shape lives here once — a `One`
-//! variant that keeps a singleton token's blob inline (mirroring
-//! [`crate::buckets::Buckets::One`]) and a `Many` map from the second
-//! document on — and each channel supplies its own blob encoding.
+//! It is off the ranking hot path and wants, for one token, a small blob
+//! per document, cheap when the token is a hapax: a `One` variant keeps a
+//! singleton token's blob inline (mirroring
+//! [`crate::buckets::Buckets::One`]) and a `Many` map takes over from the
+//! second document on.
 //!
-//! The LEB128 varint helpers are shared for the same reason: both
-//! channels store small ascending or small-magnitude integers per token,
-//! and a fixed 4 bytes apiece would dominate the blob.
+//! The LEB128 varint helpers live here too: positions are small ascending
+//! integers, and a fixed 4 bytes apiece would dominate the blob.
 
 use std::collections::HashMap;
 
@@ -69,6 +66,7 @@ pub(crate) fn next_varint(blob: &[u8], at: &mut usize) -> Option<u32> {
 ///
 /// Stops at the first byte that is not part of a whole, well-formed varint.
 /// For a blob this crate wrote that is the end of the blob.
+#[cfg(test)]
 pub(crate) fn get_varints(blob: &[u8]) -> Vec<u32> {
     let mut at = 0;
     let mut out = Vec::new();
@@ -123,8 +121,8 @@ impl DocBlobs {
         }
     }
 
-    /// Every (document, blob) pair — the field channel scores a token by
-    /// walking its documents, where the position channel probes by id.
+    /// Every (document, blob) pair.
+    #[cfg(test)]
     pub(crate) fn each(&self) -> Vec<(u32, &[u8])> {
         match self {
             DocBlobs::One { id, blob } => vec![(*id, blob.as_slice())],

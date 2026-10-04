@@ -159,9 +159,12 @@ impl TextSegment {
         let dl = f64::from(fs.doc_len_in(id, sc.want));
         let mut score = 0.0;
         for t in distinct {
-            let docs = fs.docs_in(t, sc.want);
-            let Some(&(_, tf)) = docs.iter().find(|(d, _)| *d == id) else { continue };
-            score += bm25_score(f64::from(tf), sc.df(t, docs.len()), sc.n_docs, dl, sc.avgdl);
+            let tf = fs.tf_in(t, id, sc.want);
+            if tf == 0 {
+                continue;
+            }
+            score +=
+                bm25_score(f64::from(tf), sc.df(t, fs.df_in(t, sc.want)), sc.n_docs, dl, sc.avgdl);
         }
         score
     }

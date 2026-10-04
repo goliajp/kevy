@@ -484,6 +484,13 @@ pub(crate) use segment_phrase::{distinct_tokens, field_spans};
 #[path = "segment_scope.rs"]
 mod segment_scope;
 
+#[path = "segment_scoped.rs"]
+mod segment_scoped;
+
 #[cfg(test)]
 #[path = "segment_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "segment_scoped_tests.rs"]
+mod scoped_tests;
