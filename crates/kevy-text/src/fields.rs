@@ -250,6 +250,12 @@ mod tests {
         assert!(fs.docs_in(b"absent", &[0]).is_empty());
     }
 
+    /// The per-field entry the sizing in docs/text-search.md counts.
+    #[test]
+    fn a_field_entry_is_the_documented_size() {
+        assert_eq!(std::mem::size_of::<(u8, Buckets)>(), 24);
+    }
+
     #[test]
     fn lengths_track_reuse_of_an_id_slot() {
         let mut fs = FieldStats::new(2);
