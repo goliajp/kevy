@@ -229,11 +229,13 @@ costs one untaken branch per write.
 
 ## Sizing
 
-`bytes ≈ Σ_token (token_len + 48) + postings × 64 + Σ_doc (key_len +
+`bytes ≈ Σ_token (2 × token_len + 60) + postings × 64 + Σ_doc (key_len +
 Σ_field(field_len + 4) + 72)` — docs keep each declared field's text
 (and the weight it was indexed with) so an update removes exactly the
 tokens it inserted, at the weight it inserted them. A single-field index
-is the one-element case and its sizing is unchanged. Reported live by
+is the one-element case and its sizing is unchanged. Each distinct token
+is held twice: as its postings key and in the ordered dictionary that
+prefix and typo queries read. Reported live by
 `IDX.VERIFY` /
 `IDX.LIST` (entries/bytes/postings/tokens for text kinds).
 `bench/textgate.sh` gates the formula against real RSS growth.

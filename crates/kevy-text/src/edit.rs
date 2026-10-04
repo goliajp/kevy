@@ -1,10 +1,5 @@
-//! Bounded edit distance for typo-tolerant matching.
-//!
-//! Distance is measured in BYTES, which equals characters for the ASCII
-//! and Latin text typo tolerance is for. A multi-byte character therefore
-//! counts as its byte length — substituting one CJK ideograph is three
-//! byte-edits, not one — so a typo budget is a Latin-text affordance, not
-//! a CJK one. Stated rather than silently approximated.
+//! Bounded edit distance, one pair at a time: the reference the ordered
+//! dictionary's typo walk is tested against.
 
 /// Levenshtein distance between `a` and `b`, or `None` once it exceeds
 /// `max`.

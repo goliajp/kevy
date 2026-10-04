@@ -207,11 +207,8 @@ impl TextSegment {
     /// of its expansion terms, best `limit` hits.
     ///
     /// `prefix` is ASCII-lowercased first so it matches the stored token
-    /// form (Latin tokens are lowercased on the way in). This scans the
-    /// term dictionary; an ordered dictionary would binary-search to the
-    /// prefix range instead — the cost it trades is one linear pass over
-    /// the distinct terms, weighed against the write-path cost of keeping
-    /// the dictionary ordered.
+    /// form (Latin tokens are lowercased on the way in). The expansion
+    /// reads the prefix's range of the ordered term dictionary.
     pub fn matches_prefix(
         &self,
         prefix: &[u8],
@@ -248,14 +245,14 @@ impl TextSegment {
             if typo == 0 {
                 terms.push(t.clone());
             } else {
-                terms.extend(self.expand_typo(t, typo).into_iter().map(<[u8]>::to_vec));
+                terms.extend(self.expand_typo(t, typo).iter().map(<[u8]>::to_vec));
             }
         }
         for phrase in &phrases {
             terms.extend(phrase.iter().cloned());
         }
         for pfx in &prefixes {
-            terms.extend(self.expand_prefix(pfx).into_iter().map(<[u8]>::to_vec));
+            terms.extend(self.expand_prefix(pfx).iter().map(<[u8]>::to_vec));
         }
         terms.sort();
         terms.dedup();

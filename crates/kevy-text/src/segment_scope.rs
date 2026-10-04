@@ -17,6 +17,7 @@ use std::collections::HashMap;
 
 use super::{CorpusStats, TextSegment};
 use crate::bm25::bm25_score;
+use crate::dict::Terms;
 
 /// The context a clause accumulates against: the corpus statistics to
 /// score with, and which fields the query is restricted to.
@@ -84,7 +85,7 @@ impl TextSegment {
             self.add_term(t, scores, sc);
             return;
         }
-        for cand in self.expand_typo(t, budget) {
+        for cand in self.expand_typo(t, budget).iter() {
             self.add_term(cand, scores, sc);
         }
     }
@@ -94,7 +95,7 @@ impl TextSegment {
     /// form). Scanning the dictionary is the cost an ordered dictionary
     /// would replace with a binary search.
     pub(crate) fn add_prefix(&self, pfx: &[u8], scores: &mut HashMap<u32, f64>, sc: &Scope) {
-        for t in self.expand_prefix(pfx) {
+        for t in self.expand_prefix(pfx).iter() {
             self.add_term(t, scores, sc);
         }
     }
@@ -167,42 +168,15 @@ impl TextSegment {
 
     /// The dictionary terms beginning with `pfx` (already lowercased),
     /// sorted for a deterministic ranking tiebreak.
-    ///
-    /// The first byte is checked inline before `starts_with`, which for a
-    /// runtime-length needle is a `memcmp` **call** per term. This scan
-    /// visits the whole dictionary, so that call is made once per indexed
-    /// term per prefix clause, and a profile of the prefix workload puts
-    /// 55% of query time inside `__memcmp_avx2_movbe`. One byte rejects
-    /// nearly all of them without the call.
-    pub(crate) fn expand_prefix(&self, pfx: &[u8]) -> Vec<&[u8]> {
-        // An empty prefix matches everything, which is what `starts_with`
-        // did and what the head-byte filter would not: callers never send
-        // one, but the shortcut must not be where that stops being true.
-        let mut e: Vec<&[u8]> = match pfx.first() {
-            None => self.postings.keys().map(Vec::as_slice).collect(),
-            Some(&head) => self
-                .postings
-                .keys()
-                .map(Vec::as_slice)
-                .filter(|t| t.first() == Some(&head) && t.starts_with(pfx))
-                .collect(),
-        };
-        e.sort_unstable();
-        e
+    pub(crate) fn expand_prefix(&self, pfx: &[u8]) -> Terms {
+        self.dict.prefixed(pfx, |t| self.postings.contains_key(t))
     }
 
     /// The dictionary terms within `budget` edits of `t` — the typo
     /// tolerance expansion, including `t` itself when it is indexed.
     /// Sorted for a deterministic ranking tiebreak.
-    pub(crate) fn expand_typo(&self, t: &[u8], budget: u32) -> Vec<&[u8]> {
-        let mut e: Vec<&[u8]> = self
-            .postings
-            .keys()
-            .map(Vec::as_slice)
-            .filter(|cand| crate::edit::edit_within(t, cand, budget).is_some())
-            .collect();
-        e.sort_unstable();
-        e
+    pub(crate) fn expand_typo(&self, t: &[u8], budget: u32) -> Terms {
+        self.dict.within(t, budget, |c| self.postings.contains_key(c))
     }
 
     /// The phrase token with the fewest postings — the tightest candidate

@@ -135,7 +135,7 @@ Top-K 求值用 MaxScore 剪枝（最罕见的词优先；常见词的列表一�
 
 ## 定容
 
-`bytes ≈ Σ_token (token_len + 48) + postings × 64 + Σ_doc (key_len + text_len + 72)`（文档保留原文，好让更新能精确移除自己的词元），由 `IDX.VERIFY` / `IDX.LIST` 实时报告（text kind 报 entries / bytes / postings / tokens）。`bench/textgate.sh` 拿这条公式跟真实 RSS 增长对钳。
+`bytes ≈ Σ_token (2 × token_len + 60) + postings × 64 + Σ_doc (key_len + text_len + 72)`（文档保留原文，好让更新能精确移除自己的词元；每个不同的词元存两份：一份是倒排表的键，一份在前缀查询和容错查询读取的有序词典里），由 `IDX.VERIFY` / `IDX.LIST` 实时报告（text kind 报 entries / bytes / postings / tokens）。`bench/textgate.sh` 拿这条公式跟真实 RSS 增长对钳。
 
 重建走标准的 backfill 骨架（服务器上按 tick 增量推进，embedded 侧同步完成）。
 

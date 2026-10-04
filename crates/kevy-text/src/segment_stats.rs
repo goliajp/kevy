@@ -59,7 +59,7 @@ impl TextSegment {
                 Buckets::Many(m) => m.index.len() as u64,
             })
             .sum();
-        let token_bytes: u64 = self.postings.keys().map(|t| (t.len() + 48) as u64).sum();
+        let token_bytes: u64 = self.postings.keys().map(|t| crate::segment::term_bytes(t)).sum();
         // docs table + the id→key / id→dl tables (key stored twice);
         // docs keep each field's text so an update re-derives tokens.
         let doc_bytes: u64 = self
