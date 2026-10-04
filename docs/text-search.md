@@ -235,7 +235,11 @@ costs one untaken branch per write.
 tokens it inserted, at the weight it inserted them. A single-field index
 is the one-element case and its sizing is unchanged. Each distinct token
 is held twice: as its postings key and in the ordered dictionary that
-prefix and typo queries read. Reported live by
+prefix and typo queries read. An index of two or more fields adds, for
+`IN <field…>`, a posting list per field: `Σ_token (token_len + 48) +
+Σ_(token, field) 24 + field_postings × 30`, where a list holding one
+document stores it inline and `field_postings` counts the (token,
+document, field) postings of lists holding two or more. Reported live by
 `IDX.VERIFY` /
 `IDX.LIST` (entries/bytes/postings/tokens for text kinds).
 `bench/textgate.sh` gates the formula against real RSS growth.

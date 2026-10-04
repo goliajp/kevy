@@ -135,7 +135,7 @@ top-Kの評価にはMaxScoreによる枝刈りを使います（稀な語から�
 
 ## サイジング
 
-`bytes ≈ Σ_token (2 × token_len + 60) + postings × 64 + Σ_doc (key_len + text_len + 72)`（文書は元のテキストを保持するので、更新は自分のトークンだけをちょうど取り除けます。異なるトークンはそれぞれ 2 回保持されます：転置リストのキーとして、そして前方一致とタイポ許容の検索が読む整列済みの辞書の中に）。`IDX.VERIFY` / `IDX.LIST`がライブで報告します（textのkindではentries/bytes/postings/tokens）。`bench/textgate.sh`がこの式を実RSSの増分に対してゲートします。
+`bytes ≈ Σ_token (2 × token_len + 60) + postings × 64 + Σ_doc (key_len + text_len + 72)`（文書は元のテキストを保持するので、更新は自分のトークンだけをちょうど取り除けます。異なるトークンはそれぞれ 2 回保持されます：転置リストのキーとして、そして前方一致とタイポ許容の検索が読む整列済みの辞書の中に。2 つ以上のフィールドを持つインデックスは `IN <field…>` のためにフィールドごとの転置リストも持ちます：`Σ_token (token_len + 48) + Σ_(トークン, フィールド) 24 + field_postings × 30`。文書を 1 つだけ含むリストはそれをリスト内に持ち、`field_postings` は文書を 2 つ以上含むリストの（トークン、文書、フィールド）転置項目の数です）。`IDX.VERIFY` / `IDX.LIST`がライブで報告します（textのkindではentries/bytes/postings/tokens）。`bench/textgate.sh`がこの式を実RSSの増分に対してゲートします。
 
 再構築は標準のバックフィルの骨組みに乗ります（サーバーではtick増分、組み込みでは同期）。
 
