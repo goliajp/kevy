@@ -18,6 +18,7 @@ extern crate alloc;
 mod big;
 mod dtoa;
 mod ext;
+mod general;
 mod round;
 mod scan;
 mod sqrt;

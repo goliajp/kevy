@@ -4,9 +4,9 @@
 //! keep it under the 500-LOC house cap.
 
 use crate::snapshot_fmt::{
-    MAGIC, OP_EOF, OP_HASH, OP_HFTTL, OP_LIST, OP_SEGSTUB, OP_SET, OP_STR, OP_STREAM, OP_ZSET,
-    VERSION, VERSION_ABSOLUTE_TTL, VERSION_FEED_CURSOR, VERSION_RELATIVE_TTL, VERSION_SEG_STUB,
-    capped_capacity, read_bytes, read_ttl, read_u8, read_u32, read_u64,
+    MAGIC, OP_ARRAY, OP_EOF, OP_HASH, OP_HFTTL, OP_LIST, OP_SEGSTUB, OP_SET, OP_STR, OP_STREAM,
+    OP_ZSET, VERSION, VERSION_ABSOLUTE_TTL, VERSION_FEED_CURSOR, VERSION_RELATIVE_TTL,
+    VERSION_SEG_STUB, capped_capacity, read_bytes, read_ttl, read_u8, read_u32, read_u64,
 };
 use kevy_replicate::feed::FeedPosition;
 use kevy_store::Store;
@@ -291,6 +291,10 @@ fn load_record<R: Read>(
         }
         OP_STREAM => load_stream_record(store, r, version, key, ttl, keep)?,
         OP_SEGSTUB => load_segstub_record(store, r, key, keep)?,
+        OP_ARRAY => {
+            let k = keep(&key);
+            crate::array_fmt::load_array_record(store, r, key, ttl, k)?;
+        }
         other => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,

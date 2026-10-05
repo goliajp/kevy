@@ -171,6 +171,7 @@ const fn v(
 /// cap, and a `const fn` concat keeps `VERB_META` a plain `&[VerbMeta]` so no
 /// caller has to know it was split.
 mod admin;
+mod arrays;
 mod collections;
 mod extensions;
 mod keyspace;
@@ -193,12 +194,19 @@ pub(crate) mod flags {
     pub(crate) const WX: &[&str] = &["write", "extension"];
 }
 
-const FAMILIES: [&[VerbMeta]; 5] =
-    [keyspace::ROWS, collections::ROWS, streams_geo::ROWS, admin::ROWS, extensions::ROWS];
+const FAMILIES: [&[VerbMeta]; 6] = [
+    keyspace::ROWS,
+    collections::ROWS,
+    streams_geo::ROWS,
+    arrays::ROWS,
+    admin::ROWS,
+    extensions::ROWS,
+];
 
 const TOTAL: usize = keyspace::ROWS.len()
     + collections::ROWS.len()
     + streams_geo::ROWS.len()
+    + arrays::ROWS.len()
     + admin::ROWS.len()
     + extensions::ROWS.len();
 
@@ -265,6 +273,7 @@ mod tests {
             keyspace::ROWS.len()
                 + collections::ROWS.len()
                 + streams_geo::ROWS.len()
+                + arrays::ROWS.len()
                 + admin::ROWS.len()
                 + extensions::ROWS.len()
         );

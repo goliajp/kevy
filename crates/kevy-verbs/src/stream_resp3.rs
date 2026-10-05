@@ -71,7 +71,7 @@ fn copy_nulls(buf: &[u8], at: usize, out: &mut Vec<u8>) -> usize {
 
 /// The number on the line at `buf[at..]` (0 for a line without one) and
 /// the offset past the line.
-fn header(buf: &[u8], at: usize) -> (i64, usize) {
+pub(crate) fn header(buf: &[u8], at: usize) -> (i64, usize) {
     let end = at + buf[at..].windows(2).position(|w| w == b"\r\n").unwrap_or(buf.len() - at);
     let n = std::str::from_utf8(&buf[at + 1..end]).ok().and_then(|s| s.parse().ok()).unwrap_or(0);
     (n, end + 2)

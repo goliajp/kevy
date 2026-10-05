@@ -114,12 +114,63 @@ fn encode_body(
             };
             encode_zadd(frame, dst, &flat);
         }
+        b"array" => return encode_array(client, key, dst, frame),
         // Streams and anything added later: no rebuild verb here. The
         // caller reports it by name — a migration that drops a type
         // must say which one.
         _ => return Ok(Some(())),
     }
     Ok(Some(()))
+}
+
+/// `ARMSET <dst> index value …`, then `ARSEEK` when the insert cursor is
+/// not where a fresh array starts. `None` when the key vanished.
+fn encode_array(
+    client: &mut dyn Link,
+    key: &[u8],
+    dst: &[u8],
+    frame: &mut Vec<u8>,
+) -> io::Result<Option<()>> {
+    let scan: &[&[u8]] = &[b"ARSCAN", key, b"0", b"18446744073709551614"];
+    let Reply::Array(items) = client.request_borrowed(scan)? else {
+        return Ok(None);
+    };
+    if items.is_empty() {
+        return Ok(None);
+    }
+    let mut flat = Vec::with_capacity(items.len() * 2);
+    for item in items {
+        let Reply::Array(pair) = item else { return Ok(None) };
+        let [i, Reply::Bulk(v)] = <[Reply; 2]>::try_from(pair).map_err(|_| shape("ARSCAN"))? else {
+            return Err(shape("ARSCAN"));
+        };
+        flat.push(index_text(i).ok_or_else(|| shape("ARSCAN"))?);
+        flat.push(v);
+    }
+    encode_multi(frame, b"ARMSET", dst, &flat);
+    // a cursor of 2^64-1 has no next index, and ARNEXT answers nil
+    let cursor = match client.request_borrowed(&[b"ARNEXT", key])? {
+        Reply::Nil => Some(u64::MAX.to_string().into_bytes()),
+        other => index_text(other).filter(|c| c != b"0"),
+    };
+    if let Some(c) = cursor {
+        encode_command_borrowed(frame, &[b"ARSEEK", dst, &c]);
+    }
+    Ok(Some(()))
+}
+
+/// An index as decimal text: an integer reply, or the bulk string an
+/// index above `i64::MAX` comes back as.
+fn index_text(r: Reply) -> Option<Vec<u8>> {
+    match r {
+        Reply::Int(n) => Some(n.to_string().into_bytes()),
+        Reply::Bulk(b) => Some(b),
+        _ => None,
+    }
+}
+
+fn shape(verb: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("{verb} reply shape"))
 }
 
 /// Issue `cmd` and unwrap its Array reply into bulk payloads.

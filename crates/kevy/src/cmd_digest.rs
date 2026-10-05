@@ -27,11 +27,17 @@ fn row_digest(store: &mut Store, key: &[u8]) -> u64 {
     fnv(&mut h, key);
     let ty = store.type_of(key);
     fnv(&mut h, ty.as_bytes());
+    fold_value(store, key, ty, &mut h);
+    h
+}
+
+/// Fold the value of `key`, of type `ty`, into `h` in its canonical order.
+fn fold_value(store: &mut Store, key: &[u8], ty: &str, h: &mut u64) {
     match ty {
         "string" => {
             if let Ok(Some(v)) = store.get(key) {
                 let v = v.to_vec();
-                fnv(&mut h, &v);
+                fnv(h, &v);
             }
         }
         "hash" => {
@@ -40,15 +46,15 @@ fn row_digest(store: &mut Store, key: &[u8]) -> u64 {
                     flat.chunks(2).map(|c| (c[0].as_slice(), c[1].as_slice())).collect();
                 pairs.sort();
                 for (f, v) in pairs {
-                    fnv(&mut h, f);
-                    fnv(&mut h, v);
+                    fnv(h, f);
+                    fnv(h, v);
                 }
             }
         }
         "list" => {
             if let Ok(items) = store.lrange(key, 0, -1) {
                 for i in items {
-                    fnv(&mut h, &i);
+                    fnv(h, &i);
                 }
             }
         }
@@ -56,21 +62,32 @@ fn row_digest(store: &mut Store, key: &[u8]) -> u64 {
             if let Ok(mut ms) = store.smembers(key) {
                 ms.sort();
                 for m in ms {
-                    fnv(&mut h, &m);
+                    fnv(h, &m);
                 }
             }
         }
         "zset" => {
             if let Ok(items) = store.zrange(key, 0, -1) {
                 for (member, score) in items {
-                    fnv(&mut h, &score.to_bits().to_le_bytes());
-                    fnv(&mut h, &member);
+                    fnv(h, &score.to_bits().to_le_bytes());
+                    fnv(h, &member);
                 }
             }
         }
+        "array" => fold_array(store, key, h),
         _ => {}
     }
-    h
+}
+
+/// An array: each index and value in order, then the insert cursor.
+fn fold_array(store: &mut Store, key: &[u8], h: &mut u64) {
+    if let Ok(Some(a)) = store.array(key) {
+        for (i, v) in a.range(0, kevy_store::ARRAY_MAX_INDEX) {
+            fnv(h, &i.to_le_bytes());
+            fnv(h, v);
+        }
+        fnv(h, &a.cursor().to_le_bytes());
+    }
 }
 
 /// Per-shard half: `[ST_OK][count u64][xor u64]`.

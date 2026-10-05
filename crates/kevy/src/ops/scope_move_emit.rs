@@ -40,6 +40,7 @@ fn emit_key(store: &mut Store, key: &[u8], bulk: &mut Vec<u8>, count: &mut usize
         "set" => emit_set(store, key, bulk, count),
         "zset" => emit_zset(store, key, bulk, count),
         "stream" => super::scope_move_stream::emit_stream(store, key, bulk, count),
+        "array" => emit_array(store, key, bulk, count),
         _ => return,
     }
     if let Some(ms) = abs_expire {
@@ -118,6 +119,33 @@ fn emit_zset(store: &mut Store, key: &[u8], bulk: &mut Vec<u8>, count: &mut usiz
     }
     append_resp_argv(bulk, &parts);
     *count += 1;
+}
+
+/// `ARMSET` with every item, then `ARSEEK` when the insert cursor is not
+/// where a fresh array starts.
+fn emit_array(store: &mut Store, key: &[u8], bulk: &mut Vec<u8>, count: &mut usize) {
+    let Ok(Some(a)) = store.array(key) else { return };
+    let items: Vec<(Vec<u8>, &[u8])> = a
+        .range(0, kevy_store::ARRAY_MAX_INDEX)
+        .map(|(i, v)| (i.to_string().into_bytes(), v))
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    let mut parts: Vec<&[u8]> = Vec::with_capacity(2 + items.len() * 2);
+    parts.push(b"ARMSET");
+    parts.push(key);
+    for (i, v) in &items {
+        parts.push(i);
+        parts.push(v);
+    }
+    append_resp_argv(bulk, &parts);
+    *count += 1;
+    if a.cursor() != 0 {
+        let at = a.cursor().to_string();
+        append_resp_argv(bulk, &[b"ARSEEK", key, at.as_bytes()]);
+        *count += 1;
+    }
 }
 
 fn format_score(s: f64) -> String {

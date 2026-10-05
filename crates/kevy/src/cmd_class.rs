@@ -62,6 +62,7 @@ fn is_server_write(cmd: &[u8]) -> bool {
 /// Multi-key cmds (DEL multi / MSET / FLUSHDB) get their own per-Op
 /// hooks (`maybe_notify_del` / `maybe_notify_mset` / `maybe_notify_flush`
 /// in `kevy-rt::exec_notify`); this table covers single-key dispatch only.
+// LOC-WAIVER: data-driven verb-to-class table (one match arm per class)
 pub(crate) fn notify_class_for_verb(cmd: &[u8]) -> Option<NotifyKind> {
     Some(match cmd {
         // String — Redis class `$`.
@@ -87,6 +88,10 @@ pub(crate) fn notify_class_for_verb(cmd: &[u8]) -> Option<NotifyKind> {
         // XREADGROUP all fire their lowercased verb name.
         b"XADD" | b"XDEL" | b"XDELEX" | b"XACKDEL" | b"XNACK" | b"XTRIM" | b"XSETID"
         | b"XGROUP" | b"XACK" | b"XCLAIM" | b"XAUTOCLAIM" | b"XREADGROUP" => NotifyKind::Stream,
+        // Array — class `a`.
+        b"ARSET" | b"ARMSET" | b"ARINSERT" | b"ARRING" | b"ARSEEK" | b"ARDEL" | b"ARDELRANGE" => {
+            NotifyKind::Array
+        }
         // Generic — class `g`. (DEL single-key falls here; multi-key DEL
         // is routed through Op::Del + maybe_notify_del directly.)
         b"DEL" | b"DELEX" | b"UNLINK" | b"EXPIRE" | b"PEXPIRE" | b"PERSIST" => NotifyKind::Generic,
@@ -184,6 +189,10 @@ pub(crate) fn is_growing_write_verb(cmd: &[u8]) -> bool {
             | b"MSET"
             | b"MSETEX"
             | b"MSETNX"
+            | b"ARINSERT"
+            | b"ARMSET"
+            | b"ARRING"
+            | b"ARSET"
     )
 }
 

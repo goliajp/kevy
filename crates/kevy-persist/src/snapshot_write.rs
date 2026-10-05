@@ -5,8 +5,8 @@
 
 use crate::SnapshotSource;
 use crate::snapshot_fmt::{
-    MAGIC, OP_EOF, OP_HASH, OP_HFTTL, OP_LIST, OP_SEGSTUB, OP_SET, OP_STR, OP_STREAM, OP_ZSET,
-    SNAPSHOT_BUF_CAP, VERSION, VERSION_FEED_CURSOR, VERSION_HASH_TTL, VERSION_SEG_STUB,
+    MAGIC, OP_ARRAY, OP_EOF, OP_HASH, OP_HFTTL, OP_LIST, OP_SEGSTUB, OP_SET, OP_STR, OP_STREAM,
+    OP_ZSET, SNAPSHOT_BUF_CAP, VERSION, VERSION_FEED_CURSOR, VERSION_HASH_TTL, VERSION_SEG_STUB,
     write_bytes, write_ttl,
 };
 use crate::snapshot_payload;
@@ -233,6 +233,7 @@ fn op_for(value: &Value) -> io::Result<u8> {
         Value::Set(_) | Value::SegSet(_) | Value::SmallSetInline(_) => OP_SET,
         Value::ZSet(_) | Value::SegZSet(_) | Value::SmallZSetInline(_) => OP_ZSET,
         Value::Stream(_) => OP_STREAM,
+        Value::Array(_) => OP_ARRAY,
         // Seg-backed stub: persist the REFERENCE — the row's data is
         // truth in the segment directory beside this snapshot.
         Value::Cold(c) if c.seg_parts().is_some() => OP_SEGSTUB,
@@ -269,6 +270,7 @@ fn write_payload<W: Write>(w: &mut W, value: &Value) -> io::Result<()> {
         Value::SegZSet(z) => snapshot_payload::write_segzset_payload(w, z),
         Value::SmallZSetInline(z) => snapshot_payload::write_small_zset_payload(w, z),
         Value::Stream(s) => snapshot_payload::write_stream_payload(w, s),
+        Value::Array(a) => crate::array_fmt::write_array_payload(w, a),
         Value::Cold(c) => {
             let (seq, weight) = c.seg_parts().expect("vlog stubs error in the op match");
             w.write_all(&seq.to_le_bytes())?;

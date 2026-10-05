@@ -16,7 +16,7 @@ static START_GATE: Mutex<()> = Mutex::new(());
 
 use kevy_testnet::free_port;
 
-fn req(parts: &[&[u8]]) -> Vec<u8> {
+pub(super) fn req(parts: &[&[u8]]) -> Vec<u8> {
     let mut v = format!("*{}\r\n", parts.len()).into_bytes();
     for p in parts {
         v.extend_from_slice(format!("${}\r\n", p.len()).as_bytes());
@@ -44,7 +44,7 @@ fn skip_n(s: &mut std::net::TcpStream, n: usize) {
     s.read_exact(&mut buf).unwrap();
 }
 
-struct Server {
+pub(super) struct Server {
     port: u16,
     dir: std::path::PathBuf,
     stop: Arc<AtomicBool>,
@@ -52,7 +52,7 @@ struct Server {
 }
 
 impl Server {
-    fn start(nshards: usize) -> Server {
+    pub(super) fn start(nshards: usize) -> Server {
         let _gate = START_GATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let port = free_port();
         let dir = kevy_tmpdir::unique_dir("resp3");
@@ -78,7 +78,7 @@ impl Server {
         Server { port, dir, stop, handle: Some(handle) }
     }
 
-    fn connect(&self) -> std::net::TcpStream {
+    pub(super) fn connect(&self) -> std::net::TcpStream {
         let s = std::net::TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
         s

@@ -74,9 +74,9 @@ fn cmd_config_get<A: ArgvView + ?Sized>(
     //      replies are real maps).
     let mut hits: Vec<(&'static str, String)> = Vec::new();
     for i in 2..args.len() {
-        let pat = args[i].to_ascii_lowercase();
         for (key, val) in config_pairs(cfg) {
-            if glob_match(&pat, key.as_bytes()) && !hits.iter().any(|(k, _)| *k == key) {
+            let hit = kevy_store::glob_match_nocase(&args[i], key.as_bytes());
+            if hit && !hits.iter().any(|(k, _)| *k == key) {
                 hits.push((key, val));
             }
         }
@@ -403,7 +403,12 @@ fn config_pairs(cfg: &Config) -> Vec<(&'static str, String)> {
     // A client that CONFIG SETs this then reads it back — Spring Data's
     // listener does exactly that to confirm the flags took — needs it here
     // too, or the write appears to have vanished.
-    v.push(("notify-keyspace-events", cfg.notification.notify_keyspace_events.clone()));
+    // Redis reads the letters back in its own order, not as they were set
+    let flags = &cfg.notification.notify_keyspace_events;
+    let text = flags
+        .parse::<kevy_config::NotificationFlags>()
+        .map_or_else(|_| flags.clone(), |f| f.redis_text());
+    v.push(("notify-keyspace-events", text));
     v.push(("maxmemory-samples", cfg.expiry.sample.to_string()));
     v.push(("loglevel", log_level_str(cfg.log.level).to_string()));
     v.push(("cluster-enabled", yes_no(cfg.cluster.enabled)));
@@ -423,30 +428,6 @@ fn push_tiering_pairs(v: &mut Vec<(&'static str, String)>, cfg: &Config) {
         "tiering-spill-dir",
         cfg.tiering.spill_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
     ));
-}
-
-/// Minimal glob matcher — `*` matches any run of bytes; everything else
-/// matches literally. Sufficient for CONFIG GET patterns
-/// (`maxmemory*`, `*`, exact names). Doesn't handle `?` or `[...]` —
-/// real Redis does but we've never seen a CONFIG GET use them in
-/// production traffic.
-fn glob_match(pat: &[u8], s: &[u8]) -> bool {
-    fn go(pat: &[u8], s: &[u8]) -> bool {
-        match pat.split_first() {
-            None => s.is_empty(),
-            Some((&b'*', rest)) => {
-                if rest.is_empty() {
-                    return true;
-                }
-                (0..=s.len()).any(|i| go(rest, &s[i..]))
-            }
-            Some((&c, rest)) => match s.split_first() {
-                Some((&first, srest)) if first == c => go(rest, srest),
-                _ => false,
-            },
-        }
-    }
-    go(pat, s)
 }
 
 fn yes_no(b: bool) -> String {

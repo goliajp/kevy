@@ -811,6 +811,7 @@ dependencies = [
  "kevy-num",
  "kevy-ranktree",
  "kevy-seg",
+ "kevy-sparse",
  "kevy-tmpdir",
  "kevy-vlog",
 ]

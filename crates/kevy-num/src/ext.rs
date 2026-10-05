@@ -26,12 +26,12 @@ const MAX_EXP: i64 = 16320;
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LongDouble {
-    negative: bool,
-    value: Value,
+    pub(crate) negative: bool,
+    pub(crate) value: Value,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Value {
+pub(crate) enum Value {
     Zero,
     Infinite,
     NotANumber,

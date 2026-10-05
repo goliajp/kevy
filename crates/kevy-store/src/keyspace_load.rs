@@ -96,6 +96,8 @@ impl Store {
                 self.load_zset(k, z.iter().map(|(m, sc)| (m.to_vec(), sc)).collect(), ttl_ms)
             }
             Value::Stream(st) => self.load_stream_value(k, st, ttl_ms),
+            // shared as it stands: the first write copies only its chunk
+            Value::Array(a) => self.insert_loaded(k, Value::Array(a.clone()), ttl_ms),
             // Unreachable by construction: every producer of a shipped
             // value (take_with_ttl / clone_with_ttl / snapshot_each
             // consumers) materializes cold values on ITS side —

@@ -14,6 +14,7 @@ mod lua_ecosystem;
 mod lua_eval;
 mod lua_redis;
 mod psubscribe;
+mod resp3_arrays;
 mod resp3_replies;
 mod resp3_subscriber;
 mod slowlog;

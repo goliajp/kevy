@@ -75,6 +75,9 @@ pub(crate) type SideMap<K, V> = std::collections::HashMap<K, V>;
 pub(crate) type SideMap<K, V> = kevy_map::KevyMap<K, V>;
 
 mod accounting;
+mod array;
+mod array_ops;
+pub use array::{ARRAY_CHUNK_SLOTS, ARRAY_MAX_INDEX, ArrayData};
 #[cfg(feature = "std")]
 mod bio_drop;
 #[cfg(not(feature = "std"))]
@@ -201,7 +204,7 @@ pub use stream::{
     parse_explicit_id, parse_range_end, parse_range_start, parse_xadd_id,
 };
 pub use string::{GetReply, GetShared};
-pub use util::glob_match;
+pub use util::{glob_match, glob_match_nocase};
 pub use value::*;
 pub use zset_flags::{ZaddFlags, ZaddReport};
 pub use zset_lex::{LexBound, LexEnd};
@@ -424,6 +427,8 @@ mod send_sync;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_array;
 #[cfg(test)]
 mod tests_bit_in_place;
 #[cfg(test)]

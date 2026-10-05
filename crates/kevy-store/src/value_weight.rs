@@ -69,6 +69,7 @@ impl Value {
                     + (z.by_score.len() as u64).saturating_mul(RANKTREE_SLOT_BYTES)
             }
             Value::Stream(s) => s.weight(),
+            Value::Array(a) => crate::seg_map::arc_box::<crate::array::ArrayData>() + a.weight(),
         }
     }
 
@@ -127,6 +128,7 @@ impl Value {
             Value::Set(a) => alloc::sync::Arc::strong_count(a) == 1 && !a.is_empty(),
             Value::ZSet(a) => alloc::sync::Arc::strong_count(a) == 1 && !a.by_member.is_empty(),
             Value::Stream(a) => alloc::sync::Arc::strong_count(a) == 1 && a.length() > 0,
+            Value::Array(a) => alloc::sync::Arc::strong_count(a) == 1 && !a.is_empty(),
         }
     }
 }

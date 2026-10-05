@@ -356,6 +356,7 @@ pub(crate) fn write_value_as_commands<W: Write>(
         Value::Stream(s) => {
             _ = crate::rewrite_stream_fmt::stream_as_commands(w, key, s, fmt, scratch)?
         }
+        Value::Array(a) => crate::array_fmt::array_as_commands(w, key, a, fmt, scratch)?,
     }
     write_pexpireat(w, key, deadline, fmt, scratch)
 }
@@ -457,6 +458,8 @@ pub(crate) const REWRITE_EMIT_VERBS: &[&str] = &[
     "XSETID",
     "XGROUP",
     "XCLAIM",
+    "ARMSET",
+    "ARSEEK",
 ];
 
 #[cfg(test)]
@@ -477,12 +480,18 @@ mod op_table_parity {
 
     #[test]
     fn rewrite_manifest_verbs_have_source_literals() {
-        let src = include_str!("rewrite_fmt.rs");
+        // the emitters only, and byte literals only: the manifest above
+        // spells every verb as a `"…"` string and would vouch for itself
+        let src = [
+            include_str!("rewrite_fmt.rs"),
+            include_str!("rewrite_stream_fmt.rs"),
+            include_str!("array_fmt.rs"),
+        ]
+        .concat();
         for v in REWRITE_EMIT_VERBS {
-            let lit = format!("\"{v}");
             assert!(
-                src.contains(&lit) || src.contains(&format!("b\"{v}\"")),
-                "REWRITE_EMIT_VERBS lists {v} but rewrite_fmt.rs has no literal for it"
+                src.contains(&format!("b\"{v}\"")),
+                "REWRITE_EMIT_VERBS lists {v} but no rewrite emitter writes it"
             );
         }
     }

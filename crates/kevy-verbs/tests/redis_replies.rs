@@ -222,3 +222,50 @@ fn integer_arguments_are_read_strictly() {
 fn far_deadlines_match_redis() {
     assert_eq!(run_table(include_str!("data/redis_far_deadlines.txt")), 81);
 }
+
+/// The array table: every reply byte for byte, except where kevy reports
+/// its own structure — `OBJECT ENCODING` and the geometry fields of
+/// `ARINFO` (chunks of 256 slots, not Redis's slices of 4096). A group
+/// stops at the first command outside this crate (a rename, a copy, a
+/// scan); the server's run of the same table checks the rest.
+#[test]
+fn arrays_match_redis() {
+    let checked = run_array_table(include_str!("data/redis_array.txt"));
+    assert!(checked > 450, "{checked} lines checked");
+}
+
+/// `ARGREP … RE` over two value sets, one of them with NUL bytes: every
+/// pattern with and without `NOCASE`, matches and refusals alike.
+#[test]
+fn array_regexes_match_redis() {
+    let checked = run_array_table(include_str!("data/redis_array_re.txt"));
+    assert_eq!(checked, 896);
+}
+
+fn run_array_table(table: &str) -> usize {
+    let mut checked = 0;
+    for group in table.split("\n\n") {
+        let mut store = kevy_store::Store::new();
+        for line in group.lines() {
+            let (cmd, want) = line.split_once("\t=>\t").expect("a command, then its reply");
+            let argv: Vec<Vec<u8>> = cmd.split('\t').map(unescape).collect();
+            let verb = argv[0].to_ascii_uppercase();
+            let mut out = Vec::new();
+            let argv = kevy_resp::Argv::from(argv);
+            if kevy_verbs::exec(&mut store, &verb, &argv, &mut out).is_none() {
+                // the rest of the group depends on what this command did
+                break;
+            }
+            if verb == b"ARINFO" && want.starts_with('*') {
+                continue;
+            }
+            assert_eq!(
+                String::from_utf8_lossy(&out),
+                String::from_utf8_lossy(&unescape(want)),
+                "{cmd}"
+            );
+            checked += 1;
+        }
+    }
+    checked
+}

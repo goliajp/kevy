@@ -196,6 +196,7 @@ fn dispatch_with_proto<A: ArgvView + ?Sized>(
     }
     if proto_v3 {
         kevy_verbs::cmd::stream_resp3(cmd, out, mark);
+        kevy_verbs::cmd::array_resp3(cmd, out, mark);
     }
     // Post-write: trim back under `maxmemory` per the active policy. Gated on
     // both `maxmemory > 0` (the F3 hoist) and `is_grow` so the default unlimited

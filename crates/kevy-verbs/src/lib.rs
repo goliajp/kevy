@@ -29,6 +29,12 @@ use kevy_store::{Store, StreamId};
 
 pub mod aof;
 pub mod args;
+mod array;
+mod array_num;
+mod array_query;
+mod array_re;
+mod array_read;
+mod array_resp3;
 mod bitfield;
 mod bitmap;
 pub mod cmd;
@@ -422,6 +428,15 @@ fn exec_collections<A: ArgvView + ?Sized>(
         return Some(e);
     }
     if let Some(e) = keyspace::exec(verb, store, args, out) {
+        return Some(e);
+    }
+    if let Some(e) = array::exec(verb, store, args, out) {
+        return Some(e);
+    }
+    if let Some(e) = array_read::exec(verb, store, args, out) {
+        return Some(e);
+    }
+    if let Some(e) = array_query::exec(verb, store, args, out) {
         return Some(e);
     }
     #[cfg(feature = "streams-geo")]

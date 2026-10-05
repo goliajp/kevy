@@ -251,6 +251,17 @@ pub enum Value {
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     Stream(Arc<crate::stream::StreamData>),
+    /// An array: values at sparse `u64` indices, and the insert cursor.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.arset(b"a", 1_000_000, &[b"v".as_slice()])?;
+    /// let mut n = 0;
+    /// s.snapshot_each(|_, v, _| n += matches!(v, kevy_store::Value::Array(a) if a.len() == 1_000_001) as u8);
+    /// assert_eq!(n, 1);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
+    Array(Arc<crate::array::ArrayData>),
     /// Valkey-orthodox encoding switch: tiny sets (1-N
     /// short members) live inline in 24 bytes instead of behind
     /// `Arc<SetData>` — matches valkey's `OBJ_ENCODING_LISTPACK` for
@@ -471,6 +482,7 @@ impl Value {
             Value::Set(_) | Value::SegSet(_) | Value::SmallSetInline(_) => "set",
             Value::ZSet(_) | Value::SegZSet(_) | Value::SmallZSetInline(_) => "zset",
             Value::Stream(_) => "stream",
+            Value::Array(_) => "array",
             // Stage-1 funnel: TYPE (and SCAN's TYPE filter) answer from
             // the tag — a cold key never pays a pread for its type.
             Value::Cold(c) => c.type_name(),

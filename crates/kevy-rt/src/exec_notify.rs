@@ -167,6 +167,7 @@ fn class_enabled(class: NotifyKind, flags: &NotificationFlags) -> bool {
         NotifyKind::Hash => NotificationFlags::HASH,
         NotifyKind::Zset => NotificationFlags::ZSET,
         NotifyKind::Stream => NotificationFlags::STREAM,
+        NotifyKind::Array => NotificationFlags::ARRAY,
         // a class with no flag here has no way to be switched on, so it
         // publishes nothing
         _ => return false,

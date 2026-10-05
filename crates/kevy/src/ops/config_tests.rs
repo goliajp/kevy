@@ -14,16 +14,22 @@ fn run(verb: &[u8], rest: &[&[u8]]) -> Vec<u8> {
 }
 
 #[test]
-fn glob_matcher_handles_star_and_literal() {
-    assert!(glob_match(b"*", b"anything"));
-    assert!(glob_match(b"max*", b"maxmemory"));
-    assert!(glob_match(b"max*", b"maxmemory-policy"));
-    assert!(glob_match(b"*memory*", b"maxmemory-policy"));
-    assert!(glob_match(b"port", b"port"));
-    assert!(!glob_match(b"port", b"ports"));
-    assert!(!glob_match(b"max*", b"min-memory"));
-    assert!(glob_match(b"", b""));
-    assert!(!glob_match(b"", b"x"));
+fn config_get_patterns_take_the_full_glob_ignoring_case() {
+    let names = |pat: &[u8]| {
+        let out = String::from_utf8(run(b"CONFIG", &[b"GET", pat])).unwrap();
+        // after the header: `$len key $len value` per pair
+        let lines: Vec<&str> = out.split("\r\n").skip(1).collect();
+        let mut keys: Vec<String> =
+            lines.as_chunks::<4>().0.iter().map(|p| p[1].to_string()).collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(names(b"maxmemor?"), ["maxmemory"]);
+    assert_eq!(names(b"P[o]RT"), ["port"]);
+    assert_eq!(names(b"port"), ["port"]);
+    assert!(names(b"ports").is_empty());
+    // many stars and no match: answered by the iterative matcher, not by backtracking over every split
+    assert!(names(b"*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*!").is_empty());
 }
 
 #[test]

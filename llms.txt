@@ -35,7 +35,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - [WASM / browser](docs/wasm.md) · [Electron apps](docs/electron.md) · [Tauri apps](docs/tauri.md) · [IoT / embedded tiers](docs/iot.md)
 - [Error contract](docs/error-replies.md) · [Tuning](docs/tuning.md)
 
-## Verbs (268 total)
+## Verbs (286 total)
 
 ### scan
 
@@ -645,6 +645,63 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - `GEOSEARCHSTORE destination source FROMMEMBER member|FROMLONLAT longitude latitude BYRADIUS radius m|km|mi|ft|BYBOX width height m|km|mi|ft [ASC|DESC] [COUNT count [ANY]] [STOREDIST]` [write] — Run GEOSEARCH on source and store the hits into destination.
   - complexity: O(log N + C) to search, plus O(D + K log K) to rewrite the destination on its own shard
   - compat: differs: the destination is written on its own shard, so the source and destination may live on different cores and the write is not atomic with the read; a STOREDIST distance is computed in Redis's order with the platform's sin and cos, so it matches a Redis built for the same platform to the last digit, while Redis's own aarch64 Linux builds fuse multiply-adds and can differ there
+
+### array
+
+- `ARCOUNT key` [readonly] — Return the number of indices holding a value.
+  - complexity: O(1)
+  - compat: full
+- `ARDEL key index [index ...]` [write] — Clear values at indices; the key goes with its last value.
+  - complexity: O(N log C) for N indices
+  - compat: full
+- `ARDELRANGE key start end [start end ...]` [write] — Clear every value in one or more inclusive index ranges.
+  - complexity: O(C' + M) for the C' chunks touched and the M values removed, whatever the width of the ranges
+  - compat: full
+- `ARGET key index` [readonly] — Return the value at an index.
+  - complexity: O(1) when the chunks are contiguous, otherwise O(log C)
+  - compat: full
+- `ARGETRANGE key start end` [readonly] — Return every index of a range, nil where empty, descending when start > end.
+  - complexity: O(log C + W) for a range W wide, at most 1000000
+  - compat: full
+- `ARGREP key start end EXACT|MATCH|GLOB|RE pattern [EXACT|MATCH|GLOB|RE pattern ...] [AND | OR] [LIMIT count] [WITHVALUES] [NOCASE]` [readonly] — Return the indices in a range whose values match EXACT, MATCH, GLOB or RE predicates.
+  - complexity: O(log C + E·P) for E values present in the range and P the cost of the predicates on one value; a regular expression costs time linear in the value's length times the pattern's size
+  - compat: differs: a pattern that makes Redis 8.10 abort (an open-ended count followed by approximate-matching settings, such as a{2,-}) is answered, read as a{2,}
+- `ARINFO key [FULL]` [readonly] — Return the array's counts and layout.
+  - complexity: O(1)
+  - compat: differs: count, len and next-insert-index as Redis; slices, directory-size, super-dir-entries and slice-size describe this engine's layout (chunks of 256 slots, no super directory), and FULL reports every chunk as sparse
+- `ARINSERT key value [value ...]` [write] — Write values at the cursor and move it past them.
+  - complexity: O(N log C) for N values
+  - compat: full
+- `ARLASTITEMS key count [REV]` [readonly] — Return the values at the last count positions before the cursor.
+  - complexity: O(N log C) for N positions
+  - compat: full
+- `ARLEN key` [readonly] — Return the highest index holding a value, plus one.
+  - complexity: O(1)
+  - compat: full
+- `ARMGET key index [index ...]` [readonly] — Return the values at several indices.
+  - complexity: O(N log C) for N indices
+  - compat: full
+- `ARMSET key index value [index value ...]` [write] — Set several index and value pairs.
+  - complexity: O(N log C) for N pairs
+  - compat: full
+- `ARNEXT key` [readonly] — Return the index the next ARINSERT writes.
+  - complexity: O(1)
+  - compat: full
+- `AROP key start end SUM|MIN|MAX|AND|OR|XOR|USED|MATCH [value]` [readonly] — Sum, minimum, maximum, bitwise fold or count of the values in a range.
+  - complexity: O(log C + E) for E values present in the range
+  - compat: full
+- `ARRING key size value [value ...]` [write] — Keep the array a ring of a size and write values at the cursor, wrapping it.
+  - complexity: O(M log C) for M values; a change of ring size first rewrites the array, O(K log K) for the K values kept
+  - compat: full
+- `ARSCAN key start end [LIMIT count]` [readonly] — Return the index and value pairs present in a range.
+  - complexity: O(log C + E) for E values returned
+  - compat: full
+- `ARSEEK key index` [write] — Move the cursor of an existing array.
+  - complexity: O(1)
+  - compat: full
+- `ARSET key index value [value ...]` [write] — Write values at consecutive indices from a start.
+  - complexity: O(N log C) for N values
+  - compat: full
 
 ### connection
 

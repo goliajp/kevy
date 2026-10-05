@@ -50,6 +50,7 @@ mod aof_stage_off;
 mod aof_sync;
 mod aof_txn;
 mod aof_util;
+mod array_fmt;
 mod baseline;
 mod crc32c;
 mod dir_lock;
@@ -391,6 +392,8 @@ const _: () = {
 mod tests;
 #[cfg(test)]
 mod tests_aof;
+#[cfg(test)]
+mod tests_array;
 #[cfg(test)]
 mod tests_deadlines;
 #[cfg(test)]
