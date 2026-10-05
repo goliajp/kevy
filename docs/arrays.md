@@ -94,6 +94,12 @@ value is cleared, so an array costs the same whether its values sit at
 chunk and 24 bytes per value, plus the heap allocation of each value
 too long to be held inline.
 
+A value that spells a canonical integer (`42`, `-7`) or a canonical
+decimal whose double prints back as the same text (`1.5`, `1682.13`) is
+held as that number, as Redis holds it, in the same 24 bytes. Replies
+still show the text that was written, and `AROP` reads the number
+without parsing it.
+
 ## Persistence and replication
 
 Arrays are written to snapshots, to the AOF and to replicas like every
