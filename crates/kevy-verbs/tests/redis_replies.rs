@@ -239,7 +239,7 @@ fn arrays_match_redis() {
 #[test]
 fn array_regexes_match_redis() {
     let checked = run_array_table(include_str!("data/redis_array_re.txt"));
-    assert_eq!(checked, 896);
+    assert_eq!(checked, 914);
 }
 
 fn run_array_table(table: &str) -> usize {

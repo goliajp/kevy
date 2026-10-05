@@ -54,12 +54,25 @@ pub(super) fn parse(pat: &[u8], nocase: bool) -> Result<Parsed, String> {
         return Err("ERR regular expression is empty".into());
     }
     let flags = if nocase { ICASE } else { 0 };
-    let mut p =
-        Parser { s: pat, at: 0, depth: 0, flags, changed: false, groups: 0, refs: Vec::new() };
+    let mut p = Parser {
+        s: pat,
+        at: 0,
+        depth: 0,
+        flags,
+        changed: false,
+        groups: 0,
+        refs: Vec::new(),
+        approx: false,
+    };
     let fail = |why: Fail| format!("ERR invalid regular expression: {why}");
     let root = p.alt().map_err(fail)?;
     if p.depth > 0 {
         return Err(fail(PAREN));
+    }
+    // Redis's engine cannot combine back references with approximate
+    // matching, and says so before checking what the references name
+    if !p.refs.is_empty() && p.approx {
+        return Err(fail(BADPAT));
     }
     if p.refs.iter().any(|&n| n > p.groups) {
         return Err("ERR invalid regular expression: Invalid back reference".into());
@@ -91,6 +104,9 @@ struct Parser<'a> {
     groups: u32,
     /// The digit of every back reference met (`\0` counts as one).
     refs: Vec<u32>,
+    /// Whether a bound other than `{0}` carried approximate-matching
+    /// settings.
+    approx: bool,
 }
 
 impl Parser<'_> {
@@ -222,7 +238,7 @@ impl Parser<'_> {
         if min.is_some_and(|m| m > COUNT_MAX) || max.is_some_and(|m| m > COUNT_MAX) {
             return Err("Maximum repetition in {} larger than 255");
         }
-        self.approx_settings()?;
+        let approx = self.approx_settings()?;
         if self.at >= self.s.len() {
             return Err(BRACE);
         }
@@ -230,6 +246,7 @@ impl Parser<'_> {
             return Err(CONTENTS);
         }
         self.at += 1;
+        self.approx |= approx && (min, max) != (Some(0), Some(0));
         Ok(match (min, max) {
             (Some(0), Some(0)) => Node::Empty,
             (None, None) => Node::Rep(Box::new(atom), 1, Some(1)),
@@ -238,25 +255,27 @@ impl Parser<'_> {
     }
 
     /// The approximate-matching settings after a bound's counts, read and
-    /// dropped. Each part is read while at least two bytes are left.
-    fn approx_settings(&mut self) -> Result<(), Fail> {
-        let (mut counts, mut costs) = (false, false);
+    /// dropped; whether there was one. Each part is read while at least two
+    /// bytes are left.
+    fn approx_settings(&mut self) -> Result<bool, Fail> {
+        let (mut counts, mut costs, mut any) = (false, false, false);
         loop {
             let start = self.at;
             if !counts {
-                counts = self.approx_counts();
+                counts = self.approx_counts(&mut any);
             }
             if !costs {
-                costs = self.approx_costs()?;
+                costs = self.approx_costs(&mut any)?;
             }
             if self.at == start {
-                return Ok(());
+                return Ok(any || counts || costs);
             }
         }
     }
 
     /// The edit counts (`+n -n #n ~n`); whether one of `+ - #` was read.
-    fn approx_counts(&mut self) -> bool {
+    /// `any` is set by `~` too.
+    fn approx_counts(&mut self, any: &mut bool) -> bool {
         let mut counts = false;
         while self.at + 1 < self.s.len() {
             match self.s[self.at] {
@@ -268,6 +287,7 @@ impl Parser<'_> {
                 b'~' => {
                     self.at += 1;
                     self.number();
+                    *any = true;
                 }
                 b',' | b' ' => self.at += 1,
                 _ => break,
@@ -276,8 +296,9 @@ impl Parser<'_> {
         counts
     }
 
-    /// The edit costs (`ni nd ns`, `<n`); whether a cost was read.
-    fn approx_costs(&mut self) -> Result<bool, Fail> {
+    /// The edit costs (`ni nd ns`, `<n`); whether a cost was read. `any`
+    /// is set by `<` too.
+    fn approx_costs(&mut self, any: &mut bool) -> Result<bool, Fail> {
         let mut costs = false;
         while self.at + 1 < self.s.len() {
             match self.s[self.at] {
@@ -288,6 +309,7 @@ impl Parser<'_> {
                         self.at += 1;
                     }
                     self.number();
+                    *any = true;
                 }
                 b',' => {
                     self.at += 1;
