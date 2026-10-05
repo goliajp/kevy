@@ -90,13 +90,17 @@ kevy-cli -p 6004 ARGREP logs - + MATCH timeout GLOB "*disk*" AND NOCASE
 Values are held in chunks of 256 consecutive indices. A chunk is
 allocated only where an index holds a value, and goes away when its last
 value is cleared, so an array costs the same whether its values sit at
-0–999 or are spread up to 2^64−2. `used_memory` charges 88 bytes per
-chunk and 24 bytes per value, plus the heap allocation of each value
-too long to be held inline.
+0–999 or are spread up to 2^64−2. A value takes a 16-byte slot, which
+holds a string of up to 15 bytes or a number in place; a longer string
+adds an allocation of exactly its length. A chunk holding a single value
+costs its 32-byte directory entry and nothing else, so an array whose
+values sit far apart costs about 32 bytes a value; a chunk holding two or
+more adds 72 bytes for its bitmap block. `used_memory` counts slots,
+entries and blocks at these sizes.
 
 A value that spells a canonical integer (`42`, `-7`) or a canonical
 decimal whose double prints back as the same text (`1.5`, `1682.13`) is
-held as that number, as Redis holds it, in the same 24 bytes. Replies
+held as that number, as Redis holds it, in the same 16 bytes. Replies
 still show the text that was written, and `AROP` reads the number
 without parsing it.
 
