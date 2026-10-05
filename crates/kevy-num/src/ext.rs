@@ -166,6 +166,7 @@ impl LongDouble {
 /// assert_eq!(out, b"0.10000000000000000555");
 /// ```
 impl From<f64> for LongDouble {
+    #[inline]
     fn from(v: f64) -> LongDouble {
         let negative = v.is_sign_negative();
         let value = if v.is_nan() {

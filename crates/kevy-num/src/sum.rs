@@ -25,22 +25,165 @@ impl LongDouble {
     /// assert_eq!(LongDouble::sum([]), None);
     /// ```
     pub fn sum<I: IntoIterator<Item = LongDouble>>(values: I) -> Option<LongDouble> {
-        let mut it = values.into_iter();
-        let first = it.next()?;
-        let Some(mut exact) = Exact::start(first) else {
-            return Some(it.fold(first, |acc, x| acc + x));
-        };
-        for v in it.by_ref() {
-            if !exact.add(v) {
-                // not exact past this point: round from here on
-                return Some(it.fold(exact.value() + v, |acc, x| acc + x));
+        let mut s = LongDoubleSum::new();
+        values.into_iter().for_each(|v| s.add(v));
+        s.total()
+    }
+}
+
+/// A sum taking its values one at a time, for a caller that pushes them
+/// from its own loop: [`LongDouble::sum`] without an iterator to pull.
+///
+/// ```
+/// use kevy_num::{LongDouble, LongDoubleSum};
+/// let mut s = LongDoubleSum::new();
+/// for n in [1, 2, 3] {
+///     s.add(LongDouble::from_i64(n));
+/// }
+/// assert_eq!(s.total(), Some(LongDouble::from_i64(6)));
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct LongDoubleSum {
+    /// The exact sum, while `rounded` is `None`.
+    exact: Exact,
+    /// The rounded sum, from the first value that left the exact path.
+    rounded: Option<LongDouble>,
+    any: bool,
+    /// Whether the next value may take [`LongDoubleSum::quick`]: the sum is
+    /// still exact and at most 2^64 in magnitude.
+    fast: bool,
+}
+
+impl Default for LongDoubleSum {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LongDoubleSum {
+    /// No values yet.
+    ///
+    /// ```
+    /// assert_eq!(kevy_num::LongDoubleSum::new().total(), None);
+    /// ```
+    #[must_use]
+    pub const fn new() -> Self {
+        LongDoubleSum { exact: Exact::EMPTY, rounded: None, any: false, fast: false }
+    }
+
+    /// Add `v` after every value added so far.
+    ///
+    /// ```
+    /// use kevy_num::{LongDouble, LongDoubleSum};
+    /// let mut s = LongDoubleSum::new();
+    /// s.add(LongDouble::from(0.5));
+    /// assert_eq!(s.total(), Some(LongDouble::from(0.5)));
+    /// ```
+    #[inline]
+    pub fn add(&mut self, v: LongDouble) {
+        if let Some(acc) = &mut self.rounded {
+            *acc = *acc + v;
+        } else if !self.exact.add(v) {
+            // not exact past this point: round from here on (the first
+            // value itself, when it is an infinity or a NaN)
+            self.rounded = Some(if self.any { self.exact.value() + v } else { v });
+        }
+        self.any = true;
+        self.fast = self.rounded.is_none() && self.exact.acc.unsigned_abs() <= 1 << 64;
+    }
+
+    /// [`LongDoubleSum::add`] for a double, without building the long
+    /// double first.
+    ///
+    /// ```
+    /// use kevy_num::{LongDouble, LongDoubleSum};
+    /// let mut s = LongDoubleSum::new();
+    /// s.add_f64(0.5);
+    /// s.add_f64(-0.25);
+    /// assert_eq!(s.total(), Some(LongDouble::from(0.25)));
+    /// ```
+    #[inline(always)]
+    pub fn add_f64(&mut self, v: f64) {
+        let bits = v.to_bits();
+        let field = (bits >> 52) & 0x7ff;
+        // a normal, nonzero double straight to the exact sum
+        if field != 0 && field != 0x7ff {
+            let m = (bits & ((1 << 52) - 1)) | (1 << 52);
+            if self.quick(v.is_sign_negative(), m, field as i64 - 1075) {
+                return;
             }
         }
-        Some(exact.value())
+        self.add_slow(LongDouble::from(v));
+    }
+
+    /// [`LongDoubleSum::add`] for an integer.
+    ///
+    /// ```
+    /// use kevy_num::{LongDouble, LongDoubleSum};
+    /// let mut s = LongDoubleSum::new();
+    /// s.add_i64(i64::MIN);
+    /// s.add_i64(1);
+    /// assert_eq!(s.total(), Some(LongDouble::from_i64(i64::MIN + 1)));
+    /// ```
+    #[inline(always)]
+    pub fn add_i64(&mut self, n: i64) {
+        if n != 0 && self.quick(n < 0, n.unsigned_abs(), 0) {
+            return;
+        }
+        self.add_slow(LongDouble::from_i64(n));
+    }
+
+    /// The common step, kept small enough to inline into a caller's loop:
+    /// `±m · 2^e` (`m` nonzero) onto an exact sum of at most 2^64, at or
+    /// below its scale. False, changing nothing, for anything else.
+    ///
+    /// A scale is set only by a nonzero value, so by the time this can
+    /// apply, `any` is set and `negative_zero` is clear for good.
+    #[inline(always)]
+    fn quick(&mut self, negative: bool, m: u64, e: i64) -> bool {
+        let tz = m.trailing_zeros();
+        let (m, e) = (m >> tz, e + i64::from(tz));
+        let x = &mut self.exact;
+        if !self.fast || e < x.scale || e - x.scale >= 63 {
+            return false;
+        }
+        // |acc| <= 2^64 and term < 2^116: no overflow
+        let term = i128::from(m) << (e - x.scale);
+        let next = if negative { x.acc - term } else { x.acc + term };
+        // inside [-2^64, 2^64): a long double outright, and still fast
+        if (next as u128).wrapping_add(1 << 64) >> 65 != 0 {
+            return false;
+        }
+        x.acc = next;
+        true
+    }
+
+    /// [`LongDoubleSum::add`], out of the callers' loops.
+    #[cold]
+    #[inline(never)]
+    fn add_slow(&mut self, v: LongDouble) {
+        self.add(v);
+    }
+
+    /// The sum; `None` when nothing was added.
+    ///
+    /// ```
+    /// use kevy_num::{LongDouble, LongDoubleSum};
+    /// let mut s = LongDoubleSum::new();
+    /// s.add(LongDouble::from_i64(-4));
+    /// assert_eq!(s.total(), Some(LongDouble::from_i64(-4)));
+    /// ```
+    #[must_use]
+    pub fn total(&self) -> Option<LongDouble> {
+        if !self.any {
+            return None;
+        }
+        Some(self.rounded.unwrap_or_else(|| self.exact.value()))
     }
 }
 
 /// The running sum while it is exact.
+#[derive(Clone, Copy, Debug)]
 struct Exact {
     /// The sum in units of `2^scale`.
     acc: i128,
@@ -50,23 +193,47 @@ struct Exact {
 }
 
 impl Exact {
-    /// Begin with `v`; `None` when it is an infinity or a NaN.
-    fn start(v: LongDouble) -> Option<Exact> {
-        let mut x = Exact { acc: 0, scale: i64::MAX, negative_zero: true };
-        x.add(v).then_some(x)
-    }
+    /// The sum of nothing.
+    const EMPTY: Exact = Exact { acc: 0, scale: i64::MAX, negative_zero: true };
 
     /// Add `v`; false, leaving the sum as it was, when the result would
     /// not be exact or `v` is not finite.
+    #[inline]
     fn add(&mut self, v: LongDouble) -> bool {
-        let (m, e) = match v.value {
+        match v.value {
             Value::Zero => {
                 self.negative_zero &= v.negative;
+                true
+            }
+            Value::Finite { m, e } => self.add_parts(v.negative, m, e),
+            _ => false,
+        }
+    }
+
+    /// Add `±m · 2^e`, `m` nonzero.
+    #[inline]
+    fn add_parts(&mut self, negative: bool, m: u64, e: i64) -> bool {
+        let tz = m.trailing_zeros();
+        let (m, e) = (m >> tz, e + i64::from(tz));
+        // the usual step: no lower scale, a shift that cannot overflow
+        if e >= self.scale && e - self.scale < 63 {
+            let term = i128::from(m) << (e - self.scale);
+            let next =
+                if negative { self.acc.checked_sub(term) } else { self.acc.checked_add(term) };
+            let Some(next) = next else { return false };
+            // below 2^64 the sum is a long double outright
+            if next.unsigned_abs() >> 64 == 0 || representable(next, self.scale) {
+                self.acc = next;
+                self.negative_zero = false;
                 return true;
             }
-            Value::Finite { m, e } => (m >> m.trailing_zeros(), e + i64::from(m.trailing_zeros())),
-            _ => return false,
-        };
+            return false;
+        }
+        self.add_rescaled(negative, m, e)
+    }
+
+    /// [`Exact::add`] for a value below the current scale, or far above it.
+    fn add_rescaled(&mut self, negative: bool, m: u64, e: i64) -> bool {
         // bring the sum and the addend to the lower of the two scales
         let (mut acc, scale) = (self.acc, self.scale.min(e));
         if acc != 0 && self.scale > scale {
@@ -81,7 +248,7 @@ impl Exact {
             return false;
         }
         let term = i128::from(m) << up;
-        let next = if v.negative { acc - term } else { acc + term };
+        let next = if negative { acc - term } else { acc + term };
         if !representable(next, scale) {
             return false;
         }
@@ -175,6 +342,33 @@ mod tests {
             let slow = vals.iter().copied().reduce(|a, b| a + b).unwrap();
             let fast = LongDouble::sum(vals.iter().copied()).unwrap();
             assert!(same(fast, slow), "round {round}: {vals:?}: {fast:?} vs {slow:?}");
+        }
+    }
+
+    #[test]
+    fn the_direct_entries_sum_as_add_does() {
+        let mut r = Rng(0x1234_5678_9ABC_DEF1);
+        for _ in 0..20_000 {
+            let n = 1 + (r.next() % 40) as usize;
+            let (mut direct, mut general) =
+                (super::LongDoubleSum::new(), super::LongDoubleSum::new());
+            for _ in 0..n {
+                if r.next() & 1 == 0 {
+                    let x = match r.next() % 4 {
+                        0 => f64::from_bits(r.next()),
+                        1 => (r.next() % 1000) as f64 + 0.5,
+                        2 => f64::from_bits(r.next() % 4096),
+                        _ => -((r.next() % 100) as f64) * 0.1,
+                    };
+                    direct.add_f64(x);
+                    general.add(LongDouble::from(x));
+                } else {
+                    let x = r.next() as i64 >> (r.next() % 64);
+                    direct.add_i64(x);
+                    general.add(LongDouble::from_i64(x));
+                }
+            }
+            assert_eq!(direct.total(), general.total());
         }
     }
 

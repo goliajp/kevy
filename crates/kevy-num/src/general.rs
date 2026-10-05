@@ -81,6 +81,7 @@ impl LongDouble {
     /// assert_eq!(out, b"-9223372036854775808");
     /// ```
     #[must_use]
+    #[inline]
     pub fn from_i64(n: i64) -> LongDouble {
         let value = match n.unsigned_abs() {
             0 => Value::Zero,

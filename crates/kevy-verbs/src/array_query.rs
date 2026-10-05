@@ -7,7 +7,7 @@
 //! result with 17 significant digits — the arithmetic Redis does, so the
 //! same values give the same text.
 
-use kevy_num::LongDouble;
+use kevy_num::{LongDouble, LongDoubleSum};
 use kevy_resp::{
     ArgvView, encode_array_len, encode_bulk, encode_error, encode_integer, encode_null_bulk,
 };
@@ -93,25 +93,45 @@ fn arop<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) {
         };
     };
     // ascending from a, or descending from a when a is above b
-    let walk = || {
-        let mut span = arr.range(a.min(b), a.max(b));
-        core::iter::from_fn(move || if a <= b { span.next() } else { span.next_back() })
-            .map(|(_, v)| v)
-    };
+    let vals = arr.values(a.min(b), a.max(b));
+    let want = (op == Op::Match).then(|| &args[5][..]);
+    if a <= b { fold(op, vals, want, out) } else { fold(op, vals.rev(), want, out) }
+}
+
+/// `op` over `vals` in their order; `want` is `MATCH`'s value.
+fn fold<'a>(
+    op: Op,
+    vals: impl Iterator<Item = ArrayValue<'a>>,
+    want: Option<&[u8]>,
+    out: &mut Vec<u8>,
+) {
     match op {
-        Op::Used => emit_u64(out, walk().count() as u64),
+        Op::Used => emit_u64(out, vals.count() as u64),
         Op::Match => {
             let mut text = Vec::new();
-            let same = walk().filter(|&v| array_text(v, &mut text) == &args[5][..]).count();
+            let same = vals.filter(|&v| Some(array_text(v, &mut text)) == want).count();
             emit_u64(out, same as u64);
         }
-        Op::And | Op::Or | Op::Xor => match int_fold(op, walk()) {
+        Op::And | Op::Or | Op::Xor => match int_fold(op, vals) {
             Some(n) => encode_integer(out, n),
             None => encode_null_bulk(out),
         },
+        Op::Sum => {
+            let mut sum = LongDoubleSum::new();
+            vals.for_each(|v| match v {
+                ArrayValue::Int(n) => sum.add_i64(n),
+                ArrayValue::Real { value, .. } => sum.add_f64(value),
+                bytes => {
+                    if let Some((x, _)) = crate::array_num::number(bytes) {
+                        sum.add(x);
+                    }
+                }
+            });
+            emit_real(out, sum.total());
+        }
         _ => {
-            let nums = walk().filter_map(|v| crate::array_num::number(v).map(|(x, _)| x));
-            emit_real(out, if op == Op::Sum { LongDouble::sum(nums) } else { real_fold(op, nums) });
+            let nums = vals.filter_map(|v| crate::array_num::number(v).map(|(x, _)| x));
+            emit_real(out, real_fold(op, nums));
         }
     }
 }

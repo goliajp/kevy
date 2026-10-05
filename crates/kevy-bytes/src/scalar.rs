@@ -101,6 +101,7 @@ impl Scalar {
         Scalar { num: Num { bits: v.to_bits(), _pad: [0; 15], tag } }
     }
 
+    #[inline]
     fn tag(&self) -> u8 {
         // SAFETY: every variant is 24 initialised bytes with its tag at
         // offset 23, which is where `Num::tag` sits.
@@ -113,6 +114,7 @@ impl Scalar {
     /// use kevy_bytes::{Scalar, ScalarRef};
     /// assert_eq!(Scalar::bytes(b"").get(), ScalarRef::Bytes(b""));
     /// ```
+    #[inline]
     pub fn get(&self) -> ScalarRef<'_> {
         match self.tag() {
             // SAFETY: a number tag is only written by `int` / `real`, which
