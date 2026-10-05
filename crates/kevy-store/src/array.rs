@@ -150,6 +150,23 @@ impl ArrayData {
         self.items.range(lo, hi).map(|(i, v)| (i, v.get()))
     }
 
+    /// The values at `lo..=hi` in index order, without their indices;
+    /// reverse it for descending. A walk that needs no index pays per
+    /// chunk for finding the values, not per value.
+    ///
+    /// ```
+    /// # let mut s = kevy_store::Store::new();
+    /// s.arset(b"a", 2, &[b"x".as_slice()])?;
+    /// s.arset(b"a", 900, &[b"7".as_slice()])?;
+    /// let a = s.array(b"a")?.expect("created");
+    /// let back: Vec<_> = a.values(0, 1000).rev().collect();
+    /// assert_eq!(back, [kevy_store::ArrayValue::Int(7), kevy_store::ArrayValue::Bytes(b"x")]);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
+    pub fn values(&self, lo: u64, hi: u64) -> impl DoubleEndedIterator<Item = ArrayValue<'_>> {
+        self.items.runs(lo, hi).flat_map(|run| run.iter().map(Scalar::get))
+    }
+
     /// Bytes the array holds on the heap: chunks, value slots and the
     /// values that do not fit a slot.
     pub(crate) fn weight(&self) -> u64 {
