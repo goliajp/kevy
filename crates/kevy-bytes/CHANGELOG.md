@@ -9,7 +9,7 @@ this crate adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- `Scalar`: a 24-byte slot holding a byte string as `SmallBytes` does, or an
+- `Scalar`: a 16-byte slot holding a byte string (inline up to 15 bytes), or an
   `i64`, or an `f64` with a flag for a trailing `.0` in its text. The numbers
   use tag bytes the byte string never writes, so they cost no extra space and
   no allocation. `ScalarRef` is what `Scalar::get` borrows.
