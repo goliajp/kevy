@@ -15,23 +15,22 @@
 //! two neighbouring leaves are merged once one of them is under a quarter
 //! full and both fit in one leaf.
 
-use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::slots::Slots;
+use crate::body::Body;
 
 /// Chunks per leaf.
 const LEAF: usize = 256;
 
 pub(crate) struct Chunk<V> {
     pub(crate) id: u64,
-    pub(crate) slots: Arc<Slots<V>>,
+    pub(crate) body: Body<V>,
 }
 
-impl<V> Clone for Chunk<V> {
+impl<V: Clone> Clone for Chunk<V> {
     fn clone(&self) -> Self {
-        Self { id: self.id, slots: Arc::clone(&self.slots) }
+        Self { id: self.id, body: self.body.clone() }
     }
 }
 
@@ -48,7 +47,7 @@ pub(crate) struct Dir<V> {
     added: usize,
 }
 
-impl<V> Clone for Dir<V> {
+impl<V: Clone> Clone for Dir<V> {
     fn clone(&self) -> Self {
         Self {
             leaves: self.leaves.clone(),
@@ -159,8 +158,9 @@ impl<V> Dir<V> {
         let Pos(li, at) = p;
         let id = c.id;
         if self.leaves.is_empty() {
-            self.leaves.push(vec![c]);
-            self.firsts.push(id);
+            // exactly one of each: most arrays never grow past one leaf
+            self.leaves = vec![vec![c]];
+            self.firsts = vec![id];
             return Pos(0, 0);
         }
         let n = self.leaves.len();
@@ -330,7 +330,7 @@ impl<V> Dir<V> {
         let all: Vec<&Chunk<V>> = self.leaves.iter().flatten().collect();
         assert_eq!(all.len(), self.len);
         assert!(all.windows(2).all(|w| w[0].id < w[1].id), "chunks sorted");
-        assert!(all.iter().all(|c| c.slots.len() > 0), "no empty chunk");
+        assert!(all.iter().all(|c| c.body.len() > 0), "no empty chunk");
         all
     }
 

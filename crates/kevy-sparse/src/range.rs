@@ -1,7 +1,8 @@
 //! [`Range`]: the values of an index span, walked from either end.
 
+use crate::body::Body;
 use crate::dir::{Dir, Span};
-use crate::slots::{Down, SHIFT, SLOTS, Slots, Up};
+use crate::slots::{Down, SHIFT, SLOTS, Up};
 use crate::split;
 
 /// The values at an index span, `(index, value)`, ascending; iterate it
@@ -23,8 +24,8 @@ pub struct Range<'a, V> {
     lo: u64,
     hi: u64,
     done: bool,
-    front: Option<(u64, &'a Slots<V>, Up<'a, V>)>,
-    back: Option<(u64, &'a Slots<V>, Down<'a, V>)>,
+    front: Option<(u64, &'a Body<V>, Up<'a, V>)>,
+    back: Option<(u64, &'a Body<V>, Down<'a, V>)>,
 }
 
 impl<'a, V> Range<'a, V> {
@@ -34,18 +35,18 @@ impl<'a, V> Range<'a, V> {
     }
 
     /// The front's next chunk: the span's first, or else the back's.
-    fn front_chunk(&mut self) -> Option<(u64, &'a Slots<V>)> {
+    fn front_chunk(&mut self) -> Option<(u64, &'a Body<V>)> {
         if let Some(c) = self.chunks.first() {
             self.chunks.pop_first();
-            return Some((c.id, &*c.slots));
+            return Some((c.id, &c.body));
         }
         self.back.as_ref().map(|&(id, slots, _)| (id, slots))
     }
 
-    fn back_chunk(&mut self) -> Option<(u64, &'a Slots<V>)> {
+    fn back_chunk(&mut self) -> Option<(u64, &'a Body<V>)> {
         if let Some(c) = self.chunks.last() {
             self.chunks.pop_last();
-            return Some((c.id, &*c.slots));
+            return Some((c.id, &c.body));
         }
         self.front.as_ref().map(|&(id, slots, _)| (id, slots))
     }
@@ -63,7 +64,7 @@ impl<'a, V> Iterator for Range<'a, V> {
                     break;
                 }
                 let from = if id == lo_id { lo_off } else { 0 };
-                self.front = Some((id, slots, Up::new(slots, from)));
+                self.front = Some((id, slots, slots.up(from)));
             }
             let (id, _, up) = self.front.as_mut().expect("set above");
             let Some((off, v)) = up.next() else {
@@ -96,7 +97,7 @@ impl<V> DoubleEndedIterator for Range<'_, V> {
                     break;
                 }
                 let from = if id == hi_id { hi_off } else { (SLOTS - 1) as u32 };
-                self.back = Some((id, slots, Down::new(slots, from)));
+                self.back = Some((id, slots, slots.down(from)));
             }
             let (id, _, down) = self.back.as_mut().expect("set above");
             let Some((off, v)) = down.next() else {

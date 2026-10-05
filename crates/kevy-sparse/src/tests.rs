@@ -26,6 +26,12 @@ impl Rng {
 
 const TOP: u64 = u64::MAX - 1;
 
+/// Whether two chunk bodies share one copy-on-write box.
+fn same_shared<V>(a: &crate::body::Body<V>, b: &crate::body::Body<V>) -> bool {
+    use crate::body::Body::Many;
+    matches!((a, b), (Many(x), Many(y)) if alloc::sync::Arc::ptr_eq(x, y))
+}
+
 /// `a.range(lo, hi)` collected, cut one item past everything `a` holds: a
 /// walk that cannot stop fails the comparison instead of filling memory.
 fn read<V: Copy>(a: &SparseArray<V>, lo: u64, hi: u64) -> Vec<(u64, V)> {
@@ -52,7 +58,9 @@ fn check<V: Copy + PartialEq + core::fmt::Debug>(a: &SparseArray<V>, m: &BTreeMa
     assert_eq!(a.count(), m.len() as u64);
     assert_eq!(a.len(), m.keys().next_back().map_or(0, |k| k + 1));
     assert_eq!(read(a, 0, TOP), m.iter().map(|(k, v)| (*k, *v)).collect::<Vec<_>>());
-    a.dir.checked();
+    let blocks =
+        a.dir.checked().iter().filter(|c| matches!(c.body, crate::body::Body::Many(_))).count();
+    assert_eq!(a.blocks(), blocks, "the block count");
 }
 
 /// `lo..=hi` read from both ends at once, in a random interleaving.
@@ -133,7 +141,7 @@ fn a_clone_shares_until_written_and_never_sees_the_writes() {
         .dir
         .checked()
         .into_iter()
-        .filter(|c| theirs.iter().any(|f| alloc::sync::Arc::ptr_eq(&f.slots, &c.slots)));
+        .filter(|c| theirs.iter().any(|f| same_shared(&f.body, &c.body)));
     // chunk 0 written, chunks 1 and 4 trimmed, the top chunk new; 5, 6, 7 untouched
     assert_eq!(shared.count(), 3, "only the written chunks were copied");
     assert_eq!(a.chunks(), 7);

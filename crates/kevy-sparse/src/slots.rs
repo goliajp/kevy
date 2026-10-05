@@ -47,6 +47,11 @@ impl<V> Slots<V> {
             return Some(core::mem::replace(&mut self.vals[at], v));
         }
         self.bits[(off >> 6) as usize] |= 1 << (off & 63);
+        // a chunk's first value takes a slot of its own, not the four a
+        // vector reserves by default: sparse arrays hold one per chunk
+        if self.vals.capacity() == 0 {
+            self.vals.reserve_exact(1);
+        }
         self.vals.insert(at, v);
         None
     }
@@ -112,7 +117,7 @@ impl<V> Slots<V> {
 /// A walk up one chunk's occupied slots, each step a bit taken off a
 /// word and the next value in line: no rank is recounted per value.
 pub(crate) struct Up<'a, V> {
-    bits: &'a [u64; WORDS],
+    bits: [u64; WORDS],
     vals: &'a [V],
     w: usize,
     word: u64,
@@ -124,7 +129,16 @@ impl<'a, V> Up<'a, V> {
     pub(crate) fn new(s: &'a Slots<V>, from: u32) -> Self {
         let w = (from >> 6) as usize;
         let word = s.bits[w] & (!0 << (from & 63));
-        Up { bits: &s.bits, vals: &s.vals, w, word, pos: s.rank(from) }
+        Up { bits: s.bits, vals: &s.vals, w, word, pos: s.rank(from) }
+    }
+
+    /// Over a chunk holding one value at `off`, from `from` upward.
+    pub(crate) fn one(off: u32, v: &'a V, from: u32) -> Self {
+        let bits = one_bit(off);
+        let w = (from >> 6) as usize;
+        let word = bits[w] & (!0 << (from & 63));
+        // the one value is the first found, if the mask kept it
+        Up { bits, vals: core::slice::from_ref(v), w, word, pos: 0 }
     }
 
     pub(crate) fn next(&mut self) -> Option<(u32, &'a V)> {
@@ -144,7 +158,7 @@ impl<'a, V> Up<'a, V> {
 
 /// [`Up`], downward.
 pub(crate) struct Down<'a, V> {
-    bits: &'a [u64; WORDS],
+    bits: [u64; WORDS],
     vals: &'a [V],
     w: usize,
     word: u64,
@@ -158,7 +172,16 @@ impl<'a, V> Down<'a, V> {
         let w = (from >> 6) as usize;
         let word = s.bits[w] & (!0 >> (63 - (from & 63)));
         let pos = s.rank(from) + usize::from(s.has(from));
-        Down { bits: &s.bits, vals: &s.vals, w, word, pos }
+        Down { bits: s.bits, vals: &s.vals, w, word, pos }
+    }
+
+    /// Over a chunk holding one value at `off`, from `from` downward.
+    pub(crate) fn one(off: u32, v: &'a V, from: u32) -> Self {
+        let bits = one_bit(off);
+        let w = (from >> 6) as usize;
+        let word = bits[w] & (!0 >> (63 - (from & 63)));
+        let pos = usize::from(off <= from);
+        Down { bits, vals: core::slice::from_ref(v), w, word, pos }
     }
 
     pub(crate) fn next(&mut self) -> Option<(u32, &'a V)> {
@@ -174,6 +197,13 @@ impl<'a, V> Down<'a, V> {
         self.pos -= 1;
         Some(((self.w as u32) << 6 | top, &self.vals[self.pos]))
     }
+}
+
+/// A bitmap with only `off` set.
+fn one_bit(off: u32) -> [u64; WORDS] {
+    let mut bits = [0; WORDS];
+    bits[(off >> 6) as usize] = 1 << (off & 63);
+    bits
 }
 
 /// The bits of word `w` that fall in `lo..=hi`.

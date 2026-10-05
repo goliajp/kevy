@@ -29,10 +29,12 @@ pub const ARRAY_MAX_INDEX: u64 = u64::MAX - 1;
 /// ```
 pub const ARRAY_CHUNK_SLOTS: u64 = kevy_sparse::CHUNK_SLOTS;
 
-/// What one chunk costs beside its values: its directory entry (16), the
-/// shared box header (16), the bitmap (32) and the value vector's header
-/// (24).
-const CHUNK_BYTES: u64 = 88;
+/// What a chunk's directory entry costs: a chunk holding one value keeps
+/// that value in it.
+const ENTRY_BYTES: u64 = 32;
+/// What a chunk costs more once it holds two values: the shared box header
+/// (16), the bitmap (32) and the value vector's header (24).
+const BLOCK_BYTES: u64 = 72;
 
 /// The value of an array key.
 ///
@@ -171,7 +173,8 @@ impl ArrayData {
     /// values that do not fit a slot.
     pub(crate) fn weight(&self) -> u64 {
         let slots = self.items.count().saturating_mul(core::mem::size_of::<Scalar>() as u64);
-        (self.items.chunks() as u64).saturating_mul(CHUNK_BYTES) + slots + self.heap
+        let entries = (self.items.chunks() as u64).saturating_mul(ENTRY_BYTES);
+        entries + (self.items.blocks() as u64).saturating_mul(BLOCK_BYTES) + slots + self.heap
     }
 
     /// Set index `i`; whether it was empty.

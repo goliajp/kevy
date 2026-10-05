@@ -29,12 +29,12 @@ impl<'a, V> Runs<'a, V> {
     }
 
     /// The part of chunk `id` inside the span.
-    fn part(&self, id: u64, slots: &'a crate::slots::Slots<V>) -> &'a [V] {
+    fn part(&self, id: u64, body: &'a crate::body::Body<V>) -> &'a [V] {
         let (lo_id, lo_off) = split(self.lo);
         let (hi_id, hi_off) = split(self.hi);
         let from = if id == lo_id { lo_off } else { 0 };
         let to = if id == hi_id { hi_off } else { (SLOTS - 1) as u32 };
-        slots.span_values(from, to)
+        body.span_values(from, to)
     }
 }
 
@@ -45,7 +45,7 @@ impl<'a, V> Iterator for Runs<'a, V> {
         loop {
             let c = self.chunks.first()?;
             self.chunks.pop_first();
-            let run = self.part(c.id, &c.slots);
+            let run = self.part(c.id, &c.body);
             if !run.is_empty() {
                 return Some(run);
             }
@@ -58,7 +58,7 @@ impl<V> DoubleEndedIterator for Runs<'_, V> {
         loop {
             let c = self.chunks.last()?;
             self.chunks.pop_last();
-            let run = self.part(c.id, &c.slots);
+            let run = self.part(c.id, &c.body);
             if !run.is_empty() {
                 return Some(run);
             }

@@ -10,16 +10,18 @@
 //! # Why this shape
 //!
 //! * **Empty slots inside a live chunk cost one bit**, not the size of an
-//!   `Option<V>`; a chunk with one value is 32 bytes of bitmap.
+//!   `Option<V>`; a chunk with a single value has no bitmap at all and
+//!   keeps the value in its directory entry.
 //! * **Index order is the storage order.** Range reads walk the chunk
 //!   vector and the bitmaps forwards or backwards without sorting or
 //!   hashing anything.
 //! * **No directory proportional to the index space.** A value at index
 //!   10¹⁸ adds one chunk, the same as a value at index 0.
-//! * **Copy-on-write per chunk.** Chunks are behind [`Arc`]:
-//!   cloning an array copies the directory and bumps refcounts, and the
-//!   first write to a shared chunk copies that chunk alone (at most 256
-//!   values).
+//! * **Copy-on-write per chunk.** A chunk of two or more values is a
+//!   block behind [`Arc`](alloc::sync::Arc): cloning an array copies the
+//!   directory (and the single values held in it) and bumps refcounts, and
+//!   the first write to a shared block copies that block alone (at most
+//!   256 values).
 //!
 //! A chunk of 256 keeps the two costs that grow with it small: inserting
 //! a new value moves the values after it in its chunk, and a write to a
@@ -61,17 +63,17 @@
 
 extern crate alloc;
 
+mod body;
 mod dir;
 mod range;
 mod runs;
 mod slots;
 
-use alloc::sync::Arc;
-
+use body::Body;
 use dir::{Chunk, Dir};
 pub use range::Range;
 pub use runs::Runs;
-use slots::{SHIFT, SLOTS, Slots};
+use slots::{SHIFT, SLOTS};
 
 /// Slots per chunk: the unit [`SparseArray::chunks`] counts in.
 pub const CHUNK_SLOTS: u64 = SLOTS;
@@ -80,12 +82,14 @@ pub const CHUNK_SLOTS: u64 = SLOTS;
 pub struct SparseArray<V> {
     dir: Dir<V>,
     count: u64,
+    /// Chunks kept as a bitmap block rather than one value in place.
+    blocks: usize,
 }
 
-impl<V> Clone for SparseArray<V> {
+impl<V: Clone> Clone for SparseArray<V> {
     /// Shares every chunk; a later write copies only the chunk it touches.
     fn clone(&self) -> Self {
-        Self { dir: self.dir.clone(), count: self.count }
+        Self { dir: self.dir.clone(), count: self.count, blocks: self.blocks }
     }
 }
 
@@ -110,7 +114,7 @@ impl<V> SparseArray<V> {
     /// An empty array; allocates nothing.
     #[must_use]
     pub const fn new() -> Self {
-        Self { dir: Dir::new(), count: 0 }
+        Self { dir: Dir::new(), count: 0, blocks: 0 }
     }
 
     /// How many indices hold a value.
@@ -129,7 +133,7 @@ impl<V> SparseArray<V> {
     #[must_use]
     pub fn len(&self) -> u64 {
         self.dir.last().map_or(0, |c| {
-            let (top, _) = c.slots.prev_at((SLOTS - 1) as u32).expect("chunks are never empty");
+            let (top, _) = c.body.prev_at((SLOTS - 1) as u32).expect("chunks are never empty");
             (c.id << SHIFT) + u64::from(top) + 1
         })
     }
@@ -140,12 +144,32 @@ impl<V> SparseArray<V> {
         self.dir.len()
     }
 
+    /// How many of the [`chunks`](Self::chunks) are bitmap blocks: a chunk
+    /// holding one value keeps it in its directory entry, becomes a shared
+    /// block of its own once it holds two, and goes back when it is down to
+    /// one again. For memory accounting.
+    ///
+    /// ```
+    /// let mut a = kevy_sparse::SparseArray::new();
+    /// a.insert(0, 'a');
+    /// a.insert(1000, 'b');
+    /// assert_eq!((a.chunks(), a.blocks()), (2, 0));
+    /// a.insert(1, 'c');
+    /// assert_eq!((a.chunks(), a.blocks()), (2, 1));
+    /// a.remove(0);
+    /// assert_eq!((a.chunks(), a.blocks()), (2, 0));
+    /// ```
+    #[must_use]
+    pub fn blocks(&self) -> usize {
+        self.blocks
+    }
+
     /// The value at `i`.
     #[must_use]
     pub fn get(&self, i: u64) -> Option<&V> {
         let (id, off) = split(i);
         let p = self.dir.find(id).ok()?;
-        self.dir.at(p).slots.get(off)
+        self.dir.at(p).body.get(off)
     }
 
     /// The values at `lo..=hi` in index order, `(index, value)`; reverse it
@@ -174,11 +198,20 @@ impl<V: Clone> SparseArray<V> {
     pub fn insert(&mut self, i: u64, v: V) -> Option<V> {
         assert!(i < u64::MAX, "index u64::MAX is outside the array");
         let (id, off) = split(i);
-        let p = match self.dir.find(id) {
-            Ok(p) => p,
-            Err(p) => self.dir.insert(p, Chunk { id, slots: Arc::new(Slots::new()) }),
+        let old = match self.dir.find(id) {
+            Ok(p) => {
+                let body = &mut self.dir.at_mut(p).body;
+                let was_block = matches!(body, Body::Many(_));
+                let old = body.insert(off, v);
+                self.blocks += usize::from(!was_block && matches!(body, Body::Many(_)));
+                old
+            }
+            // a new chunk holds its one value in the directory entry
+            Err(p) => {
+                self.dir.insert(p, Chunk { id, body: Body::One(off as u8, v) });
+                None
+            }
         };
-        let old = Arc::make_mut(&mut self.dir.at_mut(p).slots).insert(off, v);
         self.count += u64::from(old.is_none());
         old
     }
@@ -187,14 +220,15 @@ impl<V: Clone> SparseArray<V> {
     pub fn remove(&mut self, i: u64) -> Option<V> {
         let (id, off) = split(i);
         let p = self.dir.find(id).ok()?;
-        let slots = &mut self.dir.at_mut(p).slots;
-        slots.get(off)?;
-        let old = Arc::make_mut(slots).remove(off);
+        let body = &mut self.dir.at_mut(p).body;
+        let was_block = matches!(body, Body::Many(_));
+        let old = body.remove(off)?;
         self.count -= 1;
-        if slots.len() == 0 {
+        self.blocks -= usize::from(was_block && !matches!(body, Body::Many(_)));
+        if body.len() == 0 {
             self.dir.remove(p);
         }
-        old
+        Some(old)
     }
 
     /// Clear every index in `lo..=hi`; how many held a value. Nothing when
@@ -204,19 +238,23 @@ impl<V: Clone> SparseArray<V> {
             return 0;
         }
         let ((lo_id, lo_off), (hi_id, hi_off)) = (split(lo), split(hi));
-        let mut removed = 0;
+        let (mut removed, mut blocks_gone) = (0, 0);
         self.dir.retain_span(lo_id, hi_id, |c| {
             let s = if c.id == lo_id { lo_off } else { 0 };
             let e = if c.id == hi_id { hi_off } else { (SLOTS - 1) as u32 };
+            let block = matches!(c.body, Body::Many(_));
             if s == 0 && e == (SLOTS - 1) as u32 {
-                removed += c.slots.len();
+                removed += c.body.len();
+                blocks_gone += usize::from(block);
                 return false;
             }
-            if c.slots.next_at(s).is_some_and(|(o, _)| o <= e) {
-                removed += Arc::make_mut(&mut c.slots).remove_span(s, e);
-            }
-            c.slots.len() > 0
+            removed += c.body.remove_span(s, e);
+            let keep = c.body.len() > 0;
+            // a block emptied is dropped; one left with a value is undone
+            blocks_gone += usize::from(block && !(keep && matches!(c.body, Body::Many(_))));
+            keep
         });
+        self.blocks -= blocks_gone;
         self.count -= removed as u64;
         removed as u64
     }
