@@ -9,10 +9,10 @@ use crate::big::Big;
 use crate::scan::{Kind, scan};
 
 /// The weight of a subnormal's lowest bit.
-const MIN_EXP: i64 = -16445;
+pub(crate) const MIN_EXP: i64 = -16445;
 /// The highest exponent of a normal value's lowest bit: (2^64-1)·2^16320
 /// is the largest finite value.
-const MAX_EXP: i64 = 16320;
+pub(crate) const MAX_EXP: i64 = 16320;
 
 /// An x87 extended-precision value.
 ///
@@ -226,22 +226,7 @@ impl core::ops::Add for LongDouble {
                 return LongDouble { negative: self.negative && o.negative, value: Zero };
             }
             (Finite { m: ma, e: ea }, Finite { m: mb, e: eb }) => {
-                let e = ea.min(eb);
-                let (mut a, mut b) = (Big::from_u64(ma), Big::from_u64(mb));
-                a.shl((ea - e) as u64);
-                b.shl((eb - e) as u64);
-                if self.negative == o.negative {
-                    return LongDouble {
-                        negative: self.negative,
-                        value: round(a.add(&b), e, false),
-                    };
-                }
-                let (d, b_larger) = a.abs_diff(&b);
-                let negative = if b_larger { o.negative } else { self.negative };
-                return LongDouble {
-                    negative: negative && !d.is_zero(),
-                    value: round(d, e, false),
-                };
+                return crate::add::finite((self.negative, ma, ea), (o.negative, mb, eb));
             }
         };
         // the x87 "indefinite" NaN carries the sign bit
@@ -268,7 +253,7 @@ fn scaled(m: u64, e: i64, decimals: u32) -> Big {
 }
 
 /// `n · 2^e`, plus a sliver below `n` when `sticky`, to the format.
-fn round(n: Big, e: i64, sticky: bool) -> Value {
+pub(crate) fn round(n: Big, e: i64, sticky: bool) -> Value {
     if n.is_zero() {
         return Value::Zero;
     }

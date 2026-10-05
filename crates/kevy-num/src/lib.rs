@@ -15,6 +15,7 @@
 
 extern crate alloc;
 
+mod add;
 mod big;
 mod dtoa;
 mod ext;
