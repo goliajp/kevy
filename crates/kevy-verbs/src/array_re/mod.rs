@@ -150,7 +150,7 @@ impl Re {
     pub(crate) fn is_match(&self, s: &[u8]) -> bool {
         match self {
             Re::Literal(plan) => plan.is_match(s),
-            Re::Full(root) => matcher::Matcher { s }.found(root),
+            Re::Full(root) => matcher::found(root, s),
         }
     }
 }

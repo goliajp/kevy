@@ -59,3 +59,42 @@ fn an_optional_assertion_still_asserts() {
     assert!(hit(r"(\<a|b)?", b" "), "a part that cannot match empty is skipped freely");
     assert!(hit(r"\<{0}", b" "), "a count of zero repeats nothing");
 }
+
+#[test]
+fn one_word_and_many_word_positions_agree_across_the_word_edge() {
+    let patterns = [
+        "b$",
+        "^a*b$",
+        "a{61}b",
+        "a{62}",
+        "\\>",
+        "\\b",
+        "^(a|ab)*b?$",
+        "(a*)*c",
+        "^$",
+        "x?$",
+        "[^a]",
+        "a{63}$",
+        "\\<a",
+    ];
+    let mut compared = 0;
+    for p in patterns {
+        let super::Re::Full(root) = super::Re::compile(p.as_bytes(), false).expect("compiles")
+        else {
+            continue;
+        };
+        compared += 1;
+        for len in 0..70 {
+            for tail in [&b""[..], b"b", b"c", b" b"] {
+                let mut s = vec![b'a'; len];
+                s.extend_from_slice(tail);
+                assert_eq!(
+                    super::matcher::found(&root, &s),
+                    super::matcher::found_wide(&root, &s),
+                    "{p} on {len} a's then {tail:?}"
+                );
+            }
+        }
+    }
+    assert!(compared >= 10, "only {compared} patterns reached the full matcher");
+}
