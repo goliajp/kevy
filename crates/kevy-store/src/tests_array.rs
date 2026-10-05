@@ -24,7 +24,11 @@ fn value(r: &mut Rng) -> Vec<u8> {
 /// The same array loaded into an empty store.
 fn reloaded(st: &mut Store) -> Store {
     let a = st.array(b"a").unwrap().expect("an array");
-    let items = a.range(0, crate::ARRAY_MAX_INDEX).map(|(i, v)| (i, v.to_vec())).collect();
+    let mut scratch = Vec::new();
+    let items = a
+        .range(0, crate::ARRAY_MAX_INDEX)
+        .map(|(i, v)| (i, crate::array_text(v, &mut scratch).to_vec()))
+        .collect();
     let mut fresh = Store::new();
     fresh.load_array(b"a".to_vec(), items, a.cursor(), None);
     fresh

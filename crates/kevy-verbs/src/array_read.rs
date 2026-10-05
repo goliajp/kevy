@@ -7,6 +7,7 @@
 
 use kevy_resp::{ArgvView, encode_array_len, encode_bulk, encode_error, encode_null_bulk};
 use kevy_store::{ArrayData, Store, StoreError};
+use kevy_store::{ArrayValue, array_text};
 
 use crate::Effect;
 use crate::args::arg_i64;
@@ -80,9 +81,10 @@ fn armget<A: ArgvView + ?Sized>(
     if !one {
         encode_array_len(out, at.len() as i64);
     }
+    let mut text = Vec::new();
     for i in at {
         match a.and_then(|a| a.get(i)) {
-            Some(v) => encode_bulk(out, v),
+            Some(v) => encode_bulk(out, array_text(v, &mut text)),
             None => encode_null_bulk(out),
         }
     }
@@ -115,12 +117,13 @@ fn argetrange<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u
         (lo..=hi).for_each(|_| encode_null_bulk(out));
         return;
     };
-    let mut emit = |next: &mut u64, i: u64, v: &[u8], forward: bool| {
+    let mut text = Vec::new();
+    let mut emit = |next: &mut u64, i: u64, v: ArrayValue<'_>, forward: bool| {
         while *next != i {
             encode_null_bulk(out);
             *next = if forward { *next + 1 } else { *next - 1 };
         }
-        encode_bulk(out, v);
+        encode_bulk(out, array_text(v, &mut text));
     };
     // walk the set values, filling the gaps between them with nils
     if a <= b {
@@ -163,16 +166,17 @@ fn arscan<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) 
         Ok(arr) => arr,
         Err(e) => return store_err(out, e),
     };
-    let found: Vec<(u64, &[u8])> = match arr {
+    let found: Vec<(u64, ArrayValue<'_>)> = match arr {
         None => Vec::new(),
         Some(arr) if a <= b => arr.range(a, b).take(limit).collect(),
         Some(arr) => arr.range(b, a).rev().take(limit).collect(),
     };
     encode_array_len(out, found.len() as i64);
+    let mut text = Vec::new();
     for (i, v) in found {
         encode_array_len(out, 2);
         emit_u64(out, i);
-        encode_bulk(out, v);
+        encode_bulk(out, array_text(v, &mut text));
     }
 }
 
@@ -202,8 +206,9 @@ fn arlastitems<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<
         (if i < 0 { i + len } else { i }) as u64
     };
     encode_array_len(out, take as i64);
+    let mut text = Vec::new();
     let mut put = |k: u64| match arr.get(at(k)) {
-        Some(v) => encode_bulk(out, v),
+        Some(v) => encode_bulk(out, array_text(v, &mut text)),
         None => encode_null_bulk(out),
     };
     if rev {

@@ -11,7 +11,7 @@ use kevy_num::LongDouble;
 use kevy_resp::{
     ArgvView, encode_array_len, encode_bulk, encode_error, encode_integer, encode_null_bulk,
 };
-use kevy_store::{ArrayData, Store};
+use kevy_store::{ArrayData, ArrayValue, Store, array_text};
 
 use crate::Effect;
 use crate::args::arg_i64;
@@ -100,21 +100,25 @@ fn arop<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) {
     };
     match op {
         Op::Used => emit_u64(out, walk().count() as u64),
-        Op::Match => emit_u64(out, walk().filter(|v| *v == &args[5][..]).count() as u64),
+        Op::Match => {
+            let mut text = Vec::new();
+            let same = walk().filter(|&v| array_text(v, &mut text) == &args[5][..]).count();
+            emit_u64(out, same as u64);
+        }
         Op::And | Op::Or | Op::Xor => match int_fold(op, walk()) {
             Some(n) => encode_integer(out, n),
             None => encode_null_bulk(out),
         },
-        _ => emit_real(
-            out,
-            real_fold(op, walk().filter_map(|v| crate::array_num::number(v).map(|(x, _)| x))),
-        ),
+        _ => {
+            let nums = walk().filter_map(|v| crate::array_num::number(v).map(|(x, _)| x));
+            emit_real(out, if op == Op::Sum { LongDouble::sum(nums) } else { real_fold(op, nums) });
+        }
     }
 }
 
 /// `AND`, `OR` or `XOR` over the values that are numbers inside `i64`,
 /// each cut toward zero; `None` when there is none.
-fn int_fold<'a>(op: Op, vals: impl Iterator<Item = &'a [u8]>) -> Option<i64> {
+fn int_fold<'a>(op: Op, vals: impl Iterator<Item = ArrayValue<'a>>) -> Option<i64> {
     // the value itself must lie inside i64 before it is cut, so
     // 9223372036854775807.5 is skipped though it cuts to i64::MAX
     let (lo, hi) = (LongDouble::from_i64(i64::MIN), LongDouble::from_i64(i64::MAX));
@@ -132,12 +136,10 @@ fn int_fold<'a>(op: Op, vals: impl Iterator<Item = &'a [u8]>) -> Option<i64> {
     }
 }
 
-/// The sum, minimum or maximum of `nums`, in the order given; equal
-/// values keep the first seen.
+/// The minimum or maximum of `nums`; equal values keep the first seen.
 fn real_fold(op: Op, nums: impl Iterator<Item = LongDouble>) -> Option<LongDouble> {
     use core::cmp::Ordering::{Greater, Less};
     nums.reduce(|acc, x| match op {
-        Op::Sum => acc + x,
         Op::Min if x.compare(&acc) == Some(Less) => x,
         Op::Max if x.compare(&acc) == Some(Greater) => x,
         _ => acc,
@@ -281,21 +283,23 @@ fn argrep<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) 
         End::Top => top,
     };
     let (a, b) = (at(a), at(b));
-    let hit = |v: &[u8]| {
+    let mut text = Vec::new();
+    let mut hit = |v: ArrayValue<'_>| {
+        let v = array_text(v, &mut text);
         let mut each = tests.iter().map(|t| passes(t, v, g.nocase));
         if g.all { each.all(|x| x) } else { each.any(|x| x) }
     };
-    let found: Vec<(u64, &[u8])> = if a <= b {
-        arr.range(a, b).filter(|(_, v)| hit(v)).take(g.limit).collect()
+    let found: Vec<(u64, ArrayValue<'_>)> = if a <= b {
+        arr.range(a, b).filter(|&(_, v)| hit(v)).take(g.limit).collect()
     } else {
-        arr.range(b, a).rev().filter(|(_, v)| hit(v)).take(g.limit).collect()
+        arr.range(b, a).rev().filter(|&(_, v)| hit(v)).take(g.limit).collect()
     };
     encode_array_len(out, found.len() as i64);
     for (i, v) in found {
         if g.values {
             encode_array_len(out, 2);
             emit_u64(out, i);
-            encode_bulk(out, v);
+            encode_bulk(out, array_text(v, &mut text));
         } else {
             emit_u64(out, i);
         }

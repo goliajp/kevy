@@ -18,7 +18,11 @@ fn image(s: &mut Store, keys: &[&[u8]]) -> Vec<Image> {
         .map(|k| {
             let ttl = s.pttl(k) > 0;
             let a = s.array(k).unwrap().expect("an array");
-            let items = a.range(0, ARRAY_MAX_INDEX).map(|(i, v)| (i, v.to_vec())).collect();
+            let mut scratch = Vec::new();
+            let items = a
+                .range(0, ARRAY_MAX_INDEX)
+                .map(|(i, v)| (i, kevy_store::array_text(v, &mut scratch).to_vec()))
+                .collect();
             (items, a.cursor(), ttl)
         })
         .collect()

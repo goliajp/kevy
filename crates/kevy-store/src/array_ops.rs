@@ -92,7 +92,7 @@ impl Store {
     /// ```
     /// # let mut s = kevy_store::Store::new();
     /// assert_eq!(s.armset(b"a", &[(0, b"a".as_slice()), (9, b"b".as_slice()), (0, b"c".as_slice())])?, 2);
-    /// assert_eq!(s.array(b"a")?.expect("created").get(0), Some(b"c".as_slice()));
+    /// assert_eq!(s.array(b"a")?.expect("created").get(0), Some(kevy_store::ArrayValue::Bytes(b"c")));
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     pub fn armset(&mut self, key: &[u8], pairs: &[(u64, &[u8])]) -> Result<u64, StoreError> {
@@ -173,7 +173,7 @@ impl Store {
     /// # let mut s = kevy_store::Store::new();
     /// assert_eq!(s.arring(b"a", 2, &[b"x".as_slice(), b"y".as_slice(), b"z".as_slice()])?, 0);
     /// let a = s.array(b"a")?.expect("created");
-    /// assert_eq!((a.get(0), a.get(1), a.cursor()), (Some(b"z".as_slice()), Some(b"y".as_slice()), 1));
+    /// assert_eq!((a.get(0), a.get(1), a.cursor()), (Some(kevy_store::ArrayValue::Bytes(b"z")), Some(kevy_store::ArrayValue::Bytes(b"y")), 1));
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     pub fn arring(&mut self, key: &[u8], size: u64, vals: &[&[u8]]) -> Result<u64, StoreError> {

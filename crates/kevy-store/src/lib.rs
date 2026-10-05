@@ -77,7 +77,9 @@ pub(crate) type SideMap<K, V> = kevy_map::KevyMap<K, V>;
 mod accounting;
 mod array;
 mod array_ops;
+mod array_value;
 pub use array::{ARRAY_CHUNK_SLOTS, ARRAY_MAX_INDEX, ArrayData};
+pub use array_value::{ArrayValue, array_text};
 #[cfg(feature = "std")]
 mod bio_drop;
 #[cfg(not(feature = "std"))]

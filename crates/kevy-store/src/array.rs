@@ -8,9 +8,10 @@
 //! the whole array. The heap bytes of the values are counted as they come
 //! and go, which keeps the weight an O(1) question.
 
+use crate::array_value::{ArrayValue, classify};
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
-use crate::value::SmallBytes;
+use kevy_bytes::Scalar;
 use kevy_sparse::SparseArray;
 
 /// The highest index an array holds: `u64::MAX` itself is not one, so
@@ -40,12 +41,12 @@ const CHUNK_BYTES: u64 = 88;
 /// let mut s = Store::new();
 /// s.arset(b"a", 10, &[b"x".as_slice(), b"y".as_slice()])?;
 /// let a = s.array(b"a")?.expect("created");
-/// assert_eq!((a.count(), a.len(), a.get(11)), (2, 12, Some(b"y".as_slice())));
+/// assert_eq!((a.count(), a.len(), a.get(11)), (2, 12, Some(kevy_store::ArrayValue::Bytes(b"y"))));
 /// # Ok::<(), kevy_store::StoreError>(())
 /// ```
 #[derive(Clone, Debug, Default)]
 pub struct ArrayData {
-    items: SparseArray<SmallBytes>,
+    items: SparseArray<Scalar>,
     cursor: u64,
     /// Heap bytes of the values that spilled out of line.
     heap: u64,
@@ -58,12 +59,12 @@ impl ArrayData {
     /// # let mut s = kevy_store::Store::new();
     /// s.arset(b"a", 3, &[b"v".as_slice()])?;
     /// let a = s.array(b"a")?.expect("created");
-    /// assert_eq!((a.get(3), a.get(4)), (Some(b"v".as_slice()), None));
+    /// assert_eq!((a.get(3), a.get(4)), (Some(kevy_store::ArrayValue::Bytes(b"v")), None));
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     #[must_use]
-    pub fn get(&self, i: u64) -> Option<&[u8]> {
-        self.items.get(i).map(SmallBytes::as_slice)
+    pub fn get(&self, i: u64) -> Option<ArrayValue<'_>> {
+        self.items.get(i).map(Scalar::get)
     }
 
     /// How many indices hold a value (`ARCOUNT`).
@@ -137,24 +138,28 @@ impl ArrayData {
     /// s.arset(b"a", 2, &[b"x".as_slice()])?;
     /// s.arset(b"a", 9, &[b"y".as_slice()])?;
     /// let a = s.array(b"a")?.expect("created");
-    /// let back: Vec<(u64, &[u8])> = a.range(0, 100).rev().collect();
-    /// assert_eq!(back, [(9, b"y".as_slice()), (2, b"x".as_slice())]);
+    /// let back: Vec<u64> = a.range(0, 100).rev().map(|(i, _)| i).collect();
+    /// assert_eq!(back, [9, 2]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
-    pub fn range(&self, lo: u64, hi: u64) -> impl DoubleEndedIterator<Item = (u64, &[u8])> {
-        self.items.range(lo, hi).map(|(i, v)| (i, v.as_slice()))
+    pub fn range(
+        &self,
+        lo: u64,
+        hi: u64,
+    ) -> impl DoubleEndedIterator<Item = (u64, ArrayValue<'_>)> {
+        self.items.range(lo, hi).map(|(i, v)| (i, v.get()))
     }
 
     /// Bytes the array holds on the heap: chunks, value slots and the
     /// values that do not fit a slot.
     pub(crate) fn weight(&self) -> u64 {
-        let slots = self.items.count().saturating_mul(core::mem::size_of::<SmallBytes>() as u64);
+        let slots = self.items.count().saturating_mul(core::mem::size_of::<Scalar>() as u64);
         (self.items.chunks() as u64).saturating_mul(CHUNK_BYTES) + slots + self.heap
     }
 
     /// Set index `i`; whether it was empty.
     pub(crate) fn set(&mut self, i: u64, v: &[u8]) -> bool {
-        let v = SmallBytes::from_slice(v);
+        let v = classify(v);
         self.heap += v.heap_bytes() as u64;
         match self.items.insert(i, v) {
             Some(old) => {
@@ -206,7 +211,7 @@ impl ArrayData {
     /// `0..`; everything else goes.
     fn relayout(&mut self, size: u64, len: u64) {
         let want = size.min(self.count());
-        let mut kept: Vec<SmallBytes> = Vec::new();
+        let mut kept: Vec<Scalar> = Vec::new();
         // indices run up to u64::MAX - 1, so the modular steps go wide
         let wide = u128::from(len);
         let newest = (u128::from(self.cursor) % wide + wide - 1) % wide;

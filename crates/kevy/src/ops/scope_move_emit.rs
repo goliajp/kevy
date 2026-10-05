@@ -125,9 +125,11 @@ fn emit_zset(store: &mut Store, key: &[u8], bulk: &mut Vec<u8>, count: &mut usiz
 /// where a fresh array starts.
 fn emit_array(store: &mut Store, key: &[u8], bulk: &mut Vec<u8>, count: &mut usize) {
     let Ok(Some(a)) = store.array(key) else { return };
-    let items: Vec<(Vec<u8>, &[u8])> = a
+    let items: Vec<(Vec<u8>, Vec<u8>)> = a
         .range(0, kevy_store::ARRAY_MAX_INDEX)
-        .map(|(i, v)| (i.to_string().into_bytes(), v))
+        .map(|(i, v)| {
+            (i.to_string().into_bytes(), kevy_store::array_text(v, &mut Vec::new()).to_vec())
+        })
         .collect();
     if items.is_empty() {
         return;

@@ -198,9 +198,10 @@ fn digest_row_body(s: &mut kevy_store::Store, key: &[u8], ty: &str, h: &mut u64)
 /// An array: each index and value in order, then the insert cursor.
 fn fold_array(s: &mut kevy_store::Store, key: &[u8], h: &mut u64) {
     if let Ok(Some(a)) = s.array(key) {
+        let mut text = Vec::new();
         for (i, v) in a.range(0, kevy_store::ARRAY_MAX_INDEX) {
             fnv(h, &i.to_le_bytes());
-            fnv(h, v);
+            fnv(h, kevy_store::array_text(v, &mut text));
         }
         fnv(h, &a.cursor().to_le_bytes());
     }

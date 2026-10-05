@@ -20,9 +20,10 @@ use crate::snapshot_fmt::{read_bytes, read_u64, write_bytes};
 pub(crate) fn write_array_payload<W: Write>(w: &mut W, a: &ArrayData) -> io::Result<()> {
     w.write_all(&a.cursor().to_le_bytes())?;
     w.write_all(&a.count().to_le_bytes())?;
+    let mut text = Vec::new();
     for (i, v) in a.range(0, kevy_store::ARRAY_MAX_INDEX) {
         w.write_all(&i.to_le_bytes())?;
-        write_bytes(w, v)?;
+        write_bytes(w, kevy_store::array_text(v, &mut text))?;
     }
     Ok(())
 }
@@ -65,7 +66,7 @@ pub(crate) fn array_as_commands<W: Write>(
 ) -> io::Result<()> {
     let pairs = a
         .range(0, kevy_store::ARRAY_MAX_INDEX)
-        .flat_map(|(i, v)| [i.to_string().into_bytes(), v.to_vec()]);
+        .flat_map(|(i, v)| [i.to_string().into_bytes(), text_of(v)]);
     write_verb_items(w, b"ARMSET", key, 2, pairs, fmt, scratch)?;
     if a.cursor() != 0 {
         write_verb_items(
@@ -79,4 +80,9 @@ pub(crate) fn array_as_commands<W: Write>(
         )?;
     }
     Ok(())
+}
+
+/// The text of an array value, owned.
+fn text_of(v: kevy_store::ArrayValue<'_>) -> Vec<u8> {
+    kevy_store::array_text(v, &mut Vec::new()).to_vec()
 }
