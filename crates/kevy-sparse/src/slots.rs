@@ -24,7 +24,7 @@ impl<V> Slots<V> {
         self.vals.len()
     }
 
-    fn has(&self, off: u32) -> bool {
+    pub(crate) fn has(&self, off: u32) -> bool {
         self.bits[(off >> 6) as usize] & (1 << (off & 63)) != 0
     }
 
@@ -57,6 +57,11 @@ impl<V> Slots<V> {
         }
         self.bits[(off >> 6) as usize] &= !(1 << (off & 63));
         Some(self.vals.remove(self.rank(off)))
+    }
+
+    /// The values in `lo..=hi`, in offset order.
+    pub(crate) fn span_values(&self, lo: u32, hi: u32) -> &[V] {
+        &self.vals[self.rank(lo)..self.rank(hi) + usize::from(self.has(hi))]
     }
 
     /// Drop every value in `lo..=hi`; how many there were.
@@ -101,6 +106,73 @@ impl<V> Slots<V> {
             w -= 1;
             word = self.bits[w];
         }
+    }
+}
+
+/// A walk up one chunk's occupied slots, each step a bit taken off a
+/// word and the next value in line: no rank is recounted per value.
+pub(crate) struct Up<'a, V> {
+    bits: &'a [u64; WORDS],
+    vals: &'a [V],
+    w: usize,
+    word: u64,
+    pos: usize,
+}
+
+impl<'a, V> Up<'a, V> {
+    /// From offset `from` upward.
+    pub(crate) fn new(s: &'a Slots<V>, from: u32) -> Self {
+        let w = (from >> 6) as usize;
+        let word = s.bits[w] & (!0 << (from & 63));
+        Up { bits: &s.bits, vals: &s.vals, w, word, pos: s.rank(from) }
+    }
+
+    pub(crate) fn next(&mut self) -> Option<(u32, &'a V)> {
+        while self.word == 0 {
+            self.w += 1;
+            if self.w == WORDS {
+                return None;
+            }
+            self.word = self.bits[self.w];
+        }
+        let off = (self.w as u32) << 6 | self.word.trailing_zeros();
+        self.word &= self.word - 1;
+        self.pos += 1;
+        Some((off, &self.vals[self.pos - 1]))
+    }
+}
+
+/// [`Up`], downward.
+pub(crate) struct Down<'a, V> {
+    bits: &'a [u64; WORDS],
+    vals: &'a [V],
+    w: usize,
+    word: u64,
+    /// One past the position of the next value.
+    pos: usize,
+}
+
+impl<'a, V> Down<'a, V> {
+    /// From offset `from` downward.
+    pub(crate) fn new(s: &'a Slots<V>, from: u32) -> Self {
+        let w = (from >> 6) as usize;
+        let word = s.bits[w] & (!0 >> (63 - (from & 63)));
+        let pos = s.rank(from) + usize::from(s.has(from));
+        Down { bits: &s.bits, vals: &s.vals, w, word, pos }
+    }
+
+    pub(crate) fn next(&mut self) -> Option<(u32, &'a V)> {
+        while self.word == 0 {
+            if self.w == 0 {
+                return None;
+            }
+            self.w -= 1;
+            self.word = self.bits[self.w];
+        }
+        let top = 63 - self.word.leading_zeros();
+        self.word &= !(1 << top);
+        self.pos -= 1;
+        Some(((self.w as u32) << 6 | top, &self.vals[self.pos]))
     }
 }
 

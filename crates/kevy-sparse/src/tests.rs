@@ -321,3 +321,31 @@ fn full_leaves_are_not_rebuilt() {
     assert_eq!(a.dir.leaf_sizes(), [256, 256, 256, 256, 16]);
     assert_eq!(a.dir.leaf_addr(0), before, "already full: left as it was");
 }
+
+#[test]
+fn runs_hold_the_range_values_chunk_by_chunk() {
+    for seed in 1..=20u64 {
+        let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let pattern = seed % 5;
+        let mut a = SparseArray::new();
+        for step in 0..1500u64 {
+            a.insert(index(&mut r, pattern), step);
+            if step % 7 == 0 {
+                a.remove(index(&mut r, pattern));
+            }
+        }
+        for _ in 0..200 {
+            let (i, j) = (index(&mut r, pattern), index(&mut r, pattern));
+            let (lo, hi) = (i.min(j), i.max(j));
+            let want: Vec<u64> = read(&a, lo, hi).into_iter().map(|(_, v)| v).collect();
+            let runs: Vec<&[u64]> = a.runs(lo, hi).collect();
+            assert!(runs.iter().all(|r| !r.is_empty()), "no empty run");
+            assert_eq!(runs.concat(), want);
+            let back: Vec<u64> =
+                a.runs(lo, hi).rev().flat_map(|r| r.iter().rev().copied()).collect();
+            let want_back: Vec<u64> = read_rev(&a, lo, hi).into_iter().map(|(_, v)| v).collect();
+            assert_eq!(back, want_back);
+            assert_eq!(a.runs(hi, lo).count(), usize::from(lo == hi && a.get(lo).is_some()));
+        }
+    }
+}

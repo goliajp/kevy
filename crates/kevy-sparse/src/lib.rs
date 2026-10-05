@@ -63,12 +63,14 @@ extern crate alloc;
 
 mod dir;
 mod range;
+mod runs;
 mod slots;
 
 use alloc::sync::Arc;
 
 use dir::{Chunk, Dir};
 pub use range::Range;
+pub use runs::Runs;
 use slots::{SHIFT, SLOTS, Slots};
 
 /// Slots per chunk: the unit [`SparseArray::chunks`] counts in.
@@ -151,6 +153,15 @@ impl<V> SparseArray<V> {
     #[must_use]
     pub fn range(&self, lo: u64, hi: u64) -> Range<'_, V> {
         Range::new(&self.dir, lo, hi)
+    }
+
+    /// The values at `lo..=hi` a chunk at a time, each chunk's as one
+    /// slice in index order, without their indices: a walk that needs only
+    /// the values pays per chunk, not per value. Reverse it for the chunks
+    /// in descending order. Empty when `lo > hi`.
+    #[must_use]
+    pub fn runs(&self, lo: u64, hi: u64) -> Runs<'_, V> {
+        Runs::new(&self.dir, lo, hi)
     }
 }
 

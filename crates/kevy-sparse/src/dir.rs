@@ -272,6 +272,10 @@ pub(crate) struct Span<'a, V> {
 }
 
 impl<'a, V> Span<'a, V> {
+    pub(crate) fn empty() -> Self {
+        Span { leaves: &[], head: 0, tail: 0 }
+    }
+
     fn is_spent(&self) -> bool {
         self.leaves.len() == 1 && self.head >= self.tail
     }
