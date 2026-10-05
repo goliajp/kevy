@@ -22,6 +22,7 @@
 mod litopt;
 mod matcher;
 mod parse;
+mod prefilter;
 
 /// A set of bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -132,7 +133,8 @@ pub(crate) enum Node {
 /// A compiled `RE` predicate.
 pub(crate) enum Re {
     Literal(litopt::Plan),
-    Full(Node),
+    /// The pattern, and a run of bytes any match must contain.
+    Full(Node, Option<prefilter::Must>),
 }
 
 impl Re {
@@ -142,7 +144,10 @@ impl Re {
         let plan = (!parsed.inline_flags).then(|| litopt::plan(&parsed.root, nocase)).flatten();
         Ok(match plan {
             Some(plan) => Re::Literal(plan),
-            None => Re::Full(parsed.root),
+            None => {
+                let must = prefilter::Must::of(&parsed.root);
+                Re::Full(parsed.root, must)
+            }
         })
     }
 
@@ -150,7 +155,9 @@ impl Re {
     pub(crate) fn is_match(&self, s: &[u8]) -> bool {
         match self {
             Re::Literal(plan) => plan.is_match(s),
-            Re::Full(root) => matcher::found(root, s),
+            Re::Full(root, must) => {
+                must.as_ref().is_none_or(|m| m.in_value(s)) && matcher::found(root, s)
+            }
         }
     }
 }

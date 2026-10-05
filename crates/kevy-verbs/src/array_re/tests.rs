@@ -79,7 +79,7 @@ fn one_word_and_many_word_positions_agree_across_the_word_edge() {
     ];
     let mut compared = 0;
     for p in patterns {
-        let super::Re::Full(root) = super::Re::compile(p.as_bytes(), false).expect("compiles")
+        let super::Re::Full(root, _) = super::Re::compile(p.as_bytes(), false).expect("compiles")
         else {
             continue;
         };

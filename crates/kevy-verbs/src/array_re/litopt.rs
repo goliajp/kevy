@@ -85,7 +85,7 @@ pub(super) fn plan(root: &Node, nocase: bool) -> Option<Plan> {
 }
 
 /// The concatenated pieces of `n`, through captured groups.
-fn flatten<'a>(n: &'a Node, out: &mut Vec<&'a Node>) {
+pub(super) fn flatten<'a>(n: &'a Node, out: &mut Vec<&'a Node>) {
     match n {
         Node::Cat(items) => items.iter().for_each(|i| flatten(i, out)),
         Node::Sub(inner) if matches!(**inner, Node::Cat(_)) => flatten(inner, out),
