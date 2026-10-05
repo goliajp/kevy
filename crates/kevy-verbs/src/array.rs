@@ -20,6 +20,13 @@ pub(crate) const INVALID_INDEX: &str = "ERR invalid array index";
 /// `-N` wrapping to `2^64 - N`, nothing after the digits, no overflow).
 /// `u64::MAX` comes back as is; most commands then refuse it.
 pub(crate) fn parse_index(b: &[u8]) -> Option<u64> {
+    // digits alone: both readings give the decimal value, or refuse it
+    // past u64
+    if !b.is_empty() && b.len() <= 20 && b.iter().all(u8::is_ascii_digit) {
+        return b
+            .iter()
+            .try_fold(0u64, |n, &d| n.checked_mul(10)?.checked_add(u64::from(d - b'0')));
+    }
     if let Some(n) = arg_i64(b) {
         return u64::try_from(n).ok();
     }
@@ -51,6 +58,12 @@ pub(crate) fn emit_u64(out: &mut Vec<u8>, n: u64) {
         Ok(n) => encode_integer(out, n),
         Err(_) => encode_bulk(out, n.to_string().as_bytes()),
     }
+}
+
+/// `f` over the values `args[from..]`; a single value, the common write,
+/// is passed without building a list.
+fn with_values<A: ArgvView + ?Sized, R>(args: &A, from: usize, f: impl FnOnce(&[&[u8]]) -> R) -> R {
+    if args.len() == from + 1 { f(&[&args[from]]) } else { f(&rest_borrowed(args, from)) }
 }
 
 /// Indices `args[from..]`, every one checked; `None` at the first bad one.
@@ -122,11 +135,12 @@ type Done = Result<(u64, Effect), Refused>;
 
 fn arset<A: ArgvView + ?Sized>(store: &mut Store, args: &A) -> Done {
     let start = index(&args[2]).ok_or(Refused::Arg(INVALID_INDEX))?;
-    let vals = rest_borrowed(args, 3);
-    if start.checked_add(vals.len() as u64 - 1).is_none_or(|end| end > ARRAY_MAX_INDEX) {
-        return Err(Refused::Arg("ERR array index overflow"));
-    }
-    Ok((store.arset(&args[1], start, &vals)?, Effect::Write))
+    with_values(args, 3, |vals| {
+        if start.checked_add(vals.len() as u64 - 1).is_none_or(|end| end > ARRAY_MAX_INDEX) {
+            return Err(Refused::Arg("ERR array index overflow"));
+        }
+        Ok((store.arset(&args[1], start, vals)?, Effect::Write))
+    })
 }
 
 fn armset<A: ArgvView + ?Sized>(store: &mut Store, args: &A) -> Done {
@@ -150,7 +164,7 @@ fn ardelrange<A: ArgvView + ?Sized>(store: &mut Store, args: &A) -> Done {
 }
 
 fn arinsert<A: ArgvView + ?Sized>(store: &mut Store, args: &A) -> Done {
-    match store.arinsert(&args[1], &rest_borrowed(args, 2)) {
+    match with_values(args, 2, |vals| store.arinsert(&args[1], vals)) {
         Ok(last) => Ok((last, Effect::Write)),
         Err(StoreError::OutOfRange) => Err(Refused::Arg("ERR insert index overflow")),
         Err(e) => Err(e.into()),
@@ -163,7 +177,7 @@ fn arring<A: ArgvView + ?Sized>(store: &mut Store, args: &A) -> Done {
         .ok()
         .filter(|&s| s > 0)
         .ok_or(Refused::Arg("ERR size must be positive"))?;
-    Ok((store.arring(&args[1], size, &rest_borrowed(args, 3))?, Effect::Write))
+    Ok((with_values(args, 3, |vals| store.arring(&args[1], size, vals))?, Effect::Write))
 }
 
 fn arseek<A: ArgvView + ?Sized>(store: &mut Store, args: &A) -> Done {
@@ -195,6 +209,11 @@ mod tests {
             ("-02", Some(max - 1)),
             ("-18446744073709551614", Some(2)),
             ("18446744073709551615", Some(max)),
+            ("18446744073709551616", None),
+            ("99999999999999999999", None),
+            ("000000000000000000000001", Some(1)),
+            ("9223372036854775808", Some(1 << 63)),
+            ("007", Some(7)),
             ("-1", None),
             ("-2", None),
             (" -1", Some(max)),
