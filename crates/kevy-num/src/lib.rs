@@ -23,6 +23,7 @@ mod general;
 mod round;
 mod scan;
 mod sqrt;
+mod sum;
 
 pub use dtoa::write_grisu2;
 pub use ext::LongDouble;
