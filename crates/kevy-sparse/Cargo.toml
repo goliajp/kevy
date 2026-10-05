@@ -1,0 +1,26 @@
+[package]
+name = "kevy-sparse"
+description = "Sparse u64-indexed array: chunked occupancy bitmaps with copy-on-write chunks and ordered range walks."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/kevy-sparse"
+readme = "README.md"
+keywords = ["sparse", "array", "bitmap", "copy-on-write", "data-structure"]
+categories = ["data-structures", "no-std"]
+
+# `std` (default) and `alloc` give the same array; `alloc` alone builds it
+# under `no_std` (it needs only Vec and Arc).
+[features]
+default = ["std"]
+std = ["alloc"]
+alloc = []
+
+[lints]
+workspace = true
+
+[dependencies]

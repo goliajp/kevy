@@ -789,6 +789,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kevy-sparse"
+version = "7.0.0"
+
+[[package]]
 name = "kevy-sql"
 version = "7.0.0"
 dependencies = [
