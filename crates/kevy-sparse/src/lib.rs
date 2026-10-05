@@ -16,7 +16,7 @@
 //!   hashing anything.
 //! * **No directory proportional to the index space.** A value at index
 //!   10¹⁸ adds one chunk, the same as a value at index 0.
-//! * **Copy-on-write per chunk.** Chunks are behind [`Arc`](alloc::sync::Arc):
+//! * **Copy-on-write per chunk.** Chunks are behind [`Arc`]:
 //!   cloning an array copies the directory and bumps refcounts, and the
 //!   first write to a shared chunk copies that chunk alone (at most 256
 //!   values).
