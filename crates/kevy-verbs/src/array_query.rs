@@ -272,11 +272,26 @@ fn passes(t: &Test, v: &[u8], nocase: bool) -> bool {
     let same = |a: &[u8], b: &[u8]| if nocase { a.eq_ignore_ascii_case(b) } else { a == b };
     match t {
         Test::Exact(x) => same(v, x),
-        Test::Contains(x) => x.is_empty() || v.windows(x.len()).any(|w| same(w, x)),
+        Test::Contains(x) => contains(v, x, nocase),
         Test::Glob(p) if nocase => kevy_store::glob_match_nocase(p, v),
         Test::Glob(p) => kevy_store::glob_match(p, v),
         Test::Re(re) => re.is_match(v),
     }
+}
+
+/// Whether `needle` occurs in `hay`, ASCII case folded when `nocase`. The
+/// values are short, so candidates are found by the first byte and checked
+/// a byte at a time, without a library compare per position.
+fn contains(hay: &[u8], needle: &[u8], nocase: bool) -> bool {
+    let Some((&first, rest)) = needle.split_first() else { return true };
+    if hay.len() < needle.len() {
+        return false;
+    }
+    let fold = |c: u8| if nocase { c.to_ascii_lowercase() } else { c };
+    let first = fold(first);
+    (0..=hay.len() - needle.len()).any(|i| {
+        fold(hay[i]) == first && rest.iter().zip(&hay[i + 1..]).all(|(&a, &b)| fold(a) == fold(b))
+    })
 }
 
 /// `ARGREP key a b pred value … [AND|OR] [LIMIT n] [WITHVALUES] [NOCASE]`.
@@ -367,5 +382,28 @@ fn arinfo<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) 
             kevy_resp::write_double(&mut text, v);
             encode_bulk(out, &text);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains;
+
+    #[test]
+    fn substrings_by_first_byte_then_the_rest() {
+        let found = |h: &str, n: &str, nocase| contains(h.as_bytes(), n.as_bytes(), nocase);
+        assert!(found("abc", "", false), "the empty needle is everywhere");
+        assert!(found("", "", false));
+        assert!(!found("ab", "abc", false));
+        assert!(found("xxabc", "abc", false), "at the very end");
+        assert!(found("abc", "abc", false));
+        assert!(found("aab", "ab", false), "after a false start on the same byte");
+        assert!(!found("aXbc", "abc", false));
+        assert!(!found("ABC", "abc", false));
+        assert!(found("xABc", "abC", true));
+        assert!(!found("a\0c", "abc", true));
+        // bytes outside ASCII compare as they are, folded or not
+        assert!(found("\u{e9}t\u{e9}", "\u{e9}", true));
+        assert!(!found("\u{c9}", "\u{e9}", true));
     }
 }
