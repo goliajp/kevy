@@ -56,6 +56,11 @@ impl SegRows {
         &self.segs.iter().find(|(q, _)| *q == seq).expect("stub names a loaded segment").1
     }
 
+    /// The segment `seq`, shared, for a read with the store's lock released.
+    pub(crate) fn seg_of(&self, seq: u32) -> Option<Arc<kevy_seg::Seg>> {
+        self.segs.iter().find(|(q, _)| *q == seq).map(|(_, s)| Arc::clone(&s.seg))
+    }
+
     fn slot_mut(&mut self, seq: u32) -> Option<&mut SegSlot> {
         self.segs.iter_mut().find(|(q, _)| *q == seq).map(|(_, s)| s)
     }

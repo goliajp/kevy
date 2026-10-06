@@ -172,6 +172,8 @@ mod tier_state;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 mod tier_stats;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+mod tier_ticket;
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub use {segrows::SealedRows, segrows_error::SegRowsError};
 
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
@@ -180,6 +182,8 @@ pub use kevy_vlog::CompressionStats;
 pub use tier::TierStats;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub use tier_serve::{ColdBatchReader, ColdRead, PeekRow, SyncColdRead};
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+pub use tier_ticket::{ColdBytes, ColdTicket};
 mod types;
 pub use types::{EvictionPolicy, RenameOutcome, StoreError};
 mod util;
@@ -400,6 +404,10 @@ pub struct Store {
     /// a cold value decoded for ONE read, never installed in the map.
     #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
     pub(crate) tier_scratch: Option<Entry>,
+    /// A cold record read with the lock released, waiting for the read
+    /// it was fetched for ([`Store::stage_cold`]).
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+    pub(crate) tier_staged: Option<tier_ticket::Staged>,
     /// Bulk-read (no-promote peek) mode, scoped by
     /// [`Store::peek_scope`]: while set, a cold materializing read serves
     /// via pread WITHOUT setting the probation mark and WITHOUT
@@ -463,6 +471,8 @@ mod tests_tier_budget;
 mod tests_tier_pack;
 #[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
 mod tests_tier_peek;
+#[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
+mod tests_tier_ticket;
 #[cfg(test)]
 mod tests_zadd_same_score;
 #[cfg(test)]

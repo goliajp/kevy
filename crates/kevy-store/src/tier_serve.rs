@@ -190,6 +190,21 @@ mod enabled {
             cref: ColdRef,
             form: crate::tier_codec::RowForm,
         ) -> Value {
+            // read with the lock released and staged for this read
+            if let Some(payload) = self.take_staged(key, cref) {
+                if !cref.is_seg()
+                    && let Some(t) = self.tier.as_mut()
+                {
+                    t.preads_total += 1;
+                }
+                return crate::tier_codec::decode_as(
+                    cref.type_tag,
+                    payload,
+                    &self.row_shapes,
+                    form,
+                )
+                .expect("tier: cold record decode failed — process bug");
+            }
             if cref.is_seg() {
                 return self.segrow_read_as(cref, key, form);
             }
