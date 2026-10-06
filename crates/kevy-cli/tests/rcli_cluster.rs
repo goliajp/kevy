@@ -579,17 +579,19 @@ fn reshard_refuses_what_it_cannot_do() {
             id(2)
         )) && replica.code == 1
     );
+    let from = format!("{},{}", id(1), id(0));
     let itself =
-        run(&["--cluster-from", &id(0), "--cluster-to", &id(0), "--cluster-slots", "1"], b"");
+        run(&["--cluster-from", &from, "--cluster-to", &id(0), "--cluster-slots", "1"], b"");
     assert!(
         itself.stdout.ends_with("*** It is not possible to use the target node as source node.\n")
     );
+    assert_eq!((itself.stderr.as_str(), itself.code), ("", 1));
+    let asked = run(&[], format!("0\n2\n{}\n{}\nnope\ndone\n", id(1), id(1)).as_bytes());
+    assert!(asked.stdout.ends_with("*** It is not possible to use the target node as source node.\nSource node #1: *** The specified node (nope) is not known or not a master, please retry.\nSource node #1: "), "{}", asked.stdout);
     assert_eq!(
-        (itself.stderr.as_str(), itself.code),
+        (asked.stderr.as_str(), asked.code),
         ("*** No source nodes given, operation aborted.\n", 1)
     );
-    let asked = run(&[], format!("0\n2\n{}\n{}\nnope\n", id(1), id(1)).as_bytes());
-    assert!(asked.stdout.ends_with("*** It is not possible to use the target node as source node.\nSource node #1: *** The specified node (nope) is not known or not a master, please retry.\n"), "{}", asked.stdout);
     let declined =
         run(&["--cluster-from", "all", "--cluster-to", &id(1), "--cluster-slots", "1"], b"no\n");
     assert!(declined.stdout.ends_with("(yes/no)? ") && declined.code == 1);

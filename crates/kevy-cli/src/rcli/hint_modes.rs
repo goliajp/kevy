@@ -43,7 +43,8 @@ pub(crate) fn check_hints(s: &mut Session, path: &[u8]) -> u8 {
     }
     let verdict = if fail == 0 { "SUCCESS" } else { "FAILURE" };
     super::send::write_out(format!("{verdict}: {pass}/{} passed\n", pass + fail).as_bytes());
-    fail as u8
+    // the failure count, as redis-cli exits with it, but never wrapped to 0
+    u8::try_from(fail).unwrap_or(u8::MAX)
 }
 
 /// One case; `true` when the hint is the expected one. Failures are reported.

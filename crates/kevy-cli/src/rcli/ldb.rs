@@ -19,6 +19,8 @@ pub(crate) struct Ldb {
     pub(crate) ended: bool,
     /// `restart` was typed: run the script again in a new session.
     pub(crate) restart: bool,
+    /// The output mode before the session, put back when it ends.
+    pub(crate) before: Option<Output>,
 }
 
 impl Session {
@@ -30,6 +32,10 @@ impl Session {
             self.ldb.armed = is(2, "yes") || is(2, "sync");
         }
         if is(0, "eval") && self.ldb.armed {
+            // a restarted session keeps the mode the first one found
+            if !self.ldb.active {
+                self.ldb.before = Some(self.opts.output);
+            }
             self.ldb.active = true;
             self.opts.output = Output::Raw;
         }
@@ -40,8 +46,10 @@ impl Session {
     pub(crate) fn ldb_reply(&mut self, reply: Reply) -> Reply {
         match reply {
             Reply::Simple(line) if line.starts_with(b"<endsession>") => {
+                if let Some(before) = self.ldb.before {
+                    self.opts.output = before;
+                }
                 self.ldb = Ldb { ended: true, sync: self.ldb.sync, ..Ldb::default() };
-                self.opts.output = Output::Standard;
                 Reply::Simple(Vec::new())
             }
             Reply::Simple(line) => Reply::Simple(colored(&line)),

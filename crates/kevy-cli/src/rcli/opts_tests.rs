@@ -170,7 +170,8 @@ fn mode_flags() {
         (m.eval.as_deref(), m.test_hint.as_deref(), m.test_hint_file.as_deref()),
         (Some(&b"s.lua"[..]), Some(&b"h"[..]), Some(&b"hf"[..]))
     );
-    assert_eq!(o.output, Output::Raw, "--ldb forces raw output");
+    // the debugging session, not the flag, switches to raw output
+    assert_eq!(run(&["--csv", "--eval", "s.lua", "--ldb"]).0.output, Output::Csv);
     let (o, _) = run(&[
         "--eval",
         "s",

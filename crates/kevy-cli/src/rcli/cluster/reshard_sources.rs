@@ -33,8 +33,9 @@ fn from_flag(c: &Cluster, target: usize, list: &[u8]) -> Option<Vec<usize>> {
             not_a_master(c, id);
             return None;
         };
+        // the target among the sources ends the reshard, as asking retries
         if !add(c, &mut chosen, target, i) {
-            continue;
+            return None;
         }
     }
     Some(chosen)
@@ -53,10 +54,7 @@ fn asked(c: &Cluster, target: usize) -> Option<Vec<usize>> {
                 Some(i) => {
                     add(c, &mut chosen, target, i);
                 }
-                None => {
-                    not_a_master(c, id);
-                    return None;
-                }
+                None => not_a_master(c, id),
             },
         }
     }

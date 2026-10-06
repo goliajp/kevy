@@ -151,13 +151,11 @@ pub(crate) fn mode_flag(o: &mut Opts, argv: &[Vec<u8>], i: usize) -> Option<Step
         }
         (b"--ldb", _) => {
             m.eval_ldb = true;
-            o.output = super::format::Output::Raw;
             false
         }
         (b"--ldb-sync-mode", _) => {
             m.eval_ldb = true;
             m.eval_ldb_sync = true;
-            o.output = super::format::Output::Raw;
             false
         }
         (b"--test_hint", Some(h)) => {
