@@ -179,7 +179,9 @@ impl Store {
     /// ticket) and is dropped.
     pub(crate) fn take_staged(&mut self, key: &[u8], c: ColdRef) -> Option<Vec<u8>> {
         let at = self.tier_staged.iter().position(|s| s.key == key)?;
-        let s = self.tier_staged.swap_remove(at);
+        // `remove`, not `swap_remove`: the vector stays oldest first, which
+        // is what `stage_cold` drops from when it is full
+        let s = self.tier_staged.remove(at);
         (s.loc == Loc::of(c)).then_some(s.payload)
     }
 }
