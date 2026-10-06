@@ -240,12 +240,8 @@ pub(crate) fn apply_auto(spec: &mut TableSpec, e: &AdviseEntry) -> Option<Vec<u8
     if spec.auto_added.len() >= spec.autodeclare {
         return None;
     }
-    let dot = e.name.iter().position(|&b| b == b'.')?;
-    let (table, suffix) = (&e.name[..dot], &e.name[dot + 1..]);
-    if table != spec.name {
-        return None;
-    }
-    let entry = auto_entry(spec, &e.name, suffix, &e.shape)?;
+    let suffix = spec.path_suffix(&e.name)?.to_vec();
+    let entry = auto_entry(spec, &e.name, &suffix, &e.shape)?;
     spec.auto_added.push(entry.clone());
     Some(entry)
 }
@@ -373,9 +369,8 @@ pub(crate) fn narrow_advice(spec: &TableSpec, margin: Option<i64>) -> Option<Str
 }
 
 pub(crate) fn advice_of(e: &AdviseEntry, cat: &TableCatalog) -> Option<String> {
-    let dot = e.name.iter().position(|&b| b == b'.')?;
-    let (table, suffix) = (&e.name[..dot], &e.name[dot + 1..]);
-    let t = cat.get(table)?;
+    let (t, suffix) = cat.split_path(&e.name)?;
+    let table = &t.name;
     let show = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     match &e.shape {
         AdviseShape::Range => {

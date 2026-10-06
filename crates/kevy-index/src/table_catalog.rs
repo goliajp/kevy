@@ -130,6 +130,16 @@ impl TableCatalog {
         self.specs.iter().find(|s| s.name == name)
     }
 
+    /// The table a compiled path `<table>.<suffix>` belongs to, and the
+    /// suffix. A table name may itself hold dots, so the longest table
+    /// name that prefixes the path wins.
+    pub(crate) fn split_path<'p>(&self, path: &'p [u8]) -> Option<(&TableSpec, &'p [u8])> {
+        self.specs
+            .iter()
+            .filter_map(|t| t.path_suffix(path).map(|sfx| (t, sfx)))
+            .max_by_key(|(t, _)| t.name.len())
+    }
+
     /// Declaration order.
     pub fn iter(&self) -> impl Iterator<Item = &TableSpec> {
         self.specs.iter()
@@ -179,11 +189,11 @@ pub(crate) fn window_for(
     cat: &TableCatalog,
     index_name: &[u8],
 ) -> Option<(WindowSpec, crate::WindowShape)> {
-    let dot = index_name.iter().position(|&b| b == b'.')?;
-    let (tname, suffix) = (&index_name[..dot], &index_name[dot + 1..]);
-    let t = cat.get(tname)?;
+    let (t, suffix) = cat.split_path(index_name)?;
     let w = t.window.clone()?;
-    if suffix == w.column {
+    // a plain path only where the column has its own INDEX; an ORDERPATH
+    // may share the column's name
+    if suffix == w.column && t.indexes.iter().any(|ix| ix.column == w.column) {
         return Some((w, crate::WindowShape::PlainI64));
     }
     let leads = t.orderpaths.iter().any(|op| op.name == suffix && op.led_ascending_by(&w.column));
@@ -194,14 +204,11 @@ pub(crate) fn window_text_for(cat: &TableCatalog, spec: &IndexSpec) -> bool {
     if spec.kind() != crate::IndexKind::Text {
         return false;
     }
-    let Some(dot) = spec.name().iter().position(|&b| b == b'.') else { return false };
-    cat.get(&spec.name()[..dot]).is_some_and(|t| t.window.is_some())
+    cat.split_path(spec.name()).is_some_and(|(t, _)| t.window.is_some())
 }
 
 pub(crate) fn window_driver(cat: &TableCatalog, index_name: &[u8]) -> bool {
-    let Some(dot) = index_name.iter().position(|&b| b == b'.') else { return false };
-    let (tname, suffix) = (&index_name[..dot], &index_name[dot + 1..]);
-    let Some(t) = cat.get(tname) else { return false };
+    let Some((t, suffix)) = cat.split_path(index_name) else { return false };
     let Some(w) = &t.window else { return false };
     if t.indexes.iter().any(|ix| ix.column == w.column) {
         return suffix == w.column;

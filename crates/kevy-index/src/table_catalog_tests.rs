@@ -75,3 +75,48 @@ fn a_clause_after_the_columns_refuses_on_its_own() {
     let (_, globals) = partitioned(&format!("{head} ORDERPATH p ON at GLOBAL")).unwrap();
     assert_eq!(globals, [GlobalPath::new("t.p")], "sampled split points");
 }
+
+#[test]
+fn a_dotted_table_name_finds_its_window_and_auto_paths() {
+    let mut c = TableCatalog::new();
+    c.create(declare(EVENTS).unwrap()).unwrap();
+    let dotted = "TABLE.DECLARE ev.log PREFIX evl: PK at COLUMN at i64 COLUMN x str INDEX at range WINDOW at SPAN 60 BUCKET 10 AUTODECLARE 2";
+    c.create(declare(dotted).unwrap()).unwrap();
+    let (w, shape) = c.window_for(b"ev.log.at").expect("ev.log's window");
+    assert_eq!((w.span, shape), (60, crate::WindowShape::PlainI64));
+    assert!(c.is_window_driver(b"ev.log.at"));
+    assert_eq!(c.window_for(b"ev.at").map(|(w, _)| w.span), Some(100), "ev is still ev");
+    let mut spec = c.get(b"ev.log").unwrap().clone();
+    let human = spec.sans_auto();
+    let mut log = crate::AdviseLog::new();
+    log.observe(b"ev.log.x", crate::AdviseShape::Range, &[b"q".to_vec()]);
+    assert!(spec.apply_auto(log.entries()[0]).is_some());
+    assert_ne!(spec, human);
+    assert_eq!(spec.sans_auto(), human, "the auto path is stripped again");
+}
+
+#[test]
+fn an_orderpath_named_like_the_window_column_is_not_a_plain_path() {
+    let mut c = TableCatalog::new();
+    let t = "TABLE.DECLARE t PREFIX t: PK id COLUMN id i64 COLUMN at i64 ORDERPATH p ON at ORDERPATH at ON id WINDOW at SPAN 10 BUCKET 1";
+    c.create(declare(t).unwrap()).unwrap();
+    assert!(c.window_for(b"t.at").is_none(), "t.at is an orderpath led by id");
+    assert_eq!(c.window_for(b"t.p").map(|(_, s)| s), Some(crate::WindowShape::CompositeLed));
+}
+
+#[test]
+fn spec_diff_names_the_window_past_the_auto_paths() {
+    let cur_text = "TABLE.DECLARE t PREFIX t: PK id COLUMN id i64 COLUMN at i64 INDEX at range WINDOW at SPAN 10 BUCKET 1 AUTODECLARE 2";
+    let mut cur = declare(cur_text).unwrap();
+    let mut log = crate::AdviseLog::new();
+    log.observe(b"t.id", crate::AdviseShape::Range, &[b"q".to_vec()]);
+    assert!(cur.apply_auto(log.entries()[0]).is_some(), "an auto INDEX on id");
+    let new = declare(&cur_text.replace("SPAN 10", "SPAN 20")).unwrap();
+    assert!(
+        crate::spec_diff(&cur, &new).contains("(WINDOW differ)"),
+        "{}",
+        crate::spec_diff(&cur, &new)
+    );
+    let new = declare(&cur_text.replace("AUTODECLARE 2", "AUTODECLARE 3")).unwrap();
+    assert!(crate::spec_diff(&cur, &new).contains("(AUTODECLARE differ)"));
+}
