@@ -1,6 +1,5 @@
 //! Store administration: the coarse cached clock, memory accounting
-//! and eviction entrypoints, and the WATCH version ledger. Split from
-//! `lib.rs` to keep that file under the 500-LOC house rule.
+//! and eviction entrypoints, and the WATCH version ledger.
 
 use crate::value::SmallBytes;
 use crate::{Entry, EvictionPolicy, Store, StoreError, evict, now_ns};
@@ -71,9 +70,11 @@ impl Store {
         Store::default()
     }
 
-    /// Refresh the coarse cached clock (`Self::cached_ns`) from a single
-    /// `Instant::now()`. Call once per reactor-loop batch / reaper tick; the
-    /// per-access read path then skips its own clock read. Lazy expiry is
+    /// Refresh the store's cached monotonic clock from a single
+    /// `Instant::now()`. Lazy expiry compares deadlines against this cached
+    /// reading when [`Self::set_cached_clock`] is on, as Redis compares
+    /// against its cached `mstime`. Call once per reactor-loop batch /
+    /// reaper tick; the per-access read path then skips its own clock read. Lazy expiry is
     /// coarse to this cadence (a key expires ≤ one refresh-interval late,
     /// never early — writes stamp deadlines from a fresh clock).
     #[inline]
@@ -81,8 +82,8 @@ impl Store {
         self.cached_ns = now_ns();
     }
 
-    /// Enable/disable trusting the cached clock for lazy expiry (see
-    /// `Self::cached_ns`). Call with `true` only when something refreshes the
+    /// Enable/disable trusting the cached clock ([`Self::refresh_clock`])
+    /// for lazy expiry; when off, each access reads a fresh clock. Call with `true` only when something refreshes the
     /// clock regularly (the server reactor per batch, the embedded background
     /// reaper per tick); leave `false` for manual-reaper mode. Seeds the cache
     /// when enabling so the first access is accurate.
@@ -155,7 +156,8 @@ impl Store {
         self.write_gate
     }
 
-    /// Live byte estimate (see field doc).
+    /// Live byte estimate: the weight of every entry plus the keyspace
+    /// table at its real size. Eviction compares it against `maxmemory`.
     #[inline]
     pub fn used_memory(&self) -> u64 {
         self.used_memory

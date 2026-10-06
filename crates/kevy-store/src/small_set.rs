@@ -13,7 +13,7 @@
 //! Exactly 24 bytes, mirroring [`kevy_bytes::SmallBytes`] so the
 //! `Value::SmallSetInline(SmallSetData)` variant body matches the size
 //! of `Value::Str(SmallBytes)` and the
-//! `assert!(size_of::<Value>() <= 32)` in `value.rs:162` still holds:
+//! `assert!(size_of::<Value>() <= 32)` in `value_enum.rs` still holds:
 //!
 //! ```text
 //! offset: 0    1                                 23

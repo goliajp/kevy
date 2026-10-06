@@ -1,9 +1,7 @@
 //! Generic key operations + persistence hooks on [`Store`]:
-//! `del`/`exists`/`expire`/`persist`/`pttl`/`type_of`/`dbsize`/`flush`/
+//! `del`/`exists`/`expire`/`persist`/`pttl`/`type_of`/`dbsize`/`flushall`/
 //! `snapshot_each`/`load_*`/`collect_keys`. Type-agnostic; typed accessors
 //! live in the per-type modules (string/hash/list/set/zset).
-//!
-//! Split out of [`crate`] for file-size hygiene.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -17,8 +15,6 @@ use crate::{
 };
 
 impl Store {
-    // ---- generic key ops (type-agnostic) -------------------------------
-
     /// `DEL` — returns the count of keys actually removed.
     pub fn del(&mut self, keys: &[&[u8]]) -> usize {
         let now = now_ns();
@@ -276,19 +272,15 @@ impl Store {
         self.map.get(key).map_or("none", |e| e.value.type_name())
     }
 
-    /// Live keys in this shard. Counts entries, not bytes, and does not
-    /// reap: a key past its deadline that nothing has touched yet is still
-    /// in the map and still counted here, exactly as Redis's DBSIZE
-    /// behaves against lazily-expired keys.
+    /// Keys in this shard's table, including keys past their deadline that
+    /// nothing has reaped yet, as Redis's DBSIZE counts them. Counts
+    /// entries, not bytes, and does not reap.
     pub fn dbsize(&self) -> usize {
         self.map.len()
     }
 
     /// One arbitrary live key, drawn by probing a random slot and walking
     /// forward (wrapping once) to the first occupied, unexpired one.
-    ///
-    /// This used to be `collect_keys(None, Some(1))` — the first key in
-    /// hash-bucket order, i.e. the same key every call until it was deleted.
     /// O(1) expected, same slight run-length bias as Redis's
     /// `dictGetRandomKey`, and the contract is "arbitrary", not "uniform".
     pub fn random_key(&mut self) -> Option<Vec<u8>> {
@@ -341,8 +333,6 @@ impl Store {
         self.map.values().filter(|e| e.expire_at_ns.is_some() && !e.is_expired_at(now)).count()
     }
 
-    // ---- persistence hooks ---------------------------------------------
-
     /// Visit every live entry as `(key, &value, ttl_ms)` for snapshotting.
     pub fn snapshot_each<F: FnMut(&[u8], &Value, Option<u64>)>(&self, mut f: F) {
         let now = now_ns();
@@ -362,18 +352,11 @@ impl Store {
 
     /// Install a string from a snapshot or AOF replay, re-deriving the
     /// value variant through SET's own encoding rules so a loaded key
-    /// lands where a live SET of the same bytes would. See the comment
-    /// inside: getting this wrong made every loaded string permanently
-    /// unspillable.
+    /// lands where a live SET of the same bytes would: a loaded bulk value
+    /// must stay demotable to the tiering store.
     pub fn load_str(&mut self, key: Vec<u8>, value: Vec<u8>, ttl_ms: Option<u64>) {
-        // Re-materialize through the SET encoding rules so a loaded
-        // value lands on the exact variant a live SET of these bytes
-        // would: canonical integers back to `Int` (the L2 shape the
-        // snapshot serialized them from), > BULK_THRESHOLD bytes back
-        // to `ArcBulk` — restoring GET's writev path AND the tiering
-        // spillable class (a snapshot-loaded bulk value must be
-        // demotable; the old unconditional `Value::Str` made every
-        // loaded string permanently unspillable).
+        // canonical integers become `Int`, values over BULK_THRESHOLD
+        // become `ArcBulk` (GET's writev path, and spillable when tiered)
         let value = crate::string_set::pick_value_for_set_owned(value);
         self.insert_loaded(key, value, ttl_ms);
     }

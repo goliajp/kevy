@@ -32,8 +32,7 @@
 use crate::nostd_prelude::*;
 use crate::{Store, now_ns};
 
-/// What [`Store::tick_expire`] saw and did. Surfaced for tests, INFO
-/// keyspace, and (eventually) Wave 2 task #4's crash-safe verifier.
+/// What [`Store::tick_expire`] saw and did.
 ///
 /// ```
 /// use kevy_store::{ExpireStats, Store};
@@ -171,9 +170,9 @@ impl Store {
     /// continuation threshold) — that's the signal the keyspace doesn't
     /// have a "thick band" of expired keys to clean up right now.
     ///
-    /// Cost when there are no TTL-bearing keys at all: one map-emptiness
-    /// check + a single bucket-iter probe per round. Designed so the active
-    /// reaper is never a tax on TTL-free workloads.
+    /// With no TTL-bearing keys it refreshes the cached clock and returns
+    /// before any round, so the active reaper costs TTL-free workloads
+    /// nothing.
     ///
     /// ```
     /// use core::time::Duration;
@@ -195,17 +194,9 @@ impl Store {
         // Refresh the coarse cached clock every tick (the read path's lazy
         // expiry compares against it) — even when there's nothing to reap.
         self.refresh_clock();
-        // Skip the sampling loop entirely when no key
-        // carries a TTL. `expires` is the O(1)-maintained count of
-        // TTL-bearing keys (incremented/decremented in `adjust_expires`).
-        // The standard redis-benchmark workload sets no TTLs, so
-        // `expires == 0` is the common case — saving up to `max_rounds *
-        // samples_per_round` probe lookups per tick (~256 at the default
-        // 16×16 budget). For TTL-bearing workloads (cache patterns) this
-        // adds one comparison; the bigger "splay / skip-list" reaper
-        // structure that the task entry mentioned would only beat the
-        // current random-sample algorithm at very high TTL fractions,
-        // and is left as a future workload-driven follow-up.
+        // `expires` counts TTL-bearing keys; at zero, which is the common
+        // case, no probe runs at all (up to `max_rounds *
+        // samples_per_round` lookups saved per tick)
         if samples_per_round == 0 || max_rounds == 0 || self.map.is_empty() || self.expires == 0 {
             return ExpireStats::default();
         }
@@ -248,8 +239,8 @@ impl Store {
         ExpireStats { sampled: total_sampled, expired: total_expired, rounds }
     }
 
-    /// Total keys expired (by lazy reap OR active reaper). Surfaced via
-    /// `INFO keyspace` and `MEMORY STATS` once those grow the field.
+    /// Total keys expired (by lazy reap OR active reaper), as INFO's
+    /// `expired_keys` reports it.
     ///
     /// ```
     /// use core::time::Duration;
@@ -299,7 +290,6 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::SmallBytes;
     use core::time::Duration;
 
     #[test]
@@ -310,7 +300,7 @@ mod tests {
         s.set(b"perm", b"v".to_vec(), None, crate::SetCondition::Always);
         // Two flake sources, both observed on virtualized CI runners:
         // a single tick may legitimately miss a key (the sampling walk is
-        // time-boxed with a rotating start — the a635d65 trade; coverage
+        // time-boxed with a rotating start; coverage
         // comes from repeated ticks), and on a starved macOS VM the
         // monotonic clock (`Instant`, mach_absolute_time) can advance far
         // slower than the wall-clock `sleep`, so a 1 ms deadline may not
@@ -400,6 +390,5 @@ mod tests {
         assert_eq!(total_expired, 40);
         assert!(any_round_ge_2, "at least one heavy-batch tick should loop");
         assert_eq!(s.dbsize(), 1);
-        let _ = SmallBytes::from_slice(b"k0"); // touch SmallBytes import
     }
 }

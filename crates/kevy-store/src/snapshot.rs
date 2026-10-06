@@ -9,9 +9,10 @@
 //! mutating (writes copy-on-write via `Arc::make_mut`, deletions just drop
 //! one strong ref — the view's data stays alive until it is dropped).
 //!
-//! TTLs are resolved to remaining-milliseconds at collect time, so the view
-//! is a consistent instant: an entry that expires *after* the collect still
-//! appears with the remaining TTL it had at that instant.
+//! Entries keep their deadlines as Unix milliseconds ([`SnapshotView::each_at`]);
+//! [`SnapshotView::each`] turns them into the milliseconds that were left at
+//! collect time. Either way the view is a consistent instant: an entry that
+//! expires *after* the collect still appears.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -123,6 +124,11 @@ impl SnapshotView {
     /// read, or a bad decode is a process bug (the vlog is per-boot and
     /// this process pinned every file at collect time) — surfaced
     /// loudly, never healed silently.
+    ///
+    /// # Panics
+    ///
+    /// If the stub's record cannot be read from the pinned files or does
+    /// not decode.
     #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
     pub fn materialize_cold(&self, key: &[u8], v: &Value) -> Option<Value> {
         let Value::Cold(c) = v else { return None };

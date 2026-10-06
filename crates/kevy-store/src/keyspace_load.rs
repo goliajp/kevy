@@ -1,6 +1,5 @@
 //! Snapshot / replication / reshard load hooks on [`Store`] — the
-//! `load_value` re-home dispatch and the stream loader. Split out of
-//! `keyspace.rs` (500-LOC house rule); behaviour unchanged.
+//! `load_value` re-home dispatch and the stream loader.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -37,18 +36,20 @@ impl Store {
     /// of another store's [`Self::snapshot_each`] — the redistribution step
     /// both reshard paths (embedded `shards` bring-up, server routing
     /// migration) use to re-home keys after a layout change.
+    ///
+    /// A cold stub ([`Value::Cold`]) is not loaded: it names a record in
+    /// the source store's value log, which this store cannot read. The
+    /// source materializes cold values before shipping them; a stub that
+    /// arrives anyway is skipped, and debug builds panic.
     // LOC-WAIVER: pure per-Value-variant dispatch table — one arm per
     // stored type routing it to its typed loader; no control flow.
     pub fn load_value(&mut self, key: &[u8], value: &Value, ttl_ms: Option<u64>) {
         let k = key.to_vec();
         match value {
             Value::Str(v) => self.load_str(k, v.to_vec(), ttl_ms),
-            // L2: snapshot/replication load keeps the encoding — store as
-            // Int directly to preserve the in-memory shape (and avoid the
-            // SET-detect parse on the load path).
+            // kept as Int: no SET-detect parse on the load path
             Value::Int(n) => self.insert_loaded(k, Value::Int(*n), ttl_ms),
-            // L1: preserve the Arc-backed encoding on snapshot/replication
-            // load. Arc::clone is cheap; avoids re-copying the bytes.
+            // the Arc is shared, not the bytes copied
             Value::ArcBulk(a) => self.insert_loaded(k, Value::ArcBulk(a.clone()), ttl_ms),
             // Column order comes from the declaration, not from the shard, so
             // a re-home keeps the packed encoding as it stands.
@@ -56,10 +57,8 @@ impl Store {
             Value::Hash(h) => {
                 self.load_hash(k, h.iter().map(|(f, v)| (f.to_vec(), v.to_vec())).collect(), ttl_ms)
             }
-            // A.8: same shape as A.7 — re-materialise to the heap-backed
-            // variant on snapshot/replication load. First mutation that
-            // targets the key will go through the encoding-switch path
-            // and (if size still fits) re-promote to the inline variant.
+            // loads as the heap-backed `Hash`; the inline form is only
+            // ever made by the HSET that creates a key
             Value::SmallHashInline(h) => {
                 self.load_hash(k, h.iter().map(|(f, v)| (f.to_vec(), v.to_vec())).collect(), ttl_ms)
             }
@@ -75,14 +74,8 @@ impl Store {
             Value::Set(s) => {
                 self.load_set(k, s.iter().map(kevy_bytes::SmallBytes::to_vec).collect(), ttl_ms)
             }
-            // A.7 O5: snapshot/replication load — re-materialise the
-            // inline-encoded set as a `Value::Set`-backed `KevySet`. We
-            // don't preserve the SmallSetInline encoding on reload
-            // because (a) the upgrade path will naturally rebuild it on
-            // the first SADD that targets the key, and (b) the snapshot
-            // wire format already uses the OP_SET length-prefixed
-            // payload — losing the inline encoding bit costs nothing
-            // beyond one re-promotion on the first mutation.
+            // loads as the heap-backed `Set`; the inline form is only
+            // ever made by the SADD that creates a key
             Value::SmallSetInline(s) => {
                 self.load_set(k, s.iter().map(<[u8]>::to_vec).collect(), ttl_ms)
             }
@@ -142,7 +135,10 @@ impl Store {
     /// groups are restored verbatim. Caller passes already-decoded
     /// primitive tuples; this fn does the [`SmallBytes`] /
     /// [`crate::StreamData`] conversion.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "public signature; an argument struct would break semver"
+    )]
     pub fn load_stream(
         &mut self,
         key: Vec<u8>,

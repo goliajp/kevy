@@ -11,16 +11,15 @@
 //!
 //! The clock *source* is cfg-gated:
 //!
-//! - **native** (everything except `wasm32-unknown-unknown`): the OS monotonic
-//!   clock via [`std::time::Instant`]. Byte-for-byte the original hot path —
-//!   zero added overhead.
-//! - **`wasm32-unknown-unknown`**: that target has no `Instant` (calling
-//!   `Instant::now()` traps `unreachable`), so the embedding host feeds time
-//!   into an `AtomicU64` via [`set_clock_ns`] and `now_ns` just reads it. Until
-//!   the host feeds a value the clock reads `0` (epoch) → keys look live and
-//!   never expire early, the safe direction.
-//!
-//! Split out of `lib.rs` to keep it under the 500-LOC house cap.
+//! - **native** (every target except `wasm32-unknown-unknown`, unless the
+//!   `external-clock` feature is on): the OS monotonic clock via
+//!   [`std::time::Instant`].
+//! - **host-fed** (`wasm32-unknown-unknown`, which has no `Instant` —
+//!   `Instant::now()` traps there — and any build with `external-clock`, for
+//!   no_std targets): the embedding host feeds time into an `AtomicU64` via
+//!   [`set_clock_ns`] and `now_ns` just reads it. Until the host feeds a value
+//!   the clock reads `0` (epoch) → keys look live and never expire early, the
+//!   safe direction.
 
 use core::num::NonZeroU64;
 use core::time::Duration;
@@ -101,8 +100,9 @@ mod source {
     use std::sync::OnceLock;
     use std::time::Instant;
 
-    /// Process-start anchor: `now_ns` measures ns since this instant. The
-    /// 584-year `u64`-ns range from process start is Y2538-proof.
+    /// Process-start anchor: `now_ns` measures ns since this instant.
+    /// Deadlines in this unit cover 2^63 ns (about 292 years) from it; the
+    /// top bit marks a Unix-ms deadline instead.
     fn epoch() -> Instant {
         static EPOCH: OnceLock<Instant> = OnceLock::new();
         *EPOCH.get_or_init(Instant::now)

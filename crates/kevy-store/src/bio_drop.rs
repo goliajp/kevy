@@ -8,8 +8,8 @@ use crate::value::{self, Value};
 /// Maximum [`Store::pending_drops`] depth before forcing a flush
 /// inside `maybe_offload_drop` (rather than waiting for the reactor's
 /// per-iter `flush_pending_drops`). Caps memory held in the batch
-/// buffer at ≤ 64 × sizeof(Box<Value>) (≤ 512 B of pointers + whatever
-/// the boxed payloads weigh — which we WANT to ship anyway, since
+/// buffer at ≤ 64 × sizeof(Value) (≤ 2 KiB of slots + whatever their
+/// heap payloads weigh — which we WANT to ship anyway, since
 /// holding the bio-bound batch defeats the point of off-reactor frees).
 /// 64 picked as: amortises mpsc send cost (~few hundred ns) across
 /// enough drops that per-drop overhead is ≤ 10 ns, while staying small
@@ -53,7 +53,7 @@ impl Store {
             return;
         }
         if !old.is_heap_heavy() {
-            // Under-threshold: jemalloc small-class free is sub-µs.
+            // Under-threshold: a small-class free in the allocator is sub-µs.
             // The Vec::push + force-flush branch costs more than the
             // inline free for this size — leave it inline.
             drop(old);
@@ -79,7 +79,7 @@ impl Store {
     /// `SendError` here means the bio thread has exited (shutdown
     /// territory — `Runtime::run` has dropped its sender AFTER the
     /// shard threads joined). Drop the batch inline; the `SendError`
-    /// payload carries the `Vec` back so its `Box<Value>`s run their
+    /// payload carries the `Vec` back so its `Value`s run their
     /// Drop here, preserving correctness.
     #[inline]
     pub fn flush_pending_drops(&mut self) {
@@ -100,7 +100,7 @@ impl Store {
         let batch = core::mem::take(&mut self.pending_drops);
         if let Err(_send_err) = tx.send(batch) {
             // Bio thread is gone (shutdown). The SendError carries
-            // the Vec, which drops here — every Box<Value> runs its
+            // the Vec, which drops here — every Value runs its
             // Drop inline. Benign one-time stall during tear-down.
         }
     }

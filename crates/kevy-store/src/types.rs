@@ -1,5 +1,4 @@
-//! Public store types split from `lib.rs` (500-LOC rule):
-//! [`RenameOutcome`] / [`StoreError`] / [`EvictionPolicy`].
+//! Public store types: [`RenameOutcome`] / [`StoreError`] / [`EvictionPolicy`].
 
 use core::fmt;
 

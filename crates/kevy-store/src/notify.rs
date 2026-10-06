@@ -1,6 +1,7 @@
 //! Store-origin keyspace-event capture: `new` (a key was created),
 //! `expired` (a TTL'd key was dropped — lazily on access or by the
-//! active reaper), and `evicted` (maxmemory pressure removed a key).
+//! active reaper), `evicted` (maxmemory pressure removed a key), and
+//! `del` (a command emptied a collection, which removes its key).
 //!
 //! These events originate INSIDE store operations, where no pub/sub
 //! machinery is in reach, so the store records them into a buffer the
@@ -77,7 +78,7 @@ pub enum KeyspaceEvent {
 }
 
 impl KeyspaceEvent {
-    /// The Redis keyspace-event name (`new` / `expired` / `evicted`).
+    /// The Redis keyspace-event name (`new` / `expired` / `evicted` / `del`).
     ///
     /// ```
     /// assert_eq!(kevy_store::KeyspaceEvent::New.name(), "new");
