@@ -149,7 +149,13 @@ fn esc(b: &[u8]) -> String {
             out.push(c as char);
         }
     }
-    if out.is_empty() { "%".into() } else { out }
+    // "%" is the empty string and "-" an absent VIA, so neither may
+    // stand for a value
+    match out.as_str() {
+        "" => "%".into(),
+        "-" => "%2D".into(),
+        _ => out,
+    }
 }
 
 fn unesc(s: &str) -> Option<Vec<u8>> {
@@ -180,7 +186,8 @@ fn val_ser(v: &IndexValue) -> String {
 }
 
 fn val_de(s: &str) -> Option<IndexValue> {
-    let (tag, rest) = s.split_at(1);
+    let tag = s.get(..1)?;
+    let rest = &s[1..];
     match tag {
         "i" => rest.parse().ok().map(IndexValue::I64),
         "f" => rest.parse::<u64>().ok().map(|b| IndexValue::F64(f64::from_bits(b))),

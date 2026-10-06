@@ -173,6 +173,9 @@ impl KeyDir {
         let klen = u32::try_from(key.len()).expect("a key under 4 GiB");
         let vlen = u32::try_from(enc.len()).expect("a value under 4 GiB");
         self.slots[i] = Slot { off, klen, vlen, tag: (h >> 48) as u16 };
+        if found {
+            self.compact_if_half_garbage();
+        }
     }
 
     /// Drop `key`.
@@ -204,6 +207,12 @@ impl KeyDir {
         self.slots[i] = EMPTY;
         self.len -= 1;
         self.garbage += gone.klen as usize + gone.vlen as usize;
+        self.compact_if_half_garbage();
+    }
+
+    /// Rewrite the arena once dead copies (removed rows, and values
+    /// rewritten at another length) are more than half of it.
+    fn compact_if_half_garbage(&mut self) {
         if self.garbage > 4096 && self.garbage * 2 > self.arena.len() {
             self.rebuild(self.slots.len());
         }

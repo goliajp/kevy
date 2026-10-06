@@ -69,3 +69,53 @@ fn a_digit_key_outside_the_prefix_keeps_the_prefixed_keys_readable() {
     assert_eq!(s.eq(&i(1), 10), vec![b"1234".to_vec()]);
     assert_eq!(s.eq(&i(2), 10), vec![b"9".to_vec()]);
 }
+
+#[test]
+fn rewriting_a_value_at_another_length_does_not_grow_the_key_dir_forever() {
+    let mut s = Segment::new();
+    s.set_key_dir(true);
+    let str_v = |b: &[u8]| IndexValue::Str(b.to_vec());
+    // a caller that does not pass the old value reaches the key dir's
+    // in-place rewrite; one that does goes through remove, which compacts
+    let mut old = str_v(b"a");
+    for n in 0..20_000 {
+        old = str_v(if n % 2 == 0 { b"bb" } else { b"a" });
+        s.apply(b"row", None, Some(old.clone()));
+    }
+    let bytes = s.key_dir().map_or(0, |d| d.approx_bytes());
+    assert!(bytes < 64 * 1024, "the key dir holds {bytes} bytes for one row");
+    assert_eq!(s.key_dir().and_then(|d| d.get(b"row")), Some(old));
+}
+
+#[test]
+fn a_view_member_losing_its_order_value_can_underflow_and_counts_once() {
+    use crate::{MaterializedSet, Membership, SortOrder};
+    let mut m = MaterializedSet::new(2, SortOrder::Asc);
+    m.apply(b"a", Membership::Member(Some(i(1))));
+    m.apply(b"b", Membership::Member(Some(i(2))));
+    assert!(m.apply(b"a", Membership::Member(None)), "the set fell below K");
+    assert_eq!((m.len(), m.order_excluded()), (1, 1));
+    assert!(!m.apply(b"a", Membership::Member(None)), "nothing was removed");
+    assert_eq!(m.order_excluded(), 1);
+    // a key that was never a member leaving is no underflow
+    assert!(!m.apply(b"zz", Membership::NonMember));
+    m.apply(b"a", Membership::NonMember);
+    assert_eq!(m.order_excluded(), 0);
+    m.apply(b"c", Membership::Member(None));
+    m.clear();
+    assert_eq!(m.order_excluded(), 0);
+}
+
+#[test]
+fn a_view_line_keeps_a_dash_via_and_a_damaged_one_is_refused() {
+    use crate::{Leaf, Tree, ViewCatalog, ViewSpec};
+    let t = Tree::Leaf(Leaf::new("a", i(0), i(9)));
+    for via in [&b"-"[..], b"--", b"x-"] {
+        let v = ViewSpec::new("v", t.clone(), "a").with_via(via.to_vec());
+        let back = ViewSpec::from_line(&v.to_line()).expect("round trip");
+        assert_eq!(back.via.as_deref(), Some(via), "{:?}", v.to_line());
+    }
+    // an empty value token and a multi-byte tag are damage, not a panic
+    assert!(ViewCatalog::from_sidecar("kevy-view-catalog v1\nv n 0 v 0 - (L n  i1)").is_none());
+    assert!(ViewCatalog::from_sidecar("kevy-view-catalog v1\nv n 0 v 0 - (L n é1 i1)").is_none());
+}

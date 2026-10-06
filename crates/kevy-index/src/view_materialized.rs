@@ -40,7 +40,9 @@ pub struct MaterializedSet {
     /// DESC view: the bound keeps the LARGEST members (evict the
     /// smallest past the cap); ASC keeps the smallest.
     order: SortOrder,
-    order_excluded: u64,
+    /// Members left out for lacking an order value, until they gain one
+    /// or leave.
+    excluded: std::collections::HashSet<Vec<u8>>,
 }
 
 /// One key's standing against a materialized view, as
@@ -94,16 +96,20 @@ impl MaterializedSet {
         Self { top_k, order, ..Default::default() }
     }
 
-    /// Members excluded because they are absent from the order index.
+    /// Members excluded because they are absent from the order index,
+    /// counted once each while they stay so.
     ///
     /// ```
-    /// use kevy_index::{MaterializedSet, Membership, SortOrder};
+    /// use kevy_index::{IndexValue, MaterializedSet, Membership, SortOrder};
     /// let mut m = MaterializedSet::new(0, SortOrder::Asc);
     /// m.apply(b"k", Membership::Member(None));
+    /// m.apply(b"k", Membership::Member(None));
     /// assert_eq!(m.order_excluded(), 1);
+    /// m.apply(b"k", Membership::Member(Some(IndexValue::I64(1))));
+    /// assert_eq!(m.order_excluded(), 0);
     /// ```
     pub fn order_excluded(&self) -> u64 {
-        self.order_excluded
+        self.excluded.len() as u64
     }
 
     fn cap(&self) -> usize {
@@ -138,8 +144,12 @@ impl MaterializedSet {
                 return false;
             }
         }
-        if let Some(old) = self.back.remove(key) {
-            self.set.remove(&(old, key.to_vec()));
+        let removed = match self.back.remove(key) {
+            Some(old) => self.set.remove(&(old, key.to_vec())),
+            None => false,
+        };
+        if !self.excluded.is_empty() && !matches!((member, &order), (true, None)) {
+            self.excluded.remove(key);
         }
         match (member, order) {
             (true, Some(v)) => {
@@ -149,11 +159,16 @@ impl MaterializedSet {
                 false
             }
             (true, None) => {
-                self.order_excluded += 1;
-                false
+                self.excluded.insert(key.to_vec());
+                self.underflowed(removed)
             }
-            _ => self.top_k != 0 && self.set.len() < self.top_k as usize,
+            (false, _) => self.underflowed(removed),
         }
+    }
+
+    /// Whether taking a member out left a bounded set below K.
+    fn underflowed(&self, removed: bool) -> bool {
+        removed && self.top_k != 0 && self.set.len() < self.top_k as usize
     }
 
     /// Bound: evict the view's WORST member past K+Δ — the largest
@@ -224,10 +239,13 @@ impl MaterializedSet {
     pub fn clear(&mut self) {
         self.set.clear();
         self.back.clear();
+        self.excluded.clear();
     }
 
     /// Approximate heap bytes (RFC §5 formula's measured side).
     pub fn approx_bytes(&self) -> u64 {
-        self.set.iter().map(|(v, k)| (v.approx_bytes() + k.len() + 48) as u64).sum()
+        let members: u64 =
+            self.set.iter().map(|(v, k)| (v.approx_bytes() + k.len() + 48) as u64).sum();
+        members + self.excluded.iter().map(|k| (k.len() + 32) as u64).sum::<u64>()
     }
 }
