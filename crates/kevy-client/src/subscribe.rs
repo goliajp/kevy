@@ -83,9 +83,10 @@ impl Subscriber {
     ///
     /// Accepted URLs:
     /// - `kevy://`, `redis://`, `tcp://` — TCP RESP server
+    /// - `kevys://` — TCP RESP server over the encrypted link
     /// - `mem://<name>`, `file:///path` — in-process shared bus
-    /// - `mem://` (anonymous), `rediss://`, `kevys://`, `redis://user:pass@…`
-    ///   are rejected with [`KevyError::Unsupported`]
+    /// - `mem://` (anonymous), `rediss://`, `redis://user:pass@…` are
+    ///   rejected with [`KevyError::Unsupported`]
     pub fn connect(url: &str) -> KevyResult<Self> {
         let target = parse_url(url)?;
         let inner = match target {
@@ -186,7 +187,7 @@ impl Subscriber {
 
     /// Block until the next pubsub frame arrives. Apply
     /// [`Self::set_read_timeout`] for bounded blocking.
-    /// Connection close / bus tear-down yields `ErrorKind::UnexpectedEof`.
+    /// A remote connection that closes yields [`KevyError::Closed`].
     pub fn recv(&mut self) -> KevyResult<PubsubEvent> {
         match &mut self.inner {
             Inner::Remote { stream, buf, pending } => match pending.pop_front() {

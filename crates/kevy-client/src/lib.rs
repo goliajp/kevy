@@ -386,7 +386,7 @@ impl Connection {
     #[doc = include_str!("lib_docs/mget.md")]
     pub fn mget(&mut self, keys: &[&[u8]]) -> KevyResult<Vec<Option<Vec<u8>>>> {
         match self {
-            Self::Embedded(s) => keys.iter().map(|k| s.get(k)).collect(),
+            Self::Embedded(s) => s.mget(keys),
             Self::Remote(c) => {
                 let mut args: Vec<&[u8]> = Vec::with_capacity(keys.len() + 1);
                 args.push(b"MGET");
@@ -407,17 +407,15 @@ impl Connection {
         }
     }
 
-    /// `MSET key value [key value ...]` — set every pair atomically.
+    /// `MSET key value [key value ...]` — set every pair. The pairs that
+    /// live on one shard land together; across the shards of a sharded
+    /// server or a sharded embedded store there is no such guarantee, as
+    /// in Redis Cluster.
     ///
     #[doc = include_str!("lib_docs/mset.md")]
     pub fn mset(&mut self, pairs: &[(&[u8], &[u8])]) -> KevyResult<()> {
         match self {
-            Self::Embedded(s) => {
-                for (k, v) in pairs {
-                    s.set(k, v)?;
-                }
-                Ok(())
-            }
+            Self::Embedded(s) => s.mset(pairs),
             Self::Remote(c) => {
                 let mut args: Vec<&[u8]> = Vec::with_capacity(pairs.len() * 2 + 1);
                 args.push(b"MSET");

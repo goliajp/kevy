@@ -9,7 +9,7 @@
 //! returns `Nil` (RESP null array) and the transaction aborts.
 //!
 //! Embedded mode rejects [`Connection::multi`] / [`Connection::watch`]
-//! / [`Connection::unwatch`] with `io::ErrorKind::Unsupported`:
+//! / [`Connection::unwatch`] with [`KevyError::Unsupported`]:
 //! kevy-embedded has no MULTI dispatcher, and single-Connection embed
 //! access is already sequential (the inner mutex serialises every op),
 //! so the locking guarantee transactions add doesn't exist as a
@@ -137,7 +137,8 @@ impl Connection {
 
 impl Transaction<'_> {
     /// Queue one command — verb + args as raw byte slices. The server
-    /// replies `+QUEUED` synchronously; errors propagate as `io::Error`.
+    /// replies `+QUEUED` synchronously; an error reply comes back as
+    /// [`KevyError::Protocol`].
     pub fn queue(&mut self, parts: &[&[u8]]) -> KevyResult<()> {
         if parts.is_empty() {
             return Err(KevyError::InvalidInput("Transaction::queue needs at least a verb".into()));
@@ -182,7 +183,7 @@ impl Transaction<'_> {
     /// Like [`exec`](Self::exec) but returns a [`TransactionReplies`]
     /// cursor with typed extractors (`next_int`, `next_bulk`, …) so
     /// callers don't hand-match every `Reply` themselves. Aborts with
-    /// `io::ErrorKind::InvalidData` ("transaction aborted by WATCH") if
+    /// [`KevyError::Protocol`] ("transaction aborted by WATCH") if
     /// the server replied Nil; use [`exec_watched_typed`](Self::exec_watched_typed)
     /// to distinguish abort from successfully-empty.
     ///
@@ -345,7 +346,7 @@ impl Drop for Transaction<'_> {
 //     let bulk_m:  Vec<_>    = r.next_array_of_bulks()?;  // MGET
 //     r.expect_empty()?;                              // arity gate
 //
-// Mismatch surfaces InvalidData with the actual variant in the message
+// A mismatch surfaces KevyError::Protocol with the actual variant in the message
 // so debugging doesn't require turning on RESP wire logging. The cursor
 // also exposes `raw()` as an escape hatch for verbs the typed helpers
 // don't cover (HGETALL → array of bulks; ZRANGE WITHSCORES → mixed
@@ -355,8 +356,8 @@ impl Drop for Transaction<'_> {
 /// Typed cursor over the per-queued-command replies of a successful
 /// `EXEC`. Produced by [`Transaction::exec_typed`] /
 /// [`Transaction::exec_watched_typed`]. Each `next_*` consumes one
-/// reply; if the variant doesn't match the extractor, an
-/// `io::ErrorKind::InvalidData` is returned and the cursor advances
+/// reply; if the variant doesn't match the extractor, a
+/// [`KevyError::Protocol`] is returned and the cursor advances
 /// regardless (so a downstream `expect_empty` still works correctly).
 ///
 #[doc = include_str!("transaction_docs/transaction_replies.md")]

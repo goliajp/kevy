@@ -76,7 +76,8 @@ impl Connection {
     /// Error replies to individual commands come back as
     /// [`Reply::Error`] entries (they don't abort the batch) — check
     /// each reply, unlike the typed single-command wraps which map
-    /// server errors to `io::Error`. An empty batch returns `Ok(vec![])`
+    /// server errors to [`crate::KevyError::Protocol`].
+    /// An empty batch returns `Ok(vec![])`
     /// without touching the wire.
     pub fn pipeline(&mut self, build: impl FnOnce(&mut PipelineBuf)) -> KevyResult<Vec<Reply>> {
         let client = self.remote("pipeline")?;

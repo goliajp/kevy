@@ -31,8 +31,8 @@ impl Connection {
     /// `next_cursor == 0`.
     ///
     /// On the embedded backend the iteration always finishes in one
-    /// call — `next_cursor` is `0` and `batch` holds every matching key.
-    /// `count` is taken as a hint only.
+    /// call — `next_cursor` is `0` and `batch` holds every matching key;
+    /// `count` is a hint, as on the server, and is not a limit there.
     pub fn scan(
         &mut self,
         cursor: u64,
@@ -46,7 +46,7 @@ impl Connection {
                 if cursor != 0 {
                     return Ok((0, Vec::new()));
                 }
-                let batch = s.with(|inner| inner.collect_keys(pattern, count));
+                let batch = s.with(|inner| inner.collect_keys(pattern, None));
                 Ok((0, batch))
             }
             Self::Remote(c) => {
@@ -67,13 +67,10 @@ impl Connection {
 
     /// `RANDOMKEY` — sample one key, or `None` if the keyspace is empty.
     ///
-    /// Embed returns the lexicographically-first key (deterministic, no
-    /// RNG); the server returns a truly random key. Both honour empty.
+    /// Both backends draw a random key.
     pub fn randomkey(&mut self) -> KevyResult<Option<Vec<u8>>> {
         match self {
-            Self::Embedded(s) => {
-                Ok(s.with(|inner| inner.collect_keys(None, Some(1)).into_iter().next()))
-            }
+            Self::Embedded(s) => Ok(s.randomkey()),
             Self::Remote(c) => match c.request(&[b"RANDOMKEY".to_vec()])? {
                 Reply::Bulk(v) => Ok(Some(v)),
                 Reply::Nil => Ok(None),
