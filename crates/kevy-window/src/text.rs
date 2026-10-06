@@ -45,6 +45,8 @@ pub(super) struct ColdSeg {
     pub(super) total_len: u64,
 }
 
+#[path = "text_compat.rs"]
+mod compat;
 #[path = "text_page.rs"]
 mod page;
 #[path = "text_query.rs"]
@@ -52,7 +54,7 @@ mod query;
 pub use page::{ColdHit, ColdPage};
 pub use query::ColdPageQuery;
 
-/// What [`TextColdDir::cold_stats`] answers: the live frozen documents,
+/// What [`TextColdDir::try_cold_stats`] answers: the live frozen documents,
 /// their summed length, and each asked token's live document frequency.
 pub type ColdStats = (u64, u64, Vec<(Vec<u8>, u32)>);
 
@@ -71,11 +73,11 @@ pub type ColdStats = (u64, u64, Vec<(Vec<u8>, u32)>);
 /// assert!(cold.freeze_batch(&mut ts, b"t.body", &[b"d:1".to_vec(), b"d:2".to_vec()], dir.path())?);
 /// let stats = CorpusStats::new(3.0, 2.0, Default::default());
 /// // pass 1: the frozen documents' share of the corpus statistics
-/// let (n_docs, total_len, df) = cold.cold_stats(&[b"apple".to_vec()])?;
+/// let (n_docs, total_len, df) = cold.try_cold_stats(&[b"apple".to_vec()])?;
 /// assert_eq!((n_docs, total_len, df), (2, 4, vec![(b"apple".to_vec(), 2)]));
 ///
 /// // pass 2: the frozen hits, scored on the injected statistics
-/// let page = cold.cold_page(&kevy_window::ColdPageQuery::parse(b"apple", &stats, 10))?;
+/// let page = cold.try_cold_page(&kevy_window::ColdPageQuery::parse(b"apple", &stats, 10))?;
 /// assert_eq!(page.hits.len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -107,7 +109,7 @@ impl TextColdDir {
     /// ```
     /// let cold = kevy_window::TextColdDir::new();
     /// assert!(!cold.has_cold());
-    /// assert_eq!(cold.cold_stats(&[b"apple".to_vec()])?, (0, 0, vec![(b"apple".to_vec(), 0)]));
+    /// assert_eq!(cold.try_cold_stats(&[b"apple".to_vec()])?, (0, 0, vec![(b"apple".to_vec(), 0)]));
     /// # Ok::<(), kevy_window::ColdError>(())
     /// ```
     pub fn new() -> Self {
@@ -153,11 +155,11 @@ impl TextColdDir {
     /// }
     /// let mut cold = kevy_window::TextColdDir::new();
     /// assert!(cold.freeze_batch(&mut ts, b"t.body", &[b"d:1".to_vec(), b"d:2".to_vec()], dir.path())?);
-    /// assert_eq!(cold.cold_stats(&[b"apple".to_vec()])?.0, 2);
+    /// assert_eq!(cold.try_cold_stats(&[b"apple".to_vec()])?.0, 2);
     ///
     /// // d:1 is rewritten: its frozen document stops counting, exactly
     /// cold.on_row_write(b"d:1");
-    /// assert_eq!(cold.cold_stats(&[b"apple".to_vec()])?, (1, 2, vec![(b"apple".to_vec(), 1)]));
+    /// assert_eq!(cold.try_cold_stats(&[b"apple".to_vec()])?, (1, 2, vec![(b"apple".to_vec(), 1)]));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn on_row_write(&mut self, row_key: &[u8]) {

@@ -344,7 +344,7 @@ fn gather_cold(
         .with_facets(facets);
     cq.sort = q.sort.as_ref();
     cq.distinct = q.distinct.as_ref();
-    let page = dir.cold_page(&cq).map_err(super::text_cold::cold_damaged)?;
+    let page = dir.try_cold_page(&cq).map_err(super::text_cold::cold_damaged)?;
     let spec = inner.idx_segs.text.iter().find(|(s, _)| s.name() == name).map(|(s, _)| s.clone());
     for h in page.hits {
         let hl = highlight.map_or_else(Vec::new, |w| {

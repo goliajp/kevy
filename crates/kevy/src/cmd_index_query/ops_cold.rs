@@ -45,7 +45,7 @@ pub(super) fn merge_cold_stats(
 ) -> Result<(), Vec<u8>> {
     let Some(c) = cold.filter(|c| c.has_cold()) else { return Ok(()) };
     let tokens: Vec<Vec<u8>> = tokdf.iter().map(|(t, _)| t.clone()).collect();
-    let (cn, cl, cdf) = c.cold_stats(&tokens).map_err(cold_damaged)?;
+    let (cn, cl, cdf) = c.try_cold_stats(&tokens).map_err(cold_damaged)?;
     *n_docs += cn;
     *total_len += cl;
     for (t, d) in cdf {
@@ -89,7 +89,7 @@ pub(super) fn merge_cold_page(
         return Ok(ColdVals::new());
     };
     let page = c
-        .cold_page(&cold_page_query(text, stats, filter, sort, distinct, facets, fetch))
+        .try_cold_page(&cold_page_query(text, stats, filter, sort, distinct, facets, fetch))
         .map_err(cold_damaged)?;
     merge_facets(counts, page.facets);
     merge_hits(hits, page.hits, ts, sort, distinct, &page.values, fetch);

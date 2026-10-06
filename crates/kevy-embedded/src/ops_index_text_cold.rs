@@ -54,7 +54,7 @@ pub(crate) fn fold_cold_stats(
 ) -> KevyResult<()> {
     let Some(dir) = dir.filter(|d| d.has_cold()) else { return Ok(()) };
     let tokens: Vec<Vec<u8>> = tokdf.iter().map(|(t, _)| t.clone()).collect();
-    let (cn, cl, cdf) = dir.cold_stats(&tokens).map_err(cold_damaged)?;
+    let (cn, cl, cdf) = dir.try_cold_stats(&tokens).map_err(cold_damaged)?;
     *n_docs += cn as f64;
     *total_len += cl;
     for (t, d) in cdf {

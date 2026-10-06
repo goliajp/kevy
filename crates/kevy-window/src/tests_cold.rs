@@ -162,13 +162,13 @@ fn a_cold_page_honours_sort_and_distinct_clauses() {
 
     let desc = Sort::new(0, &colour).with_order(SortOrder::Desc);
     let page =
-        cold.cold_page(&ColdPageQuery::parse(b"apple", &stats, 10).with_sort(&desc)).unwrap();
+        cold.try_cold_page(&ColdPageQuery::parse(b"apple", &stats, 10).with_sort(&desc)).unwrap();
     let okeys: Vec<Option<&[u8]>> = page.hits.iter().map(|h| h.okey.as_deref()).collect();
     assert_eq!(okeys, [Some(&b"red"[..]), Some(b"red"), Some(b"green")]);
 
     let per_colour = Distinct::new(0, &colour);
     let page = cold
-        .cold_page(&ColdPageQuery::parse(b"apple", &stats, 10).with_distinct(&per_colour))
+        .try_cold_page(&ColdPageQuery::parse(b"apple", &stats, 10).with_distinct(&per_colour))
         .unwrap();
     assert_eq!(page.hits.len(), 2, "one hit per colour: {:?}", page.hits);
 }
@@ -202,11 +202,11 @@ fn a_damaged_text_bucket_is_an_error_not_a_short_page() {
     );
     damage_pages(dir.path());
     let stats = CorpusStats::new(2.0, 2.0, Default::default());
-    assert!(cold.cold_page(&crate::ColdPageQuery::parse(b"apple", &stats, 10)).is_err());
-    assert!(cold.cold_stats(&[b"apple".to_vec()]).is_err());
+    assert!(cold.try_cold_page(&crate::ColdPageQuery::parse(b"apple", &stats, 10)).is_err());
+    assert!(cold.try_cold_stats(&[b"apple".to_vec()]).is_err());
     // a write that meets the damage marks the directory; queries refuse
     cold.on_row_write(b"d:1");
-    assert!(cold.cold_stats(&[]).is_err());
+    assert!(cold.try_cold_stats(&[]).is_err());
 }
 
 #[test]
