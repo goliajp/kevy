@@ -41,14 +41,20 @@ pub fn parse_timestamp(s: &str) -> Option<i64> {
                 (h, f.parse::<i64>().ok()? * scale)
             }
         };
+        // digits only: PG reads a signed part such as `-5:00:00` as a
+        // time zone offset, which this parser does not take
+        let part = |p: &str| {
+            p.bytes().all(|b| b.is_ascii_digit()).then(|| p.parse::<i64>().ok()).flatten()
+        };
         let mut it = hms.split(':');
-        let h: i64 = it.next()?.parse().ok()?;
-        let m: i64 = it.next()?.parse().ok()?;
-        let sec: i64 = it.next().unwrap_or("0").parse().ok()?;
+        let h = part(it.next()?)?;
+        let m = part(it.next()?)?;
+        let sec = part(it.next().unwrap_or("0"))?;
         if it.next().is_some() || h > 23 || m > 59 || sec > 59 {
             return None;
         }
-        us += (h * 3600 + m * 60 + sec) * MICROS_PER_SEC + frac;
+        // the last representable day ends before its midnight overflows
+        us = us.checked_add((h * 3600 + m * 60 + sec) * MICROS_PER_SEC + frac)?;
     }
     Some(us)
 }
@@ -106,16 +112,19 @@ pub fn parse_interval(s: &str) -> Option<(i64, i64, i64)> {
     while let Some(tok) = it.next() {
         let n: i64 = tok.parse().ok()?;
         let unit = it.next()?.trim_end_matches('s');
-        match unit {
-            "year" | "yr" => months += n * 12,
-            "month" | "mon" => months += n,
-            "week" => days += n * 7,
-            "day" => days += n,
-            "hour" => micros += n * 3600 * MICROS_PER_SEC,
-            "minute" | "min" => micros += n * 60 * MICROS_PER_SEC,
-            "second" | "sec" => micros += n * MICROS_PER_SEC,
+        // a value too large for its field is None, where PG says
+        // "interval field value out of range"
+        let (field, scale) = match unit {
+            "year" | "yr" => (&mut months, 12),
+            "month" | "mon" => (&mut months, 1),
+            "week" => (&mut days, 7),
+            "day" => (&mut days, 1),
+            "hour" => (&mut micros, 3600 * MICROS_PER_SEC),
+            "minute" | "min" => (&mut micros, 60 * MICROS_PER_SEC),
+            "second" | "sec" => (&mut micros, MICROS_PER_SEC),
             _ => return None,
-        }
+        };
+        *field = field.checked_add(n.checked_mul(scale)?)?;
         any = true;
     }
     if any { Some((months, days, micros)) } else { None }
@@ -341,24 +350,37 @@ pub(crate) fn date_format(args: &[Scalar]) -> Result<Scalar, ScalarError> {
     Ok(Scalar::Text(out))
 }
 
-/// MySQL `unix_timestamp(ts|date)` — whole seconds since the epoch.
+/// The last second MySQL's unix time functions take: 3001-01-18
+/// 23:59:59 UTC.
+const UNIX_MAX: i64 = 32_536_771_199;
+
+/// MySQL `unix_timestamp(ts|date)` — whole seconds since the epoch, or
+/// 0 outside `0..=UNIX_MAX`, as MySQL answers.
 pub(crate) fn unix_timestamp(args: &[Scalar]) -> Result<Scalar, ScalarError> {
     const FUNC: &str = "unix_timestamp";
+    let in_range =
+        |secs: Option<i64>| Scalar::Int(secs.filter(|s| (0..=UNIX_MAX).contains(s)).unwrap_or(0));
     match args {
         [Scalar::Null] => Ok(Scalar::Null),
-        [Scalar::Timestamp(us)] => Ok(Scalar::Int(us.div_euclid(MICROS_PER_SEC))),
-        [Scalar::Date(d)] => Ok(Scalar::Int(d * 86_400)),
+        [Scalar::Timestamp(us)] => Ok(in_range(Some(us.div_euclid(MICROS_PER_SEC)))),
+        [Scalar::Date(d)] => Ok(in_range(d.checked_mul(86_400))),
         [_] => Err(ScalarError::Type { func: FUNC, arg: 0 }),
         _ => Err(ScalarError::Arity { func: FUNC, got: args.len() }),
     }
 }
 
 /// MySQL `from_unixtime(secs[, format])` — epoch seconds to a
-/// timestamp, optionally rendered through [`date_format`].
+/// timestamp, optionally rendered through [`date_format`]; NULL outside
+/// `0..=UNIX_MAX`, as MySQL answers.
 pub(crate) fn from_unixtime(args: &[Scalar]) -> Result<Scalar, ScalarError> {
     const FUNC: &str = "from_unixtime";
     match args {
         [Scalar::Null] | [Scalar::Null, _] => Ok(Scalar::Null),
+        [Scalar::Int(secs)] | [Scalar::Int(secs), Scalar::Text(_)]
+            if !(0..=UNIX_MAX).contains(secs) =>
+        {
+            Ok(Scalar::Null)
+        }
         [Scalar::Int(secs)] => Ok(Scalar::Timestamp(secs * MICROS_PER_SEC)),
         [Scalar::Int(secs), tpl @ Scalar::Text(_)] => {
             date_format(&[Scalar::Timestamp(secs * MICROS_PER_SEC), tpl.clone()])

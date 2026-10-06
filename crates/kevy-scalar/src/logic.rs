@@ -83,18 +83,20 @@ pub fn cmp_op(op: &str, a: &Scalar, b: &Scalar) -> Result<Scalar, ScalarError> {
         (Scalar::Null, _) | (_, Scalar::Null) => return Ok(Scalar::Null),
         (Scalar::Bool(x), Scalar::Bool(y)) => x.cmp(y),
         (Scalar::Int(x), Scalar::Int(y)) => x.cmp(y),
-        (Scalar::Float(x), Scalar::Float(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
-        (Scalar::Int(x), Scalar::Float(y)) => (*x as f64).partial_cmp(y).unwrap_or(Ordering::Equal),
-        (Scalar::Float(x), Scalar::Int(y)) => {
-            x.partial_cmp(&(*y as f64)).unwrap_or(Ordering::Equal)
-        }
+        (Scalar::Float(x), Scalar::Float(y)) => float_cmp(*x, *y),
+        (Scalar::Int(x), Scalar::Float(y)) => float_cmp(*x as f64, *y),
+        (Scalar::Float(x), Scalar::Int(y)) => float_cmp(*x, *y as f64),
         (Scalar::Text(x), Scalar::Text(y)) => x.as_bytes().cmp(y.as_bytes()),
         (Scalar::Timestamp(x), Scalar::Timestamp(y)) => x.cmp(y),
         (Scalar::Date(x), Scalar::Date(y)) => x.cmp(y),
         // A date compares against a timestamp at its midnight (PG's
         // date→timestamp promotion).
-        (Scalar::Date(x), Scalar::Timestamp(y)) => (x * 86_400_000_000).cmp(y),
-        (Scalar::Timestamp(x), Scalar::Date(y)) => x.cmp(&(y * 86_400_000_000)),
+        (Scalar::Date(x), Scalar::Timestamp(y)) => {
+            (i128::from(*x) * 86_400_000_000).cmp(&i128::from(*y))
+        }
+        (Scalar::Timestamp(x), Scalar::Date(y)) => {
+            i128::from(*x).cmp(&(i128::from(*y) * 86_400_000_000))
+        }
         _ => return Err(ScalarError::Type { func: "compare", arg: 1 }),
     };
     let hit = match op {
@@ -128,5 +130,17 @@ pub fn parse_pg_bool(text: &str) -> Option<bool> {
         "t" | "true" | "y" | "yes" | "on" | "1" => Some(true),
         "f" | "false" | "n" | "no" | "off" | "0" => Some(false),
         _ => None,
+    }
+}
+
+/// PG's float order: NaN equals NaN and sorts after every number;
+/// otherwise IEEE order, so -0 equals 0.
+fn float_cmp(x: f64, y: f64) -> core::cmp::Ordering {
+    use core::cmp::Ordering;
+    match (x.is_nan(), y.is_nan()) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        (false, false) => x.partial_cmp(&y).expect("neither is NaN"),
     }
 }
