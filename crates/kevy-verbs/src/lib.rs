@@ -461,6 +461,8 @@ mod tests;
 mod tests_cold;
 #[cfg(test)]
 mod tests_counts;
+#[cfg(test)]
+mod tests_errors;
 
 const _: () = {
     const fn send_sync<T: Send + Sync>() {}

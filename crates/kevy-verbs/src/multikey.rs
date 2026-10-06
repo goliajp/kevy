@@ -112,9 +112,8 @@ fn combine<A: ArgvView + ?Sized>(args: &A, form: Form) -> Result<ZStoreArgs, Cmd
             if args.len() < i + 1 + numkeys {
                 return Err(syntax());
             }
-            let w: Option<Vec<f64>> = (0..numkeys)
-                .map(|j| std::str::from_utf8(&args[i + 1 + j]).ok()?.parse::<f64>().ok())
-                .collect();
+            let w: Option<Vec<f64>> =
+                (0..numkeys).map(|j| crate::args::arg_f64(&args[i + 1 + j])).collect();
             weights = Some(w.ok_or("ERR weight value is not a float")?);
             i += 1 + numkeys;
         } else if !form.diff && a.eq_ignore_ascii_case(b"AGGREGATE") {

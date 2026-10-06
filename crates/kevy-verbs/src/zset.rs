@@ -147,11 +147,35 @@ pub fn parse_zadd_flags<A: ArgvView + ?Sized>(
         *flag = true;
         i += 1;
     }
+    // Redis's order: the score/member list, then NX with XX, then GT/LT
+    let elements = args.len() - i;
+    if elements == 0 || !elements.is_multiple_of(2) {
+        return Err(CmdError::Wire("ERR syntax error"));
+    }
+    let (condition, compare) = zadd_conditions(nx, xx, gt, lt)?;
+    let f = ZaddFlags::new(condition, compare).ok_or(CLASH)?.with_ch(ch);
+    Ok((f, incr, i))
+}
+
+/// NX/XX and GT/LT as the store's condition and comparison, refused as
+/// Redis refuses the clashing pairs.
+fn zadd_conditions(
+    nx: bool,
+    xx: bool,
+    gt: bool,
+    lt: bool,
+) -> Result<(SetCondition, ScoreCompare), CmdError> {
+    const CLASH: CmdError =
+        CmdError::Wire("ERR GT, LT, and/or NX options at the same time are not compatible");
     let condition = match (nx, xx) {
         (false, false) => SetCondition::Always,
         (true, false) => SetCondition::IfAbsent,
         (false, true) => SetCondition::IfPresent,
-        (true, true) => return Err(CLASH),
+        (true, true) => {
+            return Err(CmdError::Wire(
+                "ERR XX and NX options at the same time are not compatible",
+            ));
+        }
     };
     let compare = match (gt, lt) {
         (false, false) => ScoreCompare::Any,
@@ -159,20 +183,19 @@ pub fn parse_zadd_flags<A: ArgvView + ?Sized>(
         (false, true) => ScoreCompare::Less,
         (true, true) => return Err(CLASH),
     };
-    let f = ZaddFlags::new(condition, compare).ok_or(CLASH)?.with_ch(ch);
-    Ok((f, incr, i))
+    Ok((condition, compare))
 }
 
 /// `ZADD key [NX|XX] [GT|LT] [CH] [INCR] score member [score member ...]`.
 /// Without flags it takes the store's plain `zadd` path.
 fn zadd<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) {
+    if args.len() < 4 {
+        return wrong_args(out, "zadd");
+    }
     let (flags, incr, first) = match parse_zadd_flags(args) {
         Ok(t) => t,
         Err(msg) => return encode_error(out, msg.as_wire()),
     };
-    if args.len() < first + 2 || !(args.len() - first).is_multiple_of(2) {
-        return wrong_args(out, "zadd");
-    }
     // one pair is the common call; it stays on the stack
     if args.len() - first == 2 {
         let Some(score) = arg_f64(&args[first]) else {

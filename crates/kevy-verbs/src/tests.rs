@@ -244,7 +244,7 @@ fn zadd_and_set_options_match_in_any_case() {
     assert_eq!(run(&mut s, "ZADD z iNcR 3 a").1, b"$1\r\n5\r\n");
     assert!(run(&mut s, "ZADD z Nx xx 1 a").1.starts_with(b"-ERR"));
     assert_eq!(run(&mut s, "ZADD z inf b -Inf c").1, b":2\r\n");
-    assert!(run(&mut s, "ZADD z 4 d 5").1.starts_with(b"-ERR wrong number"));
+    assert_eq!(run(&mut s, "ZADD z 4 d 5").1, b"-ERR syntax error\r\n");
     assert_eq!(run(&mut s, "ZADD z x d").1, b"-ERR value is not a valid float\r\n");
     assert!(run(&mut s, "ZADD z INCR 1 a 2 b").1.starts_with(b"-ERR INCR"));
     assert_eq!(run(&mut s, "ZRANGE z 0 -1").1, b"*3\r\n$1\r\nc\r\n$1\r\na\r\n$1\r\nb\r\n");
