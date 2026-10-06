@@ -67,9 +67,21 @@ impl Store {
         self.incr_by(key, -1)
     }
 
-    /// `DECRBY key delta` — atomic decrement by `delta`.
+    /// `DECRBY key delta` — atomic decrement by `delta`. A `delta` of
+    /// `i64::MIN` has no negation and is refused with
+    /// [`StoreError::Overflow`](kevy_store::StoreError::Overflow), as Redis
+    /// answers "decrement would overflow".
+    ///
+    /// ```
+    /// use kevy_embedded::{Config, KevyError, Store, StoreError};
+    /// let s = Store::open(Config::default())?;
+    /// assert_eq!(s.decrby(b"n", 5)?, -5);
+    /// assert!(matches!(s.decrby(b"n", i64::MIN), Err(KevyError::Store(StoreError::Overflow))));
+    /// # Ok::<(), KevyError>(())
+    /// ```
     pub fn decrby(&self, key: &[u8], delta: i64) -> KevyResult<i64> {
-        self.incr_by(key, delta.checked_neg().unwrap_or(i64::MIN.saturating_add(1)))
+        let neg = delta.checked_neg().ok_or(KevyError::Store(kevy_store::StoreError::Overflow))?;
+        self.incr_by(key, neg)
     }
 
     /// `STRLEN key` — length of the string value at `key`; 0 if
@@ -105,11 +117,11 @@ impl Store {
 
     // ---- TTL units --------------------------------------------------
 
-    /// `TTL key` — TTL in **seconds** (truncated from ms). `-1`
-    /// when the key has no TTL; `-2` when absent. Matches Redis
-    /// wire semantics for the integer reply.
+    /// `TTL key` — TTL in **seconds**, rounded to the nearest second as
+    /// Redis rounds it (1.5 s left reads 2). `-1` when the key has no
+    /// TTL; `-2` when absent.
     pub fn ttl_secs(&self, key: &[u8]) -> i64 {
         let ms = self.ttl_ms(key);
-        if ms <= 0 { ms } else { ms / 1000 }
+        if ms < 0 { ms } else { (ms + 500) / 1000 }
     }
 }

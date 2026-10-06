@@ -180,3 +180,21 @@ fn ttl_secs_after_pexpire() {
     let t = s.ttl_secs(b"k");
     assert!((1..=30).contains(&t), "expected 1..=30s, got {t}");
 }
+
+#[test]
+fn ttl_secs_rounds_to_the_nearest_second_as_redis_does() {
+    let s = s();
+    s.set(b"k", b"v").unwrap();
+    s.pexpire(b"k", 1_700).unwrap();
+    assert_eq!(s.ttl_secs(b"k"), 2);
+    s.pexpire(b"k", 1_300).unwrap();
+    assert_eq!(s.ttl_secs(b"k"), 1);
+}
+
+#[test]
+fn bitop_without_a_source_is_refused() {
+    let s = s();
+    s.set(b"dst", b"keep").unwrap();
+    assert!(s.bitop(kevy_store::BitOp::And, b"dst", &[]).is_err());
+    assert_eq!(s.get(b"dst").unwrap().as_deref(), Some(&b"keep"[..]));
+}
