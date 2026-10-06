@@ -1,7 +1,6 @@
 //! Snapshot-aware event decoding for [`crate::replica::ReplicaClient`]
-//! — split from `replica.rs` to keep that file under the 500-LOC
-//! project ceiling. The state-machine helpers live here; the type
-//! definitions, `connect`, and `next_frame` stay in `replica.rs`.
+//! — the state-machine helpers; the type definitions, `connect`, and
+//! `next_frame` live in `replica.rs`.
 
 use crate::replica::{ReplicaClient, ReplicaError, ReplicaEvent};
 use crate::wire::{
@@ -23,7 +22,13 @@ impl ReplicaClient {
     ///   clears `in_snapshot`.
     /// - Live `*2\r\n` bytes during a snapshot return
     ///   [`ReplicaError::UnexpectedInSnapshot`] (interleaving is
-    ///   forbidden — see `docs/snapshot.md`).
+    ///   forbidden).
+    ///
+    /// # Errors
+    ///
+    /// A [`ReplicaError`] means the client is out of step with the stream:
+    /// later calls may repeat the error or misread what follows, so drop
+    /// the client and connect again from the last offset applied.
     pub fn next_event(&mut self) -> Option<Result<ReplicaEvent, ReplicaError>> {
         loop {
             if let Some(result) = self.try_decode_one_event() {
