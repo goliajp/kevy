@@ -220,8 +220,11 @@ impl Subscription {
         }
     }
 
-    /// Block until one frame is queued. `Err(io::ErrorKind::UnexpectedEof)`
-    /// once the underlying bus tears down (last `Store` clone dropped).
+    /// Block until one frame is queued. The subscription holds the bus,
+    /// and the bus holds this subscription's sender, so dropping every
+    /// `Store` does not end the wait: it lasts until a frame arrives. The
+    /// `Err(KevyError::Closed)` arm is kept for the signature and does not
+    /// occur.
     ///
     /// Acquires the receiver mutex for the entire blocking wait — other
     /// `recv`/`recv_timeout` callers serialise behind this one. Concurrent
@@ -233,7 +236,7 @@ impl Subscription {
     }
 
     /// Bounded blocking recv. `Err(KevyError::TimedOut)` when `dur`
-    /// elapses; `Err(KevyError::Closed)` when the bus is gone.
+    /// elapses, also after every `Store` is dropped (see [`Self::recv`]).
     pub fn recv_timeout(&self, dur: Duration) -> KevyResult<PubsubEvent> {
         let g = self.receiver.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.recv_timeout(dur).map_err(|e| match e {
@@ -242,8 +245,8 @@ impl Subscription {
         })
     }
 
-    /// Non-blocking recv. `Ok(None)` if the queue is empty;
-    /// `Err(KevyError::Closed)` when the bus is gone.
+    /// Non-blocking recv. `Ok(None)` if the queue is empty, also after
+    /// every `Store` is dropped (see [`Self::recv`]).
     ///
     /// Uses `try_lock` so a concurrent blocking `recv` doesn't make
     /// `try_recv` itself block — lock contention is reported as `Ok(None)`

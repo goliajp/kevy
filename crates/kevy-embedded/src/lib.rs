@@ -214,7 +214,7 @@ pub use kevy_index::SortOrder;
 pub use kevy_index::{AggBy, AnnSpec, GroupStats, Leaf as ViewLeaf, Tree as ViewTree, ViewMode};
 #[cfg(feature = "index")]
 pub use kevy_index::{
-    Cursor as IndexCursor, IndexKind, IndexValue, SegmentStats as IndexStats,
+    Cursor as IndexCursor, IndexKind, IndexSpec, IndexValue, SegmentStats as IndexStats,
     ValType as IndexValType,
 };
 #[cfg(feature = "persist")]
@@ -223,7 +223,7 @@ pub use kevy_persist::RewriteStats;
 pub use kevy_replicate::feed::FeedPosition;
 pub use kevy_store::{
     ExpireStats, GetShared, HExpireCode, HExpireCond, InsertPosition, KevyError, KevyResult,
-    ScoreBound, StoreError, ZAggregate, ZaddFlags, ZaddReport,
+    ScoreBound, ScoreCompare, SetCondition, StoreError, ZAggregate, ZaddFlags, ZaddReport,
 };
 #[cfg(feature = "persist")]
 pub use metric::KevyMetric;

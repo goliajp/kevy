@@ -21,6 +21,16 @@ impl Store {
     /// [`ZaddReport::changed`] for the `CH` reply shape. The
     /// monotonic-heal idiom is `zadd_flags(k, pairs,
     /// ZaddFlags::new(SetCondition::Always, ScoreCompare::Greater)?)`.
+    ///
+    /// ```
+    /// use kevy_embedded::{Config, ScoreCompare, SetCondition, Store, ZaddFlags};
+    /// let s = Store::open(Config::default())?;
+    /// let gt = ZaddFlags::new(SetCondition::Always, ScoreCompare::Greater).expect("GT alone is valid");
+    /// s.zadd_flags(b"z", &[(5.0, b"m")], gt)?;
+    /// s.zadd_flags(b"z", &[(3.0, b"m")], gt)?;
+    /// assert_eq!(s.zscore(b"z", b"m")?, Some(5.0), "GT keeps the larger score");
+    /// # Ok::<(), kevy_embedded::KevyError>(())
+    /// ```
     pub fn zadd_flags(
         &self,
         key: &[u8],

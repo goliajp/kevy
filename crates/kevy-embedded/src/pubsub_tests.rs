@@ -260,3 +260,17 @@ fn try_recv_returns_none_under_concurrent_blocking_recv() {
     s.publish(b"slow", b"x");
     let _ = blocker.join();
 }
+
+#[test]
+fn a_subscription_outlives_every_store_handle() {
+    let s = store();
+    let sub = s.subscribe(&[b"ch"]);
+    // the subscribe ack
+    assert!(sub.try_recv().unwrap().is_some());
+    drop(s);
+    assert!(matches!(
+        sub.recv_timeout(std::time::Duration::from_millis(20)),
+        Err(KevyError::TimedOut)
+    ));
+    assert!(matches!(sub.try_recv(), Ok(None)));
+}
