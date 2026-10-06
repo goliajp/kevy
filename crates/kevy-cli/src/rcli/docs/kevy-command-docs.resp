@@ -6956,12 +6956,12 @@ $12
 BGREWRITEAOF
 $10
 complexity
-$102
-O(S) fan-out; each shard freezes a copy-on-write view and hands serialise plus fsync to its own worker
+$151
+O(S) fan-out; each shard freezes a copy-on-write view and hands serialise plus fsync to its own worker, or queues the rewrite behind a running snapshot
 $6
 compat
-$123
-differs: replies +OK rather than Redis's status line, rewrites one AOF per shard, and replies +OK even when AOF is disabled
+$102
+differs: rewrites one AOF per shard, and with AOF disabled it answers as Redis does but writes nothing
 $5
 flags
 *2
@@ -6994,8 +6994,8 @@ $93
 O(S) fan-out; O(N/S) copy-on-write freeze per shard on the reactor, then serialise off-thread
 $6
 compat
-$83
-differs: replies +OK rather than Redis's status line, and writes one dump per shard
+$34
+differs: writes one dump per shard
 $5
 flags
 *2
@@ -7368,8 +7368,8 @@ SAVE
 *14
 $7
 summary
-$43
-Synchronously snapshot the dataset to disk.
+$78
+Snapshot the dataset to disk, replying once every shard's snapshot is on disk.
 $5
 since
 $5
@@ -7384,12 +7384,12 @@ $4
 SAVE
 $10
 complexity
-$51
-O(S) fan-out; O(N/S) copy-on-write freeze per shard
+$100
+O(S) fan-out; O(N/S) copy-on-write freeze per shard, serialised off-thread after any running rewrite
 $6
 compat
-$187
-differs: SAVE is no longer synchronous-until-durable — it freezes a copy-on-write view and replies OK immediately, so 'SAVE returned, therefore the dump is safe to copy' no longer holds
+$92
+differs: writes one dump per shard, and the shards keep serving other clients while it waits
 $5
 flags
 *2
