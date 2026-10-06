@@ -22,19 +22,31 @@ pub struct BitType {
 impl BitType {
     /// A two's complement field of `bits` width, 1 to 64.
     ///
+    /// # Panics
+    ///
+    /// When `bits` is outside 1 to 64; [`Self::parse`] answers `None`
+    /// for the same widths instead.
+    ///
     /// ```
     /// assert_eq!(kevy_store::BitType::parse(b"i64"), Some(kevy_store::BitType::signed(64)));
     /// ```
     pub const fn signed(bits: u8) -> Self {
+        assert!(bits >= 1 && bits <= 64, "a signed bitfield is 1 to 64 bits wide");
         Self { signed: true, bits }
     }
 
     /// An unsigned field of `bits` width, 1 to 63.
     ///
+    /// # Panics
+    ///
+    /// When `bits` is outside 1 to 63; [`Self::parse`] answers `None`
+    /// for the same widths instead.
+    ///
     /// ```
     /// assert_eq!(kevy_store::BitType::parse(b"u8"), Some(kevy_store::BitType::unsigned(8)));
     /// ```
     pub const fn unsigned(bits: u8) -> Self {
+        assert!(bits >= 1 && bits <= 63, "an unsigned bitfield is 1 to 63 bits wide");
         Self { signed: false, bits }
     }
 
