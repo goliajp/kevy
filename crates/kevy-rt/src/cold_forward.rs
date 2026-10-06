@@ -1,4 +1,5 @@
-//! Forwarded requests on cold keys, on the io_uring reactor. A batch of
+//! Forwarded requests on cold keys, on a shard that reads cold values
+//! off-thread. A batch of
 //! single-key requests from another shard that names cold keys of this
 //! shard is held while their records are read on the ring, and every
 //! later message from that shard queues behind it, so each source's
@@ -27,10 +28,6 @@ pub(crate) struct FwdQueue {
     msgs: VecDeque<Inbound>,
     /// Reads the front message still waits for.
     waiting: u32,
-    #[cfg_attr(
-        not(target_os = "linux"),
-        allow(dead_code, reason = "only the io_uring reactor reads cold values off-thread")
-    )]
     /// The front message's reads that are in.
     got: Vec<ColdBytes>,
 }
@@ -81,10 +78,7 @@ impl<C: Commands> Shard<C> {
         self.cold.fwd[src].waiting = n;
         true
     }
-}
 
-#[cfg(target_os = "linux")]
-impl<C: Commands> Shard<C> {
     /// A forwarded batch's read `id` is in, with what it read.
     pub(crate) fn cold_fwd_done(&mut self, id: u64, read: Option<ColdBytes>) {
         let q = &mut self.cold.fwd[(id >> 32 & 0xFFFF) as usize];
@@ -94,7 +88,7 @@ impl<C: Commands> Shard<C> {
 
     /// Run every source's front message whose reads are all in, then the
     /// messages behind it, until one waits on reads of its own.
-    pub(crate) fn cold_run_forwarded(&mut self) {
+    pub(crate) fn cold_run_forwarded<const DIRECT_FLUSH: bool>(&mut self) -> std::io::Result<()> {
         for src in 0..self.cold.fwd.len() {
             let q = &mut self.cold.fwd[src];
             if q.waiting > 0 || q.msgs.is_empty() {
@@ -104,8 +98,7 @@ impl<C: Commands> Shard<C> {
                 self.store.stage_cold(read);
             }
             while let Some(msg) = self.cold.fwd[src].msgs.pop_front() {
-                self.handle_inbound::<false>(src, msg)
-                    .expect("DIRECT_FLUSH=false dispatch has no fallible step");
+                self.handle_inbound::<DIRECT_FLUSH>(src, msg)?;
                 let Some(next) = self.cold.fwd[src].msgs.pop_front() else { break };
                 let waits = matches!(&next, Inbound::RequestBatch { reqs, .. } if self.cold_scan(src, reqs));
                 self.cold.fwd[src].msgs.push_front(next);
@@ -114,5 +107,6 @@ impl<C: Commands> Shard<C> {
                 }
             }
         }
+        Ok(())
     }
 }

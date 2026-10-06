@@ -116,6 +116,7 @@ mod cache_padded;
 mod client_ops;
 mod cluster;
 mod cold_forward;
+mod cold_reader;
 mod cold_wait;
 mod conn;
 mod exec;

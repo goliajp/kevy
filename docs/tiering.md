@@ -381,8 +381,7 @@ Stated honestly, with the measured/pending status of each number:
   `with_max_spill_value(bytes)`, 0 = unlimited) — an over-cap value
   simply stays hot. The server leaves the cap unlimited
   (thread-per-core shards don't share a lock).
-- **The server reads a single key's cold record off the shard thread
-  on the io_uring reactor.** When a command on one key finds the key
+- **The server reads a single key's cold record off the shard thread.** When a command on one key finds the key
   cold, its record's read goes to the ring and the shard serves other
   connections and other shards' requests meanwhile; when the read is
   in, the command runs with the record in hand. This holds whether the
@@ -390,8 +389,16 @@ Stated honestly, with the measured/pending status of each number:
   from another shard. A connection's replies, and the requests each
   shard forwards, keep their order: commands behind a waiting one wait
   with it. If the key changed while the read was out, the command
-  reads under the shard as before. The epoll reactor still reads under
-  the shard. `staged_reads_total` counts the reads served this way.
+  reads under the shard as before. The io_uring reactor reads on its
+  ring. The epoll reactor (used where io_uring is unavailable, such as
+  under Docker's default seccomp profile) hands the read to a few
+  reader threads per shard, but only when the process may use more
+  cores than it has shards: next to shards that busy-poll every core, a
+  reader thread waits for a time slice while its shard waits for it,
+  which measured slower than reading on the shard. With the default
+  `--threads` (one shard per core) epoll therefore reads on the shard;
+  run fewer shards than cores to move those reads off it.
+  `staged_reads_total` counts the reads served off the shard.
 - **Batched hydration: one read per row.** A `FIELDS` hydration page
   or `VIEW.HYDRATE` over cold rows coalesces its reads by log
   position and submits them as one batch (io_uring: linked reads on a

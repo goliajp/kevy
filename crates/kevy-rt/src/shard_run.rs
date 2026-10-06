@@ -189,6 +189,10 @@ impl<C: Commands> Shard<C> {
         }
         let waker_fd = self.waker.read_fd();
         let me = self.id;
+        // cold reads go to reader threads only with a core to spare: a
+        // reader woken next to busy-polling shards waits for a time slice
+        // while its shard waits for it, which is slower than reading here
+        self.cold.on = crate::cold_reader::spare_core(self.nshards);
         // Server-as-replica: let the runner thread's sends interrupt a
         // parked poll — see replica_inbox.rs's wake contract.
         if let Some(rx) = &self.replica_inbox {
@@ -223,7 +227,7 @@ impl<C: Commands> Shard<C> {
                 // scheduling glitch, etc.). Loom-verified: the functions
                 // called here are the ones `tests/loom.rs` schedules.
                 park_fence::publish_parked(&self.parked[me]);
-                if self.drain_inbound()? {
+                if self.drain_inbound()? || self.cold_ready() {
                     park_fence::clear_parked(&self.parked[me]);
                     self.flush_backlog();
                     self.flush_dirty()?;
@@ -315,6 +319,9 @@ impl<C: Commands> Shard<C> {
             }
             if !self.held.is_empty() {
                 self.resume_held()?;
+            }
+            if self.cold.on {
+                self.cold_poll()?;
             }
             self.install_adopted_polled()?;
             slow.mark("inbound");

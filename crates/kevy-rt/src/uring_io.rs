@@ -91,7 +91,8 @@ impl<C: Commands> Shard<C> {
             }
         }
         if forwarded {
-            self.cold_run_forwarded();
+            self.cold_run_forwarded::<false>()
+                .expect("DIRECT_FLUSH=false dispatch has no fallible step");
         }
     }
 

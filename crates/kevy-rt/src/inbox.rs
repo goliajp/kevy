@@ -74,18 +74,23 @@ impl<C: Commands> Shard<C> {
     /// (see `crate::exec_hold`), then flush what it wrote.
     pub(crate) fn resume_held(&mut self) -> io::Result<()> {
         for conn_id in self.take_released() {
-            let w0 = self.always_hold_w0();
-            self.aof_begin_fsync_window();
-            let outcome = self.dispatch_held_input(conn_id);
-            self.aof_end_group()?;
-            self.epoll_stamp_hold(w0, conn_id);
-            let Some(outcome) = outcome else { continue };
-            if outcome.protocol_error {
-                self.protocol_error(conn_id);
-            }
-            self.flush_conn(conn_id)?;
+            self.run_released_polled(conn_id)?;
         }
         Ok(())
+    }
+
+    /// Dispatch a released connection's input and write its replies.
+    pub(crate) fn run_released_polled(&mut self, conn_id: u64) -> io::Result<()> {
+        let w0 = self.always_hold_w0();
+        self.aof_begin_fsync_window();
+        let outcome = self.dispatch_held_input(conn_id);
+        self.aof_end_group()?;
+        self.epoll_stamp_hold(w0, conn_id);
+        let Some(outcome) = outcome else { return Ok(()) };
+        if outcome.protocol_error {
+            self.protocol_error(conn_id);
+        }
+        self.flush_conn(conn_id)
     }
 
     /// Drain the readable socket into `conn.input` (until WouldBlock / EOF /

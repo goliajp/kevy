@@ -1,4 +1,5 @@
-//! Cold reads off the shard thread, on the io_uring reactor. When a
+//! Cold reads off the shard thread: on the io_uring reactor's ring, or on
+//! reader threads for epoll / kqueue (see `crate::cold_reader`). When a
 //! connection's next command names a key of this shard whose value is
 //! cold, the command is left unread in the connection's input and the
 //! connection is held; the record's read goes to the ring and the shard
@@ -25,8 +26,8 @@ pub(crate) const COLD_HOLD: u64 = u64::MAX;
 /// The shard's cold reads, from taking a ticket to the re-dispatch.
 #[derive(Default)]
 pub(crate) struct ColdWaits {
-    /// Whether this shard reads cold values off-thread (its reactor has a
-    /// ring to submit to).
+    /// Whether this shard reads cold values off-thread: on its ring, or
+    /// on its reader threads.
     pub(crate) on: bool,
     /// Tickets taken, not yet submitted, by read id: a connection id, or
     /// a forwarded batch's id (see `crate::cold_forward`).
@@ -35,42 +36,24 @@ pub(crate) struct ColdWaits {
     pub(crate) fwd: Vec<crate::cold_forward::FwdQueue>,
     /// The last forwarded read's number.
     pub(crate) next_read: u32,
-    #[cfg_attr(
-        not(target_os = "linux"),
-        allow(dead_code, reason = "only the io_uring reactor reads cold values off-thread")
-    )]
+    /// The reader threads of a reactor without a ring.
+    pub(crate) reader: Option<crate::cold_reader::ColdReader>,
     /// Submitted reads by id, each with the buffer the kernel
     /// writes into; an entry stays until its completion arrives, whether
     /// or not its connection still exists.
-    inflight: KevyMap<u64, (ColdTicket, Vec<u8>)>,
-    #[cfg_attr(
-        not(target_os = "linux"),
-        allow(dead_code, reason = "only the io_uring reactor reads cold values off-thread")
-    )]
+    pub(crate) inflight: KevyMap<u64, (ColdTicket, Vec<u8>)>,
     /// Completed reads, waiting to be staged and re-dispatched.
-    done: Vec<(u64, Option<ColdBytes>)>,
-    #[cfg_attr(
-        not(target_os = "linux"),
-        allow(dead_code, reason = "only the io_uring reactor reads cold values off-thread")
-    )]
+    pub(crate) done: Vec<(u64, Option<ColdBytes>)>,
     /// A connection whose read failed: its next command reads under the
     /// shard instead of waiting again.
     bypass: Option<u64>,
 }
 
 impl ColdWaits {
-    #[cfg_attr(
-        not(target_os = "linux"),
-        allow(dead_code, reason = "only the io_uring reactor reads cold values off-thread")
-    )]
     pub(crate) fn has_done(&self) -> bool {
         !self.done.is_empty()
     }
 
-    #[cfg_attr(
-        not(target_os = "linux"),
-        allow(dead_code, reason = "only the io_uring reactor reads cold values off-thread")
-    )]
     pub(crate) fn has_pending(&self) -> bool {
         !self.pending.is_empty()
     }
@@ -110,10 +93,6 @@ impl<C: Commands> Shard<C> {
         }
     }
 
-    #[cfg_attr(
-        not(target_os = "linux"),
-        allow(dead_code, reason = "only the io_uring reactor reads cold values off-thread")
-    )]
     /// Release a connection whose cold read completed: stage what was
     /// read, then let its input run.
     pub(crate) fn cold_release(&mut self, conn_id: u64, read: Option<ColdBytes>) -> bool {
@@ -130,10 +109,6 @@ impl<C: Commands> Shard<C> {
         true
     }
 
-    #[cfg_attr(
-        not(target_os = "linux"),
-        allow(dead_code, reason = "only the io_uring reactor reads cold values off-thread")
-    )]
     /// The completed reads, taken.
     pub(crate) fn cold_take_done(&mut self) -> Vec<(u64, Option<ColdBytes>)> {
         std::mem::take(&mut self.cold.done)

@@ -1,8 +1,8 @@
 //! Cold reads off the shard thread: a pipelined GET of a cold key answers
-//! its value, in order with the commands after it, and on the io_uring
-//! reactor every cold key, whether the connection's shard owns it or
-//! another shard does, is read without stalling its shard (counted by
-//! `staged_reads_total`).
+//! its value, in order with the commands after it, and on io_uring (or
+//! on reader threads, given a spare core) every cold key, whether the
+//! connection's shard owns it or another shard does, is read without
+//! stalling its shard (counted by `staged_reads_total`).
 
 use std::io::{Read, Write};
 
@@ -116,9 +116,12 @@ fn pipelined_reads_of_cold_keys_answer_in_order() {
         assert_eq!(got[at + 1], wrote, "write of k{i}");
         assert_eq!(got[at + 2], after, "GET k{i} after the write");
     }
-    if cfg!(target_os = "linux") && std::env::var("KEVY_IO_URING").as_deref() != Ok("0") {
-        // every cold key was read once, local or forwarded, each off the
-        // shard that owns it (each shard publishes its count on its tick)
+    // every cold key was read once, local or forwarded, each off the
+    // shard that owns it (each shard publishes its count on its tick):
+    // on io_uring, or on reader threads when a core is left over for them
+    let uring = cfg!(target_os = "linux") && std::env::var("KEVY_IO_URING").as_deref() != Ok("0");
+    let spare = std::thread::available_parallelism().is_ok_and(|n| n.get() > 4);
+    if uring || spare {
         common::until("every cold read counted as staged", || {
             gauge(&mut s, "staged_reads_total") >= cold_before
         });
