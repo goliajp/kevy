@@ -1,6 +1,6 @@
 //! The elector's timeouts and backoff jitter.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Tunable timeouts. Defaults match the protocol spec; override any of
 /// them with the `with_*` builders.
@@ -251,9 +251,9 @@ pub enum ElectJitter {
     /// assert!(offers(&b.tick(t0 + Duration::from_millis(9250))));
     /// ```
     Fixed(Duration),
-    /// Hash of `(now_nanos, node_id)` clamped into
-    /// `[0, max_jitter)`. Deterministic enough for production while
-    /// avoiding zero-cost-jitter dueling.
+    /// A hash of the wall clock and the node id, clamped into
+    /// `[0, max_jitter)`: a different draw on every retry and on every
+    /// node, so dueling candidates drift apart.
     ///
     /// ```
     /// # use std::time::{Duration, Instant};
@@ -278,28 +278,28 @@ pub enum ElectJitter {
 
 impl ElectJitter {
     /// Sample a jitter value in `[0, max]`.
-    pub(crate) fn sample(&self, max: Duration, now: Instant, node_id: &str) -> Duration {
+    pub(crate) fn sample(&self, max: Duration, node_id: &str) -> Duration {
         match self {
             Self::Fixed(d) => *d.min(&max),
             Self::System => {
-                // Mix `node_id` bytes into a u64 hash and clamp into
-                // `[0, max.as_nanos())`. Coarse but adequate — the
-                // jitter only needs to break ties between dueling
-                // candidates, not be cryptographically random.
-                let mut h: u64 = 1_469_598_103_934_665_603;
-                for b in node_id.as_bytes() {
-                    h = h.wrapping_mul(1_099_511_628_211) ^ u64::from(*b);
+                let span = max.as_nanos();
+                if span == 0 {
+                    return Duration::ZERO;
                 }
-                // Pull a u64 worth of bits out of `now`'s elapsed-
-                // since-arbitrary-anchor representation. Using the
-                // low 64 bits of `now.elapsed_since(anchor)` would
-                // need an anchor — instead, hash a stable derivation
-                // of `now` via the elector's lazy anchor approach.
-                // For simplicity: mix `node_id` bytes again with a
-                // per-call seed.
-                let _ = now; // placeholder: production jitter wants per-call entropy.
-                let span_ns = max.as_nanos().max(1) as u64;
-                Duration::from_nanos(h % span_ns)
+                // the wall clock changes from call to call and the node id
+                // from node to node, so neither a retry nor a rival repeats
+                // a draw; this only breaks ties, so no secret is needed
+                let clock = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos() as u64);
+                let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+                for b in node_id.bytes().chain(clock.to_le_bytes()) {
+                    h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3);
+                }
+                h ^= h >> 33;
+                h = h.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+                h ^= h >> 33;
+                Duration::from_nanos((u128::from(h) % span) as u64)
             }
         }
     }
@@ -310,23 +310,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn system_jitter_stays_under_its_bound_and_differs_between_nodes() {
-        let (now, max) = (Instant::now(), Duration::from_millis(500));
-        let draws: Vec<Duration> = ["node-a", "node-b", "node-c"]
-            .iter()
-            .map(|n| ElectJitter::System.sample(max, now, n))
-            .collect();
+    fn system_jitter_stays_under_its_bound_and_changes_from_draw_to_draw() {
+        let max = Duration::from_millis(500);
+        let draws: Vec<Duration> =
+            (0..16).map(|_| ElectJitter::System.sample(max, "node-a")).collect();
         assert!(draws.iter().all(|&d| d < max), "{draws:?}");
-        assert!(
-            draws[0] != draws[1] || draws[1] != draws[2],
-            "dueling nodes must not all tie: {draws:?}"
-        );
-        assert_eq!(
-            ElectJitter::System.sample(max, now, "node-a"),
-            draws[0],
-            "a draw is a function of the node"
-        );
-        assert_eq!(ElectJitter::System.sample(Duration::ZERO, now, "node-a"), Duration::ZERO);
-        assert_eq!(ElectJitter::Fixed(Duration::from_secs(9)).sample(max, now, "node-a"), max);
+        assert!(draws.iter().any(|&d| d != draws[0]), "every retry drew the same: {draws:?}");
+        assert_eq!(ElectJitter::System.sample(Duration::ZERO, "node-a"), Duration::ZERO);
+        assert_eq!(ElectJitter::Fixed(Duration::from_secs(9)).sample(max, "node-a"), max);
     }
 }

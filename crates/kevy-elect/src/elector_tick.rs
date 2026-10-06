@@ -131,8 +131,7 @@ impl Elector {
             self.role = Role::Replica;
             self.offer_at = None;
             self.accept_votes.clear();
-            let jitter =
-                self.jitter.sample(self.config.election_backoff_jitter, now, &self.node_id);
+            let jitter = self.jitter.sample(self.config.election_backoff_jitter, &self.node_id);
             self.backoff_until = Some(now + self.config.election_backoff + jitter);
         }
     }
