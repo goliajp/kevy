@@ -32,23 +32,55 @@ impl KevyCommands {
     /// flips mid-window, so the live values are read every time.
     #[cold]
     pub(crate) fn read_denied_gated<A: ArgvView + ?Sized>(&self, args: &A) -> Option<Vec<u8>> {
-        // PING / INFO / HELLO stay answerable while gated — health
-        // checks and monitoring must keep working during a snapshot
-        // load (and a stale replica still proves liveness). CLIENT /
-        // CONFIG / SHUTDOWN stay answerable too: an operator must be
-        // able to inspect connections, kill a misbehaving one, or
-        // stop the node while a load is in flight. Matches the verbs
-        // Redis flags loading-exempt.
-        if args.get(0).is_some_and(|v| {
-            v.eq_ignore_ascii_case(b"PING")
-                || v.eq_ignore_ascii_case(b"INFO")
-                || v.eq_ignore_ascii_case(b"HELLO")
-                || v.eq_ignore_ascii_case(b"CLIENT")
-                || v.eq_ignore_ascii_case(b"CONFIG")
-                || v.eq_ignore_ascii_case(b"SHUTDOWN")
-        }) {
-            return None;
+        let refusal = self.state().replication.read_denied_reply()?;
+        // the commands Redis runs while it loads, or while its replica
+        // serves no stale data, carry the `loading` / `stale` flag
+        let flag = if refusal.starts_with(b"-LOADING") { "loading" } else { "stale" };
+        if redis_runs_while(args, flag) { None } else { Some(refusal) }
+    }
+}
+
+/// Whether Redis flags the command in `args` (its subcommand's row, for a
+/// command that has subcommands) with `flag`.
+fn redis_runs_while<A: ArgvView + ?Sized>(args: &A, flag: &str) -> bool {
+    let Some(row) = args.get(0).and_then(crate::command_spec::spec) else { return false };
+    let row = match args.get(1) {
+        Some(sub) if !row.subs.is_empty() => {
+            let full = [row.name.as_bytes(), b"|", &sub.to_ascii_lowercase()].concat();
+            match row.subs.iter().find(|s| s.name.as_bytes() == full) {
+                Some(s) => s,
+                None => return false,
+            }
         }
-        self.state().replication.read_denied_reply()
+        _ => row,
+    };
+    row.flags.contains(&flag)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redis_runs_while;
+
+    fn argv(parts: &[&str]) -> kevy_resp::Argv {
+        kevy_resp::Argv::from(parts.iter().map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_gated_replica_runs_what_redis_runs_while_loading_or_stale() {
+        for (cmd, loading) in [
+            (&["PING"][..], false),
+            (&["GET", "k"], false),
+            (&["IDX.QUERY", "i"], false),
+            (&["INFO"], true),
+            (&["hello", "3"], true),
+            (&["CLIENT", "list"], true),
+            (&["CONFIG", "GET", "x"], true),
+            (&["CLIENT", "nosuch"], false),
+            (&["SHUTDOWN"], true),
+        ] {
+            assert_eq!(redis_runs_while(&argv(cmd), "loading"), loading, "{cmd:?}");
+        }
+        assert!(redis_runs_while(&argv(&["INFO"]), "stale"));
+        assert!(!redis_runs_while(&argv(&["PING"]), "stale"));
     }
 }

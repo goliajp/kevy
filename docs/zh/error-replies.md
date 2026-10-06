@@ -42,7 +42,7 @@ kevy 的错误以 RESP simple-error 字符串传输：`-<PREFIX> <message>\r\n`�
 | `-STALE replica is stale; read the primary or raise replica_max_staleness_ms` | 读请求发给了上一次主节点心跳早于其 `replica_max_staleness_ms` 界限的副本。| 在副本追平前读主节点，或调高/关闭该界限。|
 | `-READONLY can't write against a read-only script` | 通过 `EVAL_RO` / `EVALSHA_RO` 求值的脚本尝试写入。| 改用可写的 `EVAL` / `EVALSHA` 变体。|
 | `-NOSCRIPT No matching script. Please use EVAL.` | `EVALSHA <sha>` 请求的脚本不在缓存中。| 直接调 `EVAL`（kevy 自动缓存）或先 `SCRIPT LOAD`。|
-| `-LOADING kevy is loading the dataset in memory` | 副本正在从主节点接收 full-resync 快照期间收到读请求。| 等待重试（窗口以快照传送时长为界）；loading 期间 `PING`、`INFO`、`HELLO` 照常应答，健康检查与监控不中断。|
+| `-LOADING kevy is loading the dataset in memory` | 副本正在从主节点接收 full-resync 快照期间收到读请求。| 等待重试（窗口以快照传送时长为界）；Redis 在加载期间照常执行的命令（`INFO`、`HELLO`、`CLIENT`、`CONFIG GET`、`SHUTDOWN` 等）仍会应答；`PING` 和 Redis 一样不应答，健康检查会看到副本尚未就绪。|
 | `-ERR No such client address in the list` | 旧式 `CLIENT KILL <addr:port>` 没有匹配到任何连接。| 用 `CLIENT LIST` 列出在线连接后按现存 `addr` 重发；过滤式形态（`CLIENT KILL ID\|ADDR\|LADDR …`）返回计数 0 而不报错。|
 
 ### kevy 从不发出的前缀

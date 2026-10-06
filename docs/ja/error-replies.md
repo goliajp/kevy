@@ -42,7 +42,7 @@ kevyのエラーはRESPのsimple-error文字列——`-<PREFIX> <message>\r\n`�
 | `-STALE replica is stale; read the primary or raise replica_max_staleness_ms` | 最後のプライマリハートビートが`replica_max_staleness_ms`の上限より古いレプリカへ読み取りが送られた。| レプリカが追いつくまでプライマリを読むか、上限を上げる／無効化する。|
 | `-READONLY can't write against a read-only script` | `EVAL_RO`／`EVALSHA_RO`で評価されたスクリプトが書き込みを試みた。| 書き込み可能な`EVAL`／`EVALSHA`側を使う。|
 | `-NOSCRIPT No matching script. Please use EVAL.` | `EVALSHA <sha>`がキャッシュにないスクリプトを要求した。| 直接`EVAL`を呼ぶ（kevyは自動キャッシュ）か、先に`SCRIPT LOAD`する。|
-| `-LOADING kevy is loading the dataset in memory` | プライマリからフル再同期スナップショットを受信中のレプリカへ読み取りが送られた。| 待ってリトライ（ウィンドウはスナップショット転送で有界）。ローディング中も`PING`、`INFO`、`HELLO`は応答されるので、ヘルスチェックと監視は動き続ける。|
+| `-LOADING kevy is loading the dataset in memory` | プライマリからフル再同期スナップショットを受信中のレプリカへ読み取りが送られた。| 待ってリトライ（ウィンドウはスナップショット転送で有界）。Redisがローディング中に実行するコマンド（`INFO`、`HELLO`、`CLIENT`、`CONFIG GET`、`SHUTDOWN`など）は応答する。`PING`はRedisと同じく応答しないので、ヘルスチェックからはレプリカが準備中に見える。|
 | `-ERR No such client address in the list` | レガシー形の`CLIENT KILL <addr:port>`がどのコネクションにも一致しなかった。| `CLIENT LIST`で稼働中コネクションを列挙し、実在の`addr`で再発行する。フィルタ形（`CLIENT KILL ID\|ADDR\|LADDR …`）はエラーではなくカウント0を返す。|
 
 ### kevyが決して送出しないプレフィックス
