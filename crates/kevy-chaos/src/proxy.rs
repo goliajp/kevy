@@ -23,6 +23,7 @@
 // than finishing it blind.
 #![expect(clippy::let_underscore_must_use, reason = "teardown has nobody left to report to")]
 
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::io::{self, Read};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -170,8 +171,11 @@ struct Shared {
     delay_ms: AtomicU64,
     shutdown: AtomicBool,
     /// Registry of live proxied sockets (both sides of every connection),
-    /// so `cut()` / `Drop` can unblock forwarders parked in `read()`.
-    conns: Mutex<Vec<TcpStream>>,
+    /// by connection number, so `cut()` / `Drop` can unblock forwarders
+    /// parked in `read()`. A connection leaves it when both its forwarders
+    /// have exited.
+    conns: Mutex<HashMap<u64, [TcpStream; 2]>>,
+    next_conn: AtomicU64,
 }
 
 impl Shared {
@@ -180,9 +184,16 @@ impl Shared {
             .conns
             .lock()
             .expect("the lock is only poisoned by a panic that already failed the process");
-        for stream in conns.drain(..) {
+        for stream in conns.drain().flat_map(|(_, pair)| pair) {
             let _ = stream.shutdown(Shutdown::Both);
         }
+    }
+
+    fn forget(&self, conn: u64) {
+        self.conns
+            .lock()
+            .expect("the lock is only poisoned by a panic that already failed the process")
+            .remove(&conn);
     }
 }
 
@@ -260,7 +271,8 @@ impl ChaosProxy {
             mode: AtomicU8::new(0),
             delay_ms: AtomicU64::new(0),
             shutdown: AtomicBool::new(false),
-            conns: Mutex::new(Vec::new()),
+            conns: Mutex::new(HashMap::new()),
+            next_conn: AtomicU64::new(0),
         });
         let shared2 = Arc::clone(&shared);
         let accept_thread = thread::spawn(move || accept_loop(&listener, upstream, &shared2));
@@ -352,26 +364,29 @@ fn spawn_forwarders(
     let (Ok(c_wr), Ok(u_wr), Ok(c_reg), Ok(u_reg)) = clones else {
         return; // clone failed: both originals drop => connection refused
     };
-    {
-        let mut conns = shared
-            .conns
-            .lock()
-            .expect("the lock is only poisoned by a panic that already failed the process");
-        conns.push(c_reg);
-        conns.push(u_reg);
-    }
+    let conn = shared.next_conn.fetch_add(1, Ordering::Relaxed);
+    shared
+        .conns
+        .lock()
+        .expect("the lock is only poisoned by a panic that already failed the process")
+        .insert(conn, [c_reg, u_reg]);
     // Close the register-vs-cut race: if cut() drained the registry between
     // our accept-time check and the push above, kill what we just added.
     if shared.mode.load(Ordering::Relaxed) & MODE_CUT != 0 {
         shared.kill_connections();
     }
-    let shared_up = Arc::clone(shared);
-    forwarders
-        .push(thread::spawn(move || forward(client, u_wr, Direction::ToUpstream, &shared_up)));
-    let shared_down = Arc::clone(shared);
-    forwarders.push(thread::spawn(move || {
-        forward(upstream, c_wr, Direction::ToDownstream, &shared_down)
-    }));
+    let running = Arc::new(AtomicU8::new(2));
+    for (from, to, dir) in
+        [(client, u_wr, Direction::ToUpstream), (upstream, c_wr, Direction::ToDownstream)]
+    {
+        let (shared, running) = (Arc::clone(shared), Arc::clone(&running));
+        forwarders.push(thread::spawn(move || {
+            forward(from, to, dir, &shared);
+            if running.fetch_sub(1, Ordering::AcqRel) == 1 {
+                shared.forget(conn);
+            }
+        }));
+    }
 }
 
 /// One direction of one proxied connection. Checks the control plane before

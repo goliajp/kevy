@@ -188,3 +188,20 @@ fn delay_slows_round_trip() {
     // 150 ms injected in each direction => >= ~300 ms round trip.
     assert!(elapsed >= Duration::from_millis(280), "round trip too fast: {elapsed:?}");
 }
+
+#[test]
+fn a_connection_that_closes_leaves_the_registry() {
+    let server = spawn_echo_server();
+    let proxy = ChaosProxy::spawn("127.0.0.1:0", server).unwrap();
+    for _ in 0..5 {
+        let mut client = TcpStream::connect(proxy.listen_addr()).unwrap();
+        client.write_all(b"x").unwrap();
+        client.read_exact(&mut [0u8; 1]).unwrap();
+    }
+    let live = || proxy.shared.conns.lock().unwrap().len();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while live() > 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(live(), 0);
+}
