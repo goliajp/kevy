@@ -49,7 +49,8 @@ const URING_SPIN_LIMIT: u32 = 256;
 use crate::uring_idle::{IdleStep, ReplyWait, idle_step};
 pub(crate) use crate::uring_ops::{
     CONN_MASK, ENOBUFS, MAX_IOVECS_PER_WRITEV, OP_ACCEPT, OP_ACCEPT_CL, OP_ACCEPT_UN, OP_AOF,
-    OP_BIG_CANCEL, OP_BIG_READ, OP_MSG_FAIL, OP_MSG_WAKE, OP_RECV, OP_TIMEOUT, OP_WAKER, OP_WRITE,
+    OP_BIG_CANCEL, OP_BIG_READ, OP_COLD_READ, OP_MSG_FAIL, OP_MSG_WAKE, OP_RECV, OP_TIMEOUT,
+    OP_WAKER, OP_WRITE,
 };
 
 impl<C: Commands> Shard<C> {
@@ -69,6 +70,8 @@ impl<C: Commands> Shard<C> {
     ) -> io::Result<()> {
         self.prepare_uring_shard()?;
         self.uring_aof_setup();
+        // this reactor has a ring to send cold reads to
+        self.cold.on = true;
 
         // One provided-buffer ring per shard feeds every conn's multishot recv
         // (needs Linux 5.19+; the epoll reactor is the fallback for older
@@ -264,6 +267,10 @@ impl<C: Commands> Shard<C> {
                         io_work = true;
                         self.uring_on_big_arg_read(cid, c.res, &mut io);
                     }
+                    OP_COLD_READ => {
+                        io_work = true;
+                        self.uring_on_cold_read(cid, c.res);
+                    }
                     _ => {
                         cold_path_hint();
                     }
@@ -273,9 +280,11 @@ impl<C: Commands> Shard<C> {
             // Cross-core: forwarded requests + replies (output accumulates; the
             // io_uring write path below flushes it).
             let did_inbound = self.uring_drain_inbound();
+            self.uring_resume_cold(&mut io);
             if !self.held.is_empty() {
                 self.uring_resume_held(&mut io);
             }
+            self.uring_submit_cold(&mut ring);
             if self.balance.has_adopted() {
                 self.install_adopted_uring(&mut io);
             }

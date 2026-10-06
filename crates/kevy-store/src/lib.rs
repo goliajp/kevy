@@ -183,7 +183,7 @@ pub use tier::TierStats;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub use tier_serve::{ColdBatchReader, ColdRead, PeekRow, SyncColdRead};
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-pub use tier_ticket::{ColdBytes, ColdTicket};
+pub use tier_ticket::{ColdBytes, ColdReadPlan, ColdTicket};
 mod types;
 pub use types::{EvictionPolicy, RenameOutcome, StoreError};
 mod util;

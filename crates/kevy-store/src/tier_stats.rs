@@ -153,6 +153,24 @@ pub struct TierStats {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub peek_preads_total: u64,
+    /// Record reads made with the store's lock released (the embedded
+    /// store) or off the shard thread (the server's io_uring reactor),
+    /// and used by the read they were made for. Counted in
+    /// `preads_total` too.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// # let dir = kevy_tmpdir::TmpDir::new("doc-staged");
+    /// s.enable_tiering(dir.path(), 1 << 20)?;
+    /// s.set(b"k", vec![b'x'; 4096], None, kevy_store::SetCondition::Always);
+    /// assert!(s.debug_force_demote(b"k"));
+    /// let read = s.cold_ticket(b"k").expect("cold").read()?;
+    /// s.stage_cold(read);
+    /// assert_eq!(s.get(b"k")?.map(|v| v.len()), Some(4096));
+    /// assert_eq!(s.tier_stats().staged_reads_total, 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub staged_reads_total: u64,
     /// Batched cold-read submissions — one per page batch on
     /// the sync reader; kernel submit count on the uring reader.
     ///

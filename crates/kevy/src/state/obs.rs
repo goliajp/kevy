@@ -75,6 +75,7 @@ pub(crate) struct TierGauges {
     pub demotions_total: AtomicU64,
     pub promotions_total: AtomicU64,
     pub peek_preads_total: AtomicU64,
+    pub staged_reads_total: AtomicU64,
     pub batch_submissions_total: AtomicU64,
     pub vlog_files: AtomicU64,
     pub vlog_bytes: AtomicU64,
@@ -160,6 +161,7 @@ pub(crate) struct TierTotals {
     pub demotions_total: u64,
     pub promotions_total: u64,
     pub peek_preads_total: u64,
+    pub staged_reads_total: u64,
     pub batch_submissions_total: u64,
     pub vlog_files: u64,
     pub vlog_bytes: u64,
@@ -313,6 +315,7 @@ impl ObsState {
             t.tier.demotions_total += s.tier.demotions_total.load(Relaxed);
             t.tier.promotions_total += s.tier.promotions_total.load(Relaxed);
             t.tier.peek_preads_total += s.tier.peek_preads_total.load(Relaxed);
+            t.tier.staged_reads_total += s.tier.staged_reads_total.load(Relaxed);
             t.tier.batch_submissions_total += s.tier.batch_submissions_total.load(Relaxed);
             t.tier.vlog_files += s.tier.vlog_files.load(Relaxed);
             t.tier.vlog_bytes += s.tier.vlog_bytes.load(Relaxed);

@@ -31,6 +31,13 @@ pub(crate) struct RouteHint {
     pub(crate) hash: Option<u64>,
 }
 
+impl BatchOutcome {
+    /// Stopped after `consumed` bytes, the connection still there.
+    fn at(consumed: usize) -> BatchOutcome {
+        BatchOutcome { consumed, protocol_error: false, conn_gone: false }
+    }
+}
+
 impl RouteHint {
     /// Whether this is the route of exactly `key`: the same bytes of the
     /// same batch buffer, which nothing changes while the batch runs.
@@ -49,7 +56,7 @@ impl<C: Commands> Shard<C> {
         let mut off = 0usize;
         // a held conn's input waits whole (see `crate::exec_hold`)
         if self.is_held(conn_id) {
-            return BatchOutcome { consumed: 0, protocol_error: false, conn_gone: false };
+            return BatchOutcome::at(0);
         }
         loop {
             match parse_command_borrowed(&buf[off..]) {
@@ -62,6 +69,10 @@ impl<C: Commands> Shard<C> {
                         } else {
                             self.route_hint = Some(self.prefetch_local(key));
                         }
+                    }
+                    if self.cold_first(conn_id, &argv) {
+                        let outcome = BatchOutcome::at(off);
+                        return outcome;
                     }
                     self.handle_command(conn_id, &argv);
                     self.route_hint = None;
@@ -76,23 +87,30 @@ impl<C: Commands> Shard<C> {
                             };
                         }
                         Some(c) if c.hold.is_some() => {
-                            return BatchOutcome {
-                                consumed: off,
-                                protocol_error: false,
-                                conn_gone: false,
-                            };
+                            return BatchOutcome::at(off);
                         }
                         Some(_) => {}
                     }
                 }
                 Ok(None) => {
-                    return BatchOutcome { consumed: off, protocol_error: false, conn_gone: false };
+                    return BatchOutcome::at(off);
                 }
                 Err(_) => {
                     return BatchOutcome { consumed: off, protocol_error: true, conn_gone: false };
                 }
             }
         }
+    }
+
+    /// Whether the command `argv` waits for its key's cold value to be read
+    /// first; it then stays in the input (see `crate::cold_wait`).
+    #[inline]
+    fn cold_first(&mut self, conn_id: u64, argv: &kevy_resp::ArgvBorrowed<'_>) -> bool {
+        let waits = self.cold.on && argv.get(1).is_some_and(|key| self.cold_wait(conn_id, key));
+        if waits {
+            self.route_hint = None;
+        }
+        waits
     }
 
     /// Route `key` (a command's argv[1], where nearly every keyed command

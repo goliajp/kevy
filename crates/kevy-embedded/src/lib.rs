@@ -110,6 +110,7 @@ mod dispatch;
 #[cfg(feature = "host-log")]
 mod host_log;
 mod info;
+mod info_compression;
 // Unconditional: `OpenReport` rides the DropGuard and the Store
 // handle in every archetype (a no-persist open reports zeros); only
 // the sink WIRING stays persist-gated in config.rs.

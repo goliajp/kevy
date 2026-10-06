@@ -160,6 +160,8 @@ pub(crate) struct Shard<C: Commands> {
     /// Conns holding their later commands behind a multi-step cross-shard
     /// command (see `crate::exec_hold`); checked once per reactor pass.
     pub(crate) held: Vec<u64>,
+    /// Cold reads taken off the shard thread (see `crate::cold_wait`).
+    pub(crate) cold: crate::cold_wait::ColdWaits,
     /// Bitmap of `publish_batch[dst]`'s that are non-empty. Mirror of
     /// `request_batch_nonempty` for the pub/sub fan-out path.
     pub(crate) publish_batch_nonempty: u64,

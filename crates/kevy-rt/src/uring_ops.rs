@@ -57,4 +57,6 @@ pub(crate) const OP_AOF: u64 = 10 << OP_SHIFT;
 pub(crate) const OP_MSG_WAKE: u64 = 11 << OP_SHIFT;
 /// A wake message this shard sent did not arrive; low bits name the peer.
 pub(crate) const OP_MSG_FAIL: u64 = 12 << OP_SHIFT;
+/// A cold value's record read (see `crate::cold_wait`); low bits = conn id.
+pub(crate) const OP_COLD_READ: u64 = 13 << OP_SHIFT;
 pub(crate) const CONN_MASK: u64 = (1 << OP_SHIFT) - 1;

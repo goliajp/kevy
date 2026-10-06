@@ -196,6 +196,7 @@ mod enabled {
                     && let Some(t) = self.tier.as_mut()
                 {
                     t.preads_total += 1;
+                    t.staged_reads_total += 1;
                 }
                 return crate::tier_codec::decode_as(
                     cref.type_tag,

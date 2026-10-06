@@ -115,6 +115,7 @@ mod blocked;
 mod cache_padded;
 mod client_ops;
 mod cluster;
+mod cold_wait;
 mod conn;
 mod exec;
 mod exec_bitop;

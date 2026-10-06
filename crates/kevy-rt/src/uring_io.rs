@@ -73,21 +73,41 @@ fn preallocate_for_big_arg_tail(buf: &mut Vec<u8>) {
 }
 
 impl<C: Commands> Shard<C> {
+    /// Re-dispatch the connections whose cold reads completed, each right
+    /// after staging its read (the store stages one record at a time).
+    #[inline]
+    pub(crate) fn uring_resume_cold(&mut self, io: &mut KevyMap<u64, UringConn>) {
+        if !self.cold.has_done() {
+            return;
+        }
+        for (cid, read) in self.cold_take_done() {
+            if self.cold_release(cid, read) {
+                self.uring_run_released(cid, io);
+            }
+        }
+    }
+
     /// [`Self::resume_held`] for the io_uring reactor: the writes go out
     /// on the next arm visit.
     pub(crate) fn uring_resume_held(&mut self, io: &mut KevyMap<u64, UringConn>) {
         for cid in self.take_released() {
-            let w0 = self.always_hold_w0();
-            self.aof_begin_fsync_window();
-            let outcome = self.dispatch_held_input(cid);
-            self.aof_end_group_logged();
-            self.uring_stamp_hold(w0, cid, io);
-            if outcome.is_some_and(|o| o.protocol_error) {
-                self.protocol_error(cid);
-                self.uring_mark_closing(cid, io);
-            }
-            self.mark_arm_pending(cid, io);
+            self.uring_run_released(cid, io);
         }
+    }
+
+    /// Dispatch a released connection's input; its writes go out on the
+    /// next arm visit.
+    fn uring_run_released(&mut self, cid: u64, io: &mut KevyMap<u64, UringConn>) {
+        let w0 = self.always_hold_w0();
+        self.aof_begin_fsync_window();
+        let outcome = self.dispatch_held_input(cid);
+        self.aof_end_group_logged();
+        self.uring_stamp_hold(w0, cid, io);
+        if outcome.is_some_and(|o| o.protocol_error) {
+            self.protocol_error(cid);
+            self.uring_mark_closing(cid, io);
+        }
+        self.mark_arm_pending(cid, io);
     }
 
     /// A multishot recv completed: dispatch every complete command parsed

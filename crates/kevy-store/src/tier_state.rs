@@ -41,6 +41,9 @@ pub(crate) struct TierState {
     /// backfill, digest, scope-move. One per cold ROW — the
     /// preads==rows (not rows×fields) proof counter.
     pub(crate) peek_preads_total: u64,
+    /// Record reads made with the store's lock released (or off the
+    /// shard thread) and staged for the read that used them.
+    pub(crate) staged_reads_total: u64,
     /// Batched cold-read submissions: one per
     /// [`Store::peek_hash_rows`] page with ≥1 cold row, weighted by
     /// the reader's kernel submission count — the one-batch-per-page

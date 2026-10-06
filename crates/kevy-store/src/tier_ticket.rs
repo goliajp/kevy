@@ -65,7 +65,50 @@ pub(crate) struct Staged {
     payload: Vec<u8>,
 }
 
+/// The one positioned read a [`ColdTicket`] needs, for a reader that
+/// submits it itself (an io_uring ring): read `len` bytes at `offset` of
+/// `fd`, then hand the bytes to [`ColdTicket::finish`]. The descriptor
+/// stays open while the ticket lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ColdReadPlan {
+    /// The file to read.
+    pub fd: std::os::fd::RawFd,
+    /// Where the record starts.
+    pub offset: u64,
+    /// The record's length on disk.
+    pub len: usize,
+}
+
 impl ColdTicket {
+    /// The single read this ticket needs, when it is one: `None` for a
+    /// row-segment record, which [`read`](Self::read) reads page by page.
+    pub fn plan(&self) -> Option<ColdReadPlan> {
+        use std::os::fd::AsRawFd;
+        match &self.src {
+            Source::Vlog(file, r) => {
+                Some(ColdReadPlan { fd: file.as_raw_fd(), offset: r.offset, len: r.disk_len() })
+            }
+            Source::Seg(_) => None,
+        }
+    }
+
+    /// The record from the bytes read under [`plan`](Self::plan),
+    /// verified and decoded as [`read`](Self::read) would.
+    ///
+    /// # Errors
+    ///
+    /// When the image fails its checksum or does not decode, or the
+    /// ticket has no plan.
+    pub fn finish(self, image: Vec<u8>) -> io::Result<ColdBytes> {
+        let Source::Vlog(file, r) = &self.src else {
+            return Err(io::Error::other("a segment record has no single read"));
+        };
+        let (_, frame) = kevy_vlog::verify_image(*r, image)?;
+        let payload = file.decompress(&frame)?;
+        Ok(ColdBytes { key: self.key, loc: self.loc, payload })
+    }
+
     /// Read the record; the store's lock need not be held.
     ///
     /// # Errors
@@ -115,6 +158,12 @@ impl Store {
     /// staged before.
     pub fn stage_cold(&mut self, read: ColdBytes) {
         self.tier_staged = Some(Staged { key: read.key, loc: read.loc, payload: read.payload });
+    }
+
+    /// Whether bytes are staged for `key`: its command can run without
+    /// waiting for another read.
+    pub fn staged_for(&self, key: &[u8]) -> bool {
+        self.tier_staged.as_ref().is_some_and(|s| s.key == key)
     }
 
     /// The staged payload for `key`'s record at `c`, taken; `None` (and the

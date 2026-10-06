@@ -64,3 +64,22 @@ fn a_segment_backed_row_reads_through_its_ticket() {
     assert_eq!(s.hget(b"user:1", b"name").unwrap(), Some(&b"ada"[..]));
     assert!(s.tier_staged.is_none(), "the stage was taken");
 }
+
+#[test]
+fn a_planned_read_finishes_as_a_direct_read_does() {
+    use std::os::unix::fs::FileExt;
+    let (mut s, _d) = tiered("ticket-plan");
+    let v = vec![b'p'; 5000];
+    set(&mut s, b"k", &v);
+    assert!(s.debug_force_demote(b"k"));
+    let ticket = s.cold_ticket(b"k").unwrap();
+    let plan = ticket.plan().expect("a vlog record is one read");
+    // read the planned bytes the way a ring would, through the fd
+    let file = std::fs::File::open(format!("/dev/fd/{}", plan.fd)).unwrap();
+    let mut image = vec![0u8; plan.len];
+    file.read_exact_at(&mut image, plan.offset).unwrap();
+    assert!(!s.staged_for(b"k"));
+    s.stage_cold(ticket.finish(image).unwrap());
+    assert!(s.staged_for(b"k"));
+    assert_eq!(s.get(b"k").unwrap().unwrap().as_ref(), v.as_slice());
+}
