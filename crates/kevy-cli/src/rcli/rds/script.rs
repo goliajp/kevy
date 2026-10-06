@@ -63,10 +63,20 @@ pub(crate) fn run(s: &mut Session, common: &Common) -> u8 {
 
 fn execute(s: &mut Session, script: &Script, lines: &[Vec<u8>]) -> u8 {
     let mut failed = false;
-    for line in lines.iter().filter(|l| !l.trim_ascii().is_empty() && !l.starts_with(b"#")) {
+    let last = lines.len().saturating_sub(1);
+    for (i, line) in
+        lines.iter().enumerate().filter(|(_, l)| !l.trim_ascii().is_empty() && !l.starts_with(b"#"))
+    {
+        // inside the MULTI that --atomic opened, an early stop discards it
+        let queued = script.atomic && i > 0 && i < last;
         let Some(argv) = crate::rcli::splitargs::split_args(line) else {
-            eprint_bytes(&[b"kevy-cli: cannot split '", line, b"' (unbalanced quotes)\n"]);
-            return 1;
+            eprint_bytes(&[
+                b"kevy-cli: cannot split '",
+                line,
+                b"' (unbalanced quotes)
+",
+            ]);
+            return discard(s, queued, 1);
         };
         if script.echo {
             write_out(&[line.as_slice(), b"\n"].concat());
@@ -80,14 +90,28 @@ fn execute(s: &mut Session, script: &Script, lines: &[Vec<u8>]) -> u8 {
             }
         };
         write_out(&render(&reply, &[], s.opts.output, &s.opts.delims, false));
-        if matches!(reply, Reply::Error(_) | Reply::BlobError(_)) {
+        let exec = script.atomic && i == last;
+        if is_error(&reply) || (exec && matches!(&reply, Reply::Array(r) if r.iter().any(is_error)))
+        {
             failed = true;
             if !script.force {
-                return 3;
+                return discard(s, queued, 3);
             }
         }
     }
     if failed { 3 } else { 0 }
+}
+
+fn is_error(reply: &Reply) -> bool {
+    matches!(reply, Reply::Error(_) | Reply::BlobError(_))
+}
+
+/// `code`, after a DISCARD when the stop left the connection inside MULTI.
+fn discard(s: &mut Session, queued: bool, code: u8) -> u8 {
+    if queued && let Err(e) = s.request(&[b"DISCARD"]) {
+        eprint_bytes(&[b"Error: ", e.text().as_bytes(), b"\n"]);
+    }
+    code
 }
 
 fn parse(args: &[Vec<u8>]) -> Option<Script> {

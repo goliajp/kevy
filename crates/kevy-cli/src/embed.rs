@@ -121,16 +121,21 @@ fn copy_data_files(src: &Path) -> std::io::Result<Option<PathBuf>> {
     Ok(Some(scratch))
 }
 
+/// The shard count a directory's per-shard files imply: one more than the
+/// highest `dump-N.rdb` or `aof-N.aof` index (an AOF-only directory has no
+/// snapshots to count).
 fn count_shard_files(dir: &Path) -> usize {
+    let index = |n: &str| {
+        let i = n.strip_prefix("dump-").and_then(|r| r.strip_suffix(".rdb"));
+        let i = i.or_else(|| n.strip_prefix("aof-").and_then(|r| r.strip_suffix(".aof")));
+        i.and_then(|i| i.parse::<usize>().ok())
+    };
     std::fs::read_dir(dir)
         .map(|rd| {
             rd.flatten()
-                .filter(|e| {
-                    let n = e.file_name();
-                    let n = n.to_string_lossy().into_owned();
-                    n.starts_with("dump-") && n.ends_with(".rdb")
-                })
-                .count()
+                .filter_map(|e| index(&e.file_name().to_string_lossy()))
+                .max()
+                .map_or(0, |m| m + 1)
         })
         .unwrap_or(0)
 }
@@ -144,5 +149,19 @@ fn format_reply_bytes(buf: &[u8]) -> (String, bool) {
             (kevy_cli::format_reply(&reply, 0), is_err)
         }
         _ => (format!("(unparseable reply: {} bytes)", buf.len()), true),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_aof_only_directory_counts_its_shards() {
+        let dir = kevy_tmpdir::TmpDir::new("count-shards");
+        for f in ["aof-0.aof", "aof-1.aof", "aof-2.aof", "notes.txt"] {
+            std::fs::write(dir.path().join(f), b"").unwrap();
+        }
+        assert_eq!(super::count_shard_files(dir.path()), 3);
+        std::fs::write(dir.path().join("dump-4.rdb"), b"").unwrap();
+        assert_eq!(super::count_shard_files(dir.path()), 5);
     }
 }

@@ -1047,6 +1047,16 @@ fn feed_follow_reads_filters_and_remembers() {
         &[],
     );
     assert_eq!((one.stdout.lines().count(), one.code), (2, 0), "{}{}", one.stdout, one.stderr);
+    // two --prefix flags: the server takes one value per PREFIX
+    let two = cli(
+        &[
+            "-p", &p, "--kevy", "feed", "follow", "--shard", &sh, "--from", &from, "--prefix",
+            "user:", "--prefix", "noise", "--limit", "2",
+        ],
+        b"",
+        &[],
+    );
+    assert_eq!((two.stdout.lines().count(), two.code), (2, 0), "{}{}", two.stdout, two.stderr);
     assert!(
         one.stdout
             .starts_with(&format!("{{\"shard\":{shard},\"generation\":{generation},\"offset\":"))
@@ -1178,4 +1188,80 @@ fn repl_backslash_commands_and_doctor_scope() {
             .ends_with("doctor: 1 table(s) — 0 drifted, 0 warned, 0 still building\n")
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn csv_skips_what_is_not_a_row() {
+    let s = Srv::start(false);
+    let p = s.port();
+    server(&p, &["SET", "k:3", "a string"]);
+    let dir = std::env::temp_dir().join(format!("kevy-rds-csv-skip-{}", s.port));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("keys.csv");
+    std::fs::write(&file, "key,name\nk:1,\nk:2,Bo\nk:3,Cy\n").unwrap();
+    let f = file.to_str().unwrap();
+    let imported =
+        cli(&["-p", &p, "--kevy", "import-csv", f, "--key-column", "key", "--header"], b"", &[]);
+    assert!(imported.stdout.starts_with("imported 1 rows"), "{}", imported.stdout);
+    assert!(imported.stdout.contains("(1 errors)"), "{}", imported.stdout);
+    assert!(
+        imported.stderr.contains("skipped 1 rows with no value but the key"),
+        "{}",
+        imported.stderr
+    );
+    assert!(!imported.stderr.contains("wrong number"), "{}", imported.stderr);
+    let exported = cli(
+        &["-p", &p, "--kevy", "export-csv", "--prefix", "k:", "--columns", "name", "-"],
+        b"",
+        &[],
+    );
+    assert_eq!(exported.stdout, "key,name\r\nk:2,Bo\r\n");
+    assert!(
+        exported.stderr.contains("skipped 1 keys under the prefix that are not hashes"),
+        "{}",
+        exported.stderr
+    );
+    assert_eq!(exported.code, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A one-connection proxy to `port`; joins to the bytes the client sent.
+fn recording_proxy(port: &str) -> (String, std::thread::JoinHandle<Vec<u8>>) {
+    use std::io::{Read, copy};
+    use std::net::{TcpListener, TcpStream};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let local = listener.local_addr().unwrap().port().to_string();
+    let target = format!("127.0.0.1:{port}");
+    let sent = std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        let mut server = TcpStream::connect(target).unwrap();
+        let (mut back, mut from) = (client.try_clone().unwrap(), server.try_clone().unwrap());
+        let replies = std::thread::spawn(move || copy(&mut from, &mut back));
+        let (mut sent, mut buf) = (Vec::new(), [0u8; 4096]);
+        while let Ok(n @ 1..) = client.read(&mut buf) {
+            sent.extend_from_slice(&buf[..n]);
+            server.write_all(&buf[..n]).unwrap();
+        }
+        server.shutdown(std::net::Shutdown::Both).unwrap();
+        let _ = replies.join();
+        sent
+    });
+    (local, sent)
+}
+
+#[test]
+fn an_atomic_run_that_stops_discards_and_reads_the_exec_reply() {
+    let s = Srv::start(false);
+    let p = s.port();
+    let (via, sent) = recording_proxy(&p);
+    assert_eq!(cli(&["-p", &via, "--kevy", "run", "-c", "HGET", "--atomic"], b"", &[]).code, 3);
+    let sent = String::from_utf8(sent.join().unwrap()).unwrap();
+    assert!(sent.ends_with("*1\r\n$7\r\nDISCARD\r\n"), "{sent:?}");
+    let exec = cli(
+        &["-p", &p, "--kevy", "run", "-c", "SET c x", "-c", "INCR c", "-c", "GET c", "--atomic"],
+        b"",
+        &[],
+    );
+    assert_eq!(exec.code, 3, "{}", exec.stdout);
+    assert!(exec.stdout.contains("ERR value is not an integer"), "{}", exec.stdout);
 }

@@ -74,9 +74,9 @@ fn read(s: &mut Session, plan: &Plan, cursor: &mut Cursor, room: u64) -> Batch {
         b"COUNT",
         b"4096",
     ];
-    if !plan.prefixes.is_empty() {
-        argv.push(b"PREFIX");
-        argv.extend(plan.prefixes.iter().map(Vec::as_slice));
+    // the server takes one value per PREFIX
+    for p in &plan.prefixes {
+        argv.extend([&b"PREFIX"[..], p]);
     }
     let reply = match s.request(&argv) {
         Ok(r) => r,

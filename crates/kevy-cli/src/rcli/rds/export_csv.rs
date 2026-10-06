@@ -105,7 +105,7 @@ fn via_scan(s: &mut Session, plan: &Plan, out: &mut dyn Write) -> std::io::Resul
         b"kevy-cli: export-csv walks the whole keyspace with SCAN; --via uses an index instead\n",
     ]);
     let pattern = crate::bulk::prefix_pattern(&plan.prefix);
-    let (mut cursor, mut rows) = (b"0".to_vec(), 0u64);
+    let (mut cursor, mut rows, mut other) = (b"0".to_vec(), 0u64, 0u64);
     loop {
         let page = s
             .request(&[b"SCAN", &cursor, b"MATCH", &pattern, b"COUNT", b"512"])
@@ -117,21 +117,29 @@ fn via_scan(s: &mut Session, plan: &Plan, out: &mut dyn Write) -> std::io::Resul
         else {
             return Err(io_error("SCAN did not answer with a page".into()));
         };
-        rows += write_page(s, plan, keys, out)?;
+        let (written, skipped) = write_page(s, plan, keys, out)?;
+        (rows, other) = (rows + written, other + skipped);
         cursor = next.clone();
         if cursor == b"0" {
+            if other > 0 {
+                let msg = format!(
+                    "export-csv: skipped {other} keys under the prefix that are not hashes\n"
+                );
+                eprint_bytes(&[msg.as_bytes()]);
+            }
             return Ok(rows);
         }
     }
 }
 
-/// HMGET the columns of one SCAN page's keys and write their rows.
+/// HMGET the columns of one SCAN page's keys and write their rows; also
+/// how many keys were not hashes (HMGET refuses them), which are not rows.
 fn write_page(
     s: &mut Session,
     plan: &Plan,
     keys: &[Reply],
     out: &mut dyn Write,
-) -> std::io::Result<u64> {
+) -> std::io::Result<(u64, u64)> {
     let keys: Vec<Vec<u8>> = keys
         .iter()
         .filter_map(|k| if let Reply::Bulk(b) = k { Some(b.clone()) } else { None })
@@ -144,16 +152,19 @@ fn write_page(
     } else {
         s.pipeline(&commands).map_err(|e| io_error(e.text()))?
     };
+    let (mut rows, mut other) = (0, 0);
     for (key, reply) in keys.iter().zip(values) {
+        let Reply::Array(cells) = reply else {
+            other += 1;
+            continue;
+        };
         let mut fields = vec![key.clone()];
-        if let Reply::Array(cells) = reply {
-            fields.extend(
-                cells.into_iter().map(|c| if let Reply::Bulk(b) = c { b } else { Vec::new() }),
-            );
-        }
+        fields
+            .extend(cells.into_iter().map(|c| if let Reply::Bulk(b) = c { b } else { Vec::new() }));
         line(out, &fields)?;
+        rows += 1;
     }
-    Ok(keys.len() as u64)
+    Ok((rows, other))
 }
 
 /// The query's pages, its FIELDS set to the columns.
