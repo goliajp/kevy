@@ -117,6 +117,7 @@ pub use increx::{Increx, IncrexBounds, IncrexTtl, IncrexWrite};
 mod hash_ttl;
 mod hash_ttl_read;
 pub use hash_ttl::{HExpireCode, HExpireCond};
+mod digest;
 mod elements;
 mod keyspace;
 mod keyspace_deadline;

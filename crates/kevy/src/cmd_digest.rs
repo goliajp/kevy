@@ -1,126 +1,14 @@
 //! `PREFIX.DIGEST <prefix>`: order-insensitive checksum of a
 //! prefix's rows for migration verification (kevy-cli digest / diff).
-//! Rides the extension fan-out; per-shard XOR of per-row FNV-1a
-//! digests over canonical value bytes, reduce XORs shards.
+//! Rides the extension fan-out; per-shard XOR of each row's
+//! [`kevy_store::Store::digest`], reduce XORs shards.
 
 use kevy_store::Store;
 
 use crate::cmd_index_query::{ST_BADARGS, ST_OK};
 
-const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
-const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
 /// Keys held at once while a shard sweeps its prefix.
 const DIGEST_BATCH: usize = 1024;
-
-fn fnv(h: &mut u64, bytes: &[u8]) {
-    for &b in bytes {
-        *h ^= u64::from(b);
-        *h = h.wrapping_mul(FNV_PRIME);
-    }
-}
-
-/// Canonical per-row digest: key, type tag, then type-normalized
-/// value bytes (hash fields sorted, set members sorted, zset by
-/// (score bits, member), list in order — order IS list identity).
-fn row_digest(store: &mut Store, key: &[u8]) -> u64 {
-    let mut h = FNV_OFFSET;
-    fnv(&mut h, key);
-    let ty = store.type_of(key);
-    fnv(&mut h, ty.as_bytes());
-    fold_value(store, key, ty, &mut h);
-    h
-}
-
-/// Fold the value of `key`, of type `ty`, into `h` in its canonical order.
-fn fold_value(store: &mut Store, key: &[u8], ty: &str, h: &mut u64) {
-    match ty {
-        "string" => {
-            if let Ok(Some(v)) = store.get(key) {
-                let v = v.to_vec();
-                fnv(h, &v);
-            }
-        }
-        "hash" => {
-            if let Ok(flat) = store.hgetall(key) {
-                let mut pairs: Vec<(&[u8], &[u8])> =
-                    flat.chunks(2).map(|c| (c[0].as_slice(), c[1].as_slice())).collect();
-                pairs.sort();
-                for (f, v) in pairs {
-                    fnv(h, f);
-                    fnv(h, v);
-                }
-            }
-        }
-        "list" => {
-            if let Ok(items) = store.lrange(key, 0, -1) {
-                for i in items {
-                    fnv(h, &i);
-                }
-            }
-        }
-        "set" => {
-            if let Ok(mut ms) = store.smembers(key) {
-                ms.sort();
-                for m in ms {
-                    fnv(h, &m);
-                }
-            }
-        }
-        "zset" => {
-            if let Ok(items) = store.zrange(key, 0, -1) {
-                for (member, score) in items {
-                    fnv(h, &score.to_bits().to_le_bytes());
-                    fnv(h, &member);
-                }
-            }
-        }
-        "array" => fold_array(store, key, h),
-        "stream" => fold_stream(store, key, h),
-        _ => {}
-    }
-}
-
-/// A stream: each entry's ID and fields in order, the last ID, then each
-/// consumer group by name with its position and the IDs pending to whom.
-/// Delivery times and counts follow the clock, so they stay out.
-fn fold_stream(s: &mut kevy_store::Store, key: &[u8], h: &mut u64) {
-    let Ok(Some(st)) = s.stream_view(key) else { return };
-    for (id, fields) in st.entries() {
-        fnv(h, &id.ms.to_le_bytes());
-        fnv(h, &id.seq.to_le_bytes());
-        for (f, v) in fields {
-            fnv(h, f.as_slice());
-            fnv(h, v.as_slice());
-        }
-    }
-    let last = st.last_id();
-    fnv(h, &last.ms.to_le_bytes());
-    fnv(h, &last.seq.to_le_bytes());
-    let mut groups = st.export_groups();
-    groups.sort_by(|a, b| a.name.cmp(&b.name));
-    for g in groups {
-        fnv(h, &g.name);
-        fnv(h, &g.last_delivered.0.to_le_bytes());
-        fnv(h, &g.last_delivered.1.to_le_bytes());
-        for (ms, seq, consumer, _, _) in g.pel {
-            fnv(h, &ms.to_le_bytes());
-            fnv(h, &seq.to_le_bytes());
-            fnv(h, &consumer);
-        }
-    }
-}
-
-/// An array: each index and value in order, then the insert cursor.
-fn fold_array(store: &mut Store, key: &[u8], h: &mut u64) {
-    if let Ok(Some(a)) = store.array(key) {
-        let mut text = Vec::new();
-        for (i, v) in a.range(0, kevy_store::ARRAY_MAX_INDEX) {
-            fnv(h, &i.to_le_bytes());
-            fnv(h, kevy_store::array_text(v, &mut text));
-        }
-        fnv(h, &a.cursor().to_le_bytes());
-    }
-}
 
 /// Per-shard half: `[ST_OK][count u64][xor u64]`.
 pub(crate) fn extension_op(store: &mut Store, argv: &[Vec<u8>]) -> Vec<u8> {
@@ -140,7 +28,7 @@ pub(crate) fn extension_op(store: &mut Store, argv: &[Vec<u8>]) -> Vec<u8> {
         let (mut count, mut xor) = (0u64, 0u64);
         while !walk.is_done() {
             for key in walk.next_batch(s, DIGEST_BATCH) {
-                xor ^= row_digest(s, &key);
+                xor ^= s.digest(&key);
                 count += 1;
             }
         }
@@ -191,8 +79,7 @@ mod tests {
                 kevy_store::SetCondition::Always,
             );
         }
-        let want =
-            (0..5_000u32).fold(0u64, |x, i| x ^ row_digest(&mut s, format!("row:{i}").as_bytes()));
+        let want = (0..5_000u32).fold(0u64, |x, i| x ^ s.digest(format!("row:{i}").as_bytes()));
         let chunk = extension_op(&mut s, &[b"PREFIX.DIGEST".to_vec(), b"row:".to_vec()]);
         assert_eq!(chunk[0], ST_OK);
         assert_eq!(u64::from_le_bytes(chunk[1..9].try_into().unwrap()), 5_000);
