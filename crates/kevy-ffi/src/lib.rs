@@ -446,10 +446,13 @@ pub fn unpack_argv(packed: &[u8]) -> Option<Vec<Vec<u8>>> {
     let mut args = Vec::new();
     let mut pos = 0usize;
     while pos < packed.len() {
-        let head = packed.get(pos..pos + 4)?;
+        let head = packed.get(pos..pos.checked_add(4)?)?;
         let len = u32::from_le_bytes(head.try_into().ok()?) as usize;
         pos += 4;
-        let body = packed.get(pos..pos + len)?;
+        // `checked_add`: on a 32-bit target (armv7 Android) a u32 length
+        // out of the buffer can overflow the sum, which panics in a debug
+        // build and wraps in a release one
+        let body = packed.get(pos..pos.checked_add(len)?)?;
         args.push(body.to_vec());
         pos += len;
     }
