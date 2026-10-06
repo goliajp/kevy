@@ -21,7 +21,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 FLOOR=${FUNCGATE_FLOOR:-82}
 
-OUT=$(cargo run -q -p kevy-cli -- sql probe bench/funcgate-corpus)
+OUT=$(cargo run -q -p kevy-cli -- --kevy sql probe bench/funcgate-corpus)
 echo "$OUT" | tail -20
 SUMMARY=$(echo "$OUT" | grep '^probe-summary:')
 
