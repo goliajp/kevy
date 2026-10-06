@@ -11,16 +11,18 @@ use std::time::Duration;
 use crate::AckEntry;
 
 /// Verify that every entry in `acks` is readable from kevy at `port`,
-/// using a SINGLE pipelined TCP connection (one large batched
-/// write, single drain read, parse replies in order). This avoids the
+/// using a SINGLE pipelined TCP connection (one thread writes every
+/// GET while this one reads the replies, parsed in order). This avoids the
 /// ephemeral-port exhaustion that ruined an earlier run of this suite,
 /// where each GET opened a fresh TCP conn (Mac's ~16 k ephemeral
 /// ports × 60 s TIME_WAIT capped sustainable rate at ~267 conns/s; the
 /// chaos test verifies hundreds of thousands of ACKs per run).
 ///
-/// Returns Ok(()) if all match or Err on first corrupted (wrong value)
-/// or lost (nil reply) entry. Use [`pipelined_verify_counts`] when the
-/// caller wants to count instead of fail-fast.
+/// Returns Ok(()) if every entry reads back as written. Otherwise the
+/// Err lists every entry that came back different (a wrong value, an
+/// error reply, or a failed connection), or else counts the lost ones
+/// (a nil reply). Use [`pipelined_verify_counts`] for the counts
+/// themselves.
 ///
 /// ```
 /// # use std::io::{Read, Write};
@@ -56,7 +58,7 @@ pub fn verify_all_present(port: u16, acks: &[AckEntry]) -> Result<(), String> {
     let (present, lost, corrupted) = pipelined_verify_counts(port, acks);
     if !corrupted.is_empty() {
         return Err(format!(
-            "CORRUPTION DETECTED — {} keys returned wrong values:\n{}",
+            "CORRUPTION DETECTED — {} keys did not read back as written:\n{}",
             corrupted.len(),
             corrupted.join("\n")
         ));
@@ -67,8 +69,11 @@ pub fn verify_all_present(port: u16, acks: &[AckEntry]) -> Result<(), String> {
     Ok(())
 }
 
-/// Same as `verify_all_present` but returns counts instead of fail-fast.
-/// Returns `(present, lost, corrupted_descriptions)`.
+/// The counts behind [`verify_all_present`]: `(present, lost,
+/// corrupted_descriptions)`. A nil reply counts as lost. A wrong value
+/// or an error reply (`-LOADING`, say) is described in the third
+/// element; a failed connection or read is described there too, with
+/// every entry counted lost.
 ///
 /// ```
 /// # use std::io::{Read, Write};
@@ -108,16 +113,14 @@ pub fn pipelined_verify_counts(port: u16, acks: &[AckEntry]) -> (usize, usize, V
 }
 
 /// Send one pipelined GET per ACK entry and drain the whole reply
-/// stream into a single buffer. Errors carry a human description.
+/// stream into a single buffer. The write runs on its own thread while
+/// this one reads, so a long log cannot fill both socket buffers and
+/// stall. Errors carry a human description.
 fn pipeline_get_replies(port: u16, acks: &[AckEntry]) -> Result<Vec<u8>, String> {
-    let mut s = match TcpStream::connect(format!("127.0.0.1:{port}")) {
-        Ok(s) => s,
-        Err(e) => return Err(format!("connect: {e}")),
-    };
+    let mut s =
+        TcpStream::connect(format!("127.0.0.1:{port}")).map_err(|e| format!("connect: {e}"))?;
     let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
-    // Send-all then drain-all keeps the pipeline simple. The sender
-    // thread half-closes after writing so the read side sees EOF.
     let mut send_buf = Vec::with_capacity(acks.len() * 32);
     for ack in acks {
         send_buf.extend_from_slice(b"*2\r\n$3\r\nGET\r\n");
@@ -125,25 +128,18 @@ fn pipeline_get_replies(port: u16, acks: &[AckEntry]) -> Result<Vec<u8>, String>
         send_buf.extend_from_slice(&ack.key);
         send_buf.extend_from_slice(b"\r\n");
     }
-    let send_handle = std::thread::spawn(move || {
-        s.write_all(&send_buf).map_err(|e| format!("pipeline write: {e}"))?;
-        let _ = s.shutdown(std::net::Shutdown::Write);
-        Ok::<_, String>(s)
+    let mut w = s.try_clone().map_err(|e| format!("clone: {e}"))?;
+    let sender = std::thread::spawn(move || {
+        let sent = w.write_all(&send_buf).map_err(|e| format!("pipeline write: {e}"));
+        // the half-close lets the server finish and close, which ends the read
+        let _ = w.shutdown(std::net::Shutdown::Write);
+        sent
     });
-    let mut s = match send_handle.join() {
-        Ok(Ok(s)) => s,
-        Ok(Err(e)) => return Err(e),
-        Err(_) => return Err("sender thread panicked".into()),
-    };
     let mut buf = Vec::with_capacity(8 * 1024 * 1024);
-    let mut tmp = vec![0u8; 64 * 1024];
-    loop {
-        match s.read(&mut tmp) {
-            Ok(0) => break,
-            Ok(n) => buf.extend_from_slice(&tmp[..n]),
-            Err(_) => break,
-        }
-    }
+    let read = s.read_to_end(&mut buf).map_err(|e| format!("pipeline read: {e}"));
+    let sent = sender.join().map_err(|_| "sender thread panicked".to_string())?;
+    sent?;
+    read?;
     Ok(buf)
 }
 
@@ -155,47 +151,63 @@ fn tally_replies(acks: &[AckEntry], buf: &[u8]) -> (usize, usize, Vec<String>) {
     let mut corrupted = Vec::new();
     let mut pos = 0usize;
     for ack in acks {
+        let key = String::from_utf8_lossy(&ack.key);
         match parse_one_reply(buf, pos) {
-            Some((Some(val), next)) => {
+            Some((Reply::Bulk(val), next)) => {
                 if val == ack.value {
                     present += 1;
                 } else {
                     corrupted.push(format!(
-                        "key={:?} expected={:?} got={:?}",
-                        String::from_utf8_lossy(&ack.key),
+                        "key={key:?} expected={:?} got={:?}",
                         String::from_utf8_lossy(&ack.value),
                         String::from_utf8_lossy(val),
                     ));
                 }
                 pos = next;
             }
-            Some((None, next)) => {
+            Some((Reply::Nil, next)) => {
                 lost += 1;
                 pos = next;
             }
-            None => {
-                lost += 1;
+            Some((Reply::Line(line), next)) => {
+                corrupted.push(format!("key={key:?} replied {:?}", String::from_utf8_lossy(line)));
+                pos = next;
             }
+            None => lost += 1,
         }
     }
     (present, lost, corrupted)
 }
 
-fn parse_one_reply(buf: &[u8], start: usize) -> Option<(Option<&[u8]>, usize)> {
-    let rest = &buf[start..];
-    if rest.starts_with(b"$-1\r\n") {
-        return Some((None, start + 5));
-    }
-    if rest.first() != Some(&b'$') {
-        return None;
-    }
-    let nl = rest.iter().position(|&b| b == b'\n')?;
-    let len_str = std::str::from_utf8(&rest[1..nl - 1]).ok()?;
-    let len: usize = len_str.parse().ok()?;
-    let body_start = nl + 1;
-    let body_end = body_start + len;
-    if rest.len() < body_end + 2 {
-        return None;
-    }
-    Some((Some(&rest[body_start..body_end]), start + body_end + 2))
+enum Reply<'a> {
+    Bulk(&'a [u8]),
+    Nil,
+    /// A simple, error or integer reply, which a GET of a written key
+    /// should never get.
+    Line(&'a [u8]),
 }
+
+/// The reply at `start` and where the next one begins; None when the
+/// stream ends before a whole reply.
+fn parse_one_reply(buf: &[u8], start: usize) -> Option<(Reply<'_>, usize)> {
+    let rest = &buf[start..];
+    let nl = rest.windows(2).position(|w| w == b"\r\n")?;
+    let line = &rest[..nl];
+    let after = start + nl + 2;
+    if line.first() != Some(&b'$') {
+        return Some((Reply::Line(line), after));
+    }
+    if line == b"$-1" {
+        return Some((Reply::Nil, after));
+    }
+    let len: usize = std::str::from_utf8(&line[1..]).ok()?.parse().ok()?;
+    let body = buf.get(after..after + len)?;
+    if buf.get(after + len..after + len + 2)? != b"\r\n" {
+        return None;
+    }
+    Some((Reply::Bulk(body), after + len + 2))
+}
+
+#[cfg(test)]
+#[path = "verify_tests.rs"]
+mod tests;

@@ -291,15 +291,18 @@ impl WriterPool {
         Self { handles, log }
     }
 
-    /// Join all writers (panics if any panicked). Caller should set the
-    /// stop flag first.
+    /// Join all writers. Caller should set the stop flag first.
+    ///
+    /// # Panics
+    ///
+    /// Re-raises the panic of a writer that panicked. A writer that
+    /// loses its connection is not a panic; it just stops adding
+    /// entries.
     pub fn join(self) -> AckLog {
         for h in self.handles {
-            // Ignore join errors — a writer panicking is itself a
-            // signal the test wants to see, surfaced via the AckLog
-            // (a final ACK count below expectation indicates abnormal
-            // exit).
-            let _ = h.join();
+            if let Err(panic) = h.join() {
+                std::panic::resume_unwind(panic);
+            }
         }
         self.log
     }
