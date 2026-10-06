@@ -190,8 +190,9 @@ pub struct XClaimOpts {
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     pub retrycount_override: Option<u64>,
-    /// `FORCE`: claim even if the entry isn't in the PEL yet (creates
-    /// a fresh PEL row with delivery_count=1).
+    /// `FORCE`: claim even if the entry isn't in the PEL yet. The fresh
+    /// PEL row counts the claim as a delivery, as Redis does: its
+    /// delivery count is 2, or 1 under `JUSTID`, which counts none.
     ///
     /// ```
     /// # use kevy_store::*;
@@ -209,6 +210,8 @@ pub struct XClaimOpts {
     /// assert!(s.xclaim(b"s", b"g", b"bob", &[id], &plain, 150)?.is_empty());
     /// let forced = XClaimOpts::default().with_force(true);
     /// assert_eq!(s.xclaim(b"s", b"g", b"bob", &[id], &forced, 150)?.len(), 1);
+    /// let g = s.stream_group_peek(b"s", b"g").unwrap();
+    /// assert_eq!(g.pending_entry(id).unwrap().delivery_count, 2);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     pub force: bool,
