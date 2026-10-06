@@ -459,6 +459,8 @@ fn changed(changed: bool) -> Effect {
 mod tests;
 #[cfg(test)]
 mod tests_cold;
+#[cfg(test)]
+mod tests_counts;
 
 const _: () = {
     const fn send_sync<T: Send + Sync>() {}

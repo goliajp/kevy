@@ -4,7 +4,7 @@ use kevy_store::Store;
 
 use crate::{Effect, VERBS, exec, verb};
 
-fn run(store: &mut Store, cmd: &str) -> (Option<Effect>, Vec<u8>) {
+pub(super) fn run(store: &mut Store, cmd: &str) -> (Option<Effect>, Vec<u8>) {
     let argv = Argv::from(cmd.split(' ').map(|s| s.as_bytes().to_vec()).collect::<Vec<_>>());
     let mut buf = [0u8; 32];
     let up = crate::args::upper_verb(&argv[0], &mut buf).to_vec();
@@ -175,49 +175,6 @@ fn hrandfield_on_a_key_of_another_type_answers_wrongtype() {
     for cmd in ["HRANDFIELD k", "HRANDFIELD k 2", "HRANDFIELD k 2 WITHVALUES"] {
         assert_eq!(run(&mut s, cmd).1, wrongtype, "{cmd}");
     }
-}
-
-#[test]
-fn a_draw_with_repeats_past_the_bound_is_refused_unless_the_key_is_empty() {
-    let mut s = Store::new();
-    run(&mut s, "SADD s a");
-    run(&mut s, "HSET h f v");
-    run(&mut s, "ZADD z 1 m");
-    let refused = b"-ERR count is out of range, at most 1048576 picks with repeats\r\n";
-    for cmd in [
-        "SRANDMEMBER s -1048577",
-        "HRANDFIELD h -1048577",
-        "HRANDFIELD h -9223372036854775807 WITHVALUES",
-        "ZRANDMEMBER z -9223372036854775807",
-    ] {
-        assert_eq!(run(&mut s, cmd).1, refused, "{cmd}");
-    }
-    for cmd in
-        ["SRANDMEMBER none -1048577", "HRANDFIELD none -1048577", "ZRANDMEMBER none -1048577"]
-    {
-        assert_eq!(run(&mut s, cmd).1, b"*0\r\n", "{cmd}");
-    }
-    let at_bound = run(&mut s, "SRANDMEMBER s -1048576").1;
-    assert!(at_bound.starts_with(b"*1048576\r\n$1\r\na\r\n"), "the bound itself is served");
-}
-
-#[test]
-fn a_count_far_past_the_size_returns_every_member() {
-    let mut s = Store::new();
-    run(&mut s, "SADD s a b c");
-    run(&mut s, "HSET h f v g w");
-    run(&mut s, "ZADD z 1 m 2 n");
-    let max = i64::MAX;
-    for (cmd, len) in [
-        (format!("SRANDMEMBER s {max}"), 3),
-        (format!("HRANDFIELD h {max}"), 2),
-        (format!("ZRANDMEMBER z {max}"), 2),
-        (format!("SPOP s {max}"), 3),
-    ] {
-        assert!(run(&mut s, &cmd).1.starts_with(format!("*{len}\r\n").as_bytes()), "{cmd}");
-    }
-    assert_eq!(run(&mut s, "EXISTS s").1, b":0\r\n", "SPOP took every member");
-    assert_eq!(run(&mut s, &format!("SPOP none {max}")).1, b"*0\r\n");
 }
 
 #[test]
