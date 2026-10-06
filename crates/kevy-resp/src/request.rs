@@ -115,20 +115,16 @@ pub fn parse_command_into(buf: &[u8], dst: &mut Argv) -> Result<Option<usize>, P
     }
 }
 
-// Signature mirrors `parse_multibulk_into` so `parse_command_into` can dispatch
-// on the leading byte without converting between Result and Option shapes —
-// the inline path can't actually fail, but the Result wrap is a price we pay
-// for arm symmetry, not a hidden error path.
-#[allow(clippy::unnecessary_wraps)]
 fn parse_inline_into(buf: &[u8], dst: &mut Argv) -> Result<Option<usize>, ProtocolError> {
-    let Some(eol) = find_crlf(buf, 0) else {
+    let Some((line, used)) = crate::inline::inline_line(buf)? else {
         return Ok(None);
     };
-    let line = &buf[..eol];
-    for tok in line.split(u8::is_ascii_whitespace).filter(|s| !s.is_empty()) {
-        dst.push(tok);
+    let args =
+        crate::split_args(line).ok_or(ProtocolError::Malformed("unbalanced quotes in request"))?;
+    for a in &args {
+        dst.push(a);
     }
-    Ok(Some(eol + 2))
+    Ok(Some(used))
 }
 
 /// Validate the multi-bulk frame is fully present and report `(end_pos,
@@ -169,6 +165,10 @@ pub(crate) fn validate_multibulk_frame(
         }
         total += len;
         pos = data_end + 2;
+    }
+    // argument offsets are u32
+    if total > u32::MAX as usize {
+        return Err(ProtocolError::Malformed("command larger than 4 GiB"));
     }
     Ok(Some((pos, total)))
 }

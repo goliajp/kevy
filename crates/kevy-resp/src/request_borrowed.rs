@@ -59,28 +59,33 @@ pub fn parse_command_borrowed(
     }
 }
 
-// See note on `parse_inline_into`: signature symmetry with
-// `parse_multibulk_borrowed` is the point; the inline path itself can't fail.
-#[allow(clippy::unnecessary_wraps)]
+/// An inline line without quotes, its words borrowed in place. A quoted
+/// one is refused: its arguments are not slices of the input (`"\x41"`
+/// reads as `A`), so it takes [`crate::parse_command_into`].
 fn parse_inline_borrowed(buf: &[u8]) -> Result<Option<(ArgvBorrowed<'_>, usize)>, ProtocolError> {
-    let Some(eol) = find_crlf(buf, 0) else {
+    let Some((line, used)) = crate::inline::inline_line(buf)? else {
         return Ok(None);
     };
+    // a NUL ends the line, as in Redis's split
+    let line = &line[..line.iter().position(|&b| b == 0).unwrap_or(line.len())];
+    if line.iter().any(|&b| b == b'"' || b == b'\'') {
+        return Err(ProtocolError::Malformed("a quoted inline command needs parse_command_into"));
+    }
     let mut argv = ArgvBorrowed::new(buf);
-    let line = &buf[..eol];
+    let space = crate::splitargs::is_c_space;
     let mut i = 0;
     while i < line.len() {
-        if line[i].is_ascii_whitespace() {
+        if space(line[i]) {
             i += 1;
             continue;
         }
         let start = i;
-        while i < line.len() && !line[i].is_ascii_whitespace() {
+        while i < line.len() && !space(line[i]) {
             i += 1;
         }
         argv.push_range(start, i);
     }
-    Ok(Some((argv, eol + 2)))
+    Ok(Some((argv, used)))
 }
 
 /// Single-pass multibulk parse: each arg's header is validated and its
@@ -137,7 +142,9 @@ fn parse_multibulk_borrowed(
         argv.push_range(data_start, data_end);
         p = data_end + 2;
     }
-    Ok(Some((argv, p)))
+    u32::try_from(p)
+        .map(|_| Some((argv, p)))
+        .map_err(|_| ProtocolError::Malformed("command larger than 4 GiB"))
 }
 
 /// The `$<len>\r\n` at `p`: the short form read directly, any other by

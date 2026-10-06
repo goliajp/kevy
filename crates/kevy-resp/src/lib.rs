@@ -42,6 +42,7 @@ mod argv_view;
 mod dtoa;
 mod error;
 pub mod fuzz;
+mod inline;
 mod inline_ranges;
 pub mod ops_table;
 mod ops_wake;
@@ -53,6 +54,7 @@ mod reply_parse;
 mod request;
 mod request_borrowed;
 mod resp3_nulls;
+mod splitargs;
 pub mod verb_arity;
 
 pub use argv::{Argv, Command};
@@ -75,6 +77,7 @@ pub use reply_parse::{TextedReply, parse_reply, parse_reply_keeping_double_text}
 pub use request::{MAX_BULK_LEN, MAX_MULTIBULK_LEN, parse_command, parse_command_into};
 pub use request_borrowed::parse_command_borrowed;
 pub use resp3_nulls::resp3_nulls;
+pub use splitargs::split_args;
 
 /// Which version of RESP a connection is speaking. Negotiated via the
 /// `HELLO` command — RESP2 is the default for backwards compatibility

@@ -47,6 +47,21 @@ impl RouteHint {
     }
 }
 
+/// The next command at the front of `buf`, borrowed in place. An inline
+/// command can carry quoted words that are not slices of the input, so it
+/// is parsed into `inline` and lent from there.
+#[inline]
+fn parse_next<'a>(
+    buf: &'a [u8],
+    inline: &'a mut kevy_resp::Argv,
+) -> Result<Option<(kevy_resp::ArgvBorrowed<'a>, usize)>, kevy_resp::ProtocolError> {
+    if buf.first().is_some_and(|&b| b != b'*') {
+        let parsed = kevy_resp::parse_command_into(buf, inline)?;
+        return Ok(parsed.map(|used| (inline.as_borrowed(), used)));
+    }
+    parse_command_borrowed(buf)
+}
+
 impl<C: Commands> Shard<C> {
     /// Parse and dispatch every complete RESP command at the front of
     /// `buf` (the borrowed-argv hot path shared by both reactors). The
@@ -58,8 +73,9 @@ impl<C: Commands> Shard<C> {
         if self.is_held(conn_id) {
             return BatchOutcome::at(0);
         }
+        let mut inline = kevy_resp::Argv::default();
         loop {
-            match parse_command_borrowed(&buf[off..]) {
+            match parse_next(&buf[off..], &mut inline) {
                 Ok(Some((argv, consumed))) => {
                     if let Some(key) = argv.get(1) {
                         // slot routing hashes for the slot, not the bucket,

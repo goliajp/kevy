@@ -276,3 +276,20 @@ fn hello_options_are_refused_in_redis_words_and_change_nothing() {
     c.write_all(&req(&[b"CLIENT", b"GETNAME"])).unwrap();
     assert_eq!(line(&mut c), b"$-1\r\n", "a refused HELLO named nothing and stayed on RESP2");
 }
+
+/// Inline commands read as Redis reads them: a bare LF ends the line,
+/// quoted words are decoded, and unbalanced quotes are a protocol error
+/// that closes the connection.
+#[test]
+fn inline_commands_take_lf_and_quotes() {
+    for shards in [1, 2] {
+        let srv = Server::start(shards);
+        let mut c = srv.connect();
+        c.write_all(b"SET k \"a b\\x21\"\nGET k\r\n").unwrap();
+        assert_eq!(read_n(&mut c, 5 + 10), b"+OK\r\n$4\r\na b!\r\n");
+        c.write_all(b"GET \"k\n").unwrap();
+        let mut got = Vec::new();
+        let _ = c.read_to_end(&mut got);
+        assert!(got.starts_with(b"-ERR Protocol error"), "{:?}", String::from_utf8_lossy(&got));
+    }
+}
