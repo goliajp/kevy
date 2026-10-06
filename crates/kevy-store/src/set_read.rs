@@ -69,38 +69,17 @@ impl Store {
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     pub fn srandmember(&mut self, key: &[u8], count: usize) -> Result<Vec<Vec<u8>>, StoreError> {
-        let mut draws: Vec<u64> =
-            (0..count.saturating_mul(3).max(8)).map(|_| self.rng.next_u64()).collect();
-        match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
+        let mut rng = self.rng.clone();
+        let picked = match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
             None => Ok(Vec::new()),
-            Some(e) => match &e.value {
-                Value::SmallSetInline(s) => {
-                    let mut all: Vec<Vec<u8>> = s.iter().map(<[u8]>::to_vec).collect();
-                    let k = crate::set::shuffle_prefix(&mut all, count, &mut draws);
-                    all.truncate(k);
-                    Ok(all)
-                }
-                Value::Set(s) => {
-                    let n = s.len();
-                    if count >= n {
-                        return Ok(s.iter().map(kevy_bytes::SmallBytes::to_vec).collect());
-                    }
-                    if count * 4 >= n {
-                        // Wanting most of the set: copying beats rejecting.
-                        let mut all: Vec<Vec<u8>> =
-                            s.iter().map(kevy_bytes::SmallBytes::to_vec).collect();
-                        let k = crate::set::shuffle_prefix(&mut all, count, &mut draws);
-                        all.truncate(k);
-                        return Ok(all);
-                    }
-                    let pick = |d: u64| s.iter_from_slot(d as usize).next().map(|m| m.as_slice());
-                    let all = s.iter().map(kevy_bytes::SmallBytes::as_slice);
-                    Ok(distinct_picks(count, &mut draws, pick, all))
-                }
-                Value::SegSet(s) => Ok(seg_srandmember(s, count, &mut draws)),
-                _ => Err(StoreError::WrongType),
-            },
-        }
+            Some(e) => {
+                let want = count.min(crate::set::set_size(&e.value));
+                let mut draws = crate::set::set_draws(&mut rng, want.saturating_mul(3).max(8));
+                srandmember_from(&e.value, count, &mut draws)
+            }
+        };
+        self.rng = rng;
+        picked
     }
 
     /// `SRANDMEMBER key -count` — exactly `count` members, WITH
@@ -116,46 +95,21 @@ impl Store {
         key: &[u8],
         count: usize,
     ) -> Result<Vec<Vec<u8>>, StoreError> {
-        if count > crate::RANDOM_REPEATS_MAX {
-            return match self.scard(key)? {
-                0 => Ok(Vec::new()),
-                _ => Err(StoreError::TooManyPicks),
-            };
-        }
-        let draws: Vec<u64> = (0..count).map(|_| self.rng.next_u64()).collect();
-        match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
+        let mut rng = self.rng.clone();
+        let picked = match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
             None => Ok(Vec::new()),
-            Some(e) => match &e.value {
-                Value::SmallSetInline(s) => {
-                    let all: Vec<Vec<u8>> = s.iter().map(<[u8]>::to_vec).collect();
-                    if all.is_empty() {
-                        return Ok(Vec::new());
-                    }
-                    Ok(draws.iter().map(|d| all[(*d as usize) % all.len()].clone()).collect())
+            Some(e) => {
+                let n = crate::set::set_size(&e.value);
+                if n > 0 && count > crate::RANDOM_REPEATS_MAX {
+                    Err(StoreError::TooManyPicks)
+                } else {
+                    let draws = crate::set::set_draws(&mut rng, if n == 0 { 0 } else { count });
+                    repeats_from(&e.value, &draws)
                 }
-                Value::Set(s) => {
-                    if s.is_empty() {
-                        return Ok(Vec::new());
-                    }
-                    Ok(draws
-                        .iter()
-                        .filter_map(|d| {
-                            s.iter_from_slot(*d as usize).next().map(kevy_bytes::SmallBytes::to_vec)
-                        })
-                        .collect())
-                }
-                Value::SegSet(s) => {
-                    if s.is_empty() {
-                        return Ok(Vec::new());
-                    }
-                    Ok(draws
-                        .iter()
-                        .filter_map(|d| s.rand_entry(*d).map(|(m, ())| m.to_vec()))
-                        .collect())
-                }
-                _ => Err(StoreError::WrongType),
-            },
-        }
+            }
+        };
+        self.rng = rng;
+        picked
     }
 
     /// Snapshot of a set's members for cross-shard algebra (SINTER/etc.).
@@ -311,12 +265,66 @@ fn each_member(v: &Value, mut f: impl FnMut(&[u8]) -> bool) {
 /// SRANDMEMBER over a sharded set: rejection-probe via the weighted
 /// random walk; degenerate huge counts fall back to the copy regime
 /// like the flat path.
+/// One member per draw from a set value, repeats allowed.
+fn repeats_from(v: &Value, draws: &[u64]) -> Result<Vec<Vec<u8>>, StoreError> {
+    Ok(match v {
+        Value::SmallSetInline(s) => {
+            let all: Vec<&[u8]> = s.iter().collect();
+            draws.iter().map(|d| all[(*d as usize) % all.len()].to_vec()).collect()
+        }
+        Value::Set(s) => draws
+            .iter()
+            .filter_map(|d| {
+                s.iter_from_slot(*d as usize).next().map(kevy_bytes::SmallBytes::to_vec)
+            })
+            .collect(),
+        Value::SegSet(s) => {
+            draws.iter().filter_map(|d| s.rand_entry(*d).map(|(m, ())| m.to_vec())).collect()
+        }
+        _ => return Err(StoreError::WrongType),
+    })
+}
+
+/// `SRANDMEMBER key count` over a set value `v`, with the draws taken.
+fn srandmember_from(
+    v: &Value,
+    count: usize,
+    draws: &mut Vec<u64>,
+) -> Result<Vec<Vec<u8>>, StoreError> {
+    match v {
+        Value::SmallSetInline(s) => {
+            let mut all: Vec<Vec<u8>> = s.iter().map(<[u8]>::to_vec).collect();
+            let k = crate::set::shuffle_prefix(&mut all, count, draws);
+            all.truncate(k);
+            Ok(all)
+        }
+        Value::Set(s) => {
+            let n = s.len();
+            if count >= n {
+                return Ok(s.iter().map(kevy_bytes::SmallBytes::to_vec).collect());
+            }
+            if count * 4 >= n {
+                // Wanting most of the set: copying beats rejecting.
+                let mut all: Vec<Vec<u8>> = s.iter().map(kevy_bytes::SmallBytes::to_vec).collect();
+                let k = crate::set::shuffle_prefix(&mut all, count, draws);
+                all.truncate(k);
+                return Ok(all);
+            }
+            let pick = |d: u64| s.iter_from_slot(d as usize).next().map(|m| m.as_slice());
+            let all = s.iter().map(kevy_bytes::SmallBytes::as_slice);
+            Ok(distinct_picks(count, draws, pick, all))
+        }
+        Value::SegSet(s) => Ok(seg_srandmember(s, count, draws)),
+        _ => Err(StoreError::WrongType),
+    }
+}
+
 fn seg_srandmember(
     s: &crate::seg_map::SegMap<()>,
     count: usize,
     draws: &mut Vec<u64>,
 ) -> Vec<Vec<u8>> {
-    if count * 4 >= s.len() {
+    if count.saturating_mul(4) >= s.len() {
         let mut all: Vec<Vec<u8>> = s.keys().map(kevy_bytes::SmallBytes::to_vec).collect();
         let k = crate::set::shuffle_prefix(&mut all, count, draws);
         all.truncate(k);

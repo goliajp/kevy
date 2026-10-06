@@ -183,11 +183,12 @@ impl Store {
     /// occupied one — O(1) expected, Redis's `dictGetRandomKey` shape
     /// (sharded sets weight the bucket pick by length first).
     pub fn spop(&mut self, key: &[u8], count: usize) -> Result<Vec<Vec<u8>>, StoreError> {
-        let mut draws: Vec<u64> = (0..count).map(|_| self.rng.next_u64()).collect();
+        let mut rng = self.rng.clone();
         let (out, delta) = {
             let mut o: Vec<Vec<u8>> = Vec::new();
             let mut d: i64 = 0;
             if let Some(v) = self.set_value_mut(key)? {
+                let mut draws = set_draws(&mut rng, count.min(set_size(v)));
                 match v {
                     Value::SmallSetInline(s) => {
                         let mut all: Vec<Vec<u8>> = s.iter().map(<[u8]>::to_vec).collect();
@@ -209,10 +210,28 @@ impl Store {
             }
             (o, d)
         };
+        self.rng = rng;
         self.account_delta(key, delta);
         self.drop_if_empty_set(key);
         Ok(out)
     }
+}
+
+/// Members in a set value; 0 for any other type, which the caller's
+/// match then refuses.
+pub(crate) fn set_size(v: &Value) -> usize {
+    match v {
+        Value::SmallSetInline(s) => s.len(),
+        Value::Set(s) => s.len(),
+        Value::SegSet(s) => s.len(),
+        _ => 0,
+    }
+}
+
+/// `k` draws from `rng`. Callers bound `k` by the set's size, so a count
+/// far past it allocates nothing extra.
+pub(crate) fn set_draws(rng: &mut crate::rng::Rng, k: usize) -> Vec<u64> {
+    (0..k).map(|_| rng.next_u64()).collect()
 }
 
 /// Inline set out of room: promote to KevySet, then insert the

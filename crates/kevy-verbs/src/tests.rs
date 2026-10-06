@@ -202,6 +202,25 @@ fn a_draw_with_repeats_past_the_bound_is_refused_unless_the_key_is_empty() {
 }
 
 #[test]
+fn a_count_far_past_the_size_returns_every_member() {
+    let mut s = Store::new();
+    run(&mut s, "SADD s a b c");
+    run(&mut s, "HSET h f v g w");
+    run(&mut s, "ZADD z 1 m 2 n");
+    let max = i64::MAX;
+    for (cmd, len) in [
+        (format!("SRANDMEMBER s {max}"), 3),
+        (format!("HRANDFIELD h {max}"), 2),
+        (format!("ZRANDMEMBER z {max}"), 2),
+        (format!("SPOP s {max}"), 3),
+    ] {
+        assert!(run(&mut s, &cmd).1.starts_with(format!("*{len}\r\n").as_bytes()), "{cmd}");
+    }
+    assert_eq!(run(&mut s, "EXISTS s").1, b":0\r\n", "SPOP took every member");
+    assert_eq!(run(&mut s, &format!("SPOP none {max}")).1, b"*0\r\n");
+}
+
+#[test]
 fn zadd_takes_each_condition_and_refuses_the_clashing_ones() {
     let mut s = Store::new();
     assert_eq!(run(&mut s, "ZADD z XX 1 m").1, b":0\r\n", "XX adds no new member");
