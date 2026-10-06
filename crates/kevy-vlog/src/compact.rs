@@ -56,7 +56,9 @@ impl Vlog {
     /// unlink-on-last-pin + one epoch bump (unchanged retirement
     /// semantics — a ref only becomes invalid when its file is deleted,
     /// which is still atomic per file). Returns records processed this
-    /// call (0 = nothing to compact). Call in a loop to drain fully.
+    /// call; 0 means no record was left to move, though the call may
+    /// still have retired sealed files that held no live record (each
+    /// one bumps the epoch). Call in a loop to drain fully.
     ///
     /// ```
     /// use kevy_vlog::{CompactOwner, Vlog, VlogRef};
