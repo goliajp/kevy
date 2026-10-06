@@ -242,7 +242,7 @@ fn op_for(value: &Value) -> io::Result<u8> {
         // the snapshot rather than silently dropping the value.
         Value::Cold(_) => {
             return Err(io::Error::other(
-                "vlog stub reached the snapshot writer — SnapshotSource must materialize (T4)",
+                "vlog stub reached the snapshot writer — SnapshotSource must materialize",
             ));
         }
     })

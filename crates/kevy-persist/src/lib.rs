@@ -72,6 +72,7 @@ mod reshard_journal;
 mod rewrite_chunk;
 mod rewrite_fmt;
 mod rewrite_frames;
+mod rewrite_image;
 mod rewrite_stream_fmt;
 mod segmented;
 mod shards_meta;
@@ -125,8 +126,9 @@ pub use kevy_resp::{Argv, ArgvView};
 use kevy_store::Store;
 use kevy_store::Value;
 pub(crate) use rewrite_fmt::estimate_multibulk_bytes;
-pub use rewrite_fmt::{dump_aof, dump_store_to_buf, write_multibulk};
+pub use rewrite_fmt::{dump_aof, write_multibulk};
 pub use rewrite_frames::{value_as_v1_frames, value_as_v1_frames_at};
+pub use rewrite_image::{dump_store_to_buf, try_dump_store_to_buf};
 pub use rewrite_stream_fmt::write_stream_as_commands;
 pub use shards_meta::{Routing, ShardsMeta};
 pub use snapshot_aux::WithAux;
@@ -396,6 +398,8 @@ mod tests_aof;
 mod tests_array;
 #[cfg(test)]
 mod tests_deadlines;
+#[cfg(test)]
+mod tests_dump_cold;
 #[cfg(test)]
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod tests_fail;

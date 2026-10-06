@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::aof::{AOF_BUF_CAP, Aof};
-use crate::dump_store_to_buf;
 
 /// Handoff between the two halves of a non-blocking rewrite: the serialized
 /// keyspace image (produced under the store lock) and the temp path to spill
@@ -167,7 +166,7 @@ impl Aof {
         store: &S,
     ) -> io::Result<RewritePlan> {
         self.flush_queued()?;
-        let (body, keys) = dump_store_to_buf(store, crate::AofFormat::V2);
+        let (body, keys) = crate::try_dump_store_to_buf(store, crate::AofFormat::V2)?;
         self.rewrite_tee = Some(Vec::new());
         Ok(RewritePlan { body, tmp: crate::aof_util::rewrite_tmp_path(&self.path), keys })
     }

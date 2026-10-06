@@ -8,11 +8,6 @@
 //! re-anchoring to replay-time (re-anchoring silently extends every
 //! TTL by the key's age — a production incident class).
 
-// `write!` into an in-memory buffer returns a `Result` because
-// `fmt::Write` / `io::Write` must, not because it can fail: the
-// `String` and `Vec` impls are infallible. Said once here.
-#![expect(clippy::let_underscore_must_use, reason = "writing to an in-memory buffer cannot fail")]
-
 use crate::SNAPSHOT_BUF_CAP;
 use kevy_resp::ArgvView;
 
@@ -155,7 +150,7 @@ fn finish_dump<S: crate::SnapshotSource>(
 
 /// Hash field TTLs re-emitted as absolute HPEXPIREAT frames (after the
 /// HSETs that recreate their fields).
-fn write_hash_ttl_frames<W: Write, S: crate::SnapshotSource>(
+pub(crate) fn write_hash_ttl_frames<W: Write, S: crate::SnapshotSource>(
     w: &mut W,
     src: &S,
     fmt: crate::AofFormat,
@@ -184,60 +179,6 @@ fn write_hash_ttl_frames<W: Write, S: crate::SnapshotSource>(
     }
 }
 
-/// Serialize `src`'s state into an in-memory AOF image (magic + the same
-/// RESP command stream [`dump_aof`] writes). Returns the bytes and the key
-/// count. Used by the non-blocking rewrite (the caller produces this buffer
-/// under the store lock, then spills it to disk *off* the lock) and by
-/// host-mediated persistence (targets without a filesystem hand the image
-/// to the host to store). `Vec<u8>` is an infallible `Write`, so no error
-/// path exists.
-///
-/// ```
-/// use kevy_persist::{AofFormat, dump_store_to_buf};
-/// use kevy_store::{SetCondition, Store};
-///
-/// let mut store = Store::new();
-/// store.set(b"k", b"v".to_vec(), None, SetCondition::Always);
-/// // a host without a filesystem stores the image itself
-/// let (image, keys) = dump_store_to_buf(&store, AofFormat::V1);
-/// assert_eq!(keys, 1);
-/// let text = String::from_utf8_lossy(&image);
-/// assert!(text.contains("SET\r\n$1\r\nk\r\n$1\r\nv"));
-/// ```
-pub fn dump_store_to_buf<S: crate::SnapshotSource>(
-    src: &S,
-    fmt: crate::AofFormat,
-) -> (Vec<u8>, u64) {
-    let mut buf = Vec::with_capacity(crate::SNAPSHOT_BUF_CAP);
-    buf.extend_from_slice(match fmt {
-        crate::AofFormat::V1 => crate::aof::AOF_MAGIC,
-        crate::AofFormat::V2 => crate::record::AOF2_MAGIC,
-    });
-    let mut scratch = Vec::new();
-    if fmt == crate::AofFormat::V2 {
-        let _ = crate::log_base::write_image_base(&mut buf, &mut scratch);
-    }
-    let mut keys = 0u64;
-    src.for_each_entry_at(|key, value, deadline| {
-        let _ = crate::rewrite_frames::write_value_into_vec(
-            &mut buf,
-            key,
-            value,
-            deadline,
-            fmt,
-            &mut scratch,
-        );
-        keys += 1;
-    });
-    // the per-field deadlines, as `dump_aof` writes them after the values
-    let _ = write_hash_ttl_frames(&mut buf, src, fmt, &mut scratch);
-    if let Some(frame) = src.aux_frame() {
-        let _ = emit(&mut buf, &frame, fmt, &mut scratch);
-    }
-    crate::snapshot_stamps::for_each_frame(src, |f| drop(emit(&mut buf, f, fmt, &mut scratch)));
-    (buf, keys)
-}
-
 /// Emit one (or two, if TTL'd) RESP write commands that, when replayed,
 /// reconstruct `key`'s `value` and TTL exactly.
 ///
@@ -264,7 +205,7 @@ pub(crate) fn write_value_as_commands<W: Write>(
         // from the sole durability truth.
         Value::Cold(_) => {
             return Err(io::Error::other(
-                "cold stub reached the AOF rewrite — SnapshotSource must materialize (T4)",
+                "cold stub reached the AOF rewrite — SnapshotSource must materialize",
             ));
         }
         Value::Str(s) => write_verb_items(w, b"SET", key, 1, [s.to_vec()], fmt, scratch)?,
