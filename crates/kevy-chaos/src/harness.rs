@@ -261,16 +261,9 @@ impl Harness {
                 // SIGKILL is what `Child::kill` sends on Unix.
                 child.kill()?;
             }
-            KillSignal::Sigterm => {
-                // Send SIGTERM via libc::kill. We can't depend on libc
-                // directly per project rule; use std::process raw_fd
-                // approach via std-only is not portable. Instead use
-                // /proc/<pid>/something? Simplest: spawn `kill -TERM <pid>`.
-                let pid = child.id();
-                let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
-            }
+            KillSignal::Sigterm => sigterm(&mut child)?,
         }
-        let _ = child.wait();
+        child.wait()?;
         Ok(())
     }
 
@@ -329,6 +322,23 @@ impl Drop for Harness {
     }
 }
 
+#[cfg(unix)]
+fn sigterm(child: &mut Child) -> io::Result<()> {
+    const SIGTERM: i32 = 15;
+    let pid = i32::try_from(child.id()).map_err(io::Error::other)?;
+    // SAFETY: kill(2) takes two ints and touches no memory; `pid` is our
+    // own unreaped child, so it cannot name a recycled process.
+    if unsafe { kevy_sys::os::kill(pid, SIGTERM) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn sigterm(child: &mut Child) -> io::Result<()> {
+    child.kill()
+}
+
 /// Apply `RLIMIT_NOFILE` and `RLIMIT_FSIZE` to the calling process via
 /// raw `setrlimit(2)` syscalls. Async-signal-safe; suitable for
 /// `Command::pre_exec`. `0` for either limit = skip.
@@ -339,10 +349,11 @@ fn apply_rlimits(nofile: u64, fsize: u64) -> io::Result<()> {
         rlim_cur: u64,
         rlim_max: u64,
     }
+    // 7 on Linux is RLIMIT_NPROC on the BSDs
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     const RLIMIT_NOFILE: i32 = 7;
-    #[cfg(target_os = "macos")]
-    const RLIMIT_FSIZE: i32 = 1;
-    #[cfg(target_os = "linux")]
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    const RLIMIT_NOFILE: i32 = 8;
     const RLIMIT_FSIZE: i32 = 1;
     if nofile > 0 {
         let lim = RawRlimit { rlim_cur: nofile, rlim_max: nofile };
@@ -385,3 +396,7 @@ fn apply_rlimits(nofile: u64, fsize: u64) -> io::Result<()> {
 pub fn pick_free_port() -> u16 {
     kevy_testnet::free_port()
 }
+
+#[cfg(all(test, unix))]
+#[path = "harness_tests.rs"]
+mod tests;

@@ -47,6 +47,9 @@ unsafe extern "C" {
     pub fn close(fd: c_int) -> c_int;
     /// `setrlimit(2)`; `rlim` points at `{ rlim_cur: u64, rlim_max: u64 }`.
     pub fn setrlimit(resource: c_int, rlim: *const c_void) -> c_int;
+    /// `kill(2)`; `pid` is a C `pid_t`, which is `int` on every unix kevy
+    /// builds for.
+    pub fn kill(pid: c_int, sig: c_int) -> c_int;
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
