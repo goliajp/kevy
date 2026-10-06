@@ -151,6 +151,7 @@ cold key ≈ 96 B (entry overhead) + key heap bytes     # value fully reclaimed
 | `promotions_total` | 启动以来换回的值数 |
 | `peek_preads_total` | 不 promote 的冷读次数（每个冷**行**一次） |
 | `batch_submissions_total` | 批量冷读提交次数（hydration 页） |
+| `staged_reads_total` | 在命令执行前读好的冷读次数：服务端在 io_uring 上不占用 shard 线程读，嵌入式在不持有 shard 锁时读 |
 | `vlog_raw_bytes` | 磁盘上各 vlog 文件里的值在压缩前的字节数 |
 | `vlog_payload_bytes` | 磁盘上压缩后的负载字节数 |
 | `vlog_frame_header_bytes` | 磁盘上每条记录的帧头（标记字节 + 原始长度） |
@@ -173,6 +174,7 @@ cold key ≈ 96 B (entry overhead) + key heap bytes     # value fully reclaimed
 - **热路径：结构不变。**热值读写路径只多出一个永远不会命中的 match 分支；分层编译进来但关闭时，perfgate 的 12 项指标按既有容差把关；分层打开且工作集全热时，新的 `tiered_hotset_*` 行以同样方式把关。**基线待专用基准机记录**——门禁行已经存在，在那之前显式跳过并提示。
 - **冷点读 = 一次定位读**加一次 CRC 校验和一次解码。`kevy-vlog` 微基准测得 `read_at` 在各记录大小下为 0.64–14 µs（开发机 NVMe）。门禁要压的端到端 SLA——标量 p99 嵌入式 ≤ 100 µs / 服务端 ≤ 300 µs，整行 hash 物化 ≤ 200 µs / ≤ 500 µs——**服务端已实测**：envelope 运行下标量 p99 落在 79–171 µs、整行 hash 145 µs，数据集从 20 GB 涨到 120 GB（6 倍）延迟基本持平。嵌入式那两个仍是目标——envelope 驱动的是服务端。
 - **嵌入式读单个键的冷记录时不持有 shard 锁。**针对一个键的命令先拿 shard 锁，发现这个键是冷的，记下记录的位置（并钉住文件，防止被整理掉），然后放锁读盘，再重新加锁；如果这期间键被改过，就改由锁内的读取来回答。读盘期间同一 shard 上的其他键照常服务。涉及多个键的命令和批量水合仍在锁内读盘，期间该 shard 的读者会被停住——NVMe 上是 µs 级，云块存储上可能到 ms 级。为此嵌入式配置默认把可下沉的最大值封在 **256 KiB**（`max_spill_value`；`with_max_spill_value(bytes)`，0 = 不限），超限的值就留在热层。服务端不设上限（thread-per-core 的 shard 不共享锁）。
+- **服务端在 io_uring reactor 上读单个键的冷记录时不占用 shard 线程。**针对一个键的命令发现这个键是冷的，就把读记录的请求交给 ring，shard 在读盘期间照常处理其他连接和其他 shard 转发来的请求；读完后这条命令带着读到的记录执行。键属于连接所在的 shard，还是请求由别的 shard 转发而来，都是这样。一个连接的回复顺序、每个 shard 转发来的请求的执行顺序都不变：排在等待中的命令后面的命令跟着一起等。如果读盘期间键被改过，这条命令照旧在 shard 线程上读。epoll reactor 仍在 shard 线程上读。`staged_reads_total` 统计按这种方式完成的读。
 - **批量 hydration：每行一次读。**一页 `FIELDS` hydration 或对冷行的 `VIEW.HYDRATE` 会按 log 位置合并读请求、作为一批提交（io_uring：副环上的链式读；poller / 嵌入式：有序定位读循环）。一次读解码一行**全部**被请求的字段——计数器断言 `preads == cold rows`，从不是 `rows × fields`。
 - **index-only 查询零行触达**——FILTER / SORT / COUNT 从常驻 RAM 的索引列作答，所以在一张全冷的表上它们做零次磁盘读（计数器断言）。这正是在分层表上声明 `VALUES` 列的理由：见 [tables.md](tables.md)。
 - **下沉从不无界地停住 reactor**：demote 每次调用限额、tick 上续跑；停顿钳制（下沉引发的 p99 ≤ 1 ms）是一条独立门禁行，同样待基准机实测。

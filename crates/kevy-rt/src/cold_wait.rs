@@ -28,13 +28,18 @@ pub(crate) struct ColdWaits {
     /// Whether this shard reads cold values off-thread (its reactor has a
     /// ring to submit to).
     pub(crate) on: bool,
-    /// Tickets taken, not yet submitted.
-    pending: Vec<(u64, ColdTicket)>,
+    /// Tickets taken, not yet submitted, by read id: a connection id, or
+    /// a forwarded batch's id (see `crate::cold_forward`).
+    pub(crate) pending: Vec<(u64, ColdTicket)>,
+    /// Forwarded messages held behind cold reads, by source shard.
+    pub(crate) fwd: Vec<crate::cold_forward::FwdQueue>,
+    /// The last forwarded read's number.
+    pub(crate) next_read: u32,
     #[cfg_attr(
         not(target_os = "linux"),
         allow(dead_code, reason = "only the io_uring reactor reads cold values off-thread")
     )]
-    /// Submitted reads by connection, each with the buffer the kernel
+    /// Submitted reads by id, each with the buffer the kernel
     /// writes into; an entry stays until its completion arrives, whether
     /// or not its connection still exists.
     inflight: KevyMap<u64, (ColdTicket, Vec<u8>)>,

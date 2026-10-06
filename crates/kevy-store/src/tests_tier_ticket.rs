@@ -27,7 +27,7 @@ fn a_staged_read_is_the_read_the_access_makes() {
     let read = s.cold_ticket(b"k").expect("cold").read().unwrap();
     s.stage_cold(read);
     assert_eq!(s.get(b"k").unwrap().unwrap().as_ref(), v.as_slice());
-    assert!(s.tier_staged.is_none(), "the stage was taken");
+    assert!(s.tier_staged.is_empty(), "the stage was taken");
     assert_eq!(s.tier_stats().preads_total, before + 1, "the staged read counts once");
     assert!(s.cold_ticket(b"hot-or-absent").is_none());
 }
@@ -62,7 +62,7 @@ fn a_segment_backed_row_reads_through_its_ticket() {
     let read = s.cold_ticket(b"user:1").expect("a seg-backed stub").read().unwrap();
     s.stage_cold(read);
     assert_eq!(s.hget(b"user:1", b"name").unwrap(), Some(&b"ada"[..]));
-    assert!(s.tier_staged.is_none(), "the stage was taken");
+    assert!(s.tier_staged.is_empty(), "the stage was taken");
 }
 
 #[test]

@@ -324,6 +324,7 @@ server and embedded listener.
 | `promotions_total` | values paged back in since boot |
 | `peek_preads_total` | no-promote cold reads (one per cold **row**) |
 | `batch_submissions_total` | batched cold-read submissions (hydration pages) |
+| `staged_reads_total` | cold reads done before their command ran, off the shard thread (server on io_uring) or with the shard unlocked (embedded) |
 | `vlog_raw_bytes` | value bytes before compression, over the vlog files on disk |
 | `vlog_payload_bytes` | compressed payload bytes on disk |
 | `vlog_frame_header_bytes` | per-record frame headers on disk (tag + original length) |
@@ -380,6 +381,17 @@ Stated honestly, with the measured/pending status of each number:
   `with_max_spill_value(bytes)`, 0 = unlimited) — an over-cap value
   simply stays hot. The server leaves the cap unlimited
   (thread-per-core shards don't share a lock).
+- **The server reads a single key's cold record off the shard thread
+  on the io_uring reactor.** When a command on one key finds the key
+  cold, its record's read goes to the ring and the shard serves other
+  connections and other shards' requests meanwhile; when the read is
+  in, the command runs with the record in hand. This holds whether the
+  connection's own shard owns the key or the request was forwarded
+  from another shard. A connection's replies, and the requests each
+  shard forwards, keep their order: commands behind a waiting one wait
+  with it. If the key changed while the read was out, the command
+  reads under the shard as before. The epoll reactor still reads under
+  the shard. `staged_reads_total` counts the reads served this way.
 - **Batched hydration: one read per row.** A `FIELDS` hydration page
   or `VIEW.HYDRATE` over cold rows coalesces its reads by log
   position and submits them as one batch (io_uring: linked reads on a

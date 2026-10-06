@@ -74,16 +74,24 @@ fn preallocate_for_big_arg_tail(buf: &mut Vec<u8>) {
 
 impl<C: Commands> Shard<C> {
     /// Re-dispatch the connections whose cold reads completed, each right
-    /// after staging its read (the store stages one record at a time).
+    /// after staging its read, then the forwarded batches whose reads are
+    /// all in.
     #[inline]
     pub(crate) fn uring_resume_cold(&mut self, io: &mut KevyMap<u64, UringConn>) {
         if !self.cold.has_done() {
             return;
         }
-        for (cid, read) in self.cold_take_done() {
-            if self.cold_release(cid, read) {
-                self.uring_run_released(cid, io);
+        let mut forwarded = false;
+        for (id, read) in self.cold_take_done() {
+            if id & crate::cold_forward::FWD_READ != 0 {
+                self.cold_fwd_done(id, read);
+                forwarded = true;
+            } else if self.cold_release(id, read) {
+                self.uring_run_released(id, io);
             }
+        }
+        if forwarded {
+            self.cold_run_forwarded();
         }
     }
 

@@ -57,6 +57,10 @@ pub struct ColdBytes {
     payload: Vec<u8>,
 }
 
+/// The most records staged at once: a batch of forwarded requests stages
+/// every cold key it names before it runs.
+pub const STAGED_MAX: usize = 64;
+
 /// Bytes staged for the next read of one record.
 #[derive(Debug)]
 pub(crate) struct Staged {
@@ -154,22 +158,28 @@ impl Store {
         Some(ColdTicket { key: key.to_vec(), loc: Loc::of(*c), src })
     }
 
-    /// Stage `read` for the next read of its record; replaces anything
-    /// staged before.
+    /// Stage `read` for the next read of its record. At most
+    /// [`STAGED_MAX`] records wait at once; staging one more drops the
+    /// oldest, whose read then goes to disk as it would have anyway.
     pub fn stage_cold(&mut self, read: ColdBytes) {
-        self.tier_staged = Some(Staged { key: read.key, loc: read.loc, payload: read.payload });
+        if self.tier_staged.len() == STAGED_MAX {
+            self.tier_staged.remove(0);
+        }
+        self.tier_staged.push(Staged { key: read.key, loc: read.loc, payload: read.payload });
     }
 
     /// Whether bytes are staged for `key`: its command can run without
     /// waiting for another read.
     pub fn staged_for(&self, key: &[u8]) -> bool {
-        self.tier_staged.as_ref().is_some_and(|s| s.key == key)
+        self.tier_staged.iter().any(|s| s.key == key)
     }
 
-    /// The staged payload for `key`'s record at `c`, taken; `None` (and the
-    /// stage cleared) when it is for another key or record.
+    /// The staged payload for `key`'s record at `c`, taken. A stage for
+    /// `key` naming another record is stale (the key changed after its
+    /// ticket) and is dropped.
     pub(crate) fn take_staged(&mut self, key: &[u8], c: ColdRef) -> Option<Vec<u8>> {
-        let s = self.tier_staged.take()?;
-        (s.key == key && s.loc == Loc::of(c)).then_some(s.payload)
+        let at = self.tier_staged.iter().position(|s| s.key == key)?;
+        let s = self.tier_staged.swap_remove(at);
+        (s.loc == Loc::of(c)).then_some(s.payload)
     }
 }

@@ -1,7 +1,8 @@
 //! Cold reads off the shard thread: a pipelined GET of a cold key answers
 //! its value, in order with the commands after it, and on the io_uring
-//! reactor the keys local to the connection's shard are read without
-//! stalling it (counted by `staged_reads_total`).
+//! reactor every cold key, whether the connection's shard owns it or
+//! another shard does, is read without stalling its shard (counted by
+//! `staged_reads_total`).
 
 use std::io::{Read, Write};
 
@@ -37,6 +38,13 @@ fn replies(s: &mut std::net::TcpStream, n: usize) -> Vec<Vec<u8>> {
     out
 }
 
+fn bulk(v: &[u8]) -> Vec<u8> {
+    let mut b = format!("${}\r\n", v.len()).into_bytes();
+    b.extend_from_slice(v);
+    b.extend_from_slice(b"\r\n");
+    b
+}
+
 fn gauge(s: &mut std::net::TcpStream, name: &str) -> u64 {
     s.write_all(&req(&[b"INFO"])).unwrap();
     let reply = String::from_utf8_lossy(&replies(s, 1)[0]).into_owned();
@@ -70,26 +78,50 @@ fn pipelined_reads_of_cold_keys_answer_in_order() {
         assert_eq!(replies(&mut s, 1)[0], b"+OK\r\n");
     }
     common::until("values to go cold", || gauge(&mut s, "cold_keys") >= 40);
+    let cold_before = gauge(&mut s, "cold_keys");
     // each GET with an ECHO behind it in one write: the ECHO must not
     // overtake a GET waiting on its read
     let mut batch = Vec::new();
-    for i in 0..80u32 {
+    for i in 0..40u32 {
         batch.extend(req(&[b"GET", format!("k{i}").as_bytes()]));
         batch.extend(req(&[b"ECHO", format!("after-{i}").as_bytes()]));
     }
     s.write_all(&batch).unwrap();
-    let got = replies(&mut s, 160);
-    for i in 0..80u32 {
-        let v = value(i);
-        let mut want = format!("${}\r\n", v.len()).into_bytes();
-        want.extend_from_slice(&v);
-        want.extend_from_slice(b"\r\n");
-        assert_eq!(got[2 * i as usize], want, "GET k{i}");
+    let got = replies(&mut s, 80);
+    for i in 0..40u32 {
+        assert_eq!(got[2 * i as usize], bulk(&value(i)), "GET k{i}");
         let echo = format!("after-{i}");
-        assert_eq!(got[2 * i as usize + 1], format!("${}\r\n{echo}\r\n", echo.len()).into_bytes());
+        assert_eq!(got[2 * i as usize + 1], bulk(echo.as_bytes()));
+    }
+    // a write behind a read waiting on its record: the read answers the
+    // old value and the commands after it see the write
+    let mut batch = Vec::new();
+    for i in 40..80u32 {
+        let k = format!("k{i}");
+        batch.extend(req(&[b"GET", k.as_bytes()]));
+        if i % 2 == 0 {
+            batch.extend(req(&[b"SET", k.as_bytes(), b"new"]));
+        } else {
+            batch.extend(req(&[b"DEL", k.as_bytes()]));
+        }
+        batch.extend(req(&[b"GET", k.as_bytes()]));
+    }
+    s.write_all(&batch).unwrap();
+    let got = replies(&mut s, 120);
+    for i in 40..80u32 {
+        let at = 3 * (i - 40) as usize;
+        assert_eq!(got[at], bulk(&value(i)), "GET k{i} before the write");
+        let (wrote, after): (&[u8], Vec<u8>) =
+            if i % 2 == 0 { (b"+OK\r\n", bulk(b"new")) } else { (b":1\r\n", b"$-1\r\n".to_vec()) };
+        assert_eq!(got[at + 1], wrote, "write of k{i}");
+        assert_eq!(got[at + 2], after, "GET k{i} after the write");
     }
     if cfg!(target_os = "linux") && std::env::var("KEVY_IO_URING").as_deref() != Ok("0") {
-        assert!(gauge(&mut s, "staged_reads_total") > 0, "no cold read went off the shard");
+        // every cold key was read once, local or forwarded, each off the
+        // shard that owns it (each shard publishes its count on its tick)
+        common::until("every cold read counted as staged", || {
+            gauge(&mut s, "staged_reads_total") >= cold_before
+        });
     }
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     drop(std::net::TcpStream::connect(("127.0.0.1", port)));

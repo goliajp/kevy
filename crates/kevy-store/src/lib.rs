@@ -183,7 +183,7 @@ pub use tier::TierStats;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub use tier_serve::{ColdBatchReader, ColdRead, PeekRow, SyncColdRead};
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-pub use tier_ticket::{ColdBytes, ColdReadPlan, ColdTicket};
+pub use tier_ticket::{ColdBytes, ColdReadPlan, ColdTicket, STAGED_MAX};
 mod types;
 pub use types::{EvictionPolicy, RenameOutcome, StoreError};
 mod util;
@@ -407,7 +407,7 @@ pub struct Store {
     /// A cold record read with the lock released, waiting for the read
     /// it was fetched for ([`Store::stage_cold`]).
     #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-    pub(crate) tier_staged: Option<tier_ticket::Staged>,
+    pub(crate) tier_staged: Vec<tier_ticket::Staged>,
     /// Bulk-read (no-promote peek) mode, scoped by
     /// [`Store::peek_scope`]: while set, a cold materializing read serves
     /// via pread WITHOUT setting the probation mark and WITHOUT
