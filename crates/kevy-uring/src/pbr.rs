@@ -159,7 +159,8 @@ impl ProvidedBufRing {
         let idx = (self.tail & self.mask) as usize;
         // SAFETY: `idx` is masked into [0, entries), so `base` is in-bounds.
         let base = unsafe { self.ring.add(idx * IO_URING_BUF_SIZE) };
-        // SAFETY: `bid` * buf_size is < slab.len() by construction.
+        // SAFETY: every caller has checked `bid` against the ring's
+        // buffer count, so `bid * buf_size` is inside the slab.
         let addr = unsafe { self.slab.as_ptr().add(bid as usize * self.buf_size as usize) } as u64;
         // SAFETY: `base` is an in-bounds 16-byte slot; fields are unaligned-safe.
         unsafe {
@@ -183,7 +184,13 @@ impl ProvidedBufRing {
 
     /// Return buffer `bid` to the ring so the kernel can reuse it. Call once the
     /// bytes from its completion have been copied out.
+    ///
+    /// # Panics
+    ///
+    /// When `bid` is not one of this ring's buffers: handing the kernel an
+    /// address past the slab would let it write outside it.
     pub fn recycle(&mut self, bid: u16) {
+        assert!(bid <= self.mask, "buffer id {bid} is past this ring's buffers");
         self.stage(bid);
         self.commit();
     }

@@ -97,15 +97,18 @@ impl FileRead {
 /// own with `OP_* << 60 | cid`, which as an index is astronomically out
 /// of bounds — a panic — and a smaller foreign value would have
 /// silently validated the wrong read.
-fn reap_one(c: Completion, reads: &[FileRead], bad: &mut Option<(usize, i32)>) {
+/// Check one completion against `reads`; whether it was one of this
+/// call's reads.
+fn reap_one(c: Completion, reads: &[FileRead], bad: &mut Option<(usize, i32)>) -> bool {
     if c.user_data & FILE_BATCH_TAG_MASK != FILE_BATCH_TAG {
-        return;
+        return false;
     }
     let i = (c.user_data & !FILE_BATCH_TAG_MASK) as usize;
-    let Some(r) = reads.get(i) else { return };
+    let Some(r) = reads.get(i) else { return false };
     if c.res != r.len as i32 && bad.is_none() {
         *bad = Some((i, c.res));
     }
+    true
 }
 
 /// Marks this call's own submissions. `for_each_completion` drains the
@@ -148,6 +151,11 @@ impl IoUring {
     /// must complete in FULL — a short or failed pread is an error
     /// (the caller reads records it wrote itself; partial data is a
     /// bug, not a case to handle).
+    ///
+    /// The call waits for its own reads, whatever else completes on the
+    /// ring meanwhile, and reaps every completion it sees: another
+    /// submitter's completions on the same ring are consumed here, so
+    /// give batched reads a ring of their own.
     pub fn read_file_batch(&mut self, reads: &[FileRead]) -> io::Result<(Vec<Vec<u8>>, u64)> {
         let mut bufs: Vec<Vec<u8>> = reads.iter().map(|r| vec![0u8; r.len as usize]).collect();
         let mut submissions = 0u64;
@@ -166,16 +174,22 @@ impl IoUring {
                     "submission queue has no free slot for a batched read",
                 ));
             }
-            if let Err(e) = self.submit_and_wait(in_chunk) {
-                // The kernel may still own the prepped buffers; leaking
-                // them is the only sound exit (error here is a process
-                // bug by the caller's doctrine — it aborts anyway).
-                std::mem::forget(bufs);
-                return Err(e);
-            }
-            submissions += 1;
+            // wait for this chunk's own completions: the ring may hold
+            // others, and returning early would hand back buffers the
+            // kernel still writes into
             let mut bad: Option<(usize, i32)> = None;
-            self.for_each_completion(|c| reap_one(c, reads, &mut bad));
+            let mut ours = 0u32;
+            while ours < in_chunk {
+                if let Err(e) = self.submit_and_wait(in_chunk - ours) {
+                    // The kernel may still own the prepped buffers; leaking
+                    // them is the only sound exit (error here is a process
+                    // bug by the caller's doctrine — it aborts anyway).
+                    std::mem::forget(bufs);
+                    return Err(e);
+                }
+                submissions += 1;
+                self.for_each_completion(|c| ours += u32::from(reap_one(c, reads, &mut bad)));
+            }
             if let Some((i, res)) = bad {
                 return Err(io::Error::other(format!(
                     "batched file read {i} returned {res}, want {}",
@@ -222,30 +236,53 @@ mod tests {
 
         // A full read of the length asked for: nothing recorded.
         let mut bad = None;
-        reap_one(cqe(FILE_BATCH_TAG, 64), &r, &mut bad);
+        assert!(reap_one(cqe(FILE_BATCH_TAG, 64), &r, &mut bad));
         assert_eq!(bad, None);
 
         // A short read of ours: recorded, with which one and what it got.
         let mut bad = None;
-        reap_one(cqe(FILE_BATCH_TAG | 1, 8), &r, &mut bad);
+        assert!(reap_one(cqe(FILE_BATCH_TAG | 1, 8), &r, &mut bad));
         assert_eq!(bad, Some((1, 8)));
 
         // Only the first mismatch is kept, so the error names where it
         // started rather than wherever the drain happened to stop.
-        reap_one(cqe(FILE_BATCH_TAG, -5), &r, &mut bad);
+        assert!(reap_one(cqe(FILE_BATCH_TAG, -5), &r, &mut bad));
         assert_eq!(bad, Some((1, 8)));
 
         // The reactor's own tag: ignored, not indexed. Without the tag
         // check this is `reads[10376293541461622784]`.
         let mut bad = None;
-        reap_one(cqe((9u64 << 60) | 12345, -1), &r, &mut bad);
+        assert!(!reap_one(cqe((9u64 << 60) | 12345, -1), &r, &mut bad), "not ours");
         assert_eq!(bad, None, "a foreign completion was judged as ours");
 
         // Our tag with an index past the batch: ignored too. The tag
         // alone is not enough — a stale completion from an earlier,
         // longer batch on this ring carries it.
         let mut bad = None;
-        reap_one(cqe(FILE_BATCH_TAG | 99, -1), &r, &mut bad);
+        assert!(!reap_one(cqe(FILE_BATCH_TAG | 99, -1), &r, &mut bad), "not ours");
         assert_eq!(bad, None, "an out-of-range index was indexed");
+    }
+
+    /// Another submitter's completions on the same ring do not end the
+    /// wait early: the read is of a pipe the writer fills only after the
+    /// nops ahead of it have completed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_batch_waits_for_its_own_reads_past_other_completions() {
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        let (rd, mut wr) = std::io::pipe().expect("a pipe");
+        let mut ring = crate::IoUring::new(16).expect("a ring");
+        for i in 0..8 {
+            assert!(ring.prep_nop(0x7700 + i));
+        }
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            wr.write_all(b"late").expect("write");
+        });
+        let reads = [FileRead::new(rd.as_raw_fd(), 0, 4)];
+        let (bufs, _) = ring.read_file_batch(&reads).expect("the read");
+        writer.join().expect("writer");
+        assert_eq!(bufs[0], b"late");
     }
 }
