@@ -104,7 +104,7 @@ On a 16-core Linux box with GET at concurrency 64, removing the cross-shard hop 
 
 ### Cross-slot multi-key commands
 
-Unlike Redis Cluster, kevy does **not** return `-CROSSSLOT` when a multi-key command (`MGET`, `MSET`, `SUNION`, transactions, blocking fan-outs) spans shards on a single-node cluster: the server fulfils the request across shards. kevy is a superset of Redis Cluster on a single machine — every Redis Cluster client works, plus the surface you would have hit `-CROSSSLOT` on still works. A shared `{hashtag}` is still the right tool when you need data co-located for atomicity, but it is no longer required for correctness.
+On a per-shard cluster port, a multi-key command whose keys span slots (`MGET`, `MSET`, `DEL`, `EXISTS`, `SUNION`, `ZUNIONSTORE`, a `GEO*STORE`) answers `-CROSSSLOT`, as Redis Cluster does, so a cluster-aware client sees the behaviour it was written for. On the main port, kevy fulfils the same command across shards: a client that does not route by slot can still send it, and `{hashtag}` co-location is then needed only for atomicity.
 
 ### `CLUSTER` commands supported on a cluster port
 
@@ -353,7 +353,7 @@ No. Single-node cluster mode and the replication / multi-node layer are independ
 Yes. `CLUSTER SLOTS / SHARDS / NODES` advertise a real partition and `-MOVED` fires on a wrong-shard hit, which is the entire surface those libraries depend on. Stick to the per-shard ports (not the main proxy port) so the client's routing is what reaches the shards.
 
 **What happens to a multi-key command across shards in single-node cluster mode?**
-It succeeds. kevy executes cross-slot `MGET`, `MSET`, `SUNION`, transactions, and blocking fan-outs server-side rather than returning `-CROSSSLOT`. `{hashtag}` co-location is still useful for atomicity-sensitive cases but is no longer a correctness requirement.
+On a per-shard cluster port it answers `-CROSSSLOT`, as Redis Cluster does. On the main port, kevy executes cross-slot `MGET`, `MSET`, `DEL`, `SUNION`, transactions and blocking fan-outs server-side; `{hashtag}` co-location is then needed only for atomicity.
 
 **How do I survive a writer crash without an operator?**
 For the replication primary: configure the `[cluster]` block (`node_id`, `elect_port_base`, `peers`) on every node — a dead primary is detected after `down_after` (5 s) and the most-advanced replica is elected in its place; a rejoining ex-primary demotes and resyncs automatically (see [`docs/availability.md`](https://github.com/goliajp/kevy/blob/develop/docs/availability.md)). For a scoped writer: declare a fallback (`prefix=writer|fallback`) — when the writer misses heartbeats past `down_after`, the fallback starts accepting that prefix's writes, clients receive `-MISDIRECTED writer is <fallback>` and follow, and when the original writer comes back you run the manual rejoin recovery.

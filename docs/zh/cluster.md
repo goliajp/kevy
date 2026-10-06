@@ -104,7 +104,7 @@ let removed = cc.del(&[b"a", b"b", b"c"])?;
 
 ### 跨 slot 的多键命令
 
-与 Redis Cluster 不同，单节点集群上的多键命令（`MGET`、`MSET`、`SUNION`、事务、阻塞扇出）跨 shard 时，kevy **不会**返回 `-CROSSSLOT`：服务端直接跨 shard 完成请求。在单机上，kevy 是 Redis Cluster 的超集——所有 Redis Cluster 客户端都能用，原本会撞上 `-CROSSSLOT` 的那部分接口面也照样可用。需要把数据放在一起以保证原子性时，共享 `{hashtag}` 仍是合适的工具，只是它不再是正确性的硬要求。
+在各分片的集群端口上，key 跨 slot 的多键命令（`MGET`、`MSET`、`DEL`、`EXISTS`、`SUNION`、`ZUNIONSTORE`、`GEO*STORE`）和 Redis Cluster 一样回 `-CROSSSLOT`，按 slot 路由的客户端看到的就是它预期的行为。在主端口上，kevy 会跨 shard 执行同样的命令：不按 slot 路由的客户端照样可以发，这时 `{hashtag}` 共位只在需要原子性时才需要。
 
 ### 集群端口上支持的 `CLUSTER` 命令
 
@@ -352,7 +352,7 @@ MOVE-SCOPE <prefix> from <from-node-id> to <to-node-id>
 能。`CLUSTER SLOTS / SHARDS / NODES` 通告的是真实分区，键打错 shard 时会返回 `-MOVED` ——这两样正是这些库依赖的全部接口面。记得连 per-shard 端口（而不是主代理端口），这样真正到达 shard 的才是客户端自己的路由。
 
 **单节点集群模式下，跨 shard 的多键命令会怎样？**
-会成功。kevy 在服务端执行跨 slot 的 `MGET`、`MSET`、`SUNION`、事务与阻塞扇出，而不是返回 `-CROSSSLOT`。对原子性敏感的场景，`{hashtag}` 共位仍然有用，但它不再是正确性要求。
+在各分片的集群端口上回 `-CROSSSLOT`，和 Redis Cluster 一样。在主端口上，kevy 在服务端执行跨 slot 的 `MGET`、`MSET`、`DEL`、`SUNION`、事务与阻塞扇出；这时 `{hashtag}` 共位只在需要原子性时才需要。
 
 **没有运维介入，写者崩溃怎么撑过去？**
 复制主节点：在每个节点上配好 `[cluster]` 块（`node_id`、`elect_port_base`、`peers`）——主节点死亡会在 `down_after`（5 s）后检测到，进度最靠前的副本顶上；前主节点重新加入时会自动降级并重新同步（见 [`docs/availability.md`](availability.md)）。作用域写者：声明一个回退（`prefix=writer|fallback`）——写者心跳缺失超过 `down_after` 后，回退节点开始接受该前缀的写，客户端收到 `-MISDIRECTED writer is <fallback>` 后跟着走；原写者回来后，按手工 rejoin 恢复流程操作。

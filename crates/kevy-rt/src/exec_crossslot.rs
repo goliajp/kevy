@@ -1,8 +1,6 @@
 //! Cluster-mode CROSSSLOT check helpers for multi-key commands.
 //!
-//! Lives outside `exec.rs` to keep that file under the 500-LOC house
-//! rule. Used only by `Shard::start_command` when `cluster_conn` is
-//! true.
+//! Used only by `Shard::start_command` when `cluster_conn` is true.
 
 use kevy_resp::ArgvView;
 
@@ -49,13 +47,18 @@ impl<C: Commands> Shard<C> {
 }
 
 /// Routes whose keys must all hash to the same CRC16 slot under
-/// cluster mode (per the Redis Cluster spec). Other multi-key routes
-/// (DEL / EXISTS / SUBSCRIBE / DBSIZE) legally span slots and are NOT
-/// checked.
+/// cluster mode, as Redis Cluster requires of every multi-key command,
+/// DEL, UNLINK, EXISTS and TOUCH included. Keyless fan-outs (DBSIZE,
+/// SUBSCRIBE) are not checked.
 pub(crate) fn is_crossslot_checked(route: &Route) -> bool {
     matches!(
         route,
-        Route::Gather(_) | Route::MSet | Route::ZAlgebraStore(_) | Route::GeoStore { .. }
+        Route::Gather(_)
+            | Route::MSet
+            | Route::ZAlgebraStore(_)
+            | Route::GeoStore { .. }
+            | Route::DelKeys
+            | Route::ExistsKeys
     )
 }
 
