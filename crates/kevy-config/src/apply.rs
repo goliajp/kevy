@@ -316,9 +316,7 @@ impl Config {
                     msg: format!("must be a non-negative integer, got {value:?}"),
                 })?;
             }
-            "KEVY_PACKED_ROWS" => {
-                self.server.packed_rows = matches!(value, "1" | "true" | "yes" | "on");
-            }
+            "KEVY_PACKED_ROWS" => self.server.packed_rows = env_bool("KEVY_PACKED_ROWS", value)?,
             "KEVY_ACCEPT_SHARDS" => {
                 self.server.accept_shards =
                     Some(value.parse().map_err(|_| ConfigError::Schema {
@@ -330,9 +328,7 @@ impl Config {
             "KEVY_DIR" => self.server.data_dir = PathBuf::from(value),
             // All three budget forms (auto / percent / bytes); plain bytes stay back-compat.
             "KEVY_TIER_BUDGET" => self.apply_env_tier_budget(value)?,
-            "KEVY_AOF" => {
-                self.persistence.aof = !matches!(value, "0" | "off" | "false" | "no");
-            }
+            "KEVY_AOF" => self.persistence.aof = env_bool("KEVY_AOF", value)?,
             "KEVY_CLUSTER" => {
                 self.cluster.enabled = !matches!(value, "0" | "off" | "false" | "no");
             }
@@ -445,6 +441,21 @@ pub(crate) fn parse_ipv4(s: &str) -> Option<[u8; 4]> {
 // names as the TOML parser. These thin wrappers preserve the
 // pre-existing call sites.
 
+/// An on/off environment variable: `1`/`true`/`yes`/`on` or
+/// `0`/`false`/`no`/`off`, any case; anything else is refused rather than
+/// read as one or the other.
+fn env_bool(name: &str, value: &str) -> Result<bool, ConfigError> {
+    match value.to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => Err(ConfigError::Schema {
+            line: 0,
+            field: format!("[env] {name}"),
+            msg: format!("must be 1/true/yes/on or 0/false/no/off, got {value:?}"),
+        }),
+    }
+}
+
 fn parse_appendfsync(s: &str) -> Option<AppendFsync> {
     AppendFsync::parse(s)
 }
@@ -462,31 +473,5 @@ fn parse_log_output(s: &str) -> LogOutput {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ipv4_parser() {
-        assert_eq!(parse_ipv4("127.0.0.1"), Some([127, 0, 0, 1]));
-        assert_eq!(parse_ipv4("0.0.0.0"), Some([0, 0, 0, 0]));
-        assert_eq!(parse_ipv4("192.168.1.255"), Some([192, 168, 1, 255]));
-        assert_eq!(parse_ipv4("256.0.0.1"), None); // octet overflow
-        assert_eq!(parse_ipv4("1.2.3"), None); // too few
-        assert_eq!(parse_ipv4("1.2.3.4.5"), None); // too many
-    }
-
-    #[test]
-    fn enum_parsers_are_case_insensitive() {
-        assert_eq!(parse_appendfsync("EVERYSEC"), Some(AppendFsync::EverySec));
-        assert_eq!(parse_appendfsync("Always"), Some(AppendFsync::Always));
-        assert_eq!(parse_appendfsync("garbage"), None);
-
-        assert_eq!(parse_eviction("ALLKEYS-LRU"), Some(EvictionPolicy::AllKeysLru));
-        assert_eq!(parse_eviction("Volatile-Ttl"), Some(EvictionPolicy::VolatileTtl));
-        assert_eq!(parse_eviction("garbage"), None);
-
-        assert_eq!(parse_log_level("INFO"), Some(LogLevel::Info));
-        assert_eq!(parse_log_level("warning"), Some(LogLevel::Warn));
-        assert_eq!(parse_log_level("garbage"), None);
-    }
-}
+#[path = "apply_tests.rs"]
+mod tests;
