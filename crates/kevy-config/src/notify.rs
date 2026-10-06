@@ -10,8 +10,11 @@ use crate::error::ValueError;
 /// a mask test.
 ///
 /// Parse it from the flag string with [`str::parse`]; the `A` alias sets
-/// [`NotificationFlags::ALL_CLASSES`], and any letter outside the Redis set
-/// is refused rather than dropped.
+/// [`NotificationFlags::ALL_CLASSES`]. A letter kevy fires no events for is
+/// refused rather than dropped, so a subscriber never waits for events that
+/// will not come: that is any letter outside Redis's set, and Redis's `m`
+/// (keymiss), `o` (overwritten), `c` (type_changed), `d` (module) and `S`,
+/// `T`, `I`, `V`, whose events kevy does not produce.
 ///
 /// ```
 /// use kevy_config::NotificationFlags;

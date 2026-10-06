@@ -184,9 +184,10 @@ flag 串遵循 Redis 约定——先频道、后事件类：
 | `x` | `expired` 事件——带 TTL 的 key 被移除（访问时惰性移除或由清扫器移除） |
 | `e` | `evicted` 事件——key 被 `maxmemory` 压力逐出 |
 | `n` | `new` 事件——键空间新增了一个 key |
-| `A` | `g$lshztxe` 的别名（除 `n` 外的全部事件类，与 Redis 一致） |
+| `a` | array 命令——`ARSET`、`ARDEL`、`ARINSERT` 等 |
+| `A` | `g$lshztxea` 的别名（除 `n` 外的全部事件类，与 Redis 一致） |
 
-`K`/`E` 至少设一个、事件类至少设一个，才会有任何事件触发。串里出现未知字符是**启动期配置错误**——打错的 flag 串会被拒绝准入，而不是静默丢事件。用普通模式订阅即可接收：
+`K`/`E` 至少设一个、事件类至少设一个，才会有任何事件触发。串里出现未知字符是**启动期配置错误**——打错的 flag 串会被拒绝准入，而不是静默丢事件。Redis 的 `m`（keymiss）、`o`（overwritten）、`c`（type_changed）、`d`、`S`、`T`、`I`、`V` 同样会被拒绝：kevy 不发这些类别的事件。用普通模式订阅即可接收：
 
 ```sh
 redis-cli -p 6379 PSUBSCRIBE '__keyevent@0__:*'

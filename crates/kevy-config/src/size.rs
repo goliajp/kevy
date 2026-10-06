@@ -3,7 +3,9 @@
 //! Accepts:
 //! - Bare integers (interpreted as bytes): `"512"` → 512
 //! - Suffix `k` / `kb` / `m` / `mb` / `g` / `gb` / `t` / `tb` (case-insensitive,
-//!   binary multipliers — 1 KB = 1024 bytes, matching Redis convention)
+//!   binary multipliers: `1k` and `1kb` are both 1024 bytes). Redis reads
+//!   `1k`, `1m`, `1g` as powers of 1000 and only the `b` forms as powers of
+//!   1024, so `1g` here is 1 GiB where Redis would take 10^9 bytes
 //! - Optional whitespace between the number and the suffix: `"64 mb"`
 //!
 //! Rejects:

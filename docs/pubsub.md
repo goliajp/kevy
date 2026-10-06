@@ -224,12 +224,15 @@ event classes:
 | `x` | `expired` events — a TTL'd key removed (lazily on access or by the reaper) |
 | `e` | `evicted` events — a key removed by `maxmemory` pressure |
 | `n` | `new` events — a key added to the keyspace |
-| `A` | alias for `g$lshztxe` (every class except `n`, matching Redis) |
+| `a` | array commands — `ARSET`, `ARDEL`, `ARINSERT`, … |
+| `A` | alias for `g$lshztxea` (every class except `n`, matching Redis) |
 
 At least one of `K`/`E` plus at least one event class must be set for
 anything to fire. An unknown character in the string is a **config
 error at startup** — a typo'd flag string refuses admission instead
-of silently dropping events. Subscribe with an ordinary pattern
+of silently dropping events. Redis's `m` (keymiss), `o` (overwritten),
+`c` (type_changed), `d`, `S`, `T`, `I` and `V` are refused the same way:
+kevy fires no events of those classes. Subscribe with an ordinary pattern
 subscription:
 
 ```sh
