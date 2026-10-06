@@ -352,4 +352,12 @@ mod tests {
         assert_eq!(find_crlf(buf, 4), None);
         assert_eq!(find_crlf(buf, 5), None);
     }
+
+    #[test]
+    fn a_start_near_usize_max_finds_nothing_in_any_tier() {
+        for start in [usize::MAX, usize::MAX - 1] {
+            assert_eq!(find_crlf_swar(b"ab\r\n", start), None, "swar from {start}");
+            assert_eq!(find_crlf(b"ab\r\n", start), None, "dispatched from {start}");
+        }
+    }
 }

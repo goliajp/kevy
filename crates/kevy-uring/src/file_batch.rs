@@ -282,7 +282,10 @@ mod tests {
         });
         let reads = [FileRead::new(rd.as_raw_fd(), 0, 4)];
         let (bufs, _) = ring.read_file_batch(&reads).expect("the read");
+        // copied before the writer is joined: a call that returned early
+        // would see the kernel fill the buffer afterwards
+        let at_return = bufs[0].clone();
         writer.join().expect("writer");
-        assert_eq!(bufs[0], b"late");
+        assert_eq!(at_return, b"late", "returned before its own read completed");
     }
 }
