@@ -38,6 +38,8 @@ mod strings;
 mod strings_slice;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_pg18;
 
 pub use logic::{cmp_op, logic_and, logic_not, logic_or, parse_pg_bool};
 pub use ops::binop;

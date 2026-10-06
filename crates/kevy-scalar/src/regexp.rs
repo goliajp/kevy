@@ -106,29 +106,24 @@ fn regexp_replace(args: &[Scalar]) -> Result<Scalar, ScalarError> {
     let chars: Vec<char> = t.chars().collect();
     let ngroups = re::max_group(&node);
     let mut out = String::with_capacity(t.len());
-    let (mut from, err) = (0usize, matcher_err(FUNC));
-    loop {
-        match re::re_find_caps(&node, &chars, from, ngroups).map_err(&err)? {
-            Some(((s, e), caps)) => {
-                out.extend(chars[from..s].iter());
-                re::expand_replacement(repl, &chars, (s, e), &caps, &mut out);
-                from = if e > from { e } else { e + 1 };
-                if !global {
-                    if from <= chars.len() {
-                        out.extend(chars[from..].iter());
-                    }
-                    return Ok(Scalar::Text(out));
-                }
-                if from > chars.len() {
-                    break;
-                }
-            }
-            None => {
-                out.extend(chars[from..].iter());
-                break;
-            }
+    let err = matcher_err(FUNC);
+    // `copied` is how far the text has been written out; an empty match
+    // moves only the search on, so the character it stood before is kept
+    let (mut copied, mut from) = (0usize, 0usize);
+    while from <= chars.len() {
+        let Some(((s, e), caps)) = re::re_find_caps(&node, &chars, from, ngroups).map_err(&err)?
+        else {
+            break;
+        };
+        out.extend(chars[copied..s].iter());
+        re::expand_replacement(repl, &chars, (s, e), &caps, &mut out);
+        copied = e;
+        if !global {
+            break;
         }
+        from = if e > s { e } else { e + 1 };
     }
+    out.extend(chars[copied..].iter());
     Ok(Scalar::Text(out))
 }
 
@@ -230,22 +225,17 @@ fn regexp_split_to_array(args: &[Scalar]) -> Result<Scalar, ScalarError> {
     let chars: Vec<char> = t.chars().collect();
     let mut elems: Vec<Option<String>> = Vec::new();
     let (mut piece_start, mut from, err) = (0usize, 0usize, matcher_err(FUNC));
-    loop {
-        match re::re_find(&node, &chars, from).map_err(&err)? {
-            Some((s, e)) => {
-                elems.push(Some(chars[piece_start..s].iter().collect()));
-                let step = if e > s { e } else { e + 1 };
-                from = step;
-                piece_start = step;
-                if from > chars.len() {
-                    break;
-                }
-            }
-            None => {
-                elems.push(Some(chars[piece_start..].iter().collect()));
-                break;
-            }
+    while from <= chars.len() {
+        let Some((s, e)) = re::re_find(&node, &chars, from).map_err(&err)? else { break };
+        // as in PG, a match that starts at the end, or ends no later than
+        // the last split (an empty match at the start or right after a
+        // split), does not split
+        if s < chars.len() && e > piece_start {
+            elems.push(Some(chars[piece_start..s].iter().collect()));
+            piece_start = e;
         }
+        from = if e > s { e } else { e + 1 };
     }
+    elems.push(Some(chars[piece_start..].iter().collect()));
     Ok(Scalar::Text(render_array(&elems)))
 }
