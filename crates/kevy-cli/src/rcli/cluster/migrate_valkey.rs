@@ -6,7 +6,7 @@ use super::migrate::Progress;
 use super::topology::Cluster;
 use crate::rcli::send::write_out;
 use kevy_resp::Reply;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// One job per source, in plan order.
 pub(crate) fn run(
@@ -86,10 +86,15 @@ fn one_job(
 }
 
 /// Poll the source's jobs until the newest export of `ranges` settles, a dot
-/// per poll when reporting steps.
+/// per poll when reporting steps; a refused poll or the time limit ends it.
 fn wait(c: &mut Cluster, source: usize, ranges: &[u8], progress: Progress) -> bool {
+    let (limit, started) = (super::migrate_atomic::time_limit(c), Instant::now());
     loop {
         let reply = c.nodes[source].link.request(&[b"CLUSTER", b"GETSLOTMIGRATIONS"]);
+        if let Some(why) = super::migrate::failure(&reply) {
+            super::migrate::move_failed(c, source, &why);
+            return false;
+        }
         let (state, message) = job_state(reply.as_ref().ok(), ranges);
         match state.as_slice() {
             b"success" => return true,
@@ -102,6 +107,17 @@ fn wait(c: &mut Cluster, source: usize, ranges: &[u8], progress: Progress) -> bo
                 return false;
             }
             _ => {}
+        }
+        if started.elapsed() > limit {
+            let text = [
+                &b"[ERR] Slot migration "[..],
+                ranges,
+                b" did not finish in time; it may still be running on ",
+                &c.nodes[source].shown(),
+            ]
+            .concat();
+            super::migrate::report(c, &text);
+            return false;
         }
         if progress == Progress::Steps {
             write_out(b".");

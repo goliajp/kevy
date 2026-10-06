@@ -96,7 +96,7 @@ fn flag_set(field: &[u8]) -> Flags {
 fn add_slot(record: &mut Record, slot: &[u8]) -> Option<()> {
     if let Some(open) = slot.strip_prefix(b"[").and_then(|s| s.strip_suffix(b"]")) {
         let dash = open.iter().position(|&b| b == b'-')?;
-        let n = number(&open[..dash])?;
+        let n = slot_number(&open[..dash])?;
         match &open[dash..] {
             [b'-', b'>', b'-', id @ ..] => record.migrating.push((n, id.to_vec())),
             [b'-', b'<', b'-', id @ ..] => record.importing.push((n, id.to_vec())),
@@ -105,13 +105,18 @@ fn add_slot(record: &mut Record, slot: &[u8]) -> Option<()> {
         return Some(());
     }
     let (first, last) = match slot.iter().position(|&b| b == b'-') {
-        Some(dash) => (number(&slot[..dash])?, number(&slot[dash + 1..])?),
-        None => (number(slot)?, number(slot)?),
+        Some(dash) => (slot_number(&slot[..dash])?, slot_number(&slot[dash + 1..])?),
+        None => (slot_number(slot)?, slot_number(slot)?),
     };
     for s in first..=last {
         record.slots.insert(s);
     }
     Some(())
+}
+
+/// A slot the server names; one past the last slot is not a slot.
+fn slot_number(text: &[u8]) -> Option<u16> {
+    number(text).filter(|&n: &u16| usize::from(n) < super::slots::SLOTS)
 }
 
 fn number<T: std::str::FromStr>(text: &[u8]) -> Option<T> {
@@ -148,5 +153,10 @@ mod tests {
         assert!(b.flags.replica && !b.connected);
         let c = &records[2];
         assert!(c.host.is_empty() && c.flags.pfail && c.flags.noaddr && !c.flags.fail);
+        for slots in ["16384", "0-16384", "[16384->-bb]", "65535"] {
+            let line = format!("aa 127.0.0.1:17000@27000 master - 0 0 1 connected {slots}\n");
+            assert!(parse(line.as_bytes()).is_empty(), "{slots}");
+        }
+        assert_eq!(parse(b"aa 127.0.0.1:1@2 master - 0 0 1 connected 16383\n").len(), 1);
     }
 }

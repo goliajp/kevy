@@ -74,8 +74,7 @@ fn one_task(
 
 /// Poll the target until the task is done; cancel it when it runs too long.
 fn wait(c: &mut Cluster, source: usize, target: usize, task: &[u8]) -> bool {
-    let limit =
-        Duration::from_millis(c.cfg.timeout_ms.map_or(DEFAULT_TIMEOUT_MS, |t| t.max(0) as u64));
+    let limit = time_limit(c);
     let started = Instant::now();
     loop {
         let reply =
@@ -104,6 +103,11 @@ fn wait(c: &mut Cluster, source: usize, target: usize, task: &[u8]) -> bool {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// How long one migration may run: `--cluster-timeout`, or an hour.
+pub(crate) fn time_limit(c: &Cluster) -> Duration {
+    Duration::from_millis(c.cfg.timeout_ms.map_or(DEFAULT_TIMEOUT_MS, |t| t.max(0) as u64))
 }
 
 /// `state` and `last_error` of the first task in a STATUS reply.

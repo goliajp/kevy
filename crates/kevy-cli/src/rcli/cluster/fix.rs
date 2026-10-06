@@ -16,8 +16,10 @@ pub(crate) fn run(opts: &Opts, cfg: Config, args: &[Vec<u8>]) -> u8 {
     super::show::info(&mut c);
     check::header(&c, Listing::Show);
     check::agreement(&c);
+    // a slot that cannot be closed does not stop the others being fixed
+    let mut open_fixed = true;
     for slot in check::open_slots(&c) {
-        super::fix_open::fix(&mut c, slot);
+        open_fixed &= super::fix_open::fix(&mut c, slot);
     }
     if !check::coverage(&c) {
         if c.unreachable_masters > 0 && !c.cfg.fix_with_unreachable_masters {
@@ -35,7 +37,7 @@ pub(crate) fn run(opts: &Opts, cfg: Config, args: &[Vec<u8>]) -> u8 {
             }
         }
     }
-    0
+    if open_fixed { 0 } else { 1 }
 }
 
 fn refuse_unreachable(c: &Cluster) {

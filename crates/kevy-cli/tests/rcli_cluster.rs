@@ -750,7 +750,8 @@ fn fix_closes_open_slots_by_their_marks() {
     for case in &cases {
         assert!(o.stdout.contains(case.as_str()), "missing:\n{case}\nin:\n{}", o.stdout);
     }
-    assert_eq!(o.code, 0);
+    // slot 10 could not be fixed
+    assert_eq!(o.code, 1);
 }
 
 #[test]
@@ -1026,4 +1027,83 @@ fn valkey_names_atomic_migration_and_stdin_arguments() {
         &[],
     );
     assert!(named.stdout.ends_with("[ERR] No such master ID zzz\n"), "{}", named.stdout);
+}
+
+#[test]
+fn a_valkey_slot_migration_that_never_settles_ends() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let shared = cluster(2, 1);
+    let refuse = std::sync::Arc::new(AtomicBool::new(false));
+    let refusing = refuse.clone();
+    shared.lock().unwrap().hook = Some(Box::new(move |node, argv| {
+        let words: Vec<String> =
+            argv.iter().map(|a| String::from_utf8_lossy(a).to_uppercase()).collect();
+        match (node, words.iter().map(String::as_str).collect::<Vec<_>>().as_slice()) {
+            (0, ["CLUSTER", "MIGRATESLOTS", ..]) => Some(b"+OK\r\n".to_vec()),
+            (0, ["CLUSTER", "GETSLOTMIGRATIONS"]) if refusing.load(Ordering::Relaxed) => {
+                Some(b"-ERR no jobs here\r\n".to_vec())
+            }
+            (0, ["CLUSTER", "GETSLOTMIGRATIONS"]) => Some(b"*1\r\n*6\r\n$9\r\noperation\r\n$6\r\nEXPORT\r\n$11\r\nslot_ranges\r\n$3\r\n0-2\r\n$5\r\nstate\r\n$7\r\nrunning\r\n".to_vec()),
+            _ => None,
+        }
+    }));
+    let ports = start(&shared);
+    let p0 = at(ports[0]);
+    let reshard = |timeout: &str| {
+        cli(
+            &[
+                "--cluster",
+                "reshard",
+                &p0,
+                "--cluster-from",
+                &id(0),
+                "--cluster-to",
+                &id(1),
+                "--cluster-slots",
+                "3",
+                "--cluster-yes",
+                "--cluster-use-atomic-slot-migration",
+                "--cluster-timeout",
+                timeout,
+            ],
+            b"",
+            &[],
+        )
+    };
+    let late = reshard("300");
+    assert!(
+        late.stdout.contains(&format!(
+            "[ERR] Slot migration 0-2 did not finish in time; it may still be running on {p0}"
+        )) && late.code != 0,
+        "{}",
+        late.stdout
+    );
+    refuse.store(true, Ordering::Relaxed);
+    let refused = reshard("60000");
+    assert!(
+        refused.stdout.contains(&format!("Node {p0} replied with error:\nERR no jobs here\n"))
+            && refused.code != 0,
+        "{}",
+        refused.stdout
+    );
+}
+
+#[test]
+fn rebalance_with_no_node_short_charges_one_at_its_share() {
+    let shared = cluster(3, 0);
+    {
+        let mut st = shared.lock().unwrap();
+        st.nodes[0].slots = vec![(0, 5461)];
+        st.nodes[1].slots = vec![(5462, 10922)];
+        st.nodes[2].slots = vec![(10923, 16383)];
+    }
+    let ports = start(&shared);
+    let (p0, p1) = (at(ports[0]), at(ports[1]));
+    let o = cli(
+        &["--cluster", "rebalance", &p0, "--cluster-threshold", "0", "--cluster-simulate"],
+        b"",
+        &[],
+    );
+    assert!(o.stdout.ends_with(&format!("Moving 1 slots from {p0} to {p1}\n#\n")), "{}", o.stdout);
+    assert_eq!(o.code, 0);
 }
