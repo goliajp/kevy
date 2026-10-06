@@ -179,7 +179,7 @@ pub struct VectorStats {
     /// assert!(h.stats().approx_bytes >= empty + 32);
     /// ```
     pub approx_bytes: u64,
-    /// 1 when tombstones exceed the rebuild threshold (30%).
+    /// `true` when tombstones exceed the rebuild threshold (30%).
     ///
     /// ```
     /// use kevy_vector::{Hnsw, HnswParams};

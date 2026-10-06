@@ -47,16 +47,15 @@ impl Hnsw {
         }
     }
 
-    /// Beam search at one layer. `include_dead` keeps tombstones as
-    /// ROUTING waypoints (their links still connect the graph);
-    /// results always include them so the caller can filter.
+    /// Beam search at one layer toward node `target`'s vector. Tombstones
+    /// stay ROUTING waypoints (their links still connect the graph), and
+    /// the results include them so the caller can filter.
     pub(super) fn search_layer(
         &self,
         start: u32,
         target: u32,
         layer: usize,
         ef: usize,
-        _for_insert: bool,
     ) -> Vec<(f32, u32)> {
         let tv = &self.nodes[target as usize].vec;
         self.search_layer_vec(start, tv, layer, ef)

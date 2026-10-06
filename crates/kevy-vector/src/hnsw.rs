@@ -172,7 +172,10 @@ impl Hnsw {
 
     /// Insert or replace `key`'s vector (`None` = remove). Replace =
     /// detach old key (tombstone the node once keyless) + insert new.
-    /// Keys sharing one exact vector share one graph node.
+    /// Keys sharing one exact vector share one graph node. A vector whose
+    /// length is not [`Self::dim`] is not indexed, and the key's previous
+    /// vector is still removed: the row no longer derives one, as with
+    /// `None`.
     /// # Examples
     ///
     /// ```
@@ -191,6 +194,10 @@ impl Hnsw {
     /// h.apply(b"x", Some(vec![0.0, 1.0]));
     /// h.apply(b"y", Some(vec![0.0, 1.0]));
     /// assert_eq!(h.stats().vectors, 2);
+    ///
+    /// // a vector of the wrong length leaves the key unindexed
+    /// h.apply(b"x", Some(vec![1.0, 2.0, 3.0]));
+    /// assert!(!h.contains(b"x"));
     /// ```
     pub fn apply(&mut self, key: &[u8], vector: Option<Vec<f32>>) {
         if let Some(id) = self.by_key.remove(key) {
@@ -270,7 +277,7 @@ impl Hnsw {
         }
         // beam insert on the node's layers
         for layer in (0..=level.min(top.max(0) as usize)).rev() {
-            let found = self.search_layer(cur, id, layer, self.params.ef_construction, true);
+            let found = self.search_layer(cur, id, layer, self.params.ef_construction);
             let cap = if layer == 0 { self.params.m * 2 } else { self.params.m };
             let chosen = self.select_diverse(&found, cap, &self.nodes[id as usize].vec);
             for &n in &chosen {
