@@ -88,7 +88,7 @@ impl Store {
                     &mut n_docs,
                     &mut total_len,
                     &mut df,
-                );
+                )?;
                 for (t, d) in tokdf {
                     *df.entry(t).or_insert(0) += d;
                 }

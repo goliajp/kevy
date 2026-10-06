@@ -48,7 +48,7 @@ mod tests;
 #[path = "tests_cold.rs"]
 mod tests_cold;
 pub use error::ColdError;
-pub use text::{ColdHit, ColdPage, ColdPageQuery, TextColdDir};
+pub use text::{ColdHit, ColdPage, ColdPageQuery, ColdStats, TextColdDir};
 
 const _: () = {
     const fn send_sync<T: Send + Sync>() {}
@@ -82,7 +82,7 @@ use kevy_index::{
 /// ```
 #[derive(Debug)]
 pub struct WindowRt {
-    /// The declared window — width, column and retention — as the catalog
+    /// The declared window — column, span and bucket — as the catalog
     /// recorded it. Fixed for the life of the index; everything else here
     /// is state that moves under it.
     spec: WindowSpec,
@@ -152,7 +152,7 @@ impl WindowRt {
         }
     }
 
-    /// The declared window — width, column and retention — as the catalog
+    /// The declared window — column, span and bucket — as the catalog
     /// recorded it. Fixed for the life of this state: a changed
     /// declaration is a new `WindowRt`.
     ///
@@ -274,7 +274,10 @@ impl WindowRt {
 
     /// What an audit needs from the cold side: the boundary, the tree
     /// shape, and how many entries are actually down there. `None`
-    /// until something has slid.
+    /// until something has slid, and also when a cold segment cannot be
+    /// read: the audit then has no cold side to reconcile, so every row
+    /// below the boundary reports as missing — the damage shows, it does
+    /// not pass as healthy.
     ///
     /// The count is over each segment's OWN extent rather than a value
     /// range, because the caller wants "everything cold" and building
@@ -314,7 +317,7 @@ impl WindowRt {
             // the live entries are counted directly.
             for r in seg.range(&lo, &hi) {
                 let (k, _) = r.ok()?;
-                let Some((_, row)) = decode_seg_key(ty, &k) else { continue };
+                let (_, row) = decode_seg_key(ty, &k)?;
                 if !self.shadowed(&row, *seq) {
                     cold_live += 1;
                 }

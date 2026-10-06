@@ -87,7 +87,7 @@ impl WindowRt {
         for (seq, seg) in &self.cold {
             for r in seg.range(&lo, &hi) {
                 let (k, _) = r?;
-                let Some((v, row)) = decode_seg_key(ty, &k) else { continue };
+                let (v, row) = decode_seg_key(ty, &k).ok_or(ColdError::CorruptKey)?;
                 if self.shadowed(&row, *seq) {
                     continue;
                 }

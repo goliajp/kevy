@@ -51,15 +51,26 @@ pub(crate) fn fold_cold_stats(
     n_docs: &mut f64,
     total_len: &mut u64,
     df: &mut std::collections::HashMap<Vec<u8>, u32>,
-) {
-    let Some(dir) = dir.filter(|d| d.has_cold()) else { return };
+) -> KevyResult<()> {
+    let Some(dir) = dir.filter(|d| d.has_cold()) else { return Ok(()) };
     let tokens: Vec<Vec<u8>> = tokdf.iter().map(|(t, _)| t.clone()).collect();
-    let (cn, cl, cdf) = dir.cold_stats(&tokens);
+    let (cn, cl, cdf) = dir.cold_stats(&tokens).map_err(cold_damaged)?;
     *n_docs += cn as f64;
     *total_len += cl;
     for (t, d) in cdf {
         *df.entry(t).or_insert(0) += d;
     }
+    Ok(())
+}
+
+/// A cold bucket that cannot be read: an error, not a count or a page
+/// with its documents silently missing.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn cold_damaged(e: kevy_window::ColdError) -> KevyError {
+    KevyError::Io(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!("a cold bucket of this index cannot be read ({e}); rebuild the index"),
+    ))
 }
 
 /// The clauses whose cold path has not landed refuse by name — the

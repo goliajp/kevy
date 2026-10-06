@@ -66,7 +66,7 @@ impl Store {
         q.sort = sort;
         q.distinct = distinct;
         let (mut all, facets, cold_vals) =
-            self.gather_hits(name, query, fetch, q, &stats, opts.highlight, &fac);
+            self.gather_hits(name, query, fetch, q, &stats, opts.highlight, &fac)?;
         self.order_page(name, &mut all, sorted, &cold_vals);
         self.collapse_union(name, &mut all, grouped, &cold_vals);
         if offset > 0 {
@@ -144,7 +144,7 @@ impl Store {
         stats: &kevy_text::CorpusStats,
         highlight: Option<&[Vec<u8>]>,
         facets: &[kevy_text::Facet],
-    ) -> (Vec<HighlightedHit>, Vec<FacetCounts>, super::text_cold::ColdVals) {
+    ) -> KevyResult<(Vec<HighlightedHit>, Vec<FacetCounts>, super::text_cold::ColdVals)> {
         let mut all = Vec::new();
         let mut buckets: Vec<Vec<RawBucket>> = vec![Vec::new(); facets.len()];
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
@@ -154,8 +154,6 @@ impl Store {
             let inner = &mut *g;
             sync_segs(&self.indexes, &mut inner.idx_segs, &mut inner.store);
             if let Some((spec, ts)) = inner.idx_segs.text.iter().find(|(s, _)| s.name() == name) {
-                // `matches_query_with` parses quoted phrases out of the
-                // raw query text; with none it is the ordinary term query.
                 let r = ts.matches_query_faceted(query, fetch, q, facets);
                 absorb_live(r, ts, spec, query, highlight, &mut all, &mut buckets);
             }
@@ -175,11 +173,11 @@ impl Store {
                 &mut all,
                 &mut buckets,
                 &mut cold_vals,
-            );
+            )?;
             #[cfg(target_arch = "wasm32")]
             let _ = stats;
         }
-        (all, finish_buckets(buckets), cold_vals)
+        Ok((all, finish_buckets(buckets), cold_vals))
     }
 
     /// Put the merged hits in the page's order: by the sort key when the
@@ -337,16 +335,16 @@ fn gather_cold(
     all: &mut Vec<HighlightedHit>,
     buckets: &mut [Vec<RawBucket>],
     cold_vals: &mut super::text_cold::ColdVals,
-) {
+) -> KevyResult<()> {
     let Some(dir) = inner.idx_segs.cold_text_of(name).filter(|d| d.has_cold()) else {
-        return;
+        return Ok(());
     };
     let mut cq = kevy_window::ColdPageQuery::parse(query, stats, fetch)
         .with_filter(q.filter)
         .with_facets(facets);
     cq.sort = q.sort.as_ref();
     cq.distinct = q.distinct.as_ref();
-    let page = dir.cold_page(&cq);
+    let page = dir.cold_page(&cq).map_err(super::text_cold::cold_damaged)?;
     let spec = inner.idx_segs.text.iter().find(|(s, _)| s.name() == name).map(|(s, _)| s.clone());
     for h in page.hits {
         let hl = highlight.map_or_else(Vec::new, |w| {
@@ -360,6 +358,7 @@ fn gather_cold(
         fold_raw(into, from);
     }
     cold_vals.extend(page.values);
+    Ok(())
 }
 
 /// Fold one contributor's facet buckets into the running totals by

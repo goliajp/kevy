@@ -105,9 +105,10 @@ pub(super) fn scored_hits(
             q.limit + q.offset,
             &mut hits,
             &mut counts,
-        );
-        ((hits, sorted.map(|(f, _, _)| f), grouped.map(|(f, _)| f), counts), cold_vals)
+        )?;
+        Ok(((hits, sorted.map(|(f, _, _)| f), grouped.map(|(f, _)| f), counts), cold_vals))
     })
+    .and_then(|page| page)
 }
 
 /// Each hit's order-preserving key for stored-value field `f` — from

@@ -57,7 +57,7 @@ pub(super) fn op_match(ctx: &Ctx<'_>, store: &mut Store, argv: &[Vec<u8>]) -> Ve
         let opts = kevy_text::QueryOpts::default().with_typo(q.typo).with_fields(&want);
         let (mut n_docs, mut total_len, mut tokdf) =
             (ts.docs(), ts.total_len_in(&want), ts.query_df_in(&q.text, opts));
-        merge_cold_stats(cold, &mut n_docs, &mut total_len, &mut tokdf);
+        merge_cold_stats(cold, &mut n_docs, &mut total_len, &mut tokdf)?;
         Ok((n_docs, total_len, tokdf))
     });
     match res {
