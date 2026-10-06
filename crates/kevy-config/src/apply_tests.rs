@@ -41,3 +41,13 @@ fn enum_parsers_are_case_insensitive() {
     assert_eq!(parse_log_level("warning"), Some(LogLevel::Warn));
     assert_eq!(parse_log_level("garbage"), None);
 }
+
+#[test]
+fn allow_dialects_refuses_a_dialect_that_does_not_exist() {
+    let ok = Config::from_toml_str("[lua]\nallow_dialects = [\"5.1\", \"54\"]\n", None).unwrap();
+    assert_eq!(ok.lua.allow_dialects, ["5.1", "54"]);
+    for bad in ["[\"5.6\"]", "[\"5.1\", \"lua5.4\"]", "\"5.1,jit\""] {
+        let e = Config::from_toml_str(&format!("[lua]\nallow_dialects = {bad}\n"), None);
+        assert!(e.is_err(), "allow_dialects = {bad} was accepted");
+    }
+}

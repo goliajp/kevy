@@ -281,8 +281,10 @@ pub struct NotificationSection {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct LuaSection {
-    /// Hard cap on per-`EVAL` Lua execution time in milliseconds.
-    /// Matches Redis's `lua-time-limit`. The bridge translates this
+    /// Hard cap on per-`EVAL` Lua execution time in milliseconds. The
+    /// default is as long as Redis's `lua-time-limit`, but where Redis
+    /// only starts answering BUSY, kevy aborts the script with an
+    /// error. The bridge translates this
     /// to a luna-core instruction budget at VM construction time using
     /// a conservative 40 000-instr/ms estimate (so 5000 ms ≈ 200 M
     /// instructions, the same default that used to be hard-coded).
@@ -300,7 +302,10 @@ pub struct LuaSection {
     /// (5.1/5.2/5.3/5.4/5.5) accepted. Set to `["5.1"]` to lock the
     /// server to pure Redis ecosystem-compat mode and reject any
     /// EVAL whose `#!lua version=N` shebang asks for a newer
-    /// dialect. Default: empty (all dialects).
+    /// dialect. A script with no shebang runs as 5.1, so a list
+    /// without 5.1 refuses those scripts. Each entry is `5.1`–`5.5`
+    /// (or `51`–`55`); any other value is a config error.
+    /// Default: empty (all dialects).
     ///
     /// ```
     /// assert!(kevy_config::Config::default().lua.allow_dialects.is_empty()); // every dialect

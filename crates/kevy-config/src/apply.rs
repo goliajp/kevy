@@ -197,7 +197,11 @@ impl Config {
             "allow_dialects" => {
                 // `["5.1", "5.4"]` or the legacy `"5.1,5.4"`. Empty = all five
                 // dialects accepted.
-                self.lua.allow_dialects = value_as_list(item)?;
+                let list = value_as_list(item)?;
+                if let Some(bad) = list.iter().find(|d| !LUA_DIALECTS.contains(&d.as_str())) {
+                    return Err(schema_err(item, format!("unknown Lua dialect {bad:?}")));
+                }
+                self.lua.allow_dialects = list;
             }
             k => return Err(schema_err(item, format!("unknown [lua] key: {k}"))),
         }
@@ -399,6 +403,8 @@ fn value_as_size(item: &Item) -> Result<u64, ConfigError> {
 ///
 /// Empty entries are dropped either way, so a trailing comma in the string form
 /// (`"a,b,"`) means the same as it does in the array form.
+const LUA_DIALECTS: [&str; 10] = ["5.1", "5.2", "5.3", "5.4", "5.5", "51", "52", "53", "54", "55"];
+
 pub(crate) fn value_as_list(item: &Item) -> Result<Vec<String>, ConfigError> {
     match &item.value {
         Value::Arr(v) => {

@@ -117,15 +117,15 @@ Lua return values marshal to RESP using the standard Redis rules: `nil` and `fal
 
 Redis 7.0 Functions metadata (`flags=`, `name=`) on the shebang line is parsed and ignored, so scripts written for the Functions surface load cleanly under `EVAL`.
 
-Deployments that want pure Redis-ecosystem compatibility can pin the accepted dialects in config: `[lua] allow_dialects = ["5.1"]` rejects any script whose shebang asks for a newer VM. The default (empty list) accepts all five.
+Deployments that want pure Redis-ecosystem compatibility can pin the accepted dialects in config: `[lua] allow_dialects = ["5.1"]` rejects any script whose shebang asks for a newer VM. A script with no shebang runs as 5.1, so a list that leaves out 5.1 refuses those scripts too. Each entry must be one of `5.1`–`5.5`; any other value stops the server at startup with a config error. The default (empty list) accepts all five.
 
 ## Trade-offs and limits
 
-- **No filesystem, network, or OS access.** `io`, `os`, `package`, `debug`, and `coroutine` are not loaded. Scripts cannot open files, make sockets, spawn processes, or read environment variables.
+- **No filesystem, network, or OS access.** `io`, `package`, and `debug` are not loaded, and `os` holds only `clock`, as in Redis. `coroutine` is available, as it is in Redis. Scripts cannot open files, make sockets, spawn processes, or read environment variables.
 - **No bytecode loading.** `load(bytecode)` and `string.dump` are blocked. Only Lua source can enter the VM, which closes the bytecode-verifier escape route that has historically broken Lua sandboxes.
 - **The standard library follows the dialect.** Each dialect gets the functions that dialect actually has, so a script that runs here runs on stock Lua of the same version. Under the 5.1 default that means `table.setn` exists (raising "'setn' is obsolete", as PUC does) and `table.unpack` / `table.create` do not — the 5.1 spelling is the global `unpack`. Ask for a dialect that has them with `#!lua version=5.4`. Before luna-core 3.0.0 every dialect saw the union of all five, which let scripts use names their target version does not have.
 - **Whitelisted standard library.** `base`, `math`, `string`, `table`, `cjson`, and `cmsgpack` are available. Other standard modules are absent.
-- **Per-script time budget.** Each `EVAL` runs under an instruction budget derived from `[lua] time_limit_ms` (default 5000 ms ≈ 200 M instructions — the same ceiling as Redis's default `lua-time-limit`; `0` disables the cap). Exceeding it returns a catchable Lua error and aborts the script.
+- **Per-script time budget.** Each `EVAL` starts with a fresh instruction budget derived from `[lua] time_limit_ms` (default 5000 ms ≈ 200 M instructions; `0` disables the cap). The default is as long as Redis's default `lua-time-limit`, but the effect differs: Redis lets a script run on and only starts answering other clients with `BUSY`, while kevy aborts the script with an error when its budget runs out.
 - **Per-script memory budget.** Each script runs in a fresh interpreter state seeded from a per-dialect VM pool; tables and strings created during the call are reclaimed when it returns. There is no shared mutable Lua state between calls — use kevy keys to persist anything.
 - **No nested `EVAL`.** A script calling `redis.call("EVAL", ...)` returns an error, matching Redis behaviour.
 - **One shard per script.** All `KEYS` must hash to the same slot. Scripts that touch multiple keys across shards get `-CROSSSLOT` at dispatch.
