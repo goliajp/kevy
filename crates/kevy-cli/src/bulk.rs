@@ -211,6 +211,18 @@ pub fn run_delete_prefix(
     }
 }
 
+/// A destination inside the source would be scanned as source too, and
+/// copied again, without end.
+fn refuse_overlap(src_prefix: &[u8], dst_prefix: &[u8]) -> io::Result<()> {
+    if dst_prefix.starts_with(src_prefix) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "copy-prefix: the destination prefix lies inside the source prefix",
+        ));
+    }
+    Ok(())
+}
+
 /// `copy-prefix`: SCAN src prefix, re-key under dst prefix via
 /// read+rebuild frames (the server has no COPY verb; TTL carried as
 /// absolute PEXPIREAT). Rate-limited per source key.
@@ -245,14 +257,7 @@ pub fn run_copy_prefix(
     dst_prefix: &[u8],
     rate: u64,
 ) -> io::Result<crate::migrate::Export> {
-    // a destination inside the source would be scanned as source too, and
-    // copied again, without end
-    if dst_prefix.starts_with(src_prefix) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "copy-prefix: the destination prefix lies inside the source prefix",
-        ));
-    }
+    refuse_overlap(src_prefix, dst_prefix)?;
     let pattern = prefix_pattern(src_prefix);
     let mut cursor: Vec<u8> = b"0".to_vec();
     let mut limiter = RateLimiter::new(rate);
