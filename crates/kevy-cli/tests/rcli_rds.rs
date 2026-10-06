@@ -135,6 +135,10 @@ fn users(p: &str) {
     let ready =
         cli(&["-p", p, "--kevy", "wait-ready", "--table", "users", "--timeout", "10"], b"", &[]);
     assert_eq!((ready.stdout.lines().last(), ready.code), (Some("ready"), 0), "{}", ready.stderr);
+    // a catalog with indexes, none of them on this table
+    let other =
+        cli(&["-p", p, "--kevy", "wait-ready", "--table", "user", "--timeout", "0.3"], b"", &[]);
+    assert_eq!((other.stdout.as_str(), other.code), ("waiting for user.*\n", 1));
 }
 
 #[test]
@@ -346,6 +350,12 @@ fn scripts_status_watch_and_waiting() {
     assert_eq!(
         (late.stdout.as_str(), late.stderr.as_str(), late.code),
         ("waiting for nosuch\n", "kevy-cli: wait-ready timed out\n", 1)
+    );
+    let table =
+        cli(&["-p", &p, "--kevy", "wait-ready", "--table", "nosuch", "--timeout", "0.3"], b"", &[]);
+    assert_eq!(
+        (table.stdout.as_str(), table.stderr.as_str(), table.code),
+        ("waiting for nosuch.*\n", "kevy-cli: wait-ready timed out\n", 1)
     );
     assert_eq!(cli(&["-p", &p, "--kevy", "wait-ready", "--bogus"], b"", &[]).code, 1);
     let lost = cli(&["-p", &p, "--kevy", "run", "-c", "SHUTDOWN NOSAVE", "-c", "GET a"], b"", &[]);

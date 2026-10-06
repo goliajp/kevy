@@ -9,14 +9,14 @@ use std::time::{Duration, Instant};
 pub(crate) fn run(seconds: i32) -> u8 {
     kevy_sys::install_interrupt(1);
     kevy_sys::note_interrupts();
-    let run_micros = f64::from(seconds) * 1_000_000.0;
     let end = Instant::now() + Duration::from_secs(u64::try_from(seconds).unwrap_or(0));
-    let (mut worst, mut runs) = (0u128, 0u64);
+    let (mut worst, mut runs, mut total) = (0u128, 0u64, Duration::ZERO);
     loop {
         let started = Instant::now();
         busy_work();
-        let micros = started.elapsed().as_micros();
-        runs += 1;
+        let took = started.elapsed();
+        let micros = took.as_micros();
+        (runs, total) = (runs + 1, total + took);
         if micros == 0 {
             continue;
         }
@@ -25,7 +25,8 @@ pub(crate) fn run(seconds: i32) -> u8 {
             write_out(format!("Max latency so far: {worst} microseconds.\n").as_bytes());
         }
         if kevy_sys::take_noted() || Instant::now() > end {
-            let avg = run_micros / runs as f64;
+            // the time measured, which Ctrl-C can cut short of `seconds`
+            let avg = total.as_secs_f64() * 1e6 / runs as f64;
             write_out(
                 format!(
                     "\n{runs} total runs (avg latency: {avg:.4} microseconds / {:.2} nanoseconds per run).\nWorst run took {:.0}x longer than the average latency.\n",

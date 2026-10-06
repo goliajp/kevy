@@ -47,8 +47,15 @@ pub(crate) fn start(conn: &mut Conn) -> Result<Payload, Vec<u8>> {
     }
 }
 
+/// Bytes in the mark a diskless master ends its payload with.
+const EOF_MARK: usize = 40;
+
 fn header(rest: &[u8]) -> Result<Payload, Vec<u8>> {
     if let Some(mark) = rest.strip_prefix(b"EOF:") {
+        // the mark comes from the server; a short one cannot be searched for
+        let Some(mark) = mark.get(..EOF_MARK) else {
+            return Err([b"SYNC with master failed: $".as_slice(), rest].concat());
+        };
         return Ok(Payload::UntilMark(mark.to_vec()));
     }
     let digits = std::str::from_utf8(rest).ok().and_then(|t| t.parse::<u64>().ok());
@@ -122,7 +129,10 @@ mod tests {
 
     #[test]
     fn payload_headers() {
-        assert_eq!(header(b"EOF:0123"), Ok(Payload::UntilMark(b"0123".to_vec())));
+        let mark = b"0123456789012345678901234567890123456789";
+        assert_eq!(header(&[b"EOF:", &mark[..]].concat()), Ok(Payload::UntilMark(mark.to_vec())));
+        assert!(header(b"EOF:").is_err());
+        assert!(header(b"EOF:0123").is_err());
         assert_eq!(header(b"253"), Ok(Payload::Length(253)));
         assert!(header(b"x").is_err());
     }

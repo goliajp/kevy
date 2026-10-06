@@ -1374,6 +1374,11 @@ fn load_and_local_measurement_modes() {
     stopped.wait_for("Max latency so far: ");
     stopped.interrupt();
     stopped.wait_for("longer than the average latency.\n");
+    // the average is over the time measured, not the 100 s asked for
+    let printed = String::from_utf8_lossy(&stopped.stdout.lock().unwrap()).into_owned();
+    let avg = printed.split("(avg latency: ").nth(1).and_then(|t| t.split(' ').next());
+    let avg: f64 = avg.unwrap().parse().unwrap();
+    assert!(avg < 50.0, "{printed}");
     assert_eq!(stopped.finish(), 0);
 
     // kevy has no vector sets: VDIM is refused.
