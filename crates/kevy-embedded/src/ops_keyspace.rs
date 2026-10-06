@@ -251,7 +251,7 @@ fn fnv(h: &mut u64, bytes: &[u8]) {
 /// The commands that rebuild a copied value at `dst`, when this shard
 /// records its writes anywhere
 #[cfg(feature = "persist")]
-fn placed_frames(
+pub(crate) fn placed_frames(
     g: &Inner,
     dst: &[u8],
     value: &kevy_store::Value,
@@ -262,7 +262,12 @@ fn placed_frames(
 }
 
 #[cfg(not(feature = "persist"))]
-fn placed_frames(_: &Inner, _: &[u8], _: &kevy_store::Value, _: Option<u64>) -> Option<Vec<u8>> {
+pub(crate) fn placed_frames(
+    _: &Inner,
+    _: &[u8],
+    _: &kevy_store::Value,
+    _: Option<u64>,
+) -> Option<Vec<u8>> {
     None
 }
 
@@ -270,7 +275,7 @@ fn placed_frames(_: &Inner, _: &[u8], _: &kevy_store::Value, _: Option<u64>) -> 
 /// when it replaced a key, so a replay does not merge into what was
 /// there; with nothing to record into, the argv runs the commit's other
 /// steps
-fn commit_copy(
+pub(crate) fn commit_copy(
     g: &mut Inner,
     argv: [&[u8]; 3],
     frames: Option<Vec<u8>>,

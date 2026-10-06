@@ -151,11 +151,23 @@ impl Store {
 
     /// `RENAME src dst` — atomic rename. Returns `true` when the
     /// rename happened. Errors when `src` doesn't exist (Redis would
-    /// reply `-ERR no such key`, here `Err(NoSuchKey)`).
+    /// reply `-ERR no such key`, here `Err(NoSuchKey)`). The two keys
+    /// may live on different shards.
+    ///
+    /// ```
+    /// use kevy_embedded::{Config, Store};
+    /// let s = Store::open(Config::default().with_shards(4))?;
+    /// s.set(b"a", b"1")?;
+    /// assert!(s.rename(b"a", b"zz-elsewhere")?);
+    /// assert_eq!(s.get(b"zz-elsewhere")?.as_deref(), Some(&b"1"[..]));
+    /// assert_eq!(s.get(b"a")?, None);
+    /// # Ok::<(), kevy_embedded::KevyError>(())
+    /// ```
     pub fn rename(&self, src: &[u8], dst: &[u8]) -> KevyResult<bool> {
         ensure_writable(self)?;
-        // Cross-shard rename is non-trivial; the single-shard
-        // embedded default lands src+dst on the same lock.
+        if !self.same_shard(src, dst) {
+            return self.rename_across(src, dst, false);
+        }
         let mut g = self.wshard(src);
         let outcome = g.store.rename(src, dst);
         match outcome {
@@ -174,6 +186,9 @@ impl Store {
     /// Returns `true` when the rename happened.
     pub fn renamenx(&self, src: &[u8], dst: &[u8]) -> KevyResult<bool> {
         ensure_writable(self)?;
+        if !self.same_shard(src, dst) {
+            return self.rename_across(src, dst, true);
+        }
         let mut g = self.wshard(src);
         let outcome = g.store.rename_nx(src, dst);
         match outcome {
@@ -186,5 +201,38 @@ impl Store {
                 Err(KevyError::Store(kevy_store::StoreError::NoSuchKey))
             }
         }
+    }
+
+    fn same_shard(&self, a: &[u8], b: &[u8]) -> bool {
+        let n = self.shards.len();
+        crate::shard::shard_idx(a, n) == crate::shard::shard_idx(b, n)
+    }
+
+    /// RENAME between two shards: both locks, taken in shard order; the
+    /// value is written to `dst`'s shard as the commands that rebuild it
+    /// (as COPY records it), then `src` is deleted on its own, so each
+    /// shard's log replays into its own keyspace. The destination is
+    /// committed first: a crash between the two leaves the key twice,
+    /// never nowhere.
+    fn rename_across(&self, src: &[u8], dst: &[u8], nx: bool) -> KevyResult<bool> {
+        let n = self.shards.len();
+        let (si, di) = (crate::shard::shard_idx(src, n), crate::shard::shard_idx(dst, n));
+        let (first, second) = (si.min(di), si.max(di));
+        let mut lo = crate::store_glue::lock_write(&self.shards[first]);
+        let mut hi = crate::store_glue::lock_write(&self.shards[second]);
+        let (gs, gd) = if si < di { (&mut lo, &mut hi) } else { (&mut hi, &mut lo) };
+        let Some((value, deadline)) = gs.store.clone_with_deadline(src) else {
+            return Err(KevyError::Store(kevy_store::StoreError::NoSuchKey));
+        };
+        let replaced = gd.store.key_exists(dst);
+        if nx && replaced {
+            return Ok(false);
+        }
+        let frames = crate::ops_keyspace::placed_frames(gd, dst, &value, deadline);
+        gd.store.put_with_deadline(dst.to_vec(), value, deadline);
+        crate::ops_keyspace::commit_copy(gd, [b"COPY", src, dst], frames, replaced)?;
+        gs.store.del(&[src]);
+        commit_write(gs, &[b"DEL", src])?;
+        Ok(true)
     }
 }
