@@ -295,7 +295,7 @@ impl<K, V> KevyMap<K, V> {
     /// steady state under constant-live churn measured 3,048 tombstones
     /// against a 3,072 headroom, 24 slots from a doubling that the live
     /// set never asked for.
-    fn erase_mark(&self, idx: usize) -> u8 {
+    pub(crate) fn erase_mark(&self, idx: usize) -> u8 {
         // hashbrown's rule, and the reason it is not "does this slot's
         // group hold an EMPTY": probes here start at `hash & mask` and
         // are NOT group-aligned, so the sequence that placed a later key

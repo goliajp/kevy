@@ -205,10 +205,15 @@ impl<'a, K, V> RawOccupiedEntryMut<'a, K, V> {
     /// This is the load-bearing method — it is what makes the API
     /// strictly more expressive than `get_mut`+`remove`.
     pub fn remove(self) -> V {
-        self.map.set_meta(self.slot, DELETED);
+        // the same mark `KevyMap::remove` writes: a tombstone only where a
+        // probe could have walked through this slot
+        let mark = self.map.erase_mark(self.slot);
+        self.map.set_meta(self.slot, mark);
         self.map.occupied -= 1;
-        self.map.deleted += 1;
-        // SAFETY: slot was full; we just marked it DELETED so it won't
+        if mark == DELETED {
+            self.map.deleted += 1;
+        }
+        // SAFETY: slot was full; we just marked it erased so it won't
         // be re-read as occupied. `ptr::read` moves the (K, V) out;
         // dropping `k` here is correct because we don't return it.
         let (_k, v) =
