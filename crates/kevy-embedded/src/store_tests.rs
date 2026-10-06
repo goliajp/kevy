@@ -371,8 +371,7 @@ fn a_snapshot_that_does_not_load_fails_the_open() {
 // open_report(): the machine-readable twin of the boot WARN line. A clean
 // open reports zero drops; an open over a damaged AOF reports the dropped
 // bytes, the corrupt flag, and the quarantine file the repair wrote — the
-// signal a host turns into a startup health check (the 3-day silent-loss
-// incident was this exact signal living only in stderr).
+// signal a host turns into a startup health check.
 #[test]
 fn open_report_surfaces_drops_corruption_and_quarantine() {
     let dir = tmp_dir("open-report");

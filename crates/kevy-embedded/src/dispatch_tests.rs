@@ -94,10 +94,7 @@ fn unknown_verb_reports_original_spelling() {
     assert_eq!(run(&s, &[b"NoSuchVerbX"]), b"-ERR unknown command 'NoSuchVerbX'\r\n".to_vec());
 }
 
-/// The extension verbs' arity guards, which the wire differential added
-/// and the dead-path atlas then reported as four new never-executed
-/// regions apiece: a branch written and not exercised is worse than the
-/// drift it was written to close.
+/// The extension verbs' arity guards, each exercised here.
 ///
 /// The server's arity for both is -4 (a minimum of four), and it refuses a
 /// shorter call in Redis's words before it looks at the catalog. These
@@ -201,17 +198,9 @@ const NOT_KEYSPACE: &[&str] = &["ECHO", "PING", "PUBLISH"];
 /// Every verb this facade dispatches has an OP_TABLE row, or is named
 /// above as having no keyspace semantics to record.
 ///
-/// Nothing held this direction. Every check around the registry starts
-/// FROM it — each SERVER row must have a dispatch literal, each ledgered
-/// gap must still be a hole — so a verb BOTH surfaces implement and the
-/// registry never heard of was invisible to all of them at once.
-///
-/// `HPTTL` was exactly that: documented in VERB_META, dispatched by the
-/// server's `dispatch_collections.rs` and by this crate's `hash.rs`,
-/// sibling to four hash-TTL verbs that all have rows — and absent from
-/// OP_TABLE, therefore outside the notify-class check, the replay check
-/// and the surface-versus-dispatch check together. Found by asking the
-/// question from the facade's side instead of the registry's.
+/// The other checks around the registry start from it, so a verb both
+/// surfaces implement and the registry lacks would escape them all; this
+/// one starts from the facade's dispatch list instead.
 #[test]
 fn every_dispatched_verb_is_in_the_registry_or_named_as_outside_it() {
     use kevy_resp::ops_table::OP_TABLE;

@@ -398,8 +398,7 @@ impl Store {
 }
 
 /// Parity manifest: command names `AtomicAllShards` implements.
-/// MUST stay identical to `ops_atomic::ATOMIC_OPS` (the two ctxs
-/// drifted before — zscore was missing here).
+/// Must stay identical to `ops_atomic::ATOMIC_OPS`; a test compares them.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const ATOMIC_ALL_OPS: &[&str] = &[
     "SET",

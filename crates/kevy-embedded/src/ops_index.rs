@@ -53,14 +53,14 @@ pub type FieldSpans = (Vec<u8>, Vec<(u32, u32)>);
 pub type HighlightedHit = (Vec<u8>, f64, Vec<FieldSpans>);
 
 // `idx_match_with`, its clause options and the span-mapping helper live
-// in a child module to keep this file under the 500-LOC ceiling; the
-// text-index specifics — declaring a multi-field one, and gathering the
-// corpus statistics a global BM25 scores against — live in another.
+// in a child module; the text-index specifics — declaring a multi-field
+// one, and gathering the corpus statistics a global BM25 scores
+// against — live in another.
 #[cfg(feature = "text")]
 #[path = "ops_index_highlight.rs"]
 pub(crate) mod highlight;
 
-// The clause-carrying scalar query (capacity arc G1) and the
+// The clause-carrying scalar query and the
 // [`ValueFilter`] predicate shape it shares with MATCH — independent of
 // the `text` feature: a range index filters fine without a tokenizer.
 #[path = "ops_index_claused.rs"]
@@ -113,7 +113,7 @@ pub(crate) fn built(b: kevy_index::IndexSpecBuilder) -> KevyResult<IndexSpec> {
 
 /// Store-level index state: catalog + a version stamp the per-shard
 /// segment lists sync against, and each declared path's usage cell
-/// (the refusal log's dual — reclaim-face raw material).
+/// (how often each path serves, beside the log of what was refused).
 #[derive(Debug, Default)]
 pub(crate) struct IndexReg {
     pub(crate) catalog: RwLock<(u64, Catalog)>,
@@ -218,8 +218,7 @@ impl Store {
     /// Admit `spec` and build it on every shard; the caller records the
     /// change ([`Self::catalog_change`]).
     pub(crate) fn register_spec(&self, spec: IndexSpec) -> KevyResult<()> {
-        // Tiering floor refusal: body in
-        // `ops_index_sync::tier_floor_check` (500-LOC rule).
+        // Tiering floor refusal.
         #[cfg(all(feature = "tier", not(target_arch = "wasm32")))]
         crate::ops_index_sync::tier_floor_check(&self.shards)?;
         {

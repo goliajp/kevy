@@ -39,8 +39,8 @@ pub(super) fn dispatch(s: &Store, up: &[u8], argv: &[Vec<u8>], out: &mut Vec<u8>
     true
 }
 
-/// `IDX.ADVISE` — `[count, name, advice]` rows matching the server's
-/// Local handler: refusal families most-refused first, then the
+/// `IDX.ADVISE` — `[count, name, advice]` rows, as the server's local
+/// handler answers: refusal families most-refused first, then the
 /// never-hit drop suggestions.
 fn cmd_idx_advise(s: &Store, out: &mut Vec<u8>) {
     let rows = s.idx_advise();
@@ -53,7 +53,7 @@ fn cmd_idx_advise(s: &Store, out: &mut Vec<u8>) {
     }
 }
 
-// ---- shared codecs (server `cmd_index_query::wire` shapes) -----------
+// shared codecs, in the server's `cmd_index_query::wire` shapes
 
 pub(super) fn hex(b: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(b.len() * 2);
@@ -104,13 +104,10 @@ pub(super) fn no_such_index(out: &mut Vec<u8>, name: &[u8]) {
 /// The server's wording for a call with too few arguments, verbatim:
 /// `ERR wrong number of arguments for 'idx.query' command`.
 ///
-/// `badargs` below is for arguments that are PRESENT and wrong — a shape
-/// that will not parse, a range that will not read. The two were one
-/// message until the wire differential harness put the server and this
-/// facade side by side on the same argv and found them answering the same
-/// mistake in two different sentences. `dispatch_argv` is what
-/// every language binding is built on, so a binding user and a server user
-/// were being told different things about the same typo.
+/// `badargs` below is for arguments that are present and wrong — a shape
+/// that will not parse, a range that will not read. Both say what the
+/// server says, so a binding user (every binding goes through
+/// `dispatch_argv`) and a server user read the same sentence.
 pub(super) fn arity_err(out: &mut Vec<u8>, verb: &str) {
     encode_error(
         out,

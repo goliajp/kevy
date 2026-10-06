@@ -1,8 +1,8 @@
-//! The value log's compression accounting, split from `info.rs` for the
-//! file-length rule.
+//! The value log's compression accounting.
 
 /// The value log's compression accounting, summed across shards; field
-/// names mirror the last four lines of the server's `INFO # Tiering`.
+/// names are the four `vlog_*` compression lines of the server's
+/// `INFO # Tiering`.
 /// Payload plus frame headers against raw bytes is the ratio; the
 /// dictionaries are memory, one per vlog file.
 /// # Examples

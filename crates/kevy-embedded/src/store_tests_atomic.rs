@@ -224,8 +224,8 @@ fn atomic_full_surface_write_and_read() {
     assert_eq!(s.exists(&[b"idx:cat:old"]).unwrap(), 0);
 }
 
-/// Same surface exists on the all-shards ctx (parity guard: the two
-/// ctxs drifted before — zscore was missing from AtomicAllShards).
+/// Same surface exists on the all-shards ctx (the two must offer the same
+/// operations).
 #[test]
 fn atomic_all_shards_full_surface() {
     let s = s();
@@ -438,9 +438,8 @@ fn atomic_ok_still_commits() {
     assert_eq!(s.get(b"k").unwrap().as_deref(), Some(&b"v1"[..]));
 }
 
-// ---- collection reads inside a transaction --------------------------------
-// A consumer reshaped an entire keyspace from sets to hashes because a set
-// could be written inside a transaction but never read back inside one.
+// collection reads inside a transaction: what a transaction can write, it
+// can read back
 
 #[test]
 fn atomic_can_enumerate_a_set_it_is_deleting_from() {

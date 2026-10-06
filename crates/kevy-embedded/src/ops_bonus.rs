@@ -31,8 +31,7 @@ impl Store {
     /// **absolute** `PEXPIREAT` deadline (not the relative `ttl`) so the key
     /// expires at the same wall-clock instant after a restart — a relative
     /// `PEXPIRE` would be re-anchored to replay-time, resetting the TTL to a
-    /// fresh full duration on every restart (seen as a production
-    /// incident: cache keys never expired across restarts).
+    /// fresh full duration on every restart.
     /// The value and its TTL change under one lock, so no other thread sees
     /// the value without its TTL. The AOF gets the server's shape: `SET key
     /// value PX ms` carries the TTL in the value's own frame, so a crash

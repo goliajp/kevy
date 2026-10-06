@@ -1,6 +1,6 @@
-//! Clause-carrying MATCH for the embedded API, split from
-//! `ops_index.rs` for the 500-LOC house rule. A `#[path]` child module,
-//! so it reaches `Store`'s crate-private index methods and fields.
+//! Clause-carrying MATCH for the embedded API. A `#[path]` child of
+//! `ops_index.rs`, so it reaches `Store`'s crate-private index methods
+//! and fields.
 
 use kevy_index::IndexSpec;
 
@@ -292,8 +292,6 @@ impl Store {
         Ok(Some((pos, spec.values()[pos].ty)))
     }
 
-    /// One row's sort key: its stored value, in the order-preserving
-    /// encoding of that field's declared type.
     /// One row's sort key: its stored value from a hot segment, or —
     /// for a cold hit — from its frozen doc record.
     fn stored_order_key(
@@ -456,8 +454,6 @@ fn finish_buckets(buckets: Vec<Vec<RawBucket>>) -> Vec<FacetCounts> {
 
 /// Fold one live segment's answer into the running union: each hit with its
 /// highlight spans, each facet's raw buckets into the matching accumulator.
-///
-/// Split from `gather_hits` for the 50-line rule.
 fn absorb_live(
     r: kevy_text::FacetedMatches,
     ts: &kevy_text::TextSegment,

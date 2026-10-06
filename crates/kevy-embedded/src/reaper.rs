@@ -1,11 +1,11 @@
-//! Background TTL reaper + non-blocking AOF auto-rewrite. Split out of
-//! `store.rs` to keep it under the 500-LOC house cap; operates on the shared
-//! [`Inner`] state via the same mutex the public `Store` methods use.
+//! Background TTL reaper + non-blocking AOF auto-rewrite; operates on each
+//! shard's [`Inner`] through the same `RwLock` the public `Store` methods
+//! use.
 
 // A discarded fsync. A transient failure self-heals — `dirty` stays
 // set and the next tick retries — but a persistent one (full disk,
 // read-only remount, EIO) means `appendfsync everysec` has quietly
-// become "never" with nothing saying so. Open question §2.
+// become "never" with nothing saying so.
 #![cfg_attr(
     feature = "persist",
     expect(
@@ -263,7 +263,7 @@ fn tick_aof(_: &mut Inner) -> TickSync {}
 
 /// **Non-blocking** auto-`BGREWRITEAOF`. Three phases bracket the lock so the
 /// slow disk write happens with the lock *released* — application writes keep
-/// flowing during the rewrite (feedback #2 "维护黑洞").
+/// flowing during the rewrite.
 ///
 /// Phase 1 (locked): decide + `begin_concurrent_rewrite` — serialize the
 /// keyspace to memory and start teeing live appends into a diff buffer.

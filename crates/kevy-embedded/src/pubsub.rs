@@ -7,8 +7,8 @@
 //! [`Subscription::recv`] / [`Subscription::recv_timeout`] /
 //! [`Subscription::try_recv`].
 //!
-//! The bus lives inside `Inner` and is reached only under the embedded
-//! mutex; per-publish we clone the matching senders out, drop the lock,
+//! The bus lives inside shard 0's `Inner` and is reached only under that
+//! shard's lock; per-publish we clone the matching senders out, drop the lock,
 //! then `send()` — so a slow receiver can't stall publishes on unrelated
 //! channels.
 
@@ -33,9 +33,8 @@ use crate::store::Inner;
 /// network clients receive, so a consumer handles either source alike.
 pub use kevy_resp::PubsubEvent;
 
-// `BusEntry` + `PubsubBus` live in [`crate::pubsub_bus`] — split out so
-// this file stays under the 500-LOC house rule. Re-exported below so
-// `crate::store::Inner` keeps its existing `pubsub::PubsubBus` import.
+// `BusEntry` + `PubsubBus` live in [`crate::pubsub_bus`], re-exported so
+// `crate::store::Inner` imports them as `pubsub::PubsubBus`.
 pub(crate) use crate::pubsub_bus::PubsubBus;
 
 /// A handle to one subscription — owns the receive end of the bus channel.
@@ -75,7 +74,6 @@ pub(crate) use crate::pubsub_bus::PubsubBus;
 /// assert_eq!(s.publish(b"news", b"again"), 0);
 /// # Ok::<(), kevy_embedded::KevyError>(())
 /// ```
-#[allow(missing_debug_implementations)]
 pub struct Subscription {
     inner: Arc<RwLock<Inner>>,
     // Keeps the AOF/reaper alive as long as a Subscription does — so
@@ -114,7 +112,7 @@ impl Subscription {
 
     /// Clone of the inbound `Sender`. Used both for ack frames (Subscribe /
     /// Unsubscribe / ...) and to register a sender clone inside
-    /// `PubsubBus`. Calling this acquires the sender lock briefly (~20 ns).
+    /// `PubsubBus`. Calling this acquires the sender lock briefly.
     fn sender_clone(&self) -> Sender<PubsubEvent> {
         self.sender.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }

@@ -1,7 +1,5 @@
 //! Write-path index maintenance — the `commit_write` hook body plus
-//! the catalog↔shard segment-list reconciliation (split out of
-//! `ops_index.rs` to keep it under the 500-LOC project ceiling;
-//! behaviour unchanged).
+//! the catalog↔shard segment-list reconciliation.
 
 use kevy_index::{AggRow, IndexKind, IndexSpec, Segment};
 
@@ -10,9 +8,7 @@ use crate::ops_index::{IndexReg, ShardSegs};
 impl ShardSegs {
     /// Σ approximate heap bytes of this shard's index segments, every
     /// kind — the tier's `reserved_bytes` floor feed. Served from the
-    /// generation cache: an idle store recomputes nothing (—
-    /// the walk behind this sum was a consumer's measured 300-500× idle
-    /// CPU term).
+    /// generation cache: an idle store recomputes nothing.
     #[cfg(all(feature = "tier", not(target_arch = "wasm32")))]
     pub(crate) fn reserved_bytes(&mut self) -> u64 {
         if !self.stats_dirty {
@@ -415,8 +411,8 @@ pub(crate) fn reset_all_segs(shard_segs: &mut ShardSegs) {
 }
 
 /// EXACT written-key walk per verb shape (the logged effect argv is a
-/// closed set — new effect verbs must be added here; the parity test
-/// in `store_tests_index.rs` pins the list).
+/// closed set — new effect verbs must be added here). Views use it to
+/// find the rows a write touched.
 pub(crate) fn each_written_key_pub(verb: &[u8], parts: &[&[u8]], f: impl FnMut(&[u8])) {
     each_written_key(verb, parts, f);
 }

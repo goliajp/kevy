@@ -2,12 +2,10 @@
 //! plus the pub/sub `publish` / `subscribe` / `psubscribe` entry points.
 //!
 //! All of these are thin facades over `kevy_store::Store` (the keyspace)
-//! and `pubsub::PubsubBus` (the in-process bus); they hold the embedded
-//! mutex for the duration of the underlying call, then drop it. AOF
+//! and `pubsub::PubsubBus` (the in-process bus); they hold the key's shard
+//! lock for the duration of the underlying call, then drop it. AOF
 //! logging + post-write eviction sweep run via `commit_write` from
-//! `store.rs`. Behaviour and ABI are unchanged from the original
-//! single-file layout — this module only exists to keep `store.rs` under
-//! the 500-LOC cap.
+//! `store.rs`.
 
 use crate::KevyResult;
 use std::time::Duration;
@@ -18,9 +16,6 @@ use crate::pubsub::Subscription;
 use crate::store::ensure_writable;
 use crate::store::{Store, commit_write, store_err};
 
-// wasm has no replica runner, so the read-only guard is unconditionally a
-// no-op. Mirrors `replica_glue::ensure_writable`'s signature so the rest of
-// this file is target-agnostic.
 impl Store {
     // ---- string ops -----------------------------------------------------
 
@@ -178,7 +173,8 @@ impl Store {
         self.wshard(key).store.pttl(key)
     }
 
-    /// `TYPE key` — `"string"`, `"hash"`, `"list"`, `"set"`, `"zset"`, or `"none"`.
+    /// `TYPE key` — `"string"`, `"hash"`, `"list"`, `"set"`, `"zset"`,
+    /// `"stream"`, `"array"`, or `"none"`.
     pub fn type_of(&self, key: &[u8]) -> &'static str {
         self.wshard(key).store.type_of(key)
     }
@@ -449,9 +445,7 @@ impl Store {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────
 // Shared list/set push + list pop helpers. `&Store` so we can lock + AOF-log.
-// ─────────────────────────────────────────────────────────────────────────
 
 fn push_helper<F>(
     s: &Store,

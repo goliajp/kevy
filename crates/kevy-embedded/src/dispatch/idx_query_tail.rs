@@ -1,7 +1,6 @@
 //! The optional clause tail every `IDX.QUERY` shape shares — `LIMIT`,
-//! `CURSOR`, `FIELDS`, and the MATCH-only clauses. Split from
-//! `idx_query.rs` for the 500-LOC house rule (a `#[path]` child, so the
-//! dispatch keeps reaching it directly).
+//! `CURSOR`, `FIELDS`, and the MATCH-only clauses (a `#[path]` child of
+//! `idx_query.rs`, so the dispatch reaches it directly).
 
 /// One parsed clause tail. `highlight` is `None` unless the query asked
 /// for it; `Some(empty)` means every field.
@@ -19,8 +18,8 @@ pub(super) struct Tail {
     pub(super) scope: Vec<Vec<u8>>,
     /// `FILTER …`: non-scoring predicates over stored values, ANDed.
     /// Owned here because the borrowed form the store takes points at
-    /// them. Shared by MATCH and — since the capacity arc's G1 — the
-    /// scalar RANGE/EQ shapes, so the clause set is feature-independent.
+    /// them. Shared by MATCH and the scalar RANGE/EQ shapes, so the
+    /// clause set is feature-independent.
     pub(super) filters: Vec<FilterClause>,
     /// `SORT <field> ASC|DESC`: select by a stored value rather than by
     /// score.

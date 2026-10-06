@@ -14,7 +14,7 @@
 //! dispatcher and compares the wire bytes.
 //!
 //! The read-only listener whitelist (`listener/verbs.rs`) is a
-//! separate, intentionally narrower surface and stays untouched.
+//! separate, narrower surface.
 
 mod args;
 mod bitmap;

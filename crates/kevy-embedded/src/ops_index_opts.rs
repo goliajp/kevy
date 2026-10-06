@@ -1,7 +1,7 @@
 //! The optional clauses an embedded index query carries — the in-process
 //! twin of the wire's `FILTER` / `SORT` / `DISTINCT` / `FACET` / `OFFSET`
 //! (and, for text MATCH, `HIGHLIGHT` / `TYPO` / `IN`). A `#[path]` child
-//! of `ops_index.rs`, split out for the 500-LOC house rule.
+//! of `ops_index.rs`.
 
 use kevy_index::SortOrder;
 

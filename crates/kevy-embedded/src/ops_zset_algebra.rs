@@ -1,13 +1,11 @@
 //! zset algebra facades (Redis 6.2): `ZINTERSTORE` / `ZUNIONSTORE` /
 //! `ZDIFFSTORE` / `ZINTERCARD`, plus the set-algebra `*STORE` forms
-//! (`SINTERSTORE` / `SUNIONSTORE` / `SDIFFSTORE`) that 1.6.0 shipped
-//! only as reads.
+//! (`SINTERSTORE` / `SUNIONSTORE` / `SDIFFSTORE`).
 //!
 //! Locking: sources are read under their own shard locks sequentially,
 //! then `dst` is written under its shard lock — same non-atomic
 //! window as [`Store::copy`] (a concurrent writer between the reads
-//! and the store can be observed). For a fully atomic combination use
-//! the same ops inside [`Store::atomic_all_shards`].
+//! and the store can be observed).
 //!
 //! AOF: the **effect** is logged (`DEL dst` + plain `ZADD`/`SADD` of
 //! the result), never the combination — deterministic on replay and

@@ -388,9 +388,8 @@ impl Store {
     }
 
     // Durability methods (`rewrite_aof`, `save_snapshot`) live in
-    // `crate::store_persist` to keep this file under the 500-LOC
-    // project ceiling.
-    // Data-type methods live in `crate::ops` / `crate::info`.
+    // `crate::store_persist`; data-type methods in `crate::ops` /
+    // `crate::info`.
 
     /// Crate-internal: clone shard 0's handle for a `Subscription`'s bus.
     pub(crate) fn inner_handle(&self) -> Arc<RwLock<Inner>> {
@@ -440,11 +439,6 @@ impl Store {
 
     /// Run `f` over every shard's write guard, summing a `usize` (DBSIZE etc.).
     pub(crate) fn sum_shards<F: Fn(&mut Inner) -> usize>(&self, f: F) -> usize {
-        self.shards.iter().map(|s| f(&mut lock_write(s))).sum()
-    }
-
-    /// Run `f` over every shard's write guard, summing a `u64`.
-    pub(crate) fn sum_shards_u64<F: Fn(&mut Inner) -> u64>(&self, f: F) -> u64 {
         self.shards.iter().map(|s| f(&mut lock_write(s))).sum()
     }
 

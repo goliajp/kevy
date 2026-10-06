@@ -117,10 +117,6 @@ fn cmd_list(s: &Store, out: &mut Vec<u8>) {
     }
 }
 
-/// `TABLE.VERIFY name [SINCE unix-ms]` — per compiled index the IDX.VERIFY
-/// counters led by the index name, then the spot-check pair, then with
-/// `SINCE` the freshness row (the server's exact reply shape; embedded
-/// builds are synchronous, so never BUILDING).
 /// One index's ten counts, flattened into the order `LABELS` names them.
 ///
 /// The array and the label list are two halves of one table and are zipped
@@ -150,6 +146,10 @@ fn index_counts(per_index: Vec<kevy_index::IndexVerify>) -> Vec<(Vec<u8>, [u64; 
         .collect()
 }
 
+/// `TABLE.VERIFY name [SINCE unix-ms]` — per compiled index the IDX.VERIFY
+/// counters led by the index name, then the spot-check pair, then with
+/// `SINCE` the freshness row (the server's exact reply shape; embedded
+/// builds are synchronous, so never BUILDING).
 fn cmd_verify(s: &Store, name: &[u8], since: Option<&[u8]>, out: &mut Vec<u8>) {
     const LABELS: [&[u8]; 10] = [
         b"entries",

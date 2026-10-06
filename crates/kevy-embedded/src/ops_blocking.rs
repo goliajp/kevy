@@ -1,6 +1,6 @@
 //! Embedded blocking pops (`blpop` / `brpop` / `bzpopmin`).
 //!
-//! Design (the park-wait note, per ROADMAP):
+//! Design:
 //! - One process-wide [`Blocker`] per store: a wake **generation**
 //!   under a mutex + condvar, plus an atomic waiter count.
 //! - **Writers** (every `commit_write`) check `waiters` with a single

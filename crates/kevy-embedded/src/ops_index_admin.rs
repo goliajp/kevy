@@ -1,5 +1,5 @@
 //! The read-only index admin surface (stats and enumeration). A
-//! `#[path]` child of `ops_index.rs`, split under the 500-LOC rule.
+//! `#[path]` child of `ops_index.rs`.
 
 use kevy_index::{IndexKind, IndexSpec};
 

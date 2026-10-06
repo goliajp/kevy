@@ -6,8 +6,8 @@
 //! `INCR` form as `ZADD key <new-absolute-score> member`). A
 //! conditional verb replayed against divergent state (a replica
 //! applying frames onto snapshot-loaded state) could veto differently
-//! and diverge; the absolute form is deterministic. Same lesson as
-//! the SPOP→SREM propagation fix (log the effect, not the verb).
+//! and diverge; the absolute form is deterministic (log the effect, not
+//! the verb).
 
 use crate::KevyResult;
 

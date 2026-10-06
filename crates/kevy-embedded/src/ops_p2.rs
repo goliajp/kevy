@@ -143,8 +143,7 @@ impl Store {
     }
 
     /// `ZRANGEBYSCORE key min max LIMIT offset count` — score-range
-    /// read with pagination (closes the embedded LIMIT gap —
-    /// the server parser always had it).
+    /// read with pagination.
     pub fn zrange_by_score_limit(
         &self,
         key: &[u8],

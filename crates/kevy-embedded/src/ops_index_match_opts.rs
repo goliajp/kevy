@@ -1,5 +1,4 @@
-//! The text MATCH clause set, [`MatchOpts`]. Split from
-//! `ops_index_opts.rs` for the 500-LOC house rule; a `#[path]` child of
+//! The text MATCH clause set, [`MatchOpts`]. A `#[path]` child of
 //! `ops_index.rs`.
 
 use kevy_index::SortOrder;

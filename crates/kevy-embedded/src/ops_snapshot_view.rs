@@ -5,7 +5,7 @@
 //! deterministic-order discipline as `atomic_all_shards`, so the two
 //! can't deadlock against each other), every shard's O(n)-shallow
 //! view is collected inside that single window, then the locks drop.
-//! Writers block only for the collection (~8 ns/entry), not for the
+//! Writers block only for the collection, not for the
 //! caller's subsequent iteration.
 //!
 //! The primary consumer: rebuilding derived state after a

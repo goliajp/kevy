@@ -10,8 +10,7 @@
 //! suffix is not a column, the catalog withholds the advice, exactly
 //! as the wire face does. And the text MATCH clause surface does not
 //! feed the log yet — its unstored-field refusals belong to a text
-//! declaration form the advice renderer does not speak (the
-//! autodeclare RFC's slice b).
+//! declaration form the advice renderer does not speak.
 
 use std::sync::PoisonError;
 

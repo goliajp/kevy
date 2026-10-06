@@ -1,7 +1,7 @@
 //! Index reads for [`AtomicAllShards`].
 //!
-//! A consumer asked to check uniqueness inside a transaction against a
-//! declared index instead of a parallel set of claim keys. Claim keys
+//! Checking uniqueness inside a transaction against a declared index
+//! replaces a parallel set of claim keys. Claim keys
 //! are a second source of truth that has to be reconciled at boot; an
 //! index is derived by construction and cannot drift.
 //!

@@ -50,14 +50,9 @@ impl Store {
     }
 
     /// `MGET key [key ...]` — return `Some(value)` per requested key
-    /// that's present, `None` per absent / wrong-type.
-    ///
-    /// The wrong-type half of that sentence was prose only: the read
-    /// propagated the store's `WrongType` with `?`, so one list among
-    /// the keys turned the whole call into an error. Redis returns nil
-    /// for a key that does not hold a string and never errors here —
-    /// which is what the server's gather already did, and how the two
-    /// surfaces came to disagree in `differential_wire_vs_embedded`.
+    /// that's present, `None` per absent / wrong-type key: as Redis, a
+    /// key that does not hold a string reads as nil rather than failing
+    /// the call.
     pub fn mget(&self, keys: &[&[u8]]) -> KevyResult<Vec<Option<Vec<u8>>>> {
         let mut out = Vec::with_capacity(keys.len());
         self.mget_with(keys.iter().copied(), |v| out.push(v.map(<[u8]>::to_vec)))?;
@@ -111,8 +106,7 @@ impl Store {
     /// (single lock cycle on the owning shard). Returns the value;
     /// `None` when absent. AOF-logged as an absolute `PEXPIREAT` — a
     /// relative frame re-anchors on every replay, handing the key its
-    /// full TTL back at each restart (the incident class the absolute
-    /// form exists to prevent; this was its last relative holdout).
+    /// full TTL back at each restart.
     pub fn getex(&self, key: &[u8], ttl: Duration) -> KevyResult<Option<Vec<u8>>> {
         ensure_writable(self)?;
         let mut g = self.wshard(key);
@@ -257,13 +251,10 @@ impl Store {
         Ok(new_len)
     }
 
-    // ---- observability ----------------------------------------------
-
-    /// `Store::ping_us()` — return the round-trip duration of a
-    /// shard-0 read-lock acquire + release in **nanoseconds**, for
-    /// perfgate observability. Always returns immediately; the
-    /// duration reflects current shard-0 contention (= shorter when
-    /// idle, longer when many readers/writers compete).
+    /// The time, in nanoseconds, to take and release shard 0's write
+    /// lock: a probe of current contention (shorter when idle, longer
+    /// when many readers and writers compete). Returns as soon as the
+    /// lock is had.
     pub fn ping_ns(&self) -> u128 {
         let t = std::time::Instant::now();
         let _g = self.lock();

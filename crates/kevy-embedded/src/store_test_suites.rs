@@ -1,5 +1,4 @@
-//! Test-suite module declarations, split out of `store.rs` for the
-//! 500-LOC house rule. `#[path]` is relative to this file, which sits
+//! Test-suite module declarations. `#[path]` is relative to this file, which sits
 //! beside every suite it names, so the paths are unchanged.
 //!
 //! Suites reach shared helpers as `super::tests::tmp_dir` -- `super` is

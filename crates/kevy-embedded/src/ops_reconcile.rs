@@ -1,9 +1,8 @@
 //! Reconcile derived keys against the rows that imply them.
 //!
-//! A consumer asked for this: they had to write boot-time verification
-//! that rebuilds every derived key from the rows and diffs, and observed
-//! that everyone maintaining link or claim keys needs exactly the same
-//! thing and will write it slightly differently and slightly wrong.
+//! Boot-time verification that rebuilds every derived key from the rows
+//! and diffs is the same job for anyone maintaining link or claim keys;
+//! this does it once.
 //!
 //! The recipe it checks is `docs/cookbook.md` §21 — derived state as a
 //! pure function of the row. Pass that same function here and the

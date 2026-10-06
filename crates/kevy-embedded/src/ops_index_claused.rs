@@ -1,6 +1,6 @@
 //! The clause-carrying scalar query for the embedded API — `FILTER` /
-//! `SORT` / `DISTINCT` / `FACET` / `OFFSET` on Range/Unique indexes
-//! (the capacity arc's G1), plus [`ValueFilter`], the predicate shape
+//! `SORT` / `DISTINCT` / `FACET` / `OFFSET` on Range/Unique indexes,
+//! plus [`ValueFilter`], the predicate shape
 //! this surface shares with the text MATCH clauses. A `#[path]` child
 //! of `ops_index.rs`, feature-independent of `text`.
 
@@ -205,9 +205,9 @@ fn resolve(spec: &IndexSpec, opts: &ScalarQueryOpts<'_>) -> KevyResult<Resolved>
 }
 
 impl Store {
-    /// [`Store::idx_create`] with declared stored `VALUES` columns —
-    /// the scalar kinds' G1 capability (the catalog refuses the
-    /// declaration on kinds that carry no stored-value column).
+    /// [`Store::idx_create`] with declared stored `VALUES` columns, for
+    /// the scalar kinds (the catalog refuses the declaration on kinds
+    /// that carry no stored-value column).
     pub fn idx_create_with_values(
         &self,
         name: &[u8],
@@ -267,9 +267,7 @@ impl Store {
     }
 
     /// [`Store::idx_count`] with `FILTER` applied — the total a
-    /// claused query's pages would reach, materializing nothing. The
-    /// consumer shape this closes: counting a filtered axis used to
-    /// mean fetching every page and taking its length.
+    /// claused query's pages would reach, materializing nothing.
     pub fn idx_count_claused(
         &self,
         name: &[u8],

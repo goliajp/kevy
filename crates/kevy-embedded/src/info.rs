@@ -9,8 +9,8 @@ use crate::store::Store;
 
 pub use crate::info_compression::KevyTierCompression;
 
-/// Snapshot of a store's runtime counters, returned by [`Store::info`]. A
-/// cheap aggregate (one mutex lock); fields mirror the individual accessors.
+/// Snapshot of a store's runtime counters, returned by [`Store::info`]: one
+/// shared lock per shard; fields mirror the individual accessors.
 ///
 /// ```
 /// let s = kevy_embedded::Store::open(kevy_embedded::Config::default())?;
@@ -118,8 +118,8 @@ pub struct KevyInfo {
     pub tiering: Option<KevyTierInfo>,
 }
 
-/// The `# Tiering` gauge set (B12) — summed across shards; field names
-/// mirror the server's `INFO # Tiering` section one-to-one.
+/// The `# Tiering` gauge set, summed across shards: a subset of the
+/// server's `INFO # Tiering` section, under the same field names.
 ///
 /// ```
 /// let s = kevy_embedded::Store::open(kevy_embedded::Config::default())?;
@@ -344,20 +344,20 @@ pub struct KevyTierInfo {
 
 impl Store {
     /// One-shot snapshot of the store's introspection counters. See
-    /// [`KevyInfo`]. Takes the embedded mutex once; safe to call from a
-    /// health endpoint.
+    /// [`KevyInfo`]. Takes each shard's shared lock, so it does not stall
+    /// writers; safe to call from a health endpoint.
     pub fn info(&self) -> KevyInfo {
         KevyInfo {
-            keys: self.sum_shards(|i| i.store.dbsize()),
-            used_memory: self.sum_shards_u64(|i| i.store.used_memory()),
+            keys: self.sum_shards_read(|i| i.store.dbsize()),
+            used_memory: self.sum_shards_u64_read(|i| i.store.used_memory()),
             #[cfg(feature = "persist")]
             aof_bytes: self
-                .sum_shards_u64(|i| i.aof.as_ref().map_or(0, kevy_persist::Aof::size_bytes)),
+                .sum_shards_u64_read(|i| i.aof.as_ref().map_or(0, kevy_persist::Aof::size_bytes)),
             #[cfg(not(feature = "persist"))]
             aof_bytes: 0,
-            expire_pending: self.sum_shards(|i| i.store.ttl_pending_count()),
-            evictions: self.sum_shards_u64(|i| i.store.evictions_total()),
-            expired_keys: self.sum_shards_u64(|i| i.store.expired_keys_total()),
+            expire_pending: self.sum_shards_read(|i| i.store.ttl_pending_count()),
+            evictions: self.sum_shards_u64_read(|i| i.store.evictions_total()),
+            expired_keys: self.sum_shards_u64_read(|i| i.store.expired_keys_total()),
             tiering: self.tier_info(),
         }
     }

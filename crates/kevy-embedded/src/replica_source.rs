@@ -121,8 +121,8 @@ impl ReplicaSource {
 
     /// Append one mutation argv to the backlog. Called from
     /// `commit_write` whenever the local store applies a mutation.
-    /// Cheap (one mutex lock + small Vec push); cement layer is
-    /// expected to hold this lock briefly.
+    /// Cheap (one mutex lock + small Vec push); callers hold this lock
+    /// briefly.
     ///
     /// Today `commit_write` pushes via the shared
     /// `Arc<Mutex<ReplicationSource>>` cloned into every
@@ -280,9 +280,7 @@ fn handshake_and_prepare(
     // perfectly healthy replica gets its connection closed and sees
     // EOF where the +ACK should be. Setting a read timeout does not
     // help a non-blocking socket; the timeout only means anything once
-    // the socket blocks. Darwin-only and load-dependent, which is how
-    // `writer_restart_generation_fence_ships_instead_of_aliasing`
-    // failed on the macOS runner while passing everywhere else.
+    // the socket blocks. Darwin-only and load-dependent.
     if stream.set_nonblocking(false).is_err() {
         return None;
     }
@@ -421,9 +419,8 @@ pub(crate) fn freeze_and_serialize(shards: &crate::store::Shards) -> (Vec<u8>, u
         }
     }
     let mut payload = Vec::new();
-    // Serialize the whole snapshot into memory first, matching the
-    // server pump's posture (streaming straight to the socket is a
-    // follow-up on both ends).
+    // Serialize the whole snapshot into memory first, as the server's
+    // pump does.
     let all = Multi(&views);
     let image = kevy_persist::WithAux::new(&all, aux.as_ref());
     let _ = kevy_persist::write_snapshot_to(&image, &mut payload);

@@ -52,7 +52,7 @@ vector = ["index", "dep:kevy-vector"]
 replicate = ["persist", "dep:kevy-replicate", "kevy-replicate/secure", "dep:kevy-noise", "dep:kevy-crypto"]
 # Read-only RESP listener (ops tooling against a live embedded store).
 listener = []
-# Transparent tiering (capacity arc): `with_tier_budget` + the cold
+# Transparent tiering: `with_tier_budget` + the cold
 # value log under `<data_dir>/tier/`. Needs `persist` (a disk dir);
 # wasm / mem:// stores reject the config at open. kevy-sys provides
 # the memory-bound probe behind the `auto` / percent budget forms.

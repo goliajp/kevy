@@ -14,8 +14,7 @@
 //! double-apply (the next handshake resumes from the last applied
 //! offset, and on a gap the primary ships a snapshot).
 //!
-//! Scope: single-URL upstream = single primary shard. Multi-shard
-//! mirroring (N URLs, one runner per shard) is a follow-up.
+//! Scope: single-URL upstream = single primary shard.
 
 // Teardown. `join` returns whatever the thread panicked with, and the
 // thread is already being abandoned; `shutdown` on a socket the peer
@@ -63,24 +62,15 @@ pub(crate) struct ReplicaRunner {
     /// ramped to during a prior connect failure.
     force_reconnect: Arc<AtomicBool>,
     join: Mutex<Option<JoinHandle<()>>>,
-    /// Last applied frame offset + 1 (== expected next offset). Read
-    /// by `INFO replication` / `kevy_metric::ReplicationLag` follow-ups.
-    /// Allow-dead-code until an e2e consumer wires the reader through
-    /// the public `Store` API.
-    #[allow(dead_code)]
+    /// Last applied frame offset + 1 (== expected next offset): where a
+    /// reconnect resumes, reset when the upstream changes.
     pub(crate) applied_offset: Arc<AtomicU64>,
-    /// `true` while the runner is connected + post-handshake. Drops to
-    /// `false` on disconnect, flips back when the next connect
-    /// succeeds. Same dead-code allowance as `applied_offset`.
-    #[allow(dead_code)]
-    pub(crate) link_up: Arc<AtomicBool>,
 }
 
 impl ReplicaRunner {
     /// Spawn the background thread. Never blocks: the first connect
     /// happens on the runner thread, not the caller. Returns
-    /// immediately; check [`Self::link_up`] to observe the first
-    /// successful handshake.
+    /// immediately.
     pub(crate) fn spawn(
         shards: Shards,
         upstream: String,
@@ -94,14 +84,12 @@ impl ReplicaRunner {
         let upstream_slot = Arc::new(Mutex::new(upstream));
         let force_reconnect = Arc::new(AtomicBool::new(false));
         let applied_offset = Arc::new(AtomicU64::new(0));
-        let link_up = Arc::new(AtomicBool::new(false));
 
         let stop_c = Arc::clone(&stop);
         let sock_c = Arc::clone(&sock_clone);
         let dialer = Dialer::new(Arc::clone(&upstream_slot), replica_id, keys);
         let force_c = Arc::clone(&force_reconnect);
         let offset_c = Arc::clone(&applied_offset);
-        let link_c = Arc::clone(&link_up);
 
         let join = thread::Builder::new()
             .name("kevy-embedded-replica".into())
@@ -113,7 +101,6 @@ impl ReplicaRunner {
                     sock_c,
                     force_c,
                     offset_c,
-                    link_c,
                     backoff_min,
                     backoff_max,
                 );
@@ -127,7 +114,6 @@ impl ReplicaRunner {
             force_reconnect,
             join: Mutex::new(Some(join)),
             applied_offset,
-            link_up,
         }
     }
 
@@ -186,7 +172,6 @@ fn run_loop(
     sock_clone: Arc<Mutex<Option<TcpStream>>>,
     force_reconnect: Arc<AtomicBool>,
     applied_offset: Arc<AtomicU64>,
-    link_up: Arc<AtomicBool>,
     backoff_min: Duration,
     backoff_max: Duration,
 ) {
@@ -211,7 +196,6 @@ fn run_loop(
                     &mut client,
                     &stop,
                     &sock_clone,
-                    &link_up,
                     &applied_offset,
                     &mut data_gen,
                 );
@@ -227,24 +211,20 @@ fn run_loop(
     }
 }
 
-/// One connected session: publish the socket clone + link-up flag,
-/// drain to disconnect, clear both.
-#[allow(clippy::too_many_arguments)]
+/// One connected session: publish the socket clone, drain to
+/// disconnect, clear it.
 fn run_session(
     shards: &Shards,
     client: &mut ReplicaClient,
     stop: &Arc<AtomicBool>,
     sock_clone: &Arc<Mutex<Option<TcpStream>>>,
-    link_up: &Arc<AtomicBool>,
     applied_offset: &Arc<AtomicU64>,
     data_gen: &mut u64,
 ) {
     if let Ok(s) = client.socket_handle() {
         *sock_clone.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(s);
     }
-    link_up.store(true, Ordering::Relaxed);
     drain_session(shards, client, stop, applied_offset, data_gen);
-    link_up.store(false, Ordering::Relaxed);
     *sock_clone.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
@@ -276,7 +256,7 @@ fn drain_session(
     while !stop.load(Ordering::Relaxed) {
         match client.next_event() {
             // Heartbeat: ack immediately (keeps the primary's
-            // slot fresh); embedded lag view rides a later train.
+            // slot fresh).
             Some(Ok(ReplicaEvent::Ping(tail))) => {
                 let _ = client.send_ack(client.expected_offset());
                 if tail.generation != 0 && tail.generation != ack_gen {
@@ -383,12 +363,9 @@ fn apply_frame(shards: &Shards, argv: &Argv) {
     // `Store::open_replica`.
 }
 
-/// Decode an accumulated snapshot payload into shard 0:
-/// single-URL upstream = single primary shard mirror, so the snapshot
-/// always loads into shard 0; the multi-shard upstream surface is a
-/// follow-up and will route each upstream shard's snapshot to its
-/// matching local shard. Returns `false` on decode error (caller drops
-/// the link).
+/// Decode an accumulated snapshot payload into the local shards, each
+/// shard keeping the keys it owns. Returns `false` on decode error
+/// (caller drops the link).
 fn load_snapshot_into_shards(shards: &Shards, payload: &[u8]) -> bool {
     let n = shards.len();
     let mut aux = None;

@@ -1,11 +1,7 @@
-//! Collection reads for [`AtomicAllShards`]. Split from
-//! `ops_atomic_all.rs` for the 500-LOC house rule; the single-shard
-//! twins live on `AtomicCtx` in `ops_atomic.rs`.
-//!
-//! A consumer reshaped an entire keyspace from sets to hashes because a
-//! set could be written inside a transaction but never read back inside
-//! one. These hold the shard write lock already, so there was never a
-//! consistency reason to withhold them.
+//! Collection reads for [`AtomicAllShards`]; the single-shard twins live
+//! on `AtomicCtx` in `ops_atomic.rs`. A transaction that can write a set
+//! can read it back: these hold the shard write lock already, so there
+//! is no consistency reason to withhold them.
 
 use super::AtomicAllShards;
 use crate::KevyResult;
@@ -14,7 +10,7 @@ use crate::store_glue::store_err;
 impl AtomicAllShards<'_> {
     // ---- collection reads --------------------------------------------
     // Mirror of `AtomicCtx`'s — see the note there. The parity manifests
-    // below are checked by a test because these two ctxs drifted before.
+    // below are checked by a test, so the two contexts keep the same reads.
 
     /// `SMEMBERS key`.
     pub fn smembers(&mut self, key: &[u8]) -> KevyResult<Vec<Vec<u8>>> {

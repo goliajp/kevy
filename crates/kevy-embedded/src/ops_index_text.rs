@@ -1,7 +1,7 @@
 //! Text-index specifics for the embedded API: declaring a multi-field
 //! text index, and gathering the corpus statistics a global BM25 scores
-//! against. Split from `ops_index.rs` for the 500-LOC house rule (a
-//! `#[path]` child module, so it reaches `Store`'s private fields).
+//! against. A `#[path]` child of `ops_index.rs`, so it reaches `Store`'s
+//! private fields.
 
 use kevy_index::{IndexKind, IndexSpec, ValType};
 

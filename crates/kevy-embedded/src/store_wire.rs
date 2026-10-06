@@ -1,5 +1,4 @@
-//! Open-time wiring helpers split from `store.rs` to honour the 500-LOC
-//! cap: replication bring-up (embed-as-replica runner + embed-as-writer
+//! Open-time wiring helpers: replication bring-up (embed-as-replica runner + embed-as-writer
 //! source + CDC feed), the blocking-pop waker, and the index/view
 //! registries. Each threads a shared handle into every shard's `Inner`
 //! once, at open, under that shard's write lock (reads of the handle

@@ -1,7 +1,6 @@
 //! The cold-aware halves of the scalar query surface: the windowed
 //! per-shard iterator and the range/count entry points that merge a
-//! windowed index's cold segments into the hot tree's answer. Split
-//! from `ops_index.rs` for the 500-LOC house rule.
+//! windowed index's cold segments into the hot tree's answer.
 
 use kevy_index::{Cursor, IndexSpec, IndexValue, Segment};
 

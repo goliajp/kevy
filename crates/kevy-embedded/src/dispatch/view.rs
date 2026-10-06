@@ -37,9 +37,8 @@ pub(super) fn dispatch(s: &Store, up: &[u8], argv: &[Vec<u8>], out: &mut Vec<u8>
 /// One leaf of a view tree: an index name, a shape, and the literals the
 /// shape needs — `RANGE min max` or `EQ value`.
 ///
-/// Split from `parse_tree` for the 50-line rule, at the boundary the function
-/// already had: everything above parses a node and recurses, everything
-/// here parses a leaf and does not.
+/// `parse_tree` parses a node and recurses; this parses a leaf and does
+/// not.
 fn parse_leaf(s: &Store, argv: &[Vec<u8>], i: usize) -> Result<(Tree, usize), &'static str> {
     let tok = argv.get(i).ok_or("ERR truncated view tree")?;
     let index = tok.to_vec();

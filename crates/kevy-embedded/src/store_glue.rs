@@ -1,5 +1,4 @@
-//! Shard-lock + AOF-commit glue split from `store.rs` (500-LOC rule).
-//! Import paths stay stable via the re-export in `store.rs`.
+//! Shard-lock + AOF-commit glue, re-exported from `store.rs`.
 
 use crate::KevyResult;
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};

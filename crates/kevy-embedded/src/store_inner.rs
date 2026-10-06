@@ -1,7 +1,5 @@
 //! The [`Store`]'s shared internals — per-shard [`Inner`], the
-//! last-clone [`DropGuard`], and the [`WeakStore`] handle (split out
-//! of `store.rs` to keep it under the 500-LOC project ceiling;
-//! behaviour unchanged).
+//! last-clone [`DropGuard`], and the [`WeakStore`] handle.
 
 // A discarded fsync. A transient failure self-heals — `dirty` stays
 // set and the next tick retries — but a persistent one (full disk,
