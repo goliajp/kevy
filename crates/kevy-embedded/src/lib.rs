@@ -126,6 +126,7 @@ mod ops_atomic_all;
 #[cfg(feature = "index")]
 mod ops_atomic_all_index;
 mod ops_atomic_all_reads;
+mod ops_atomic_txn;
 mod ops_bitmap;
 mod ops_blocking;
 mod ops_bonus;

@@ -15,13 +15,13 @@ use crate::KevyResult;
 use std::sync::RwLockWriteGuard;
 
 use crate::shard::shard_idx;
-use crate::store::{Inner, Store, commit_write, store_err};
+use crate::store::{Inner, Store, store_err};
 
 use crate::store::ensure_writable;
 
 /// One key's pre-transaction state, plus the shard it lives on.
 /// `None` prior = the key did not exist.
-type ShardUndoEntry = (usize, Vec<u8>, Option<(kevy_store::Value, Option<u64>)>);
+pub(crate) type ShardUndoEntry = (usize, Vec<u8>, Option<(kevy_store::Value, Option<u64>)>);
 
 /// Context handed to the `atomic_all_shards` closure body. Methods
 /// route to the right shard by hashing the key.
@@ -42,14 +42,14 @@ type ShardUndoEntry = (usize, Vec<u8>, Option<(kevy_store::Value, Option<u64>)>)
 pub struct AtomicAllShards<'a> {
     pub(crate) guards: Vec<RwLockWriteGuard<'a, Inner>>,
     /// (shard_idx, serialised RESP-frame parts) queued for AOF commit.
-    log: Vec<(usize, Vec<Vec<u8>>)>,
+    pub(crate) log: Vec<(usize, Vec<Vec<u8>>)>,
     /// `(shard_idx, key, prior)` captured on first touch; `None` prior
     /// means the key did not exist. See [`Store::atomic`] — same
     /// rollback contract, and worse to get wrong here because a
     /// rejected transaction would otherwise diverge several shards at
     /// once.
-    undo: Vec<ShardUndoEntry>,
-    touched: std::collections::HashSet<Vec<u8>>,
+    pub(crate) undo: Vec<ShardUndoEntry>,
+    pub(crate) touched: std::collections::HashSet<Vec<u8>>,
     /// The index catalog, for the transaction-scoped index reads in
     /// `ops_atomic_all_index.rs`. Held as a handle rather than reached
     /// through `Store` because those reads must use the guards above,
@@ -352,6 +352,7 @@ impl<'a> AtomicAllShards<'a> {
         pairs: &[(f64, &[u8])],
         flags: kevy_store::ZaddFlags,
     ) -> KevyResult<kevy_store::ZaddReport> {
+        self.snap(key);
         let i = self.idx(key);
         let rep = self.guards[i].store.zadd_flags(key, pairs, flags).map_err(store_err)?;
         if !rep.applied.is_empty() {
@@ -384,30 +385,15 @@ impl Store {
         body: impl FnOnce(&mut AtomicAllShards<'_>) -> KevyResult<R>,
     ) -> KevyResult<R> {
         ensure_writable(self)?;
-        // Take every shard's write lock in shard-index order
-        // (deterministic order avoids deadlock).
-        let guards: Vec<RwLockWriteGuard<'_, Inner>> =
-            self.shards.iter().map(|s| s.write().expect("lock poisoned")).collect();
-        let mut ctx = AtomicAllShards {
-            guards,
-            log: Vec::new(),
-            undo: Vec::new(),
-            touched: std::collections::HashSet::new(),
-            #[cfg(feature = "index")]
-            indexes: std::sync::Arc::clone(&self.indexes),
-        };
+        let mut ctx = AtomicAllShards::new(self, self.lock_all());
         let outcome = body(&mut ctx);
-        let log = std::mem::take(&mut ctx.log);
-        let undo = std::mem::take(&mut ctx.undo);
-        let r = match outcome {
-            Ok(r) => r,
-            Err(e) => {
-                rollback_all(&mut ctx.guards, undo);
-                return Err(e);
-            }
-        };
-        commit_group_all(&mut ctx.guards, log)?;
-        Ok(r)
+        ctx.finish(outcome)
+    }
+
+    /// Every shard's write lock, taken in shard-index order (one order
+    /// for every caller, so two transactions cannot deadlock).
+    pub(crate) fn lock_all(&self) -> Vec<RwLockWriteGuard<'_, Inner>> {
+        self.shards.iter().map(|s| crate::store_glue::lock_write(s)).collect()
     }
 }
 
@@ -445,52 +431,3 @@ pub(crate) const ATOMIC_ALL_OPS: &[&str] = &[
     "SCARD",
     "ZRANGEBYSCORE",
 ];
-
-/// Undo a rejected cross-shard transaction. See `Store::atomic`; reverse
-/// order so a key touched more than once lands on its earliest state.
-fn rollback_all(guards: &mut [RwLockWriteGuard<'_, Inner>], undo: Vec<ShardUndoEntry>) {
-    for (idx, key, prior) in undo.into_iter().rev() {
-        let g = &mut guards[idx];
-        match prior {
-            Some((value, ttl_ms)) => g.store.put_with_deadline(key, value, ttl_ms),
-            None => {
-                let k: &[u8] = &key;
-                g.store.del(&[k]);
-            }
-        }
-    }
-}
-
-/// Bracket and group-commit each shard's queued frames. The brackets make
-/// replay all-or-nothing at any size; the group makes `Fsync::Always`
-/// cost one sync per shard instead of one per frame.
-fn commit_group_all(
-    guards: &mut [RwLockWriteGuard<'_, Inner>],
-    log: Vec<(usize, Vec<Vec<u8>>)>,
-) -> KevyResult<()> {
-    #[cfg(feature = "persist")]
-    for g in guards.iter_mut() {
-        if let Some(aof) = g.aof.as_mut() {
-            aof.begin_group();
-        }
-    }
-    let mut commit = Ok(());
-    for (idx, parts) in log {
-        let g = &mut guards[idx];
-        let refs: Vec<&[u8]> = parts.iter().map(|v| v.as_slice()).collect();
-        commit = commit_write(g, &refs);
-        if commit.is_err() {
-            break;
-        }
-    }
-    #[cfg(feature = "persist")]
-    for g in guards.iter_mut() {
-        if let Some(aof) = g.aof.as_mut() {
-            let synced = aof.end_group().map_err(crate::KevyError::from);
-            if commit.is_ok() {
-                commit = synced;
-            }
-        }
-    }
-    commit
-}

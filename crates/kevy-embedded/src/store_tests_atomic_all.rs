@@ -106,3 +106,44 @@ fn atomic_all_works_on_single_shard_config() {
     assert_eq!(s.get(b"a").unwrap(), Some(b"1".to_vec()));
     assert_eq!(s.get(b"b").unwrap(), Some(b"2".to_vec()));
 }
+
+#[test]
+fn atomic_on_many_shards_writes_each_key_to_its_own_shard() {
+    let s = Store::open(Config::default().with_shards(4)).unwrap();
+    let keys: Vec<Vec<u8>> = (0..32).map(|i| format!("k{i}").into_bytes()).collect();
+    s.atomic(|tx| {
+        for k in &keys {
+            tx.set(k, b"v");
+        }
+        Ok(())
+    })
+    .unwrap();
+    // a key written into the wrong shard is not found under its own hash
+    for k in &keys {
+        assert_eq!(s.get(k).unwrap().as_deref(), Some(&b"v"[..]), "{k:?}");
+    }
+    assert_eq!(s.dbsize(), 32);
+}
+
+#[test]
+fn a_rejected_transaction_takes_back_its_flagged_zadd() {
+    let flags =
+        kevy_store::ZaddFlags::new(kevy_store::SetCondition::Always, kevy_store::ScoreCompare::Any)
+            .unwrap();
+    for shards in [1, 4] {
+        let s = Store::open(Config::default().with_shards(shards)).unwrap();
+        s.zadd(b"z", &[(1.0, b"m".as_slice())]).unwrap();
+        let out: crate::KevyResult<()> = s.atomic(|tx| {
+            tx.zadd_flags(b"z", &[(5.0, b"m".as_slice()), (2.0, b"n")], flags)?;
+            Err(crate::KevyError::InvalidInput("no".into()))
+        });
+        assert!(out.is_err());
+        let out: crate::KevyResult<()> = s.atomic_all_shards(|tx| {
+            tx.zadd_flags(b"z", &[(7.0, b"m".as_slice())], flags)?;
+            Err(crate::KevyError::InvalidInput("no".into()))
+        });
+        assert!(out.is_err());
+        assert_eq!(s.zscore(b"z", b"m").unwrap(), Some(1.0), "{shards} shards");
+        assert_eq!(s.zscore(b"z", b"n").unwrap(), None, "{shards} shards");
+    }
+}
