@@ -279,10 +279,24 @@ impl Store {
     /// Weight of `key` plus its share of the keyspace table (the
     /// table's bytes over its keys). Returns `None` when the key is absent
     /// or expired (no implicit reap).
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// let mut s = kevy_store::Store::new();
+    /// s.set(b"k", b"v".to_vec(), None, kevy_store::SetCondition::Always);
+    /// assert!(s.estimate_key_bytes(b"k").is_some());
+    /// s.set(b"gone", b"v".to_vec(), Some(Duration::from_millis(1)), kevy_store::SetCondition::Always);
+    /// std::thread::sleep(Duration::from_millis(5));
+    /// assert_eq!(s.estimate_key_bytes(b"gone"), None);
+    /// assert_eq!(s.estimate_key_bytes(b"absent"), None);
+    /// ```
     pub fn estimate_key_bytes(&self, key: &[u8]) -> Option<u64> {
         let share = self.map.footprint().div_ceil(self.map.len().max(1)) as u64;
         let slot = self.map.find_slot(key)?;
         let (k, e) = self.map.slot(slot)?;
+        if e.is_expired_at(crate::now_ns()) {
+            return None;
+        }
         let value = crate::entry_weight::value_weight(&e.value, self.map.aux(slot));
         Some(k.heap_bytes() as u64 + value + share)
     }
