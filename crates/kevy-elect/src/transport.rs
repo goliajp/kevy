@@ -121,8 +121,8 @@ impl PeerAddr {
 }
 
 /// Public handle to a running transport. Owns the orchestrator +
-/// listener + outbound worker threads. Dropping it signals stop
-/// and joins (best-effort within `JOIN_TIMEOUT`).
+/// listener + outbound worker threads. Dropping it signals the threads
+/// to stop; [`Transport::shutdown`] also waits for them.
 ///
 /// Two nodes on loopback; the replica learns the primary from its
 /// heartbeats:
@@ -365,8 +365,7 @@ impl Transport {
         self.shared.elector.lock().expect("elector lock").set_repl_offset(offset);
     }
 
-    /// Stop the transport. Joins all threads (with best-effort
-    /// timeout). Idempotent.
+    /// Stop the transport and wait for its threads to finish.
     ///
     /// ```
     /// # use std::net::{IpAddr, Ipv4Addr}; use std::time::{Duration, Instant};
