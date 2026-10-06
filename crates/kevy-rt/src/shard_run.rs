@@ -45,16 +45,17 @@ pub(crate) fn replay_dispatch<C: Commands, A: ArgvView + ?Sized>(
 }
 
 impl<C: Commands> Shard<C> {
-    /// Tell the command set the two things about this shard it cannot
-    /// otherwise learn: which shard it is, and where this runtime
-    /// writes.
-    ///
-    /// One method because both reactors need both, and two lines
-    /// repeated in two entry points is how the second one comes to be
-    /// missing the day a third is added.
+    /// Per-thread setup every reactor runs on its shard thread before the
+    /// first command: tell the command set which shard it is and where
+    /// this runtime writes, give scripts' PUBLISH this shard's
+    /// registries, and have scripts record their effects when an AOF or
+    /// a replication stream will carry them. All of it is thread-local,
+    /// so a reactor that skips this call serves scripts wrongly.
     pub(crate) fn announce_to_commands(&self) {
         self.commands.on_shard_start(self.id);
         self.commands.on_data_dir(&self.data_dir);
+        crate::lua_publish_bridge::install(self.pubsub.clone(), self.pubsub_patterns.clone());
+        crate::script_record::set_records_wanted(self.aof.is_some() || self.replicate.is_some());
     }
 
     /// Owning shard of `key` under this server's routing scheme.
@@ -91,8 +92,6 @@ impl<C: Commands> Shard<C> {
     // LOC-WAIVER: busy-poll reactor main loop (per-iter perf-sensitive).
     pub(crate) fn run(mut self, stop: Arc<AtomicBool>) -> io::Result<()> {
         self.announce_to_commands();
-        crate::lua_publish_bridge::install(self.pubsub.clone(), self.pubsub_patterns.clone());
-        crate::script_record::set_records_wanted(self.aof.is_some() || self.replicate.is_some());
         // Restore: the snapshot the AOF continues (none under a rewritten,
         // complete AOF), then the AOF. Replay goes straight to the store
         // (no re-logging).

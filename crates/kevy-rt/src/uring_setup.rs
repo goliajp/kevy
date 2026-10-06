@@ -14,9 +14,8 @@ use crate::shard::Shard;
 
 impl<C: Commands> Shard<C> {
     /// Everything `run_uring` does before its first loop iteration:
-    /// the embedder's per-shard start hook (Lua / cross-shard registry
-    /// setup lives behind it — dropping it broke EVAL across shards on
-    /// the uring path only), the replica inbox's waker (see
+    /// the per-thread setup both reactors share (`announce_to_commands`),
+    /// the replica inbox's waker (see
     /// replica_inbox.rs's wake contract), and the snapshot + AOF
     /// restore, same as the readiness path.
     pub(crate) fn prepare_uring_shard(&mut self) -> io::Result<()> {
@@ -61,6 +60,25 @@ impl<C: Commands> Shard<C> {
             self.commands.on_replay_report(report.dropped_bytes, report.corrupt);
         }
         self.finish_restore();
+        Ok(())
+    }
+
+    /// Stop every listener of this shard listening before `run_uring`
+    /// returns. Its multishot accepts keep each listening socket open
+    /// until the kernel tears the ring down, which happens after the
+    /// ring fd closes and asynchronously; meanwhile new connections would
+    /// queue on a socket nothing accepts from, and a runtime restarted on
+    /// the same port in this process would share its connections with it.
+    pub(crate) fn uring_stop_listening(&self) -> io::Result<()> {
+        let listeners = [
+            &self.listener,
+            &self.cluster_listener,
+            &self.unix_listener,
+            &self.replication_listener,
+        ];
+        for l in listeners.into_iter().flatten() {
+            l.shutdown()?;
+        }
         Ok(())
     }
 }

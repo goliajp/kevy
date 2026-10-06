@@ -148,6 +148,35 @@ impl Socket {
         Ok(())
     }
 
+    /// Shut both directions (`shutdown(2)` with `SHUT_RDWR`). On Linux, a
+    /// listening socket stops listening at once, even while
+    /// something else — an io_uring accept still in flight — holds a
+    /// reference that keeps the descriptor open; new connections are then
+    /// refused instead of queueing where nothing will accept them.
+    ///
+    /// # Errors
+    ///
+    /// The OS error: `ENOTCONN` for a socket that is not connected, which
+    /// on macOS and the BSDs includes a listening one.
+    ///
+    /// ```
+    /// # #[cfg(target_os = "linux")] {
+    /// let l = kevy_sys::Socket::tcp_listen([127, 0, 0, 1], 0, 16)?;
+    /// let port = l.local_port()?;
+    /// l.shutdown()?;
+    /// assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+    /// # }
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn shutdown(&self) -> io::Result<()> {
+        // SAFETY: `self.fd` is open for the life of this `Socket`;
+        // shutdown(2) takes plain integers.
+        if unsafe { ffi::shutdown(self.fd, crate::interrupt::SHUT_RDWR) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// Put the socket into non-blocking mode (`O_NONBLOCK`).
     pub fn set_nonblocking(&self) -> io::Result<()> {
         set_fd_nonblocking(self.fd)

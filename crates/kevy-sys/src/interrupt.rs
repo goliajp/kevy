@@ -161,7 +161,7 @@ extern "C" fn on_interrupt(_signum: c_int) {
 }
 
 /// `SHUT_RDWR`: 2 on Linux and macOS.
-const SHUT_RDWR: c_int = 2;
+pub(crate) const SHUT_RDWR: c_int = 2;
 
 #[cfg(test)]
 mod tests {

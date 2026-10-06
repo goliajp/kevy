@@ -482,6 +482,7 @@ impl<C: Commands> Shard<C> {
         // a torn snapshot), final AOF fsync, feed marker — see
         // [`Shard::shutdown_drain`].
         self.uring_withdraw_ring();
+        self.uring_stop_listening()?;
         self.uring_aof_drain_exit(&mut ring);
         self.shutdown_drain();
         Ok(())
