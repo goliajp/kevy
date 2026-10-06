@@ -4,6 +4,7 @@
 
 mod blocking;
 mod blocking_cross_shard;
+mod blocking_wake;
 mod stream;
 mod stream_group;
 mod stream_replay;

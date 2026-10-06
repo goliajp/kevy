@@ -18,7 +18,7 @@ static START_GATE: Mutex<()> = Mutex::new(());
 
 use kevy_testnet::free_port;
 
-fn req(parts: &[&[u8]]) -> Vec<u8> {
+pub(crate) fn req(parts: &[&[u8]]) -> Vec<u8> {
     let mut v = format!("*{}\r\n", parts.len()).into_bytes();
     for p in parts {
         v.extend_from_slice(format!("${}\r\n", p.len()).as_bytes());
@@ -51,7 +51,7 @@ fn read_len(s: &mut std::net::TcpStream, out: &mut Vec<u8>) -> i64 {
     std::str::from_utf8(line).unwrap().parse().unwrap()
 }
 
-fn read_reply(s: &mut std::net::TcpStream) -> Vec<u8> {
+pub(crate) fn read_reply(s: &mut std::net::TcpStream) -> Vec<u8> {
     let head = read_n(s, 1);
     let mut out = head.clone();
     match head[0] {
@@ -89,7 +89,7 @@ fn read_reply(s: &mut std::net::TcpStream) -> Vec<u8> {
 /// The gauge is published on the shard tick, so observing it costs up to
 /// one tick. The deadline is generous because the failure it guards
 /// against is a hang, and a slow machine is not a bug.
-fn wait_for_blocked(srv: &Server, n: u64) {
+pub(crate) fn wait_for_blocked(srv: &Server, n: u64) {
     let mut c = srv.connect();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
@@ -113,7 +113,7 @@ fn wait_for_blocked(srv: &Server, n: u64) {
     }
 }
 
-struct Server {
+pub(crate) struct Server {
     port: u16,
     dir: std::path::PathBuf,
     stop: Arc<AtomicBool>,
@@ -121,7 +121,7 @@ struct Server {
 }
 
 impl Server {
-    fn start(nshards: usize) -> Self {
+    pub(crate) fn start(nshards: usize) -> Self {
         let _gate = START_GATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let port = free_port();
         let dir = kevy_tmpdir::unique_dir("blocking");
@@ -139,7 +139,7 @@ impl Server {
         Self { port, dir, stop, handle: Some(handle) }
     }
 
-    fn connect(&self) -> std::net::TcpStream {
+    pub(crate) fn connect(&self) -> std::net::TcpStream {
         let s = std::net::TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
         s

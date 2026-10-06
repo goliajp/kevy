@@ -332,6 +332,12 @@ impl BlockedClients {
         waiter
     }
 
+    /// Put a waiter popped from `key` back at the head of its queue, as
+    /// it was: its retry found nothing to serve.
+    pub(crate) fn push_back_oldest(&mut self, key: &[u8], waiter: BlockedClient) {
+        self.by_key.entry(key.to_vec()).or_default().push_front(waiter);
+    }
+
     /// Drop every waiter copy belonging to `conn_id`. Called on (a) successful
     /// wake (purge stale copies on other keys), and (b) connection close.
     pub(crate) fn drop_for_conn(&mut self, conn_id: u64) {
@@ -424,43 +430,45 @@ impl<C: Commands> Shard<C> {
         }
     }
 
-    /// Wake the oldest waiter on `key` (FIFO, matching Redis) and retry its
-    /// command. Called by the dispatcher after a write that may have produced
-    /// new data for blocked readers — `LPUSH` / `RPUSH` for `BLPOP` /
-    /// `BRPOP`; `XADD` for `XREAD BLOCK` / `XREADGROUP BLOCK`. The retry
-    /// re-runs the original command via `Commands::dispatch_into`; if the
-    /// data has already been consumed in a race window, the retry sees an
-    /// empty list / stream and a `None` from this fn — the waiter has
-    /// already been popped out of the registry so it stays unblocked (the
-    /// next tick or a fresh client request resolves it). One push wakes one
-    /// waiter only (Redis semantics — a single LPUSH does not feed two
-    /// BLPOP clients).
+    /// Serve the waiters on `key` oldest first (FIFO, matching Redis),
+    /// each by retrying its command, for as long as a retry answers: one
+    /// `LPUSH q a b c` serves three `BLPOP q` clients, one `XADD` every
+    /// `XREAD BLOCK` on the stream. Called by the dispatcher after a write
+    /// that may have given blocked readers data. A retry that answers
+    /// nothing (the write added nothing, or the data is already taken)
+    /// leaves that waiter parked as it was, deadline included, and stops.
     pub(crate) fn wake_blocked_on_key(&mut self, key: &[u8]) {
-        if self.blocked.is_empty() {
-            return;
-        }
-        let Some(waiter) = self.blocked.pop_oldest_on_key(key) else {
-            return;
-        };
-        self.blocked.drop_for_conn(waiter.conn_id);
-        let Some(conn) = self.conns.get_mut(&waiter.conn_id) else {
-            return;
-        };
-        conn.blocked = false;
-        let proto = waiter.proto;
-        let before = conn.output.len();
-        match proto {
-            RespVersion::V2 => {
-                self.commands.dispatch_into(&mut self.store, &waiter.argv, &mut conn.output)
+        while !self.blocked.is_empty() {
+            let Some(waiter) = self.blocked.pop_oldest_on_key(key) else {
+                return;
+            };
+            let Some(conn) = self.conns.get_mut(&waiter.conn_id) else {
+                self.blocked.drop_for_conn(waiter.conn_id);
+                continue;
+            };
+            let before = conn.output.len();
+            match waiter.proto {
+                RespVersion::V2 => {
+                    self.commands.dispatch_into(&mut self.store, &waiter.argv, &mut conn.output)
+                }
+                RespVersion::V3 => self.commands.dispatch_into_resp3(
+                    &mut self.store,
+                    &waiter.argv,
+                    &mut conn.output,
+                ),
             }
-            RespVersion::V3 => {
-                self.commands.dispatch_into_resp3(&mut self.store, &waiter.argv, &mut conn.output)
+            let ran = conn.output.len() > before;
+            let key_idx = crate::exec_propagate::served_key_idx(waiter.kind, waiter.argv.len());
+            if !ran {
+                self.record_served(&waiter.argv, key_idx, false);
+                self.blocked.push_back_oldest(key, waiter);
+                return;
             }
+            conn.blocked = false;
+            conn.next_emit += 1;
+            self.dirty.push(waiter.conn_id);
+            self.blocked.drop_for_conn(waiter.conn_id);
+            self.record_served(&waiter.argv, key_idx, true);
         }
-        let ran = conn.output.len() > before;
-        conn.next_emit += 1;
-        self.dirty.push(waiter.conn_id);
-        let key_idx = crate::exec_propagate::served_key_idx(waiter.kind, waiter.argv.len());
-        self.record_served(&waiter.argv, key_idx, ran);
     }
 }
