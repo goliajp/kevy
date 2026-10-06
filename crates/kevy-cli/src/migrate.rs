@@ -368,6 +368,7 @@ pub fn run_import(
     let (mut progress, start) = open_progress(src, start)?;
     f.seek(SeekFrom::Start(start))?;
     let mut pending: Vec<u8> = Vec::with_capacity(1 << 20);
+    let mut scratch = kevy_resp::Argv::default();
     let mut report = ImportReport { sent: 0, errors: 0, offset: start };
     let mut chunk = vec![0u8; 1 << 20];
     let mut batch_bytes = 0usize;
@@ -379,7 +380,9 @@ pub fn run_import(
         }
         pending.extend_from_slice(&chunk[..n]);
         // carve complete commands off `pending`
-        while let Some(used) = command_len(&pending[batch_bytes..]) {
+        while let Some(used) = command_len(&pending[batch_bytes..], &mut scratch)
+            .map_err(|e| at_byte(&e, report.offset + batch_bytes as u64))?
+        {
             batch_bytes += used;
             batch_cmds += 1;
             if batch_cmds == PIPELINE {
@@ -395,7 +398,16 @@ pub fn run_import(
         flush_batch(client, &pending[..batch_bytes], batch_cmds, on_error, &mut report)?;
         write_progress(&mut progress, report.offset)?;
     }
+    if !pending[batch_bytes..].iter().all(u8::is_ascii_whitespace) {
+        let e = io::Error::new(io::ErrorKind::InvalidData, "the file ends inside a command");
+        return Err(at_byte(&e, report.offset));
+    }
     Ok(report)
+}
+
+/// `e` with the source file's byte offset it happened at.
+fn at_byte(e: &io::Error, offset: u64) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("{e} (at byte {offset})"))
 }
 
 fn flush_batch(
@@ -460,37 +472,16 @@ pub(crate) fn write_progress(f: &mut File, offset: u64) -> io::Result<()> {
     f.sync_data()
 }
 
-/// Crate-visible alias for [`command_len`] (bulk copy counts frames).
+/// Crate-visible [`command_len`] for frames this crate encoded itself
+/// (bulk copy counts them); `None` past the last whole one.
 pub(crate) fn command_len_pub(b: &[u8]) -> Option<usize> {
-    command_len(b)
+    command_len(b, &mut kevy_resp::Argv::default()).ok().flatten()
 }
 
-/// Length of one complete RESP command at the head of `b`, or `None`.
-fn command_len(b: &[u8]) -> Option<usize> {
-    let mut pos = 0usize;
-    let line = take_line(b, &mut pos)?;
-    if line.first() != Some(&b'*') {
-        return None;
-    }
-    let n: usize = std::str::from_utf8(&line[1..]).ok()?.trim().parse().ok()?;
-    for _ in 0..n {
-        let hdr = take_line(b, &mut pos)?;
-        if hdr.first() != Some(&b'$') {
-            return None;
-        }
-        let len: usize = std::str::from_utf8(&hdr[1..]).ok()?.trim().parse().ok()?;
-        if b.len() < pos + len + 2 {
-            return None;
-        }
-        pos += len + 2;
-    }
-    Some(pos)
-}
-
-fn take_line<'b>(b: &'b [u8], pos: &mut usize) -> Option<&'b [u8]> {
-    let rest = &b[*pos..];
-    let idx = rest.windows(2).position(|w| w == b"\r\n")?;
-    let line = &rest[..idx];
-    *pos += idx + 2;
-    Some(line)
+/// Length of one complete command at the head of `b` — a RESP array or
+/// an inline line, as `redis-cli --pipe` takes either — or `Ok(None)`
+/// while it is incomplete. Bytes that are neither are an error.
+fn command_len(b: &[u8], scratch: &mut kevy_resp::Argv) -> io::Result<Option<usize>> {
+    kevy_resp::parse_command_into(b, scratch)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }

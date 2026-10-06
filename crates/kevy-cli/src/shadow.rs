@@ -311,6 +311,16 @@ pub struct ShadowReport {
     pub first: Option<(u64, Compared)>,
 }
 
+/// A refused command is an error to report, not zero rows to compare.
+fn refused(reply: Reply, which: &str) -> io::Result<Reply> {
+    match reply {
+        Reply::Error(e) => Err(io::Error::other(format!(
+            "{which} command failed: {}",
+            String::from_utf8_lossy(&e)
+        ))),
+        other => Ok(other),
+    }
+}
 /// Run both commands `samples` times and compare each pair.
 ///
 /// Both sides are issued on the same connection, back to back, so the
@@ -345,8 +355,8 @@ pub fn run(
     for i in 0..samples {
         let old_ref: Vec<&[u8]> = old_cmd.iter().map(|a| a.as_slice()).collect();
         let new_ref: Vec<&[u8]> = new_cmd.iter().map(|a| a.as_slice()).collect();
-        let old = rows_of(&client.request_borrowed(&old_ref)?, old_shape);
-        let new = rows_of(&client.request_borrowed(&new_ref)?, new_shape);
+        let old = rows_of(&refused(client.request_borrowed(&old_ref)?, "--old")?, old_shape);
+        let new = rows_of(&refused(client.request_borrowed(&new_ref)?, "--new")?, new_shape);
         report.samples += 1;
         let c = compare(&old, &new);
         if !c.missing.is_empty() || !c.extra.is_empty() || c.first.is_some() {

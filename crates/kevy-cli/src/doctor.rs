@@ -232,9 +232,7 @@ pub struct TableHealth {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn table_names(client: &mut dyn Link) -> io::Result<Vec<String>> {
-    let Reply::Array(tables) = client.request_borrowed(&[b"TABLE.LIST"])? else {
-        return Ok(Vec::new());
-    };
+    let tables = list_rows(client.request_borrowed(&[b"TABLE.LIST"])?, "TABLE.LIST")?;
     Ok(tables
         .iter()
         .filter_map(|t| {
@@ -242,6 +240,22 @@ pub fn table_names(client: &mut dyn Link) -> io::Result<Vec<String>> {
             fields(items).into_iter().find(|(k, _)| k == "name").map(|(_, v)| v)
         })
         .collect())
+}
+
+/// The rows of a LIST verb's reply. Anything but an array (an error, or a
+/// server without the verb) is an error: a list that cannot be read is
+/// not an empty one, and a doctor that took it for one would pass.
+pub(crate) fn list_rows(reply: Reply, verb: &str) -> io::Result<Vec<Reply>> {
+    match reply {
+        Reply::Array(rows) => Ok(rows),
+        Reply::Error(e) => {
+            Err(io::Error::other(format!("{verb} failed: {}", String::from_utf8_lossy(&e))))
+        }
+        other => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{verb}: expected an array, got {other:?}"),
+        )),
+    }
 }
 
 /// Verify one table and read its counters against lesson 8's mapping.

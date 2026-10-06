@@ -359,3 +359,30 @@ fn a_large_collection_and_a_field_ttl_survive_a_copy() {
     assert_eq!(ttls[0], kevy_resp::Reply::Int(-1), "keep has no TTL");
     assert!(matches!(ttls[1], kevy_resp::Reply::Int(ms) if ms > 0 && ms <= 60_000), "{ttls:?}");
 }
+
+/// What `redis-cli --pipe` takes: RESP arrays and inline lines, mixed.
+/// Bytes that are neither, or a file that ends inside a command, are an
+/// error naming where, never a success that stopped early.
+#[test]
+fn import_takes_inline_commands_and_refuses_what_it_cannot_read() {
+    let srv = Srv::start();
+    let mut c = srv.client();
+    let dir = kevy_tmpdir::TmpDir::new("import-inline");
+    let file = |name: &str, bytes: &[u8]| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    };
+    let mixed =
+        file("mixed", b"SET a 1\r\n*3\r\n$3\r\nSET\r\n$1\r\nb\r\n$1\r\n2\r\nSET c \"x y\"\n\n");
+    let r = run_import(&mut c, &mixed, ImportStart::Fresh, OnErrorReply::Abort).unwrap();
+    assert_eq!(r.sent, 3);
+    let get = |c: &mut RespClient, k: &[u8]| c.request(&[b"GET".to_vec(), k.to_vec()]).unwrap();
+    assert_eq!(get(&mut c, b"c"), kevy_resp::Reply::Bulk(b"x y".to_vec()));
+    let junk = file("junk", b"SET d 1\r\n*1\r\n:5\r\n");
+    let e = run_import(&mut c, &junk, ImportStart::Fresh, OnErrorReply::Abort).unwrap_err();
+    assert!(e.to_string().contains("at byte 9"), "{e}");
+    let cut = file("cut", b"SET e 1\r\n*2\r\n$3\r\nGET");
+    let e = run_import(&mut c, &cut, ImportStart::Fresh, OnErrorReply::Abort).unwrap_err();
+    assert!(e.to_string().contains("ends inside a command"), "{e}");
+}
