@@ -103,8 +103,14 @@ pub struct ColdRead {
 /// `reads` order, each the `vref.disk_len()` bytes at `vref.offset` of
 /// `file` (the store verifies and decodes them, so a wrong byte is
 /// caught, but a missing or reordered image pairs a record with the
-/// wrong key); an `Err` fails the whole batch, and the store treats
-/// none of it as read.
+/// wrong key).
+///
+/// # Panics
+///
+/// The store panics when the reader returns `Err` or a count of images
+/// other than one per read: the spill file is this process's own, written
+/// this boot, so a read it cannot complete is a defect to surface, not a
+/// condition to recover from.
 ///
 /// ```
 /// use kevy_store::{ColdBatchReader, ColdRead, Store};

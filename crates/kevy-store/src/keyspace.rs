@@ -390,7 +390,7 @@ impl Store {
     ) {
         // Both field and value are SmallBytes (short values inline in the
         // slot, no per-value heap alloc). `from_vec` reuses each Vec's
-        // allocation on the >22 B heap path. Giant hashes load straight
+        // allocation on the >23 B heap path. Giant hashes load straight
         // into buckets — same switch a live HSET applies.
         if fields.len() > crate::seg_map::HS_PROMOTE {
             let mut seg = crate::seg_map::SegMap::default();

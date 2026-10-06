@@ -485,7 +485,7 @@ fn t5_reserved_pressure_triggers_demotion() {
 #[test]
 fn t5_stub_bytes_exact_across_demote_promote_del_rename_flush() {
     let (mut s, _d) = tiered("tier-t5-stub", u64::MAX);
-    let long_key = vec![b'L'; 30]; // > 22-byte inline boundary → 30 heap bytes
+    let long_key = vec![b'L'; 30]; // > 23-byte inline boundary → 30 heap bytes
     s.set(b"short", vec![b'a'; 2048], None, crate::SetCondition::Always);
     s.set(&long_key, vec![b'b'; 2048], None, crate::SetCondition::Always);
     assert!(s.debug_force_demote(b"short"));

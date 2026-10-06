@@ -1,7 +1,7 @@
 //! Point-in-time snapshot views — the freeze half of COW serialization.
 //!
 //! [`Store::collect_snapshot`] walks the keyspace once and shallow-clones
-//! every live entry: keys and string values copy their bytes (≤22 B inline
+//! every live entry: keys and string values copy their bytes (up to 23 B inline
 //! = a 24 B memcpy), collection values bump an `Arc` refcount. The pause is
 //! O(n) at nanoseconds per entry — independent of collection sizes and of
 //! disk speed. The returned [`SnapshotView`] is `Send`: hand it to a

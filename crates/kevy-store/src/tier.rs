@@ -93,9 +93,10 @@ mod enabled {
         }
 
         /// Cap the largest spillable value (0 = unlimited). Embedded
-        /// sets 256 KiB by default (RFC §7) to bound cold-read
-        /// lock-hold time; the server leaves it unlimited. No-op when
-        /// tiering is off.
+        /// sets 256 KiB by default to bound how long a cold read holds
+        /// the shard lock; the server leaves it unlimited. A list, set,
+        /// sorted set, stream or array has its own 256 KiB cap either
+        /// way. No-op when tiering is off.
         #[inline]
         pub fn set_tier_max_spill(&mut self, bytes: u64) {
             if let Some(t) = &mut self.tier {
@@ -376,6 +377,11 @@ mod disabled {
         /// No tier backend on this target — no-op.
         #[inline]
         pub fn set_tier_budget(&mut self, _bytes: u64) {}
+
+        /// No tier backend on this target — nothing spills, so nothing
+        /// to cap.
+        #[inline]
+        pub fn set_tier_max_spill(&mut self, _bytes: u64) {}
 
         /// No tier backend on this target — no-op.
         #[inline]

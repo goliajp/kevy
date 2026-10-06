@@ -1,5 +1,5 @@
 //! [`Value`], the stored-value enum, and the constants that pick its
-//! string encodings. Split from `value.rs` for the 500-LOC house rule.
+//! string encodings.
 
 use crate::value::{ColdRef, HashData, ListData, SetData, SmallBytes, ZSetData};
 use alloc::boxed::Box;
@@ -9,12 +9,12 @@ use alloc::sync::Arc;
 ///
 /// The collection variants live behind a **shared pointer** (`Arc`) so the
 /// enum is only as big as `Str` (24 B) + tag = 32 B, not the 56 B `ZSetData`
-/// — every `Entry` (incl. the common string case) is then ~48 B instead of
-/// ~80 B, so the bucket array is ~40% denser/smaller (fewer cache misses on
-/// a large keyspace, less RSS). The extra pointer-chase lands only on
-/// collection ops, not the hot string GET path.
+/// — every `Entry` (incl. the common string case) is then 40 B, so the
+/// bucket array stays dense (fewer cache misses on a large keyspace, less
+/// RSS). The extra pointer-chase lands only on collection ops, not the hot
+/// string GET path.
 ///
-/// `Arc` (same 8 B as the previous `Box`) is what makes O(short-pause)
+/// `Arc` is what makes O(short-pause)
 /// persistence possible: [`crate::Store::collect_snapshot`] bumps each
 /// collection's refcount instead of serializing it, and a background thread
 /// walks the frozen payloads at leisure. Mutations go through
@@ -23,8 +23,8 @@ use alloc::sync::Arc;
 /// snapshot still holds the payload.
 ///
 /// `Str` holds a [`SmallBytes`] (24 B, same size as `Vec<u8>`) so byte strings
-/// up to 22 bytes live **inline inside the bucket**, killing the second cache
-/// miss the value pointer-chase used to cost on large-keyspace GETs.
+/// up to 23 bytes live **inline inside the bucket**, with no second cache
+/// miss for a pointer to chase on a large-keyspace GET.
 /// `Clone` is the snapshot-collect primitive: `Str` copies its bytes
 /// (inline = 24 B memcpy; heap = one allocation), collections bump a
 /// refcount. See [`crate::Store::collect_snapshot`].
@@ -42,7 +42,7 @@ use alloc::sync::Arc;
 /// ```
 #[derive(Debug, Clone)]
 pub enum Value {
-    /// A byte string, inline up to 22 bytes — see the type doc above for
+    /// A byte string, inline up to 23 bytes — see the type doc above for
     /// why that boundary is where it is.
     ///
     /// ```
@@ -57,10 +57,10 @@ pub enum Value {
     Str(SmallBytes),
     /// Following valkey's OBJ_ENCODING_INT: when a SET
     /// stores a clean canonical i64 ASCII string (parses round-trip), we
-    /// keep the integer **as i64** rather than as 22 B of inline bytes.
+    /// keep the integer **as i64** rather than as up to 23 B of inline bytes.
     /// Wins on INCR (in-place `+= delta`, no parse / no format / no
-    /// SmallBytes wrap) and on memory (8 B vs 24 B). GET formats it via
-    /// a per-`Store` scratch buffer.
+    /// SmallBytes wrap) and on memory (8 B vs 24 B). GET formats it into
+    /// a stack buffer when it replies.
     ///
     /// ```
     /// use kevy_store::{SetCondition, Store, Value};
@@ -89,13 +89,11 @@ pub enum Value {
     /// — a hard mandatory 64 KiB memcpy on every big SET. With
     /// `Arc<Box<[u8]>>`, the `Box<[u8]>` wrapper occupies the Arc's
     /// data slot (16 B), pointing AT an unchanged heap buffer; so
-    /// `Arc::new(vec.into_boxed_slice())` is **truly zero-copy**
-    /// (the boxed slice's allocation stays put — only the 32-byte
-    /// `ArcInner` is freshly malloced). Per-GET cost: one extra
-    /// pointer dereference (`&**arc` to get `&[u8]`), measured to be
-    /// negligible vs the per-SET memcpy savings. The `Arc<[u8]>`
-    /// mandatory copy was confirmed with perf-record before switching
-    /// to `Arc<Box<[u8]>>`.
+    /// `Arc::new(vec.into_boxed_slice())` copies nothing (the boxed
+    /// slice's allocation stays put; only the 32-byte `ArcInner` is
+    /// allocated). Per-GET cost: one extra pointer dereference
+    /// (`&**arc` to get `&[u8]`), small against the per-SET copy it
+    /// saves.
     ///
     /// Small values stay on `Str(SmallBytes)` because the inline
     /// cache-line storage beats an Arc indirection for the common case.
@@ -219,8 +217,9 @@ pub enum Value {
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     ZSet(Arc<ZSetData>),
-    /// A zset past `zset_seg::Z_PROMOTE` members — sharded member map
-    /// + ordered segments; COW writes clone one bucket + one segment.
+    /// A zset past `zset_seg::Z_PROMOTE` members — a sharded member map
+    /// plus one B+ tree for the order; a COW write clones one member
+    /// bucket and the tree path it changes.
     ///
     /// ```
     /// use kevy_store::{SetCondition, Store, Value};
@@ -281,8 +280,8 @@ pub enum Value {
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     SmallSetInline(crate::small_set::SmallSetData),
-    /// Tiny hashes
-    /// (1-2 short field-value pairs) live inline in 24 bytes; promoted
+    /// Tiny hashes (a few short field-value pairs, at most 8, whose bytes
+    /// together fit a 22-byte buffer) live inline; promoted
     /// to `Value::Hash(Arc<HashData>)` on overflow. Mirrors valkey's
     /// `OBJ_ENCODING_LISTPACK` for hashes.
     ///
@@ -385,7 +384,7 @@ pub enum Value {
 pub const BULK_THRESHOLD: usize = 64;
 
 const _: () = {
-    // Don't let future variants undo box-collection's Entry-48B win.
+    // a wider Value widens every Entry
     assert!(core::mem::size_of::<Value>() <= 32);
 };
 
@@ -393,39 +392,13 @@ const _: () = {
 /// runtime's bio thread for off-reactor drop instead of being freed inline
 /// (lazy-drop).
 ///
-/// **Why not lower**: a 256 B threshold regressed c=50 -d 10240 SET
-/// p999 from 0.487 → 1.583 ms (worse by 3.25×). The cause: `std::sync::mpsc::Sender::send`
-/// is a few hundred ns of atomic + Box clone, which EXCEEDS the inline
-/// `Box::<[u8]>::drop` cost when the allocator serves the free from a
-/// hot large-class slab (~ 1-3 µs for 10 KB; the bench's steady state).
-/// Off-loading only wins when the inline drop's tail risk (cold-slab
-/// `munmap`/`madvise` consolidation stall, observed at 50-150 µs and
-/// occasionally millisecond-range) exceeds the per-send channel cost
-/// PLUS the cross-thread cache-line bouncing.
-///
-/// With per-shard batch accumulation flushing at the end of every
-/// reactor iteration, the per-mpsc-send cost is amortised across N
-/// drops. That makes the channel hop profitable at smaller sizes than
-/// a lone-send model could justify (lone-send had to lift the
-/// threshold to 16 KB because per-`mpsc::send` cost was a few hundred
-/// ns — at 256 B the inline drop was cheaper).
-///
-/// **Sweet-spot surprise**: intuition suggested dropping the threshold
-/// to 256 B – 1 KB once batching amortises the send. A sweep across
-/// thresholds {512, 1024, 4096, 16384} × c=50 SET -d {1K, 4K, 10K, 64K}
-/// disproved that floor: at ≤ 1 KB threshold, p999 / max on small
-/// values (-d 1024, -d 4096) was variance-bounded equal or
-/// occasionally WORSE than a 16 KB threshold, while the larger
-/// sizes (10 KB / 64 KB) won either way. Cause: the Vec::push +
-/// occasional `MAX_PENDING_DROPS` force-flush stall costs more for
-/// small Arcs (allocator small-class free is sub-µs even at tail)
-/// than the inline drop it avoids.
-///
-/// Picked **4 KB** as the lowest threshold where the bio-off-reactor
-/// win consistently dominates the batch-buffer overhead on tail
-/// metrics. The biggest batching wins (vs lone-send at 16 KB) land on
-/// `-d 64K` SET p50 (-44 %) and `-d 10K` SET max (-35 %), where each
-/// iter's batch already contains several heavy values per shard.
+/// Handing a value to another thread costs a channel send and cache-line
+/// traffic, which is more than freeing a small value in place; it pays off
+/// only where an inline free risks a long stall (returning a large
+/// allocation to the system). Drops are batched per reactor iteration, so
+/// the send is shared by every value in the batch. 4 KiB is the lowest
+/// threshold at which moving the free off the reactor improved the tail
+/// latency of large-value SETs without making small-value SETs worse.
 ///
 /// ```
 /// use kevy_store::{HEAP_HEAVY_BYTES, SetCondition, Store};
@@ -490,7 +463,7 @@ impl Value {
     }
 }
 
-// `BioDropSender = mpsc::Sender<Box<Value>>` requires `Value: Send`. Static
+// `BioDropSender` sends `Vec<Value>` and requires `Value: Send`. Static
 // assert: if a future variant inadvertently makes Value `!Send` (e.g. an
 // `Rc<...>` payload) this fails at compile time, BEFORE the runtime tries
 // to hand a value to the bio thread.
