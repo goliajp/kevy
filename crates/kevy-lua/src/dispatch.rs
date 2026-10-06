@@ -58,6 +58,8 @@ pub(crate) struct Run {
     pub(crate) hooks: Hooks,
     /// `redis.setresp(3)`: the script's calls are answered in RESP3.
     pub(crate) resp3: std::cell::Cell<bool>,
+    /// The run started with an instruction budget.
+    pub(crate) budgeted: bool,
 }
 
 /// What the host lends a run besides its dispatch (see the setters on
@@ -88,6 +90,20 @@ pub(crate) fn with_run<R>(run: Run, f: impl FnOnce() -> R) -> (R, bool) {
     let out = f();
     let ran = RUN.with(|r| std::mem::replace(&mut *r.borrow_mut(), prev));
     (out, ran.is_some_and(|run| run.resp3.get()))
+}
+
+/// Whether the run's instruction budget has run out. luna clears a spent
+/// budget, so a script that caught the error with `pcall` would run on
+/// unbounded; this re-arms a budget of one instruction, so the next one
+/// raises the error again. Called by the `pcall` and `xpcall` wrappers
+/// when the call they wrap failed.
+pub(crate) fn budget_spent(vm: &mut Vm, fs: u32, _nargs: u32) -> Result<u32, LuaError> {
+    let spent =
+        with_current(|run| run.budgeted).unwrap_or(false) && vm.instr_budget_remaining().is_none();
+    if spent {
+        vm.set_instr_budget(Some(1));
+    }
+    Ok(vm.nat_return(fs, &[Value::Bool(spent)]))
 }
 
 /// `os.clock()`: seconds of CPU time, from the host's clock.

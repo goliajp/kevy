@@ -12,12 +12,30 @@ use std::collections::HashMap;
 
 /// Redis's `pcall`: an error object caught with a string or number `err`
 /// field comes back as that field, the way pcall reported errors before
-/// error objects existed. `xpcall` is left alone, as in Redis.
+/// error objects existed. Neither `pcall` nor `xpcall` catches a spent
+/// instruction budget: once it is spent they raise again, and an
+/// `xpcall` handler is not run.
 const PCALL: &str = r##"
-local raw, type, select, error = pcall, type, select, error
+local raw, rawx, type, select, error, rawset = pcall, xpcall, type, select, error, rawset
+local spent = __kevy_budget_spent
+rawset(_G, "__kevy_budget_spent", nil)
+local function rethrow(ok, ...)
+  if not ok and spent() then error((...), 0) end
+  return ok, ...
+end
+xpcall = function(f, ...)
+  if select("#", ...) == 0 then error("bad argument #2 to 'xpcall' (value expected)", 2) end
+  local h = ...
+  if type(h) ~= "function" then return rethrow(rawx(f, ...)) end
+  return rethrow(rawx(f, function(e)
+    if spent() then return e end
+    return h(e)
+  end, select(2, ...)))
+end
 local function settle(ok, ...)
   if ok then return true, ... end
   local e = ...
+  if spent() then error(e, 0) end
   if type(e) == "table" then
     local m = e.err
     local t = type(m)
@@ -92,6 +110,8 @@ fn install_globals(vm: &mut Vm) {
     let _ = vm.set_global("os", Value::Table(os));
     crate::bit::install(vm);
     crate::structlib::install(vm);
+    let spent = vm.native(dispatch::budget_spent);
+    let _ = vm.set_global("__kevy_budget_spent", spent);
     let _ = vm.eval_chunk(PCALL, "=kevy");
     let _ = vm.eval_chunk(GLOBALS, "=kevy");
 }

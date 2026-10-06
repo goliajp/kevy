@@ -32,6 +32,7 @@ impl Bridge {
             read_only: self.read_only.get(),
             hooks: self.hooks,
             resp3: std::cell::Cell::new(false),
+            budgeted: self.instr_budget > 0,
         };
         let resp3 = self.resp3_replies;
         let budget = (self.instr_budget > 0).then_some(self.instr_budget);
