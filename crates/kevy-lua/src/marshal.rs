@@ -3,8 +3,9 @@
 //!
 //! | Lua | RESP2 | RESP3 |
 //! |---|---|---|
-//! | nil, false | `$-1` | `_` |
-//! | true | `:1` | `:1` |
+//! | nil | `$-1` | `_` |
+//! | false | `$-1` (`:0` after `redis.setresp(3)`) | `_` (`#f` after it) |
+//! | true | `:1` | `:1` (`#t` after `redis.setresp(3)`) |
 //! | number | integer, truncated | integer, truncated |
 //! | string | bulk string | bulk string |
 //! | `{err = s}` / `{ok = s}` | `-s` / `+s` | `-s` / `+s` |
@@ -31,9 +32,10 @@ const MAX_SLOTS: usize = 8000;
 /// result.
 const FIRST_SLOTS: usize = 2;
 
-/// The reply for `v`.
-pub(crate) fn value(vm: &mut Vm, v: Value, resp3: bool) -> Vec<u8> {
-    let mut m = Marshal { resp3, out: Vec::with_capacity(64), open: Vec::new() };
+/// The reply for `v`, to a client speaking RESP3 when `resp3`, from a
+/// script that called `redis.setresp(3)` when `setresp3`.
+pub(crate) fn value(vm: &mut Vm, v: Value, resp3: bool, setresp3: bool) -> Vec<u8> {
+    let mut m = Marshal { resp3, setresp3, out: Vec::with_capacity(64), open: Vec::new() };
     m.run(vm, v);
     m.out
 }
@@ -49,6 +51,7 @@ enum Open {
 
 struct Marshal {
     resp3: bool,
+    setresp3: bool,
     out: Vec<u8>,
     open: Vec<Open>,
 }
@@ -101,7 +104,7 @@ impl Marshal {
             return;
         }
         match v {
-            Value::Bool(true) => self.out.extend_from_slice(b":1\r\n"),
+            Value::Bool(b) => self.boolean(b),
             Value::Int(n) => self.integer(n),
             Value::Float(f) => self.integer(truncate(f)),
             Value::Str(s) => self.bulk(s.as_bytes()),
@@ -149,6 +152,17 @@ impl Marshal {
         }
         self.header(b'*', len as usize);
         self.open.push(Open::Array { t, next: 1, len, slots });
+    }
+
+    fn boolean(&mut self, b: bool) {
+        let reply: &[u8] = match (b, self.setresp3, self.resp3) {
+            (true, true, true) => b"#t\r\n",
+            (false, true, true) => b"#f\r\n",
+            (true, _, _) => b":1\r\n",
+            (false, true, false) => b":0\r\n",
+            (false, false, _) => return self.null(),
+        };
+        self.out.extend_from_slice(reply);
     }
 
     fn null(&mut self) {

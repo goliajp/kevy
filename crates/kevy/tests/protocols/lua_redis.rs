@@ -119,12 +119,12 @@ fn cjson_and_cmsgpack_match_redis() {
 /// and what a script's result becomes for a RESP2 client.
 #[test]
 fn replies_to_a_resp2_client_match_redis() {
-    assert_eq!(run_table_in(include_str!("data/redis_lua_resp_client2.txt"), false), 157);
+    assert_eq!(run_table_in(include_str!("data/redis_lua_resp_client2.txt"), false), 162);
 }
 
 /// The same scripts for a client that has switched to RESP3: maps, sets,
 /// doubles, big numbers, verbatim strings and nulls in their own types.
 #[test]
 fn replies_to_a_resp3_client_match_redis() {
-    assert_eq!(run_table_in(include_str!("data/redis_lua_resp_client3.txt"), true), 157);
+    assert_eq!(run_table_in(include_str!("data/redis_lua_resp_client3.txt"), true), 162);
 }

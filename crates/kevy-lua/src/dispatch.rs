@@ -80,11 +80,14 @@ thread_local! {
 }
 
 /// Run `f`, a script, with `run` in reach of its natives.
-pub(crate) fn with_run<R>(run: Run, f: impl FnOnce() -> R) -> R {
+/// Run `f` with `run` lent to the script's natives; also whether the
+/// script switched to RESP3 with `redis.setresp(3)`, which changes how its
+/// booleans are answered.
+pub(crate) fn with_run<R>(run: Run, f: impl FnOnce() -> R) -> (R, bool) {
     let prev = RUN.with(|r| r.replace(Some(run)));
     let out = f();
-    RUN.with(|r| *r.borrow_mut() = prev);
-    out
+    let ran = RUN.with(|r| std::mem::replace(&mut *r.borrow_mut(), prev));
+    (out, ran.is_some_and(|run| run.resp3.get()))
 }
 
 /// `os.clock()`: seconds of CPU time, from the host's clock.

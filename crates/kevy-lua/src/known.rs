@@ -39,10 +39,11 @@ impl Bridge {
             Err(reply) => return reply,
         };
         host::bind_keys_argv(&mut slot.vm, keys, args);
-        match dispatch::with_run(run, || slot.vm.call_value(f, &[])) {
+        let (result, setresp3) = dispatch::with_run(run, || slot.vm.call_value(f, &[]));
+        match result {
             Ok(results) => {
                 let first = results.first().copied().unwrap_or(Value::Nil);
-                marshal::value(&mut slot.vm, first, resp3)
+                marshal::value(&mut slot.vm, first, resp3, setresp3)
             }
             Err(e) => errfmt::raised(&mut slot.vm, &e, &sha1::hex(&sha1), slot.fmt),
         }
