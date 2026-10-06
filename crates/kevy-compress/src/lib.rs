@@ -117,8 +117,7 @@
 //! // with the same dictionary.
 //! assert_eq!(decode(b"", &encode_high(b"", value)).unwrap(), value);
 //!
-//! // A frame decoded against the WRONG dictionary is refused or wrong —
-//! // never a silent half-value. Truncation is refused outright.
+//! // truncation is refused outright
 //! assert!(decode(b"", &frame[..frame.len() / 2]).is_err());
 //! ```
 
@@ -168,8 +167,10 @@ fn parse_dict(dict: &[u8]) -> (Option<[u8; 256]>, &[u8]) {
 }
 
 /// Decode failure: the frame does not decode to exactly what its
-/// header promises. Corrupt and truncated frames land here — they are
-/// rejected, never mis-decoded.
+/// header promises. Truncated frames, and damage that puts an offset or
+/// a length out of range, land here. A frame carries no checksum, so
+/// damage that stays in range, or a different dictionary, can decode to
+/// other bytes without an error; integrity is the caller's to check.
 /// # Examples
 ///
 /// ```
@@ -220,12 +221,15 @@ fn finish_or_raw(frame: &mut Vec<u8>, tag: u8, ok: bool, input: &[u8]) {
 /// assert_eq!(kevy_compress::decode(&[], &frame).unwrap(), input);
 /// ```
 ///
-/// A frame decoded under a different dictionary than it was built with is
-/// refused rather than silently producing other bytes.
+/// A frame must be decoded with the dictionary it was built with. The
+/// frame does not record which one that was, so another dictionary of
+/// the right length can decode to other bytes without an error.
 ///
 /// ```
 /// let frame = kevy_compress::encode(b"shared prefix", b"shared prefix and more");
 /// assert_eq!(kevy_compress::decode(b"shared prefix", &frame).unwrap(),
+///            b"shared prefix and more");
+/// assert_ne!(kevy_compress::decode(b"shared prefiX", &frame).unwrap(),
 ///            b"shared prefix and more");
 /// ```
 #[must_use]
