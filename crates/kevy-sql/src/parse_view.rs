@@ -362,3 +362,61 @@ fn parse_value(p: &mut P<'_>) -> Result<Bound, SqlError> {
     }
     Ok(bound)
 }
+
+/// A `CREATE VIEW` that did not parse, which a plan reports as refused
+/// rather than failing the whole file over.
+pub(crate) struct UnparsedView {
+    pub(crate) name: String,
+    pub(crate) table: String,
+    pub(crate) line: u32,
+    pub(crate) reason: String,
+}
+
+/// [`crate::parse::parse_script`] for a plan: a `CREATE VIEW` that does
+/// not parse (a JOIN, OR, GROUP BY, a function call) is set aside with
+/// why, and parsing resumes after its `;`. Any other statement that
+/// does not parse still fails the file.
+pub(crate) fn parse_script_lenient(
+    toks: &[crate::lex::Token],
+) -> Result<(Vec<Stmt>, Vec<UnparsedView>), SqlError> {
+    let mut p = P::new(toks);
+    let (mut out, mut unparsed) = (Vec::new(), Vec::new());
+    loop {
+        while p.eat_sym(';') {}
+        if matches!(p.peek().tok, Tok::Eof) {
+            return Ok((out, unparsed));
+        }
+        let view = p.is_kw("create") && word(p.peek_at(1)).as_deref() == Some("view");
+        let (name, line, table) =
+            (word(p.peek_at(2)).unwrap_or_default(), p.peek().line, from_table(&p));
+        match crate::parse::parse_statement(&mut p) {
+            Ok(stmt) => out.extend(stmt),
+            Err(e) if view => {
+                unparsed.push(UnparsedView { name, table, line, reason: e.message });
+                while !matches!(p.peek().tok, Tok::Sym(';') | Tok::Eof) {
+                    p.bump();
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn word(t: &crate::lex::Token) -> Option<String> {
+    match &t.tok {
+        Tok::Ident(s) | Tok::QIdent(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// The name after the statement's first FROM, before its `;`.
+fn from_table(p: &P<'_>) -> String {
+    let mut n = 0;
+    loop {
+        match &p.peek_at(n).tok {
+            Tok::Sym(';') | Tok::Eof => return String::new(),
+            Tok::Ident(s) if s == "from" => return word(p.peek_at(n + 1)).unwrap_or_default(),
+            _ => n += 1,
+        }
+    }
+}

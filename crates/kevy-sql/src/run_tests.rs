@@ -170,3 +170,21 @@ fn a_select_that_does_not_lex_or_parse_says_where() {
     let parsed = select_card(&decls, "SELECT * FROM orders WHERE").unwrap_err();
     assert_eq!((parsed.line, parsed.col > 1), (1, true), "{parsed}");
 }
+
+#[test]
+fn a_global_path_is_carried_as_a_comment_and_not_read_as_values() {
+    let decl = "TABLE.DECLARE t PREFIX t: PK id COLUMN id i64 COLUMN at i64 COLUMN city str \
+                INDEX at range VALUES city GLOBAL SPLIT AT 10 20 \
+                ORDERPATH recent ON at DESC GLOBAL \
+                INDEX id unique GLOBAL";
+    let ddl = table_ddl(&words(decl)).expect("renders");
+    assert!(ddl.contains("INCLUDE (\"city\")") || ddl.contains("INCLUDE (city)"), "{ddl}");
+    assert!(!ddl.contains("\"GLOBAL\""), "{ddl}");
+    for line in [
+        "-- not carried by SQL: INDEX at range GLOBAL SPLIT AT 10 20",
+        "-- not carried by SQL: ORDERPATH recent GLOBAL",
+        "-- not carried by SQL: INDEX id unique GLOBAL",
+    ] {
+        assert!(ddl.contains(line), "{line}\n{ddl}");
+    }
+}

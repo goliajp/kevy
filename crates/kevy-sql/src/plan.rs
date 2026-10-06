@@ -17,7 +17,7 @@
 //!   already names the `CREATE INDEX` that would fix it, so it is
 //!   carried verbatim rather than restated worse.
 
-use crate::{QueryCard, SqlError, lex, parse, schema, viewplan};
+use crate::{QueryCard, SqlError, lex, schema, viewplan};
 
 /// Whether a declared query can be served, and by what.
 ///
@@ -395,7 +395,7 @@ impl Plan {
 /// ```
 pub fn plan(sql: &str) -> Result<Plan, SqlError> {
     let toks = lex::lex(sql)?;
-    let stmts = parse::parse_script(&toks)?;
+    let (stmts, unparsed) = crate::parse_view::parse_script_lenient(&toks)?;
     let ((tables, views, mut notes), dropped) = schema::build_lenient(&stmts);
     let declares: Vec<Vec<String>> = tables.iter().map(schema::declare_argv).collect();
     let mut queries = Vec::with_capacity(views.len());
@@ -414,10 +414,10 @@ pub fn plan(sql: &str) -> Result<Plan, SqlError> {
             },
             Some(t) => match viewplan::plan_view(v, t, &mut notes) {
                 Ok(viewplan::Planned::View(argv)) => {
-                    Served::View { paths: paths_in(&argv, &t.name), argv }
+                    Served::View { paths: paths_in(&argv, t), argv }
                 }
                 Ok(viewplan::Planned::Card(card)) => {
-                    Served::Card { paths: paths_in(&card.argv, &t.name), card }
+                    Served::Card { paths: paths_in(&card.argv, t), card }
                 }
                 Err(e) => Served::Refused { reason: e.message },
             },
@@ -429,17 +429,31 @@ pub fn plan(sql: &str) -> Result<Plan, SqlError> {
             served,
         });
     }
+    queries.extend(unparsed.into_iter().map(|u| PlanEntry {
+        name: u.name,
+        table: u.table,
+        line: u.line,
+        served: Served::Refused { reason: u.reason },
+    }));
+    queries.sort_by_key(|q| q.line);
     Ok(Plan { declares, queries, notes, dropped })
 }
 
-/// The declared paths an argv rides, read off the argv rather than
-/// re-derived: both `VIEW.CREATE` and `IDX.QUERY` name their paths as
-/// `table.column`, so there is nothing here to infer.
-fn paths_in(argv: &[String], table: &str) -> Vec<String> {
-    let prefix = format!("{table}.");
+/// The declared paths an argv rides, read off the argv: both
+/// `VIEW.CREATE` and `IDX.QUERY` name their paths as `table.column`. Only
+/// a word that is one of the table's paths counts, so a literal such as
+/// `'orders.x'` in a WHERE is not taken for one.
+fn paths_in(argv: &[String], t: &schema::Table) -> Vec<String> {
+    let declared: Vec<String> = t
+        .indexes
+        .iter()
+        .map(|ix| &ix.column)
+        .chain(t.orderpaths.iter().map(|op| &op.name))
+        .map(|sfx| format!("{}.{sfx}", t.name))
+        .collect();
     let mut out: Vec<String> = Vec::new();
     for a in argv {
-        if a.starts_with(&prefix) && !out.contains(a) {
+        if declared.contains(a) && !out.contains(a) {
             out.push(a.clone());
         }
     }
