@@ -19,4 +19,6 @@ mod scope_misdirected_client_port;
 mod secure_clients;
 mod secure_cluster;
 mod segmented_stitch_e2e;
+mod tier_replica;
+mod tier_reshard;
 mod uds_readiness_reactor;
