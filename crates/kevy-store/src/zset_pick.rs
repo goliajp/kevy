@@ -109,6 +109,12 @@ impl Store {
     /// The ranks [`Self::zrandmember`] picks, in the order it returns
     /// them, for a caller that reads the members in place.
     ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set;
+    /// [`StoreError::TooManyPicks`] if `count` is below
+    /// `-RANDOM_REPEATS_MAX` and the set has members.
+    ///
     /// ```
     /// let mut s = kevy_store::Store::new();
     /// s.zadd(b"z", &[(1.0, b"a"), (2.0, b"b")])?;
@@ -121,6 +127,9 @@ impl Store {
         let n = self.zcard(key)?;
         if n == 0 || count == 0 {
             return Ok(Vec::new());
+        }
+        if count < 0 && count.unsigned_abs() > crate::RANDOM_REPEATS_MAX as u64 {
+            return Err(StoreError::TooManyPicks);
         }
         let mut ranks: Vec<usize> = if count < 0 {
             (0..count.unsigned_abs()).map(|_| (self.rng.next_u64() % n as u64) as usize).collect()

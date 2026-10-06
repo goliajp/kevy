@@ -200,7 +200,27 @@ pub enum StoreError {
     /// # Ok::<(), StoreError>(())
     /// ```
     StreamExhausted,
+    /// A random pick with repeats (`SRANDMEMBER`, `HRANDFIELD`,
+    /// `ZRANDMEMBER` with a negative count) asked for more than
+    /// [`RANDOM_REPEATS_MAX`] items from a key that has members. The whole
+    /// reply is built in memory, so the count is bounded; Redis has no
+    /// bound and builds whatever it is asked for.
+    ///
+    /// ```
+    /// use kevy_store::{RANDOM_REPEATS_MAX, Store, StoreError};
+    /// let mut s = Store::new();
+    /// s.sadd(b"s", &[b"a".as_slice()])?;
+    /// let over = RANDOM_REPEATS_MAX + 1;
+    /// assert_eq!(s.srandmember_with_repeats(b"s", over), Err(StoreError::TooManyPicks));
+    /// assert!(s.srandmember_with_repeats(b"none", over)?.is_empty());
+    /// # Ok::<(), StoreError>(())
+    /// ```
+    TooManyPicks,
 }
+
+/// The most items one random pick with repeats returns; see
+/// [`StoreError::TooManyPicks`].
+pub const RANDOM_REPEATS_MAX: usize = 1 << 20;
 
 impl StoreError {
     /// The Redis error reply text for this error, prefix included
@@ -228,6 +248,7 @@ impl StoreError {
             Self::StreamExhausted => {
                 "ERR The stream has exhausted the last possible ID, unable to add more items"
             }
+            Self::TooManyPicks => "ERR count is out of range, at most 1048576 picks with repeats",
         }
     }
 }
@@ -249,6 +270,7 @@ impl fmt::Display for StoreError {
             Self::HllCorrupt => "corrupted HLL object detected",
             Self::OutOfMemory => "maxmemory reached and the eviction policy is noeviction",
             Self::StreamExhausted => "the stream has exhausted the last possible ID",
+            Self::TooManyPicks => "more random picks with repeats than RANDOM_REPEATS_MAX",
         })
     }
 }

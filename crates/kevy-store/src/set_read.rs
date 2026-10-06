@@ -105,11 +105,23 @@ impl Store {
 
     /// `SRANDMEMBER key -count` — exactly `count` members, WITH
     /// repetition.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a set;
+    /// [`StoreError::TooManyPicks`] if `count` is over
+    /// [`crate::RANDOM_REPEATS_MAX`] and the set has members.
     pub fn srandmember_with_repeats(
         &mut self,
         key: &[u8],
         count: usize,
     ) -> Result<Vec<Vec<u8>>, StoreError> {
+        if count > crate::RANDOM_REPEATS_MAX {
+            return match self.scard(key)? {
+                0 => Ok(Vec::new()),
+                _ => Err(StoreError::TooManyPicks),
+            };
+        }
         let draws: Vec<u64> = (0..count).map(|_| self.rng.next_u64()).collect();
         match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
             None => Ok(Vec::new()),

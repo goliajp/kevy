@@ -18,6 +18,7 @@ kevyのエラーはRESPのsimple-error文字列——`-<PREFIX> <message>\r\n`�
 | `-ERR wrong number of arguments for '<cmd>' command` | argcがそのコマンドの受け付ける形と一致しない。| 文書化された引数の数で再発行する。|
 | `-ERR value is not an integer or out of range` | パース可能なi64でない値へのINCR/DECR系コマンド、または数値引数が範囲外。| `SET`でパース可能な整数に上書きするか、入力をクランプする。|
 | `-ERR no such key` | RENAME / RENAMENX / COPY / GETEX の対象キーが存在しない。| キーを不在として扱う（必要なら`EXISTS`で事前確認）。|
+| `-ERR count is out of range, at most 1048576 picks with repeats` | メンバーのあるキーに対して `SRANDMEMBER` / `HRANDFIELD` / `ZRANDMEMBER` を -1048576 より小さい count で実行した。応答はメモリ上で丸ごと組み立てるため kevy は上限を設けている（Redis には上限がない）。| 1 回 1048576 件以下に分けて取得する。|
 | `-ERR kevy only supports DB 0` | `SELECT N`がN ≠ 0で発行された。| kevyにマルチDBはない。別インスタンスか名前空間付きキーを使う。|
 | `-ERR MULTI calls can not be nested` | MULTIブロックの中でさらに`MULTI`が送られた。| 次のトランザクションを開く前に`EXEC`／`DISCARD`を待つ。|
 | `-ERR EXEC without MULTI` | 開いたトランザクションがないのに`EXEC`が送られた。| `MULTI`と対にするか、コマンドを落とす。|

@@ -143,6 +143,12 @@ impl Store {
     /// repeats allowed when `count` is negative, which is Redis's way of
     /// asking for a sample rather than a subset.
     ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a hash;
+    /// [`StoreError::TooManyPicks`] if `count` is below
+    /// `-RANDOM_REPEATS_MAX` and the hash has fields.
+    ///
     /// Built on `hash_pairs` so it covers all four storage forms at once
     /// (Hash / SegHash / SmallHashInline / PackedRow) rather than growing a
     /// fourth near-copy of the same match. `with_values` decides whether the
@@ -204,9 +210,12 @@ impl Store {
         if count < 0 {
             // Repeats allowed: draw independently, so the result may name the
             // same field twice and is as long as asked for.
-            let want = count.unsigned_abs() as usize;
-            out.reserve(want.min(1 << 20));
-            for _ in 0..want.min(1 << 20) {
+            let want = count.unsigned_abs();
+            if want > crate::RANDOM_REPEATS_MAX as u64 {
+                return Err(StoreError::TooManyPicks);
+            }
+            out.reserve(want as usize);
+            for _ in 0..want {
                 let i = (self.rng.next_u64() % n as u64) as usize;
                 let (f, v) = &pairs[i];
                 out.push((f.clone(), if with_values { v.clone() } else { Vec::new() }));

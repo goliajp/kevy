@@ -178,6 +178,30 @@ fn hrandfield_on_a_key_of_another_type_answers_wrongtype() {
 }
 
 #[test]
+fn a_draw_with_repeats_past_the_bound_is_refused_unless_the_key_is_empty() {
+    let mut s = Store::new();
+    run(&mut s, "SADD s a");
+    run(&mut s, "HSET h f v");
+    run(&mut s, "ZADD z 1 m");
+    let refused = b"-ERR count is out of range, at most 1048576 picks with repeats\r\n";
+    for cmd in [
+        "SRANDMEMBER s -1048577",
+        "HRANDFIELD h -1048577",
+        "HRANDFIELD h -9223372036854775807 WITHVALUES",
+        "ZRANDMEMBER z -9223372036854775807",
+    ] {
+        assert_eq!(run(&mut s, cmd).1, refused, "{cmd}");
+    }
+    for cmd in
+        ["SRANDMEMBER none -1048577", "HRANDFIELD none -1048577", "ZRANDMEMBER none -1048577"]
+    {
+        assert_eq!(run(&mut s, cmd).1, b"*0\r\n", "{cmd}");
+    }
+    let at_bound = run(&mut s, "SRANDMEMBER s -1048576").1;
+    assert!(at_bound.starts_with(b"*1048576\r\n$1\r\na\r\n"), "the bound itself is served");
+}
+
+#[test]
 fn zadd_takes_each_condition_and_refuses_the_clashing_ones() {
     let mut s = Store::new();
     assert_eq!(run(&mut s, "ZADD z XX 1 m").1, b":0\r\n", "XX adds no new member");
