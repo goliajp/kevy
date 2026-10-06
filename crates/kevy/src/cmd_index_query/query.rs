@@ -399,7 +399,7 @@ fn encode_verify_chunk(
     // cold row costs one pread and never promotes or marks the gate.
     let indexed: std::collections::HashSet<&[u8]> =
         entries.iter().map(|(k, _)| k.as_slice()).collect();
-    let (drift, missing) = store.peek_scope(|s| {
+    let (drift, coerce_failures, missing) = store.peek_scope(|s| {
         let mut drift = 0u64;
         for (key, held) in entries {
             match index_runtime::row_value(s, spec, key) {
@@ -411,12 +411,14 @@ fn encode_verify_chunk(
         // uses — one implementation, so the two faces cannot disagree
         // about what a hole is.
         let cls = crate::cmd_table_verify::classify_prefix_rows(s, spec, &indexed, window);
-        (drift, cls[4])
+        // the rows failing coercion now, not the segment's tally of
+        // failed writes, which never goes down
+        (drift, cls[0], cls[4])
     });
     let mut chunk = vec![ST_OK, b's'];
     chunk.extend_from_slice(&stats.entries.to_le_bytes());
     chunk.extend_from_slice(&stats.approx_bytes.to_le_bytes());
-    chunk.extend_from_slice(&stats.coerce_failures.to_le_bytes());
+    chunk.extend_from_slice(&coerce_failures.to_le_bytes());
     chunk.extend_from_slice(&stats.duplicates.to_le_bytes());
     chunk.extend_from_slice(&drift.to_le_bytes());
     chunk.extend_from_slice(&(entries.len() as u64).to_le_bytes());

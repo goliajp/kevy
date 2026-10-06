@@ -20,9 +20,11 @@ IDX.QUERY idx_age RANGE 18 30 LIMIT 100 FIELDS name
 range|unique [MAXMEM <bytes>]`
 
 - **TYPE** is a scalar coercion: a row whose field is missing or fails
-  to parse is **excluded** (counted per index — `IDX.VERIFY` /
-  `IDX.LIST` report `coerce_failures`; this is the declarative fence,
-  not a runtime error).
+  to parse is **excluded** — the declarative fence, not a runtime
+  error. `IDX.VERIFY` reports `coerce_failures` as the rows whose field
+  is present and fails to parse right now; `IDX.LIST`'s
+  `coerce_failures` counts the writes that left a row out since the
+  index was built, a tally that only grows.
 - **KIND range** serves `RANGE min max` scans; **unique** serves the
   same plus the duplicate fence (below).
 - **MAXMEM** caps the index's memory: a build that crosses the budget

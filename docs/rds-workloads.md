@@ -102,8 +102,8 @@ visible in `IDX.VERIFY`).
 kevy stores bytes; types are declared **where they matter — at index
 creation** (`TYPE i64|f64|str|vector`). A row whose field fails the
 declared coercion is excluded from that index and counted
-(`coerce_failures` in `IDX.VERIFY` / `IDX.LIST`) — a declarative
-fence, never a write error.
+(`coerce_failures` in `IDX.VERIFY`, the rows failing now) — a
+declarative fence, never a write error.
 
 | RDS type | kevy form | notes |
 |---|---|---|

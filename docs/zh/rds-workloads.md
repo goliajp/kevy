@@ -48,7 +48,7 @@ HMGET user:42 name age         # SELECT name, age WHERE id = 42
 
 ### 类型系统
 
-kevy 存的是字节；类型在**真正要紧的地方——建索引时**声明（`TYPE i64|f64|str|vector`）。某行字段没通过声明的强转，该行就排除出这个索引并计数（`IDX.VERIFY` / `IDX.LIST` 里的 `coerce_failures`）——这是一道声明式围栏，绝不是写入错误。
+kevy 存的是字节；类型在**真正要紧的地方——建索引时**声明（`TYPE i64|f64|str|vector`）。某行字段没通过声明的强转，该行就排除出这个索引并计数（`IDX.VERIFY` 里的 `coerce_failures`，即当下失败的行数）——这是一道声明式围栏，绝不是写入错误。
 
 | RDS 类型 | kevy 形态 | 备注 |
 |---|---|---|
