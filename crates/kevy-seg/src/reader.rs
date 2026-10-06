@@ -88,6 +88,11 @@ impl Seg {
         f.read_exact_at(&mut footer, footer_off)?;
         let (records, data_pages, min_key, max_key, fences) =
             layout::decode_footer(&footer).ok_or(SegError::Corrupt("footer crc/shape"))?;
+        // no builder writes an empty segment, and every read below
+        // indexes the fences
+        if fences.is_empty() {
+            return Err(SegError::Corrupt("footer names no data pages"));
+        }
         Ok(Self { f, meta: SegMeta { records, data_pages, min_key, max_key }, fences })
     }
 

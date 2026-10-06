@@ -112,7 +112,7 @@ impl Manifest {
     /// ```
     pub fn add(&mut self, e: ManifestEntry) -> Result<(), SegError> {
         if self.live.contains_key(&e.file) {
-            return Err(SegError::Corrupt("segment name already live"));
+            return Err(SegError::Invalid("segment name already live"));
         }
         self.append(OP_ADD, &encode_entry(&e))?;
         self.live.insert(e.file.clone(), e);
@@ -138,7 +138,7 @@ impl Manifest {
     /// ```
     pub fn drop_seg(&mut self, file: &str) -> Result<(), SegError> {
         if !self.live.contains_key(file) {
-            return Err(SegError::Corrupt("dropping a segment the ledger does not hold"));
+            return Err(SegError::Invalid("dropping a segment the ledger does not hold"));
         }
         self.append(OP_DROP, file.as_bytes())?;
         self.live.remove(file);
@@ -193,6 +193,8 @@ impl Manifest {
         }
         w.sync_all()?;
         std::fs::rename(&tmp, &self.path)?;
+        // the rename is durable only once the directory is
+        File::open(&self.dir)?.sync_all()?;
         self.f = OpenOptions::new().append(true).open(&self.path)?;
         Ok(())
     }
@@ -237,7 +239,7 @@ impl Manifest {
         // here rather than write something it would later have to call
         // corruption.
         if 1 + payload.len() > MAX_RECORD_BYTES {
-            return Err(SegError::Corrupt("manifest record too large"));
+            return Err(SegError::Invalid("manifest record too large"));
         }
         self.f.write_all(&envelope(op, payload))?;
         self.f.sync_all()?;
