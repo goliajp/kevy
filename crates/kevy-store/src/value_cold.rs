@@ -40,6 +40,17 @@ pub const COLD_TAG_STRING: u8 = 1;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub const COLD_TAG_HASH: u8 = 2;
+/// List tag: a cold list, set, sorted set, stream or array answers TYPE
+/// and the WRONGTYPE precheck from its tag as a string or hash does.
+pub(crate) const COLD_TAG_LIST: u8 = 3;
+/// Set tag.
+pub(crate) const COLD_TAG_SET: u8 = 4;
+/// Sorted set tag.
+pub(crate) const COLD_TAG_ZSET: u8 = 5;
+/// Stream tag.
+pub(crate) const COLD_TAG_STREAM: u8 = 6;
+/// Array tag.
+pub(crate) const COLD_TAG_ARRAY: u8 = 7;
 
 /// The in-map stub a demoted (cold) value leaves behind: its vlog
 /// record's address + enough metadata to answer stage-1 questions
@@ -77,7 +88,7 @@ pub struct ColdRef {
     /// `Entry::weight` is re-stamped to the stub's actual footprint so
     /// `MEMORY USAGE` (and Σ ≈ used_memory) stay stub-actual.
     pub(crate) weight: u32,
-    /// [`COLD_TAG_STRING`] / [`COLD_TAG_HASH`].
+    /// [`COLD_TAG_STRING`], [`COLD_TAG_HASH`], or a collection's tag.
     pub(crate) type_tag: u8,
     /// Promotion-gate probation mark: the first materializing access
     /// serves bytes via pread WITHOUT installing and sets this; the
@@ -116,6 +127,11 @@ impl ColdRef {
     pub(crate) fn type_name(self) -> &'static str {
         match self.type_tag {
             COLD_TAG_HASH => "hash",
+            COLD_TAG_LIST => "list",
+            COLD_TAG_SET => "set",
+            COLD_TAG_ZSET => "zset",
+            COLD_TAG_STREAM => "stream",
+            COLD_TAG_ARRAY => "array",
             _ => "string",
         }
     }

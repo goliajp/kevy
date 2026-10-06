@@ -174,18 +174,9 @@ impl Store {
     /// Install a set from a snapshot or AOF replay. Duplicate members in
     /// the input collapse, as they would on SADD.
     pub fn load_set(&mut self, key: Vec<u8>, members: Vec<Vec<u8>>, ttl_ms: Option<u64>) {
-        // Same encoding switch a live SADD applies: a giant set loads
-        // straight into buckets, COW-ready.
-        if members.len() > crate::seg_map::HS_PROMOTE {
-            let mut seg = crate::seg_map::SegMap::default();
-            for m in members {
-                seg.insert(SmallBytes::from_vec(m), ());
-            }
-            self.insert_loaded(key, Value::SegSet(Arc::new(seg)), ttl_ms);
-            return;
-        }
-        let set_data: SetData = members.into_iter().map(SmallBytes::from_vec).collect();
-        self.insert_loaded(key, Value::Set(Arc::new(set_data)), ttl_ms);
+        let n = members.len();
+        let value = set_value(n, members.into_iter().map(SmallBytes::from_vec));
+        self.insert_loaded(key, value, ttl_ms);
     }
 
     /// Install a sorted set from a snapshot or AOF replay as
@@ -196,13 +187,39 @@ impl Store {
         for (m, score) in pairs {
             z.insert(&m, score);
         }
-        // Same encoding switch a live ZADD applies: giant zsets load
-        // straight into the segmented representation, COW-ready.
-        let value = if z.len() > crate::zset_seg::Z_PROMOTE {
-            Value::SegZSet(Arc::new(crate::zset_seg::SegZSetData::from_flat(&z)))
-        } else {
-            Value::ZSet(Arc::new(z))
-        };
-        self.insert_loaded(key, value, ttl_ms);
+        self.insert_loaded(key, zset_value(z), ttl_ms);
+    }
+}
+
+/// A set of `n` members in the form a live SADD of that many reaches: a
+/// giant set goes straight into buckets, COW-ready.
+pub(crate) fn set_value(n: usize, members: impl Iterator<Item = SmallBytes>) -> Value {
+    if n > crate::seg_map::HS_PROMOTE {
+        let mut seg = crate::seg_map::SegMap::default();
+        for m in members {
+            seg.insert(m, ());
+        }
+        return Value::SegSet(Arc::new(seg));
+    }
+    let set_data: SetData = members.collect();
+    Value::Set(Arc::new(set_data))
+}
+
+/// `z` in the form a live ZADD of that many members reaches: a giant
+/// zset goes straight into the segmented representation.
+pub(crate) fn zset_value(z: ZSetData) -> Value {
+    if z.len() > crate::zset_seg::Z_PROMOTE {
+        Value::SegZSet(Arc::new(crate::zset_seg::SegZSetData::from_flat(&z)))
+    } else {
+        Value::ZSet(Arc::new(z))
+    }
+}
+
+/// A list of `items` in the form a live push of that many reaches.
+pub(crate) fn list_value(items: crate::value::ListData) -> Value {
+    if items.len() > crate::list_seg::SEG_PROMOTE {
+        Value::SegList(Arc::new(crate::list_seg::SegListData::from_flat(items)))
+    } else {
+        Value::List(Arc::new(items))
     }
 }

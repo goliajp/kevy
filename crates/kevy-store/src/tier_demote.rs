@@ -196,7 +196,10 @@ impl Store {
     fn spill_payload(&self, slot: usize, key_heap: u64, cap: u64) -> Option<(Vec<u8>, u8)> {
         let (_, e) = self.map.slot(slot)?;
         let weight = key_heap + crate::entry_weight::value_weight(&e.value, self.map.aux(slot));
-        if e.is_expired(self.cached_clock, self.cached_ns) || (cap != 0 && weight > cap) {
+        if e.is_expired(self.cached_clock, self.cached_ns)
+            || (cap != 0 && weight > cap)
+            || !spillable_class(&e.value)
+        {
             return None;
         }
         tier_codec::encode(&e.value)

@@ -409,16 +409,7 @@ impl Store {
 
     /// Install a list from a snapshot or AOF replay, in the given order.
     pub fn load_list(&mut self, key: Vec<u8>, items: Vec<Vec<u8>>, ttl_ms: Option<u64>) {
-        // Same encoding switch a live push applies: a list past the
-        // promotion threshold loads straight into segments, so a
-        // snapshot restore of a giant list lands COW-ready.
-        let value = if items.len() > crate::list_seg::SEG_PROMOTE {
-            Value::SegList(Arc::new(crate::list_seg::SegListData::from_flat(
-                items.into_iter().collect(),
-            )))
-        } else {
-            Value::List(Arc::new(items.into_iter().collect()))
-        };
+        let value = crate::keyspace_load::list_value(items.into_iter().collect());
         self.insert_loaded(key, value, ttl_ms);
     }
 

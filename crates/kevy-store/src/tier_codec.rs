@@ -1,8 +1,8 @@
 //! The vlog-payload codec for tiered (cold) values.
 //!
 //! Lives in kevy-store (NOT kevy-persist: the dependency arrow points
-//! store → vlog, and persistence streams FROM the vlog). Two
-//! shapes, one per v1-spillable class:
+//! store → vlog, and persistence streams FROM the vlog). The string and
+//! hash shapes are here; the collections' are in `tier_codec_coll`:
 //!
 //! - **bulk** (`COLD_TAG_STRING`): the raw value bytes, nothing else.
 //! - **hash** (`COLD_TAG_HASH`): `[nfields u32-LE]` then per field
@@ -26,8 +26,8 @@ const PACKED_FLAG: u32 = 1 << 31;
 use alloc::sync::Arc;
 
 /// Encode a spillable value into its vlog payload. `None` for a value
-/// outside the v1 spillable set (Str/Int/List/Set/ZSet/Stream/Cold) —
-/// the demotion sampler skips those exactly like it skips Cold stubs.
+/// with no cold form (Str/Int, the inline small forms, Cold) — the
+/// demotion sampler skips those exactly like it skips Cold stubs.
 pub(crate) fn encode(v: &Value) -> Option<(Vec<u8>, u8)> {
     match v {
         Value::ArcBulk(a) => Some((a.as_ref().to_vec(), COLD_TAG_STRING)),
@@ -63,7 +63,7 @@ pub(crate) fn encode(v: &Value) -> Option<(Vec<u8>, u8)> {
             }
             Some((out, COLD_TAG_HASH))
         }
-        _ => None,
+        _ => crate::tier_codec_coll::encode(v),
     }
 }
 
@@ -113,7 +113,7 @@ pub(crate) fn decode_as(
             Ok(crate::string_set::pick_value_for_set_owned(payload))
         }
         COLD_TAG_HASH => decode_hash(&payload, shapes, form),
-        _ => Err("tier: unknown cold type tag"),
+        _ => crate::tier_codec_coll::decode(tag, &payload),
     }
 }
 

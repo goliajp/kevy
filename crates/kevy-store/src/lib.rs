@@ -165,6 +165,8 @@ mod tier;
 mod tier_batch;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 mod tier_codec;
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+mod tier_codec_coll;
 mod tier_demote;
 mod tier_serve;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
@@ -467,6 +469,8 @@ mod tests_string_encoding;
 mod tests_tier;
 #[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
 mod tests_tier_budget;
+#[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
+mod tests_tier_coll;
 #[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
 mod tests_tier_pack;
 #[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]

@@ -190,6 +190,16 @@ impl ArrayData {
         }
     }
 
+    /// Set index `i` to a value already in stored form (read back from a
+    /// record that kept it).
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+    pub(crate) fn set_scalar(&mut self, i: u64, v: Scalar) {
+        self.heap += v.heap_bytes() as u64;
+        if let Some(old) = self.items.insert(i, v) {
+            self.heap -= old.heap_bytes() as u64;
+        }
+    }
+
     /// Clear index `i`; whether it held a value.
     pub(crate) fn clear(&mut self, i: u64) -> bool {
         self.items.remove(i).inspect(|old| self.heap -= old.heap_bytes() as u64).is_some()
