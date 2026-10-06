@@ -9,15 +9,17 @@
 //! all rest on the same three facts, stated here once rather than repeated at
 //! each of the ~100 call sites:
 //!
-//! 1. **Handles are live.** Each `KevyDb` comes from `kevy_open*` earlier in
-//!    the same test and is closed exactly once, at the end. Subscriptions come
-//!    from `kevy_subscribe` / `kevy_psubscribe` on such a handle.
+//! 1. **Handles are live.** Each `u32` instance handle comes from
+//!    `kevy_open` earlier in the same test and is closed exactly once, at the
+//!    end. Subscription ids come from `kevy_subscribe` / `kevy_psubscribe` on
+//!    such a handle.
 //! 2. **Pointer/length pairs match.** Every pointer passed is `as_ptr()` on a
 //!    local slice or array still in scope, and the length beside it is that
 //!    slice's own `len()` — which is what each entry point's `# Safety`
 //!    section requires.
-//! 3. **Out-parameters are live locals.** `&raw mut out` always names a
-//!    `KevyBuf` on the current frame.
+//! 3. **Results are read in time.** The instance's result buffer is read
+//!    through `kevy_out_ptr` / `kevy_out_len` before the next call on the
+//!    same handle replaces it.
 //!
 //! Where a call deliberately passes null, the comment says so: those tests
 //! exist to prove the guard returns an error instead of dereferencing.
@@ -386,21 +388,11 @@ fn cmd_universal_path_reaches_the_compiled_surface() {
     assert!(s >= 0, "verb error is not an ABI-misuse status");
     assert_eq!(reply, b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n");
 
-    // Index/replication verbs are not compiled into the wasm32 closure — but
-    // THIS test builds natively, and under `cargo test --workspace` cargo
-    // feature-unifies kevy-embedded with the ffi/server crates' defaults, so
-    // IDX.CREATE may resolve to the real verb here. Both worlds are correct
-    // answers for the universal cmd path; the minimal-closure claim itself is
-    // enforced structurally by CI's iot + wasm job (`cargo check --target wasm32-*
-    // -p kevy-wasm` — single-package selection, nothing to unify with).
+    // the wasm build compiles the index verbs in, so IDX.CREATE is the
+    // real verb, refusing a call without its arguments
     let (s, reply) = cmd(h, &[b"IDX.CREATE", b"i"]);
     assert!(s >= 0);
-    assert!(
-        reply.starts_with(b"-ERR unknown command") || reply.starts_with(b"-ERR usage: IDX.CREATE"),
-        "IDX.CREATE must be uncompiled (minimal build) or the real verb's \
-         arity error (feature-unified build), got {:?}",
-        String::from_utf8_lossy(&reply)
-    );
+    assert!(reply.starts_with(b"-ERR usage: IDX.CREATE"), "{:?}", String::from_utf8_lossy(&reply));
 
     kevy_close(h);
 }

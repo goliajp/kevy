@@ -62,7 +62,9 @@ pub unsafe extern "C" fn kevy_set(h: u32, kp: *const u8, kl: u32, vp: *const u8,
 
 /// `SET key value PX ttl_ms`. The AOF frame records an absolute
 /// `PEXPIREAT` deadline so the TTL survives a reload unchanged.
-/// Feed [`crate::abi_core::kevy_set_clock`] first.
+/// Feed [`crate::abi_core::kevy_set_clock`] first. A fractional
+/// `ttl_ms` is cut to whole milliseconds; one below 1 (or NaN) is
+/// refused as Redis refuses `PX 0`, and the key is not written.
 ///
 /// ```
 /// use kevy_wasm::abi_core::*;
@@ -74,6 +76,8 @@ pub unsafe extern "C" fn kevy_set(h: u32, kp: *const u8, kl: u32, vp: *const u8,
 ///     kevy_pttl(h, b"s".as_ptr(), 1)
 /// };
 /// assert!(left > 0.0 && left <= 30_000.0);
+/// // SAFETY: as above.
+/// assert_eq!(unsafe { kevy_set_ttl(h, b"z".as_ptr(), 1, b"v".as_ptr(), 1, 0.0) }, -1);
 /// kevy_close(h);
 /// ```
 ///
@@ -92,8 +96,11 @@ pub unsafe extern "C" fn kevy_set_ttl(
 ) -> i32 {
     // SAFETY: loader-staged argument buffers, live for this call.
     let (key, value) = unsafe { (arg(kp, kl), arg(vp, vl)) };
-    let ms = if ttl_ms > 0.0 { ttl_ms as u64 } else { 0 };
     with(h, BAD_HANDLE, |inst| {
+        if ttl_ms.is_nan() || ttl_ms < 1.0 {
+            return inst.fail("ERR invalid expire time in 'set' command");
+        }
+        let ms = ttl_ms as u64;
         match inst.store.set_with_ttl(key, value, Duration::from_millis(ms)) {
             Ok(_) => {
                 let deadline = kevy_store::now_unix_ms().saturating_add(ms);
@@ -314,7 +321,8 @@ pub unsafe extern "C" fn kevy_pttl(h: u32, kp: *const u8, kl: u32) -> f64 {
 
 /// `INCRBY key delta` (`delta` may be negative). Returns 0 with the new
 /// value as a decimal string in the result buffer, or an error status
-/// (e.g. the value is not an integer).
+/// (e.g. the value is not an integer). A `delta` that is not a whole
+/// number in the i64 range is refused, as Redis refuses `INCRBY k 1.5`.
 ///
 /// ```
 /// use kevy_wasm::abi_core::*;
@@ -331,6 +339,7 @@ pub unsafe extern "C" fn kevy_pttl(h: u32, kp: *const u8, kl: u32) -> f64 {
 ///     assert_eq!(out(h), b"7");
 ///     kevy_set(h, b"s".as_ptr(), 1, b"abc".as_ptr(), 3);
 ///     assert_eq!(kevy_incrby(h, b"s".as_ptr(), 1, 1.0), -1); // not an integer
+///     assert_eq!(kevy_incrby(h, b"n".as_ptr(), 1, 1.5), -1); // nor is the delta
 /// }
 /// assert!(!out(h).is_empty()); // the error message
 /// kevy_close(h);
@@ -344,15 +353,26 @@ pub unsafe extern "C" fn kevy_pttl(h: u32, kp: *const u8, kl: u32) -> f64 {
 pub unsafe extern "C" fn kevy_incrby(h: u32, kp: *const u8, kl: u32, delta: f64) -> i32 {
     // SAFETY: loader-staged argument buffer, live for this call.
     let key = unsafe { arg(kp, kl) };
-    let d = delta as i64;
-    with(h, BAD_HANDLE, |inst| match inst.store.incr_by(key, d) {
+    with(h, BAD_HANDLE, |inst| {
+        // 2^63 as f64 is the first value past i64::MAX
+        if delta.fract() != 0.0
+            || !(-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&delta)
+        {
+            return inst.fail("ERR value is not an integer or out of range");
+        }
+        incr(inst, key, delta as i64)
+    })
+}
+
+fn incr(inst: &mut crate::Instance, key: &[u8], d: i64) -> i32 {
+    match inst.store.incr_by(key, d) {
         Ok(n) => {
             inst.log_frame(&[b"INCRBY", key, d.to_string().as_bytes()]);
             inst.put_out(n.to_string().as_bytes());
             OK
         }
         Err(e) => inst.fail_kevy(&e),
-    })
+    }
 }
 
 /// `DBSIZE` — live key count (`NaN` for a bad handle).

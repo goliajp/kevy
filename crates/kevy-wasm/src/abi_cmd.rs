@@ -160,10 +160,9 @@ mod unpack_tests {
     ///
     /// On this host `usize` is 64 bits and a u32 length cannot overflow the
     /// sum, so no test compiled for x86_64 or aarch64 can tell the two
-    /// spellings apart. The change is verified by `cargo check --target
-    /// wasm32-unknown-unknown` and by reading; what this pins is that a
-    /// truncated or over-declared buffer still refuses, which is what the
-    /// function promises and what a refactor could break.
+    /// spellings apart. What this pins is that a truncated or over-declared
+    /// buffer still refuses, which is what the function promises and what a
+    /// refactor could break.
     #[test]
     fn an_over_declared_length_refuses() {
         let mut b = Vec::new();
