@@ -395,6 +395,17 @@ pub enum CatalogError {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     SplitsOutOfOrder,
+    /// A split point that is not an order-encoded value of the index's
+    /// type (an i64 or f64 point is 8 bytes, and never NaN).
+    ///
+    /// ```
+    /// use kevy_index::{Catalog, CatalogError, IndexKind, IndexSpec, Partitioning, ValType};
+    /// let age = IndexSpec::builder("age", "u:", IndexKind::Range, ValType::I64).with_field("age").build()?;
+    /// let refused = Catalog::new().create_with(age, Partitioning::Global { splits: vec![b"m".to_vec()] });
+    /// assert_eq!(refused, Err(CatalogError::SplitNotOfType));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    SplitNotOfType,
     /// The view failed its structural caps.
     ///
     /// ```
@@ -436,6 +447,9 @@ impl fmt::Display for CatalogError {
             Self::Exists(d) => write!(f, "{} already exists", d.as_str()),
             Self::GlobalNeedsOrder => f.write_str("PARTITION global requires KIND range|unique"),
             Self::SplitsOutOfOrder => f.write_str("SPLIT AT values must be strictly increasing"),
+            Self::SplitNotOfType => {
+                f.write_str("SPLIT AT value is not a value of the index's type")
+            }
             Self::View(e) => write!(f, "{e}"),
             Self::Table(e) => write!(f, "{e}"),
         }

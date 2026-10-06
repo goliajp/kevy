@@ -37,7 +37,8 @@ pub enum ValType {
     /// assert_eq!(IndexValue::coerce(ValType::I64, b"7.5"), None);
     /// ```
     I64,
-    /// Finite 64-bit float (NaN coerce-fails).
+    /// 64-bit float: any value but NaN, which coerce-fails (±inf is
+    /// admitted).
     ///
     /// ```
     /// use kevy_index::{IndexValue, ValType};

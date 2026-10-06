@@ -210,16 +210,18 @@ pub(crate) fn split_point_text(spec: &IndexSpec, enc: &[u8]) -> Vec<u8> {
 
 /// The text form of one order-encoded value of type `ty`.
 fn decode_order_key(ty: crate::ValType, enc: &[u8]) -> Vec<u8> {
-    let word = || u64::from_be_bytes(enc.try_into().unwrap_or([0; 8]));
+    let word = || u64::from_be_bytes(enc.try_into().expect("an admitted split point is 8 bytes"));
     match ty {
         crate::ValType::I64 => (((word() ^ (1 << 63)) as i64).to_string()).into_bytes(),
-        crate::ValType::F64 => {
-            let m = word();
-            let bits = if m >> 63 == 1 { m & !(1 << 63) } else { !m };
-            f64::from_bits(bits).to_string().into_bytes()
-        }
+        crate::ValType::F64 => f64_of_order(word()).to_string().into_bytes(),
         _ => enc.to_vec(),
     }
+}
+
+/// The float an order-encoded word stands for (the inverse of
+/// [`crate::order_key`]'s transform).
+fn f64_of_order(m: u64) -> f64 {
+    f64::from_bits(if m >> 63 == 1 { m & !(1 << 63) } else { !m })
 }
 
 /// The shard partition `p` of the index `name` lives on, of `n` shards.
@@ -250,7 +252,25 @@ fn global_guard(spec: &IndexSpec, splits: &[Vec<u8>]) -> Result<(), CatalogError
     if splits.windows(2).any(|w| w[0] >= w[1]) {
         return Err(CatalogError::SplitsOutOfOrder);
     }
+    if !splits.iter().all(|s| split_of_type(spec, s)) {
+        return Err(CatalogError::SplitNotOfType);
+    }
     Ok(())
+}
+
+/// Whether `enc` is an order-encoded value of `spec`'s type: a numeric
+/// point is 8 bytes and not NaN; any bytes are a string or composite one.
+fn split_of_type(spec: &IndexSpec, enc: &[u8]) -> bool {
+    if spec.composite.is_some() {
+        return true;
+    }
+    match spec.ty {
+        crate::ValType::I64 => enc.len() == 8,
+        crate::ValType::F64 => {
+            enc.try_into().is_ok_and(|w| !f64_of_order(u64::from_be_bytes(w)).is_nan())
+        }
+        _ => true,
+    }
 }
 
 impl Catalog {
@@ -306,7 +326,8 @@ impl Catalog {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn set_splits(&mut self, name: &[u8], splits: Vec<Vec<u8>>) -> bool {
-        if splits.windows(2).any(|w| w[0] >= w[1]) {
+        let Some((spec, _)) = self.get(name) else { return false };
+        if global_guard(spec, &splits).is_err() {
             return false;
         }
         match self.parts.iter_mut().find(|(n, _)| n == name) {

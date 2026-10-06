@@ -293,6 +293,10 @@ impl RowDerivation {
 /// component decides, in column order — deterministic, so VERIFY's
 /// tallies are stable.
 pub fn composite_classify(cols: &[CompositeCol], vals: &[Option<&[u8]>]) -> RowDerivation {
+    // a column with no value at all is absent, like one given as None
+    if vals.len() < cols.len() {
+        return RowDerivation::Absent;
+    }
     let mut out = Vec::new();
     for (col, raw) in cols.iter().zip(vals) {
         let Some(raw) = raw else { return RowDerivation::Absent };

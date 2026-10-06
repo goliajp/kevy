@@ -172,3 +172,32 @@ fn an_excluded_row_is_counted_once_while_it_stays_excluded() {
     assert_eq!(s.stats(), s.recompute_stats());
     assert_eq!(s.stats().excluded, 0);
 }
+
+#[test]
+fn a_split_point_must_be_a_value_of_the_index_type() {
+    use crate::{Catalog, CatalogError, IndexKind, IndexSpec, Partitioning, ValType, order_key};
+    let spec =
+        |ty| IndexSpec::builder("n", "u:", IndexKind::Range, ty).with_field("n").build().unwrap();
+    let global = |splits: Vec<Vec<u8>>| Partitioning::Global { splits };
+    let refused = Catalog::new().create_with(spec(ValType::I64), global(vec![b"m".to_vec()]));
+    assert_eq!(refused, Err(CatalogError::SplitNotOfType));
+    // the order encoding of a NaN: sign bit set over NaN's bits
+    let nan = (f64::NAN.to_bits() | (1 << 63)).to_be_bytes().to_vec();
+    let refused = Catalog::new().create_with(spec(ValType::F64), global(vec![nan.clone()]));
+    assert_eq!(refused, Err(CatalogError::SplitNotOfType));
+    let mut c = Catalog::new();
+    let forty = order_key(ValType::I64, b"40").unwrap();
+    c.create_with(spec(ValType::I64), global(vec![forty])).unwrap();
+    assert!(!c.set_splits(b"n", vec![b"m".to_vec()]));
+    assert!(c.set_splits(b"n", vec![order_key(ValType::I64, b"7").unwrap()]));
+    assert!(Catalog::new().create_with(spec(ValType::Str), global(vec![b"m".to_vec()])).is_ok());
+}
+
+#[test]
+fn a_composite_row_short_of_columns_is_absent() {
+    use crate::{CompositeCol, ValType, composite_encode};
+    let cols =
+        vec![CompositeCol::new("region", ValType::Str), CompositeCol::new("at", ValType::I64)];
+    assert_eq!(composite_encode(&cols, &[Some(b"eu")]), None);
+    assert!(composite_encode(&cols, &[Some(b"eu"), Some(b"5")]).is_some());
+}
