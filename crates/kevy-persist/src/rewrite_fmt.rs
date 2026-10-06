@@ -375,21 +375,13 @@ fn write_pexpireat<W: Write>(
     write_verb_items(w, b"PEXPIREAT", key, 1, [deadline.to_string().into_bytes()], fmt, scratch)
 }
 
-/// Format a sorted-set score the way Redis does (no trailing `.0` for
-/// integers; up to 17 sig figs for non-integer doubles). Tests want the
-/// replay-roundtrip to compare byte-equal, so don't introduce locale
-/// differences (`format!` is locale-free here).
+/// A sorted-set score as ZSCORE prints it, digits that read back to the
+/// same double: an integer as itself, anything else in the shortest
+/// plain or scientific form (`1e-20`, `1.5e+300`).
 fn fmt_zset_score(s: f64) -> Vec<u8> {
-    // Bit-exact compare is the contract — "no fractional bits in the f64",
-    // not "approximately integer". An epsilon would mis-classify near-int
-    // values as integers and change wire bytes.
-    #[allow(clippy::float_cmp)]
-    let is_integer_valued = s.is_finite() && s == s.trunc();
-    if is_integer_valued && s.abs() < 1e17 {
-        format!("{}", s as i64).into_bytes()
-    } else {
-        format!("{s:.17}").into_bytes()
-    }
+    let mut out = Vec::with_capacity(24);
+    kevy_resp::write_double(&mut out, s);
+    out
 }
 
 /// Cheap byte-count estimator for a single multi-bulk frame:

@@ -412,6 +412,8 @@ mod tests_policy;
 #[cfg(test)]
 mod tests_rewrite;
 #[cfg(test)]
+mod tests_rewrite_scores;
+#[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod tests_stage;
 #[cfg(test)]
