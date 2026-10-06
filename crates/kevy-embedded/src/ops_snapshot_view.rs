@@ -69,8 +69,21 @@ pub struct SnapshotEntry {
 
 impl Snapshot {
     /// Visit every entry under `prefix` as `(key, value, ttl_ms)` —
-    /// the raw [`kevy_store::Value`] borrow, for callers that want the
-    /// typed payload without copies.
+    /// the [`kevy_store::Value`] borrow, for callers that want the typed
+    /// payload without copies. A value that was on disk at freeze time is
+    /// read back for the visit, so a callback always sees the value itself.
+    ///
+    /// ```
+    /// use kevy_embedded::{Config, Store};
+    /// # let dir = kevy_tmpdir::TmpDir::new("each-prefix-cold-doc");
+    /// let s = Store::open(Config::default().with_persist(dir.path()).with_tier_budget(1 << 20))?;
+    /// s.set(b"u:1", &[b'x'; 4096])?;
+    /// assert!(s.debug_force_demote(b"u:1"));
+    /// let mut seen = Vec::new();
+    /// s.snapshot().each_prefix(b"u:", |_, v, _| seen.push(matches!(v, kevy_store::Value::Cold(_))));
+    /// assert_eq!(seen, [false]);
+    /// # Ok::<(), kevy_embedded::KevyError>(())
+    /// ```
     pub fn each_prefix<F: FnMut(&[u8], &kevy_store::Value, Option<u64>)>(
         &self,
         prefix: &[u8],
@@ -78,8 +91,12 @@ impl Snapshot {
     ) {
         for view in &self.views {
             view.each(|k, v, ttl| {
-                if k.starts_with(prefix) {
-                    f(k, v, ttl);
+                if !k.starts_with(prefix) {
+                    return;
+                }
+                match view.materialize_cold(k, v) {
+                    Some(back) => f(k, &back, ttl),
+                    None => f(k, v, ttl),
                 }
             });
         }
