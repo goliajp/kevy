@@ -65,6 +65,8 @@ pub use link::SecureLinks;
 pub use transport::{ElectorSnapshot, PeerAddr, TopologyCallback, Transport};
 
 #[cfg(test)]
+mod elector_peer_tests;
+#[cfg(test)]
 #[path = "elector_tests.rs"]
 mod elector_tests;
 

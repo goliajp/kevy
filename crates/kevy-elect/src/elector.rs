@@ -429,7 +429,9 @@ impl Elector {
     /// Process one inbound message (from `from_node_id`) at `now`.
     /// Updates per-peer view, applies the state machine transitions
     /// the spec defines, returns any outbound messages the
-    /// transition produced.
+    /// transition produced. A message from a node not among this
+    /// elector's peers is ignored, so it neither lends quorum nor votes;
+    /// an ACCEPT counts for its sender, and this node's own for nothing.
     ///
     /// ```
     /// use std::time::Instant;
@@ -444,15 +446,21 @@ impl Elector {
     /// ```
     pub fn on_message(&mut self, from_node_id: &str, msg: Message, now: Instant) -> Vec<Outbound> {
         let mut out = Vec::new();
+        if !self.peer_ids.iter().any(|p| p == from_node_id) {
+            return out;
+        }
+        // this node's own heartbeat or vote is already counted as itself
+        let from_self = from_node_id == self.node_id;
         match msg {
+            Message::Hb { .. } | Message::Accept { .. } if from_self => {}
             Message::Hb { epoch, node_id: _, role, repl_offset } => {
                 self.on_hb(from_node_id, epoch, role, repl_offset, now)
             }
             Message::Offer { new_epoch, candidate_id, repl_offset } => {
                 self.on_offer(new_epoch, candidate_id, repl_offset, &mut out)
             }
-            Message::Accept { epoch, accepter_id } => {
-                self.on_accept(epoch, accepter_id, now, &mut out)
+            Message::Accept { epoch, accepter_id: _ } => {
+                self.on_accept(epoch, from_node_id.to_string(), now, &mut out)
             }
             Message::Announce { epoch, new_primary_id, new_primary_addr } => {
                 self.on_announce(epoch, &new_primary_id, new_primary_addr, &mut out)
