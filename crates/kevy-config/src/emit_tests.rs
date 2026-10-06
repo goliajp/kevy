@@ -171,3 +171,18 @@ fn preserving_updates_service_section_values_in_place() {
     let out = cfg.to_toml_string_preserving(src).unwrap();
     assert!(out.contains("enabled = true # cdc"), "--- out ---\n{out}");
 }
+
+#[test]
+fn preserving_keeps_comments_around_arrays_on_one_line_or_many() {
+    let src = "# the cluster\n[cluster]\nenabled = true # on\nnode_id = \"node-a\"\n\
+peers = [\"node-a@10.0.0.1:7300:7011\", \"node-b@10.0.0.2:7300\"]  # both nodes\n\n\
+[lua]\n# dialects scripts may ask for\nallow_dialects = [\n  \"5.1\", # the default\n  \"5.4\",\n]\ntime_limit_ms = 900\n";
+    let mut cfg = Config::from_toml_str(src, None).unwrap();
+    cfg.lua.time_limit_ms = 1200;
+    let out = cfg.to_toml_string_preserving(src).unwrap();
+    for kept in ["# the cluster", "# on", "# both nodes", "# dialects scripts may ask for"] {
+        assert!(out.contains(kept), "{kept:?} lost --- out ---\n{out}");
+    }
+    assert!(out.contains("time_limit_ms = 1200"), "--- out ---\n{out}");
+    assert_eq!(Config::from_toml_str(&out, None).unwrap(), cfg, "--- out ---\n{out}");
+}

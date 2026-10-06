@@ -45,14 +45,29 @@ impl Document {
         let trailing_newline = src.ends_with('\n');
         let mut lines = Vec::new();
         let mut current: Option<String> = None;
+        // an array value left open joins the lines that follow it
+        let mut open: Option<(usize, String)> = None;
         for (idx, raw_with_nl) in src.split_inclusive('\n').enumerate() {
-            let line_no = idx + 1;
             let raw = raw_with_nl.strip_suffix('\n').unwrap_or(raw_with_nl);
-            let kind = classify_line(raw, current.as_ref(), line_no)?;
+            let (line_no, raw) = match open.take() {
+                Some((first, mut joined)) => {
+                    joined.push('\n');
+                    joined.push_str(raw);
+                    (first, joined)
+                }
+                None => (idx + 1, raw.to_string()),
+            };
+            let Some(kind) = classify_line(&raw, current.as_ref(), line_no)? else {
+                open = Some((line_no, raw));
+                continue;
+            };
             if let LineKind::Section(name) = &kind {
                 current = Some(name.clone());
             }
-            lines.push(Line { raw: raw.to_string(), kind });
+            lines.push(Line { raw, kind });
+        }
+        if let Some((line_no, _)) = open {
+            return Err(parse_err(line_no, 1, "unterminated array"));
         }
         Ok(Document { lines, trailing_newline })
     }
@@ -203,21 +218,22 @@ fn emit_line(line: &Line, pairs: &[CanonicalPair], emitted: &mut [bool], out: &m
 
 // ───────────── line classification ─────────────
 
+/// The line's kind, or `None` when it opens an array it does not close.
 fn classify_line(
     raw: &str,
     section_ctx: Option<&String>,
     line_no: usize,
-) -> Result<LineKind, ConfigError> {
+) -> Result<Option<LineKind>, ConfigError> {
     let bytes = raw.as_bytes();
     let Some(i) = first_nonws(bytes) else {
-        return Ok(LineKind::BlankOrComment);
+        return Ok(Some(LineKind::BlankOrComment));
     };
     let first = bytes[i];
     if first == b'#' {
-        return Ok(LineKind::BlankOrComment);
+        return Ok(Some(LineKind::BlankOrComment));
     }
     if first == b'[' {
-        return parse_section_line(bytes, i, line_no);
+        return parse_section_line(bytes, i, line_no).map(Some);
     }
     parse_pair_line(bytes, i, section_ctx, line_no)
 }
@@ -243,7 +259,7 @@ fn parse_pair_line(
     key_start: usize,
     section_ctx: Option<&String>,
     line_no: usize,
-) -> Result<LineKind, ConfigError> {
+) -> Result<Option<LineKind>, ConfigError> {
     let mut j = key_start;
     while j < bytes.len() && is_ident_char(bytes[j]) {
         j += 1;
@@ -261,12 +277,18 @@ fn parse_pair_line(
     j += 1;
     j = skip_ws(bytes, j);
     let value_start = j;
-    let value_end = scan_value_end(bytes, j, line_no)?;
+    let Some(value_end) = scan_value_end(bytes, j, line_no)? else { return Ok(None) };
     check_trailing_or_comment(&bytes[value_end..], line_no, value_end + 1)?;
-    Ok(LineKind::Pair { section: section_ctx.cloned(), key, value_start, value_end })
+    Ok(Some(LineKind::Pair { section: section_ctx.cloned(), key, value_start, value_end }))
 }
 
-fn scan_value_end(bytes: &[u8], start: usize, line_no: usize) -> Result<usize, ConfigError> {
+/// Where the value starting at `start` ends; `None` for an array whose
+/// closing `]` is not in `bytes` yet.
+fn scan_value_end(
+    bytes: &[u8],
+    start: usize,
+    line_no: usize,
+) -> Result<Option<usize>, ConfigError> {
     if start >= bytes.len() {
         return Err(parse_err(line_no, start + 1, "expected value"));
     }
@@ -276,7 +298,7 @@ fn scan_value_end(bytes: &[u8], start: usize, line_no: usize) -> Result<usize, C
         while k < bytes.len() {
             let b = bytes[k];
             if b == first {
-                return Ok(k + 1);
+                return Ok(Some(k + 1));
             }
             if b == b'\\' && first == b'"' && k + 1 < bytes.len() {
                 k += 2;
@@ -286,6 +308,9 @@ fn scan_value_end(bytes: &[u8], start: usize, line_no: usize) -> Result<usize, C
         }
         return Err(parse_err(line_no, start + 1, "unterminated string"));
     }
+    if first == b'[' {
+        return Ok(array_end(bytes, start));
+    }
     let mut k = start;
     while k < bytes.len() {
         let b = bytes[k];
@@ -294,7 +319,38 @@ fn scan_value_end(bytes: &[u8], start: usize, line_no: usize) -> Result<usize, C
         }
         k += 1;
     }
-    Ok(k)
+    Ok(Some(k))
+}
+
+/// Past the `]` that closes the array opening at `start`, skipping what
+/// quoted strings and `#` comments hold; `None` while it is still open.
+fn array_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let (mut depth, mut k) = (0usize, start);
+    while k < bytes.len() {
+        match bytes[k] {
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(k + 1);
+                }
+            }
+            q @ (b'"' | b'\'') => {
+                k += 1;
+                while k < bytes.len() && bytes[k] != q {
+                    k += if q == b'"' && bytes[k] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'#' => {
+                while k < bytes.len() && bytes[k] != b'\n' {
+                    k += 1;
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
 }
 
 fn check_trailing_or_comment(
