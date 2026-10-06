@@ -272,6 +272,10 @@ byte-identical replies for semantic commands — order-free replies
 order by contract) are shape-compared instead — (memory-reporting
 commands are shape-compared — they legitimately differ), with
 demotion points forced deterministically, never timing-dependent.
+Lists, sets, sorted sets, streams and arrays are checked command by
+command the same way, every key pushed to disk before each command
+and each command run twice, so both the first (served) and the second
+(promoting) read are compared, along with what each write records.
 
 ### Promotion policy
 
@@ -291,15 +295,28 @@ demotion points forced deterministically, never timing-dependent.
   (what the key actually costs you now); the original value size rides
   inside the stub for re-accounting at promotion.
 
-## What spills (v1)
+## What spills
 
-Strings (above the 64-byte threshold) and **hashes** — a hash spills
-as one record carrying all its fields, which is what makes a cold
-table row cost one read, not one per field. Lists, sets, sorted sets
-and streams **stay hot** in v1 — a named limitation (collection spill
-is on the post-v4 list), not an error: they simply are not demotion
-candidates, and the budget arithmetic treats them as permanent hot
-bytes.
+Every type spills, each value whole as one record:
+
+- **Strings** above the 64-byte threshold.
+- **Hashes** — one record carrying all the fields, which is what makes
+  a cold table row cost one read, not one per field.
+- **Lists, sets, sorted sets, streams and arrays** up to **256 KiB**
+  of in-memory weight (`MEMORY USAGE`). A stream's record carries its
+  consumer groups, pending entries and consumers; an array's keeps its
+  numbers as numbers. Such a value is encoded and written, and later
+  read back and decoded, whole on the shard thread, at 1.5–2 µs per
+  KiB on the reference box (sorted sets read back slower), so the cap
+  keeps either step within the half millisecond a tick spends
+  demoting. A heavier collection stays in memory; the segmented forms
+  (past 16,384 elements) are always past the cap.
+
+Small values held inline (a short list or set kept in the key's own
+slot) never spill. A read of a cold value is served from one record
+read without bringing the value back; the second read brings it back,
+and a write brings it back first. A command of the wrong type is
+refused from the stub's type tag, without reading the record.
 
 ## `INFO` — the `# Tiering` section
 
@@ -379,8 +396,10 @@ Stated honestly, with the measured/pending status of each number:
   those the embedded config caps the largest spillable value at
   **256 KiB by default** (`max_spill_value`;
   `with_max_spill_value(bytes)`, 0 = unlimited) — an over-cap value
-  simply stays hot. The server leaves the cap unlimited
-  (thread-per-core shards don't share a lock).
+  simply stays hot. The server leaves this cap unlimited for strings
+  and hashes (thread-per-core shards don't share a lock); a list, set,
+  sorted set, stream or array has its own 256 KiB cap on both, for the
+  reason given under [What spills](#what-spills).
 - **The server reads a single key's cold record off the shard thread.** When a command on one key finds the key
   cold, its record's read goes to the ring and the shard serves other
   connections and other shards' requests meanwhile; when the read is

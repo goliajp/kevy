@@ -36,6 +36,7 @@ impl Store {
     /// segmented at the threshold (so ZINCRBY-only workloads cross the
     /// boundary too).
     fn zset_mut(&mut self, key: &[u8], create: bool) -> Result<Option<ZRefMut<'_>>, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_ZSET)?;
         if self.live_entry_mut(key).is_none() {
             if !create {
                 return Ok(None);
@@ -98,6 +99,7 @@ impl Store {
         };
         // one probe for the whole command: every member then reaches the
         // zset through its slot, which no member's insert can move
+        self.thaw(key, crate::value_cold::COLD_TAG_ZSET)?;
         let (slot, mut added, todo) = match self.live_slot(key) {
             Some(slot) => (slot, 0usize, pairs),
             None => (self.zadd_create(key, m0, fold_zero_sign(*score0)), 1, rest),
@@ -121,7 +123,7 @@ impl Store {
     /// One member's score. `Ok(None)` for a missing key or a missing
     /// member — ZSCORE does not distinguish them.
     pub fn zscore(&mut self, key: &[u8], member: &[u8]) -> Result<Option<f64>, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_ZSET)? {
             None => Ok(None),
             Some(e) => match &e.value {
                 Value::ZSet(z) => Ok(z.by_member.get(member).copied()),
@@ -134,7 +136,7 @@ impl Store {
 
     /// Member count. A missing key is 0, matching ZCARD.
     pub fn zcard(&mut self, key: &[u8]) -> Result<usize, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_ZSET)? {
             None => Ok(0),
             Some(e) => match &e.value {
                 Value::ZSet(z) => Ok(z.len()),
@@ -147,6 +149,7 @@ impl Store {
 
     /// `ZREM` — returns the count of members removed.
     pub fn zrem(&mut self, key: &[u8], members: &[&[u8]]) -> Result<usize, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_ZSET)?;
         let (removed, delta) = {
             let mut r = 0usize;
             let mut d: i64 = 0;
@@ -193,7 +196,7 @@ impl Store {
     /// `ZRANK` — 0-based position in ascending order. O(log N): a hash
     /// lookup for the score, then one order-statistic tree descent.
     pub fn zrank(&mut self, key: &[u8], member: &[u8]) -> Result<Option<usize>, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_ZSET)? {
             None => Ok(None),
             Some(e) => match &e.value {
                 Value::ZSet(z) => {

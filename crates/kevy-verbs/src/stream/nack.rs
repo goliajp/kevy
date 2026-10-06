@@ -32,17 +32,16 @@ pub(super) fn cmd_xnack<A: ArgvView + ?Sized>(
         wrong_args(out, "xnack");
         return Effect::Unchanged;
     }
-    let there = match store.type_of(&args[1]) {
-        "stream" => store.stream_group_peek(&args[1], &args[2]).is_some(),
-        "none" => false,
-        _ => {
-            store_err(out, kevy_store::StoreError::WrongType);
+    match store.stream_view(&args[1]) {
+        Err(e) => {
+            store_err(out, e);
             return Effect::Unchanged;
         }
-    };
-    if !there {
-        no_key_or_group(out, &args[1], &args[2]);
-        return Effect::Unchanged;
+        Ok(s) if !s.is_some_and(|s| s.group(&args[2]).is_some()) => {
+            no_key_or_group(out, &args[1], &args[2]);
+            return Effect::Unchanged;
+        }
+        Ok(_) => {}
     }
     let o = match parse(args) {
         Ok(o) => o,

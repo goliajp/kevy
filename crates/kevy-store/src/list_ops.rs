@@ -45,6 +45,7 @@ impl Store {
         // WRONGTYPE pre-check on dst: if dst exists but isn't a list,
         // reject BEFORE consuming the src element (Redis: the pop is
         // reverted on WRONGTYPE at the destination).
+        self.thaw(dst, crate::value_cold::COLD_TAG_LIST)?;
         match self.live_entry(dst) {
             None => {}
             Some(e) => match &e.value {
@@ -102,7 +103,7 @@ impl Store {
         {
             return Err(StoreError::OutOfRange);
         }
-        let entries: Vec<Vec<u8>> = match self.live_entry(key) {
+        let entries: Vec<Vec<u8>> = match self.read_entry(key, crate::value_cold::COLD_TAG_LIST)? {
             None => return Ok(Vec::new()),
             Some(e) => match &e.value {
                 Value::List(l) => l.iter().cloned().collect(),

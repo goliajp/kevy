@@ -151,7 +151,7 @@ impl Store {
         limit: Option<(i64, i64)>,
     ) -> Result<ZRange<'_>, StoreError> {
         let rev = order == ZOrder::Descending;
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_ZSET)? {
             Some(e) => select_in(&e.value, span, rev, limit),
             None => {
                 Ok(ZRange { walk: Walk::Small { e: [(&[], 0.0); 2], lo: 0, hi: 0, rev }, left: 0 })
@@ -181,7 +181,9 @@ impl Store {
         spans: &[ZSpan<'_>],
         mut f: impl FnMut(&'s [u8], f64),
     ) -> Result<(), StoreError> {
-        let Some(e) = self.live_entry(key) else { return Ok(()) };
+        let Some(e) = self.read_entry(key, crate::value_cold::COLD_TAG_ZSET)? else {
+            return Ok(());
+        };
         for span in spans {
             select_in(&e.value, *span, false, None)?.for_each(|(m, s)| f(m, s));
         }

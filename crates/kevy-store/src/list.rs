@@ -161,6 +161,7 @@ impl Store {
         front: bool,
         create: bool,
     ) -> Result<usize, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         let Some((first, rest)) = values.split_first() else {
             return Ok(self.list_len(key));
         };
@@ -267,6 +268,7 @@ impl Store {
 
     /// `LSET` — errors with `NoSuchKey` / `OutOfRange` like Redis.
     pub fn lset(&mut self, key: &[u8], idx: i64, val: &[u8]) -> Result<(), StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         self.promote_list_inline_to_heap(key);
         let delta = if self.is_seglist(key) {
             let l = self.seglist_mut(key);
@@ -303,6 +305,7 @@ impl Store {
             InsertPosition::Before => idx,
             InsertPosition::After => idx + 1,
         };
+        self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         self.promote_list_inline_to_heap(key);
         let (result, delta) = if self.is_seglist(key) {
             let l = self.seglist_mut(key);
@@ -332,6 +335,7 @@ impl Store {
 
     /// `LREM` — remove `count` occurrences (>0 head, <0 tail, 0 all).
     pub fn lrem(&mut self, key: &[u8], count: i64, val: &[u8]) -> Result<usize, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         self.promote_list_inline_to_heap(key);
         let (removed, delta) = if self.is_seglist(key) {
             self.seglist_mut(key).remove_occurrences(val, count)
@@ -348,6 +352,7 @@ impl Store {
 
     /// `LTRIM` — keep only `[start, stop]` (deleting emptied key).
     pub fn ltrim(&mut self, key: &[u8], start: i64, stop: i64) -> Result<(), StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         self.promote_list_inline_to_heap(key);
         let delta = if self.is_seglist(key) {
             let l = self.seglist_mut(key);

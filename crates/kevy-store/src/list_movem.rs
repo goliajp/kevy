@@ -114,6 +114,7 @@ impl Store {
         if len == 0 {
             return Ok(None);
         }
+        self.thaw(dst, crate::value_cold::COLD_TAG_LIST)?;
         if let Some(e) = self.live_entry(dst)
             && !matches!(e.value, Value::List(_) | Value::SegList(_) | Value::SmallListInline(_))
         {

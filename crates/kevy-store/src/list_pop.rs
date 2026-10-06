@@ -30,6 +30,7 @@ impl Store {
         end: crate::ListEnd,
         mut f: impl FnMut(Cow<'_, [u8]>),
     ) -> Result<usize, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         let front = end == crate::ListEnd::Left;
         if let Some(Value::SmallListInline(l)) = self.live_entry_mut(key).map(|e| &mut e.value) {
             let mut n = 0;

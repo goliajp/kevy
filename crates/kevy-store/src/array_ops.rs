@@ -25,7 +25,7 @@ impl Store {
     /// # Ok::<(), StoreError>(())
     /// ```
     pub fn array(&mut self, key: &[u8]) -> Result<Option<&ArrayData>, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_ARRAY)? {
             None => Ok(None),
             Some(e) => match &e.value {
                 Value::Array(a) => Ok(Some(a.as_ref())),
@@ -37,6 +37,7 @@ impl Store {
     /// The slot of the array at `key`, made empty first when `create`;
     /// `None` when absent and not created.
     fn array_slot(&mut self, key: &[u8], create: bool) -> Result<Option<usize>, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_ARRAY)?;
         if let Some(slot) = self.live_slot(key) {
             return match self.map.slot(slot).map(|(_, e)| &e.value) {
                 Some(Value::Array(_)) => Ok(Some(slot)),

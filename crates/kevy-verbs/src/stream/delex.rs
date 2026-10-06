@@ -85,7 +85,9 @@ fn prepare<A: ArgvView + ?Sized>(
     };
     let there = match store.type_of(key) {
         "none" => false,
-        "stream" => group.is_none_or(|g| store.stream_group_peek(key, g).is_some()),
+        "stream" => group.is_none_or(|g| {
+            store.stream_view(key).ok().flatten().is_some_and(|s| s.group(g).is_some())
+        }),
         _ => {
             refuse(out, StoreError::WrongType);
             return None;

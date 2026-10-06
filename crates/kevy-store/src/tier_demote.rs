@@ -35,14 +35,44 @@ const COMPACT_LIVE_PCT: u32 = 50;
 /// stalled the reactor tens of ms); the backlog drains over ticks.
 const COMPACT_STEP_RECORDS: usize = 256;
 
-/// Is this value in the v1 spillable CLASS (ArcBulk / heap Hash /
-/// inline hash)? Threshold and Cold-skip are the sampler's job.
+/// Is this value in the spillable CLASS (ArcBulk, a hash in any form
+/// but segmented, a heap list, set, sorted set, stream or array)?
+/// Threshold and Cold-skip are the sampler's job.
 #[inline]
 fn spillable_class(v: &Value) -> bool {
     matches!(
         v,
-        Value::ArcBulk(_) | Value::Hash(_) | Value::SmallHashInline(_) | Value::PackedRow(_)
+        Value::ArcBulk(_)
+            | Value::Hash(_)
+            | Value::SmallHashInline(_)
+            | Value::PackedRow(_)
+            | Value::List(_)
+            | Value::SegList(_)
+            | Value::Set(_)
+            | Value::SegSet(_)
+            | Value::ZSet(_)
+            | Value::SegZSet(_)
+            | Value::Stream(_)
+            | Value::Array(_)
     )
+}
+
+/// The heaviest list, set, sorted set, stream or array that spills. Its
+/// record is encoded and written on the shard thread, and read back and
+/// decoded there, whole, at 1.5-2 µs per KiB of weight (sorted sets read
+/// back slower still); at this weight either step fits the tick's half
+/// millisecond of demotion. A heavier value stays in memory rather than
+/// stall its shard for longer.
+pub(crate) const COLLECTION_SPILL_MAX: u64 = 256 << 10;
+
+/// Whether `v` is a collection over [`COLLECTION_SPILL_MAX`] by weight.
+#[inline]
+fn too_heavy(v: &Value, weight: u64) -> bool {
+    weight > COLLECTION_SPILL_MAX
+        && !matches!(
+            v,
+            Value::ArcBulk(_) | Value::Hash(_) | Value::SmallHashInline(_) | Value::PackedRow(_)
+        )
 }
 
 impl Store {
@@ -162,6 +192,7 @@ impl Store {
                     spillable_class(&e.value)
                         && weight >= MIN_SPILL_BYTES
                         && (cap == 0 || weight <= cap)
+                        && !too_heavy(&e.value, weight)
                 },
                 visit_bound,
                 start,
@@ -199,6 +230,7 @@ impl Store {
         if e.is_expired(self.cached_clock, self.cached_ns)
             || (cap != 0 && weight > cap)
             || !spillable_class(&e.value)
+            || too_heavy(&e.value, weight)
         {
             return None;
         }

@@ -98,6 +98,24 @@ mod enabled {
             Ok(())
         }
 
+        /// Bring a cold `tag` value at `key` back in place before a write
+        /// to it; WRONGTYPE for a cold value of another type. Only a vlog
+        /// stub holds a value of the types that call this, so while the
+        /// shard has none it is one branch.
+        #[inline]
+        pub(crate) fn thaw(&mut self, key: &[u8], tag: u8) -> Result<(), StoreError> {
+            if !self.cold_backing || self.tier.as_ref().is_none_or(|t| t.cold_keys == 0) {
+                return Ok(());
+            }
+            self.thaw_backed(key, tag)
+        }
+
+        #[cold]
+        #[inline(never)]
+        fn thaw_backed(&mut self, key: &[u8], tag: u8) -> Result<(), StoreError> {
+            self.tier_resolve(key, tag)
+        }
+
         /// Stage-2 funnel for READ paths — `live_entry` plus the
         /// promotion gate. On a live Cold entry with a matching tag:
         /// first materializing access decodes into the serve scratch
@@ -420,6 +438,11 @@ mod disabled {
     impl Store {
         #[inline]
         pub(crate) fn tier_resolve(&mut self, _key: &[u8], _want: u8) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        #[inline]
+        pub(crate) fn thaw(&mut self, _key: &[u8], _tag: u8) -> Result<(), StoreError> {
             Ok(())
         }
 

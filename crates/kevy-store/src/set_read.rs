@@ -10,7 +10,7 @@ impl Store {
     /// Membership. A missing key is `false`, not an error; a
     /// wrong-typed key is an error.
     pub fn sismember(&mut self, key: &[u8], member: &[u8]) -> Result<bool, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
             None => Ok(false),
             Some(e) => match &e.value {
                 Value::Set(s) => Ok(s.contains(member)),
@@ -23,7 +23,7 @@ impl Store {
 
     /// Member count. A missing key is 0, matching SCARD.
     pub fn scard(&mut self, key: &[u8]) -> Result<usize, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
             None => Ok(0),
             Some(e) => match &e.value {
                 Value::Set(s) => Ok(s.len()),
@@ -37,7 +37,7 @@ impl Store {
     /// Every member, copied out. Unordered — a set has no order to
     /// preserve, and callers that need one must sort.
     pub fn smembers(&mut self, key: &[u8]) -> Result<Vec<Vec<u8>>, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
             None => Ok(Vec::new()),
             Some(e) => match &e.value {
                 Value::Set(s) => Ok(s.iter().map(kevy_bytes::SmallBytes::to_vec).collect()),
@@ -58,7 +58,7 @@ impl Store {
     pub fn srandmember(&mut self, key: &[u8], count: usize) -> Result<Vec<Vec<u8>>, StoreError> {
         let mut draws: Vec<u64> =
             (0..count.saturating_mul(3).max(8)).map(|_| self.rng.next_u64()).collect();
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
             None => Ok(Vec::new()),
             Some(e) => match &e.value {
                 Value::SmallSetInline(s) => {
@@ -110,7 +110,7 @@ impl Store {
         count: usize,
     ) -> Result<Vec<Vec<u8>>, StoreError> {
         let draws: Vec<u64> = (0..count).map(|_| self.rng.next_u64()).collect();
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
             None => Ok(Vec::new()),
             Some(e) => match &e.value {
                 Value::SmallSetInline(s) => {
@@ -169,7 +169,9 @@ impl Store {
     /// ```
     pub fn sintercard(&mut self, keys: &[&[u8]], limit: usize) -> Result<usize, StoreError> {
         let mut smallest = (usize::MAX, 0);
+        // the members are walked in place, so a cold set comes back first
         for (i, k) in keys.iter().enumerate() {
+            self.thaw(k, crate::value_cold::COLD_TAG_SET)?;
             let n = self.scard(k)?;
             if n < smallest.0 {
                 smallest = (n, i);
@@ -211,6 +213,7 @@ impl Store {
     /// ```
     pub fn sunioncard(&mut self, keys: &[&[u8]], limit: usize) -> Result<usize, StoreError> {
         for k in keys {
+            self.thaw(k, crate::value_cold::COLD_TAG_SET)?;
             self.scard(k)?;
         }
         let value = |k: &[u8]| self.map.get(k).map(|e| &e.value);
@@ -246,6 +249,7 @@ impl Store {
     /// ```
     pub fn sdiffcard(&mut self, keys: &[&[u8]], limit: usize) -> Result<usize, StoreError> {
         for k in keys {
+            self.thaw(k, crate::value_cold::COLD_TAG_SET)?;
             self.scard(k)?;
         }
         let value = |k: &[u8]| self.map.get(k).map(|e| &e.value);

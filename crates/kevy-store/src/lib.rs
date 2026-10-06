@@ -150,6 +150,7 @@ mod small_zset;
 pub use small_zset::{SmallZSetData, SmallZSetIter};
 mod snapshot;
 pub use snapshot::SnapshotView;
+mod cold_entry;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 mod segrows;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]

@@ -22,8 +22,15 @@ pub(super) struct Before {
 impl Before {
     /// `args` is `XCLAIM|XAUTOCLAIM key group consumer …`; `ids` the IDs
     /// an `XCLAIM` names (none for `XAUTOCLAIM`).
-    pub(super) fn read<A: ArgvView + ?Sized>(store: &Store, args: &A, ids: &[StreamId]) -> Before {
-        let Some(g) = store.stream_group_peek(&args[1], &args[2]) else {
+    /// Read through [`Store::stream_view`], which reads a cold stream
+    /// back, as the write after it will.
+    pub(super) fn read<A: ArgvView + ?Sized>(
+        store: &mut Store,
+        args: &A,
+        ids: &[StreamId],
+    ) -> Before {
+        let view = store.stream_view(&args[1]).ok().flatten();
+        let Some(g) = view.and_then(|s| s.group(&args[2])) else {
             return Before {
                 consumer_existed: false,
                 last_delivered: StreamId::MIN,
@@ -68,14 +75,15 @@ pub(super) struct ReadMarks {
 }
 
 impl ReadMarks {
-    /// The mark for one stream, read without side effects.
+    /// The mark for one stream, read without changing it; a cold stream
+    /// is read back, as the read after it will.
     pub(super) fn read(
-        store: &Store,
+        store: &mut Store,
         key: &[u8],
         group: &[u8],
         consumer: &[u8],
     ) -> (StreamId, Consumer) {
-        match store.stream_group_peek(key, group) {
+        match store.stream_view(key).ok().flatten().and_then(|s| s.group(group)) {
             Some(g) if g.consumer(consumer).is_none() => (g.last_delivered_id(), Consumer::Created),
             Some(g) => (g.last_delivered_id(), Consumer::Existing),
             None => (StreamId::MIN, Consumer::Existing),

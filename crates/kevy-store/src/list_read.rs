@@ -11,7 +11,7 @@ impl Store {
     /// Element count. A missing key is 0, matching LLEN; a wrong-typed
     /// key is an error.
     pub fn llen(&mut self, key: &[u8]) -> Result<usize, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_LIST)? {
             None => Ok(0),
             Some(e) => match &e.value {
                 Value::List(l) => Ok(l.len()),
@@ -25,7 +25,7 @@ impl Store {
     /// One element by index. Negative indices count from the back, as in
     /// LINDEX; out of range is `Ok(None)` rather than an error.
     pub fn lindex(&mut self, key: &[u8], idx: i64) -> Result<Option<Vec<u8>>, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_LIST)? {
             None => Ok(None),
             Some(e) => match &e.value {
                 Value::List(l) => Ok(norm_index(idx, l.len()).and_then(|i| l.get(i).cloned())),
@@ -49,7 +49,7 @@ impl Store {
         start: i64,
         stop: i64,
     ) -> Result<Vec<Vec<u8>>, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_LIST)? {
             None => Ok(Vec::new()),
             Some(e) => match &e.value {
                 Value::List(l) => Ok(match range_bounds(start, stop, l.len()) {

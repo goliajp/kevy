@@ -69,6 +69,7 @@ impl Store {
         below: f64,
         count: usize,
     ) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_ZSET)?;
         if count == 0 {
             if let Some(e) = self.live_entry(key) {
                 match &e.value {
@@ -192,6 +193,7 @@ impl Store {
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     pub fn zrem_span(&mut self, key: &[u8], span: ZSpan<'_>) -> Result<usize, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_ZSET)?;
         let Some(e) = self.live_entry_mut(key) else { return Ok(0) };
         let (lo, hi) = crate::zset_select::bounds_in(&e.value, span)?;
         if lo == hi {

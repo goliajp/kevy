@@ -65,6 +65,7 @@ impl Store {
         key: &[u8],
         create: bool,
     ) -> Result<Option<&mut StreamData>, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_STREAM)?;
         if self.live_entry_mut(key).is_none() {
             if !create {
                 return Ok(None);
@@ -81,7 +82,7 @@ impl Store {
     }
 
     fn stream_ref(&mut self, key: &[u8]) -> Result<Option<&StreamData>, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_STREAM)? {
             None => Ok(None),
             Some(e) => match &e.value {
                 Value::Stream(s) => Ok(Some(s.as_ref())),
@@ -94,7 +95,8 @@ impl Store {
     /// unlike [`Self::stream_view`] it expires nothing and promotes
     /// nothing, so a caller recording a write can read what the write
     /// left without changing it. `None` when the key holds no resident
-    /// stream or the group is missing.
+    /// stream or the group is missing; a cold stream is not resident, so
+    /// a check made before a write reads through [`Self::stream_view`].
     ///
     /// ```
     /// use kevy_store::{GroupCreateMode, StreamId, XAddIdSpec};

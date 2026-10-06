@@ -117,7 +117,7 @@ cold key ≈ 96 B (entry overhead) + key heap bytes     # value fully reclaimed
 - 冷 hash 的**字段级 TTL 留在 RAM 里**，并且能撑过一轮 demote / promote 往返；在冷期间过期的字段会在 promote 时被清除。
 - `WATCH` 不会被 demote 或 promote 触发——层间移动不是写入。
 
-这些不是叙事性的说法：**透明性测试套件**对一个分层 store 和一个未分层 store 重放同一操作序列，并断言语义命令的回复逐字节相同——按契约无序的回复（`HGETALL`、`KEYS`、`SCAN`、`RANDOMKEY`，它们的元素顺序就是 map 顺序）改为形状比较——（内存报告类命令做形状比较——它们理应不同），demote 时机由确定性强制注入，从不依赖时序。
+这些不是叙事性的说法：**透明性测试套件**对一个分层 store 和一个未分层 store 重放同一操作序列，并断言语义命令的回复逐字节相同——按契约无序的回复（`HGETALL`、`KEYS`、`SCAN`、`RANDOMKEY`，它们的元素顺序就是 map 顺序）改为形状比较——（内存报告类命令做形状比较——它们理应不同），demote 时机由确定性强制注入，从不依赖时序。list、set、sorted set、stream、array 用同样的方法逐条命令检查：每条命令执行前把所有键压到磁盘，每条命令执行两次，所以第一次读（只读不装回）和第二次读（装回）都会比较，写命令记录下来的内容也一起比较。
 
 ### 换回（promotion）策略
 
@@ -126,9 +126,15 @@ cold key ≈ 96 B (entry overhead) + key heap bytes     # value fully reclaimed
 - 零拷贝共享通道（C ABI 上的 `kevy_get_shared`）每次调用读一次冷值、从不 promote——共享通道的读者要一直付这笔读，直到某条正常访问路径把键换回。
 - 对冷键的 `MEMORY USAGE` 报告的是 **stub** 的 RAM 占用（这个键现在真实花掉你多少）；原始值的大小随 stub 一起保存，promote 时重新入账。
 
-## v1 里什么会下沉
+## 什么会下沉
 
-字符串（高于 64 字节门槛的）和 **hash**——一个 hash 作为一条携带全部字段的记录下沉，这正是一行冷表数据只花一次读、而不是每字段一次读的原因。list、set、sorted set 和 stream 在 v1 里**留在热层**——这是一条具名的限制（集合类型的下沉在 post-v4 清单上），不是错误：它们只是不作为 demote 候选，预算算术把它们当作永久的热字节。
+所有类型都会下沉，每个值整个写成一条记录：
+
+- **字符串**：高于 64 字节门槛的
+- **hash**：一条记录携带全部字段，所以一行冷表数据只花一次读，而不是每个字段一次读
+- **list、set、sorted set、stream、array**：内存中的重量（`MEMORY USAGE`）不超过 **256 KiB** 的。stream 的记录带着消费组、待确认条目和消费者；array 的记录里数值仍按数值保存。这类值的编码和写入、之后的读回和解码，都是在 shard 线程上整个值一起做，参考机上每 KiB 约 1.5–2 µs（sorted set 读回更慢），所以这个上限让任何一步都不超过每个 tick 用于下沉的半毫秒。更重的集合留在内存；分段形式（超过 16,384 个元素）总是超过上限
+
+内联保存的小值（放在键自己的槽位里的短 list、短 set）不下沉。读一个冷值时，一次读记录就能回答，值不会被读回内存；第二次读才把它读回，写操作会先把它读回。类型不对的命令按桩里的类型标签直接拒绝，不读记录。
 
 ## `INFO`——`# Tiering` 段
 
@@ -173,7 +179,7 @@ cold key ≈ 96 B (entry overhead) + key heap bytes     # value fully reclaimed
 
 - **热路径：结构不变。**热值读写路径只多出一个永远不会命中的 match 分支；分层编译进来但关闭时，perfgate 的 12 项指标按既有容差把关；分层打开且工作集全热时，新的 `tiered_hotset_*` 行以同样方式把关。**基线待专用基准机记录**——门禁行已经存在，在那之前显式跳过并提示。
 - **冷点读 = 一次定位读**加一次 CRC 校验和一次解码。`kevy-vlog` 微基准测得 `read_at` 在各记录大小下为 0.64–14 µs（开发机 NVMe）。门禁要压的端到端 SLA——标量 p99 嵌入式 ≤ 100 µs / 服务端 ≤ 300 µs，整行 hash 物化 ≤ 200 µs / ≤ 500 µs——**服务端已实测**：envelope 运行下标量 p99 落在 79–171 µs、整行 hash 145 µs，数据集从 20 GB 涨到 120 GB（6 倍）延迟基本持平。嵌入式那两个仍是目标——envelope 驱动的是服务端。
-- **嵌入式读单个键的冷记录时不持有 shard 锁。**针对一个键的命令先拿 shard 锁，发现这个键是冷的，记下记录的位置（并钉住文件，防止被整理掉），然后放锁读盘，再重新加锁；如果这期间键被改过，就改由锁内的读取来回答。读盘期间同一 shard 上的其他键照常服务。涉及多个键的命令和批量水合仍在锁内读盘，期间该 shard 的读者会被停住——NVMe 上是 µs 级，云块存储上可能到 ms 级。为此嵌入式配置默认把可下沉的最大值封在 **256 KiB**（`max_spill_value`；`with_max_spill_value(bytes)`，0 = 不限），超限的值就留在热层。服务端不设上限（thread-per-core 的 shard 不共享锁）。
+- **嵌入式读单个键的冷记录时不持有 shard 锁。**针对一个键的命令先拿 shard 锁，发现这个键是冷的，记下记录的位置（并钉住文件，防止被整理掉），然后放锁读盘，再重新加锁；如果这期间键被改过，就改由锁内的读取来回答。读盘期间同一 shard 上的其他键照常服务。涉及多个键的命令和批量水合仍在锁内读盘，期间该 shard 的读者会被停住——NVMe 上是 µs 级，云块存储上可能到 ms 级。为此嵌入式配置默认把可下沉的最大值封在 **256 KiB**（`max_spill_value`；`with_max_spill_value(bytes)`，0 = 不限），超限的值就留在热层。服务端对字符串和 hash 不设这个上限（thread-per-core 的 shard 不共享锁）；list、set、sorted set、stream、array 在两边都有自己的 256 KiB 上限，原因见[什么会下沉](#什么会下沉)。
 - **服务端读单个键的冷记录时不占用 shard 线程。**针对一个键的命令发现这个键是冷的，就把读记录的请求交给 ring，shard 在读盘期间照常处理其他连接和其他 shard 转发来的请求；读完后这条命令带着读到的记录执行。键属于连接所在的 shard，还是请求由别的 shard 转发而来，都是这样。一个连接的回复顺序、每个 shard 转发来的请求的执行顺序都不变：排在等待中的命令后面的命令跟着一起等。如果读盘期间键被改过，这条命令照旧在 shard 线程上读。io_uring reactor 把读交给自己的 ring。epoll reactor（在用不了 io_uring 的环境里使用，比如 Docker 默认的 seccomp 配置下）把读交给每个 shard 的几个读盘线程，但只在进程可用的核数多于 shard 数时才这样做：每个核都被忙轮询的 shard 占着时，读盘线程要等调度器给它时间片，而 shard 又在等它，实测比在 shard 线程上直接读还慢。所以默认的 `--threads`（每个核一个 shard）下，epoll 仍在 shard 线程上读；想让这些读离开 shard 线程，就把 shard 数设得比核数少。`staged_reads_total` 统计不在 shard 线程上完成的读。
 - **批量 hydration：每行一次读。**一页 `FIELDS` hydration 或对冷行的 `VIEW.HYDRATE` 会按 log 位置合并读请求、作为一批提交（io_uring：副环上的链式读；poller / 嵌入式：有序定位读循环）。一次读解码一行**全部**被请求的字段——计数器断言 `preads == cold rows`，从不是 `rows × fields`。
 - **index-only 查询零行触达**——FILTER / SORT / COUNT 从常驻 RAM 的索引列作答，所以在一张全冷的表上它们做零次磁盘读（计数器断言）。这正是在分层表上声明 `VALUES` 列的理由：见 [tables.md](tables.md)。

@@ -262,11 +262,12 @@ fn demote_and_promote_accounting_is_exact() {
 #[test]
 fn demotion_sampler_skips_cold_and_non_spillable() {
     let (mut s, _d) = tiered("tier-sampler", 1); // budget 1 byte → always over watermark
-    // Non-spillable population only: Int, small Str, list, set.
+    // Non-spillable population only: Int, small Str, and a list and a
+    // set small enough to stay inline.
     s.set(b"int", b"42".to_vec(), None, crate::SetCondition::Always);
     s.set(b"small", b"tiny".to_vec(), None, crate::SetCondition::Always);
-    s.lpush(b"list", &[&[b'x'; 200][..]]).unwrap();
-    s.sadd(b"set", &[&[b'y'; 200][..]]).unwrap();
+    s.lpush(b"list", &[&b"x"[..]]).unwrap();
+    s.sadd(b"set", &[&b"y"[..]]).unwrap();
     assert_eq!(s.try_demote_after_write(), 0, "nothing spillable ⇒ no demotion");
     assert_eq!(s.tier_stats().demotions_total, 0);
 

@@ -308,8 +308,11 @@ fn xgroup_del_consumer<A: ArgvView + ?Sized>(
     if !has_group(store, &args[2], Some(&args[3]), out) {
         return Effect::Write;
     }
-    let there =
-        store.stream_group_peek(&args[2], &args[3]).is_some_and(|g| g.consumer(&args[4]).is_some());
+    let there = store
+        .stream_view(&args[2])
+        .ok()
+        .flatten()
+        .is_some_and(|s| s.group(&args[3]).is_some_and(|g| g.consumer(&args[4]).is_some()));
     match store.xgroup_del_consumer(&args[2], &args[3], &args[4]) {
         Ok(n) => {
             encode_integer(out, n as i64);

@@ -21,6 +21,7 @@ impl Store {
     /// Borrow the value at `key` for mutation. Returns `None` if the key
     /// is absent (and the caller creates) or `WrongType` on a non-set.
     fn set_value_mut(&mut self, key: &[u8]) -> Result<Option<&mut Value>, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_SET)?;
         match self.live_entry_mut(key) {
             None => Ok(None),
             Some(e) => match &e.value {
@@ -49,6 +50,7 @@ impl Store {
         let Some((first, rest)) = members.split_first() else {
             return Ok(0);
         };
+        self.thaw(key, crate::value_cold::COLD_TAG_SET)?;
         // one probe for the whole command: every member then reaches the
         // set through its slot, which no member's insert can move
         let (slot, mut added, todo) = match self.live_slot(key) {

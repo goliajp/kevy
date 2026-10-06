@@ -23,7 +23,9 @@ impl Store {
         key: &[u8],
         mut f: impl FnMut(&'s [u8]),
     ) -> Result<&'static str, StoreError> {
-        let Some(e) = self.live_entry(key) else { return Ok("none") };
+        use crate::value_cold::{COLD_TAG_LIST, COLD_TAG_SET, COLD_TAG_ZSET};
+        let tags = [COLD_TAG_LIST, COLD_TAG_SET, COLD_TAG_ZSET];
+        let Some(e) = self.read_entry_of(key, &tags)? else { return Ok("none") };
         match &e.value {
             Value::SmallListInline(l) => l.iter().for_each(&mut f),
             Value::List(l) => l.iter().for_each(|v| f(v)),
