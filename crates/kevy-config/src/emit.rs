@@ -4,10 +4,9 @@
 //! re-emit in [`crate::preserve`].
 //!
 //! BOTH serializers must cover EVERY schema section — a section missing
-//! here silently drops the user's settings on the next `CONFIG REWRITE`
-//! (a fuzz run once found [cluster]/[replication]/[lua]/[metrics]/
-//! [audit]/[feed] missing, plus `server.max_clients`). The
-//! whole-config round-trip tests below lock the coverage.
+//! here silently drops the user's settings on the next `CONFIG REWRITE`.
+//! The whole-config round-trip tests lock the coverage, and a test checks
+//! that their config leaves no field at its default.
 
 // `write!` into a `String` returns a `Result` because `fmt::Write` must,
 // not because it can fail: `String`'s impl is infallible. Discarding it
@@ -54,6 +53,7 @@ impl Config {
             let _ = writeln!(out, "accept_shards = {n}");
         }
         let _ = writeln!(out, "max_clients = {}", self.server.max_clients);
+        let _ = writeln!(out, "packed_rows = {}", self.server.packed_rows);
         let _ = writeln!(
             out,
             "data_dir = \"{}\"",
@@ -217,6 +217,7 @@ fn push_server(v: &mut Vec<CanonicalPair>, cfg: &Config) {
         push(v, "server", "accept_shards", n.to_string());
     }
     push(v, "server", "max_clients", cfg.server.max_clients.to_string());
+    push(v, "server", "packed_rows", cfg.server.packed_rows.to_string());
     push(v, "server", "data_dir", toml_string(&cfg.server.data_dir.display().to_string()));
 }
 
