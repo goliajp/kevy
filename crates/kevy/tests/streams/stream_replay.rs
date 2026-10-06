@@ -295,7 +295,7 @@ fn consumer_seen_times_survive_a_restart() {
         let (now, _) = seen(&mut c);
         assert_went_on(&first.0, &now, first.1, Some("reader"));
         second = seen(&mut c);
-        assert_eq!(c.call("BGREWRITEAOF"), "+OK\r\n");
+        assert_eq!(c.call("BGREWRITEAOF"), "+Background append only file rewriting started\r\n");
         let aof = dir.path().join("aof-0.aof");
         let compacted = (0..1000).any(|_| {
             std::thread::sleep(Duration::from_millis(10));
@@ -364,14 +364,17 @@ fn history_reads_lastid_and_node_trims_survive_every_restart() {
     let aof = dir.path().join("aof-0.aof");
     with_runtime(free_port(), dir.path(), 1, |p| {
         same(p, "from the log");
-        assert_eq!(Conn::open(p).call("BGREWRITEAOF"), "+OK\r\n");
+        assert_eq!(
+            Conn::open(p).call("BGREWRITEAOF"),
+            "+Background append only file rewriting started\r\n"
+        );
         wait_for("the rewritten log", || {
             std::fs::read(&aof).is_ok_and(|b| b.windows(8).any(|w| w == b"MKSTREAM"))
         });
     });
     with_runtime(free_port(), dir.path(), 1, |p| {
         same(p, "from the rewritten log");
-        assert_eq!(Conn::open(p).call("BGSAVE"), "+OK\r\n");
+        assert_eq!(Conn::open(p).call("BGSAVE"), "+Background saving started\r\n");
         wait_for("the snapshot and the reset log", || {
             dir.path().join("dump-0.rdb").exists()
                 && std::fs::read(&aof).is_ok_and(|b| !b.windows(8).any(|w| w == b"MKSTREAM"))

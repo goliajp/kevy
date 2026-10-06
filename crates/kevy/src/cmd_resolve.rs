@@ -123,9 +123,9 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         b"DBSIZE" => Route::Dbsize,
         b"FLUSHDB" | b"FLUSHALL" if kevy_verbs::flush_args_ok(args) => Route::Flush,
         b"SAVE" => Route::Save,
-        // SCHEDULE starts it now: no rewrite ever holds a save back here
-        b"BGSAVE" if args.len() == 1 || (args.len() == 2 && args[1].eq_ignore_ascii_case(b"SCHEDULE")) => {
-            Route::BgSave
+        b"BGSAVE" if args.len() == 1 => Route::BgSave,
+        b"BGSAVE" if args.len() == 2 && args[1].eq_ignore_ascii_case(b"SCHEDULE") => {
+            Route::BgSaveSchedule
         }
         b"BGREWRITEAOF" => Route::RewriteAof,
         // MEMORY USAGE answers about a KEY, so it has to run on that key's

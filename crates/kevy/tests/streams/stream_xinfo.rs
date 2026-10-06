@@ -319,7 +319,7 @@ fn read_counters_and_active_times_survive_a_restart() {
     with_runtime(dir.path(), 1, true, |p| {
         let mut c = Conn::open(p);
         assert_eq!(full(&mut c), want, "from the log");
-        assert_eq!(c.call("BGREWRITEAOF"), "+OK\r\n");
+        assert_eq!(c.call("BGREWRITEAOF"), "+Background append only file rewriting started\r\n");
         let aof = dir.path().join("aof-0.aof");
         let compacted = (0..1000).any(|_| {
             std::thread::sleep(Duration::from_millis(10));

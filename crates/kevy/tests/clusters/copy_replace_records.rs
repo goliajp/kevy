@@ -192,7 +192,7 @@ fn a_placed_value_is_rebuilt_by_a_rewritten_log() {
     let mut w = primary.wire();
     place_all(&mut w, &runs);
     let seen = read_all(&mut w, &runs);
-    assert_eq!(w.call(&["BGREWRITEAOF"]), b"+OK\r\n");
+    assert_eq!(w.call(&["BGREWRITEAOF"]), b"+Background append only file rewriting started\r\n");
     common::until("the rewrite to finish", || {
         let info = text(&w.call(&["INFO", "persistence"]));
         info.contains("aof_rewrites_total:1") && info.contains("aof_rewrite_in_progress:0")

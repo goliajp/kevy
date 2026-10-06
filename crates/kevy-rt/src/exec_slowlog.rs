@@ -134,7 +134,7 @@ impl<C: Commands> Shard<C> {
             SlowlogSub::Help => self.slowlog_immediate(conn_id, seq, slowlog_help_bytes()),
             SlowlogSub::Err(b) => self.slowlog_immediate(conn_id, seq, b),
             SlowlogSub::Reset => {
-                self.slowlog_fanout(conn_id, seq, Agg::AllOk, || Op::SlowlogReset);
+                self.slowlog_fanout(conn_id, seq, Agg::AllOk(None), || Op::SlowlogReset);
             }
             SlowlogSub::Len => {
                 self.slowlog_fanout(conn_id, seq, Agg::SumInt(0), || Op::SlowlogLen);

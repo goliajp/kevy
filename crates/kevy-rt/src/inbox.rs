@@ -16,6 +16,7 @@ use std::io;
 use std::sync::atomic::Ordering;
 
 use crate::Commands;
+use crate::exec_ext::Deliver;
 use crate::message::{Inbound, Part};
 use crate::shard::Shard;
 
@@ -272,7 +273,12 @@ impl<C: Commands> Shard<C> {
         match msg {
             Inbound::Request { origin, conn, seq, op } => {
                 let part = self.exec_op(op);
-                self.reply_forwarded(origin, None, conn, seq, part);
+                if self.take_save_hold() {
+                    let w0 = None;
+                    self.hold_save_reply(Deliver::Remote { origin, w0, conn, seq, part });
+                } else {
+                    self.reply_forwarded(origin, None, conn, seq, part);
+                }
             }
             Inbound::ExtDelta { from, token, payload } => self.on_ext_delta(from, token, &payload),
             Inbound::ExtAck { token } => self.on_ext_ack_flush::<DIRECT_FLUSH>(token)?,

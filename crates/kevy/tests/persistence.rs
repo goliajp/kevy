@@ -19,15 +19,28 @@ fn req(parts: &[&[u8]]) -> Vec<u8> {
     v
 }
 
+const BGSAVE_STARTED: &[u8] = b"+Background saving started\r\n";
+const REWRITE_STARTED: &[u8] = b"+Background append only file rewriting started\r\n";
+
+/// One reply line, `\r\n` included.
+fn read_line(s: &mut std::net::TcpStream) -> Vec<u8> {
+    let mut line = Vec::new();
+    let mut b = [0u8; 1];
+    while !line.ends_with(b"\r\n") {
+        s.read_exact(&mut b).unwrap();
+        line.push(b[0]);
+    }
+    line
+}
+
 fn read_reply(s: &mut std::net::TcpStream, expected: &[u8]) {
     let mut buf = vec![0u8; expected.len()];
     s.read_exact(&mut buf).unwrap();
     assert_eq!(&buf, expected, "expected {:?}", String::from_utf8_lossy(expected));
 }
 
-/// Poll `cond` up to ~10 s (BGREWRITEAOF/BGSAVE are background since the
-/// COW-serialization change: +OK returns at the view freeze, the swap lands
-/// on a later tick). Panics with `what` on timeout.
+/// Poll `cond` up to ~10 s (BGREWRITEAOF/BGSAVE answer when the job
+/// starts; the swap lands on a later tick). Panics with `what` on timeout.
 fn wait_for(what: &str, mut cond: impl FnMut() -> bool) {
     for _ in 0..1000 {
         if cond() {
@@ -146,7 +159,7 @@ fn bgrewriteaof_shrinks_log_and_preserves_data() {
         }
 
         c.write_all(&req(&[b"BGREWRITEAOF"])).unwrap();
-        read_reply(&mut c, b"+OK\r\n");
+        read_reply(&mut c, REWRITE_STARTED);
 
         // Background rewrite: the compacted file swaps in on a later tick.
         let sum_aof = || -> u64 {
@@ -204,7 +217,7 @@ fn aof_truncated_tail_is_tolerated_on_restart() {
         // truncates the AOF — so we don't SAVE here); instead, BGREWRITEAOF
         // gives us a freshly-flushed AOF whose contents we can corrupt.
         c.write_all(&req(&[b"BGREWRITEAOF"])).unwrap();
-        read_reply(&mut c, b"+OK\r\n");
+        read_reply(&mut c, REWRITE_STARTED);
     });
 
     // 2) Corrupt the AOF by appending a half-written frame (truncated bulk).
@@ -733,7 +746,7 @@ fn stream_groups_survive_bgrewriteaof_restart() {
         let mut c = std::net::TcpStream::connect(("127.0.0.1", p)).unwrap();
         build_grouped_stream(&mut c);
         c.write_all(&req(&[b"BGREWRITEAOF"])).unwrap();
-        read_reply(&mut c, b"+OK\r\n");
+        read_reply(&mut c, REWRITE_STARTED);
         // Background rewrite: wait for the compacted file to swap in
         // before stopping the runtime. Discriminator: the rewritten
         // image recreates each group with `XGROUP CREATE … MKSTREAM`,
@@ -775,7 +788,7 @@ fn stream_groups_survive_save_restart() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// BGSAVE (COW background save): +OK returns at the view freeze; the
+/// BGSAVE (COW background save): the reply comes at the view freeze; the
 /// snapshot lands on a later tick together with an AOF reset (the log
 /// restarts from the collect point). Writes issued after BGSAVE must
 /// survive a restart via that reset log, on top of the snapshot.
@@ -791,7 +804,7 @@ fn bgsave_writes_snapshot_in_background_and_keeps_post_save_writes() {
             read_reply(&mut c, b"+OK\r\n");
         }
         c.write_all(&req(&[b"BGSAVE"])).unwrap();
-        read_reply(&mut c, b"+OK\r\n");
+        read_reply(&mut c, BGSAVE_STARTED);
         // Post-collect writes: must survive via the reset AOF.
         for i in 50..60u32 {
             c.write_all(&req(&[b"SET", format!("k{i}").as_bytes(), b"v"])).unwrap();
@@ -838,7 +851,7 @@ fn info_persistence_reports_rewrite_completion() {
             read_reply(&mut c, b"+OK\r\n");
         }
         c.write_all(&req(&[b"BGREWRITEAOF"])).unwrap();
-        read_reply(&mut c, b"+OK\r\n");
+        read_reply(&mut c, REWRITE_STARTED);
         let info = |c: &mut std::net::TcpStream| -> String {
             c.write_all(&req(&[b"INFO", b"persistence"])).unwrap();
             // Bulk reply: $<len>\r\n<body>\r\n — read the length line, then body.
@@ -868,68 +881,45 @@ fn info_persistence_reports_rewrite_completion() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `SAVE` was migrated from inline
-/// `save_snapshot` (synchronous, held the reactor for the disk write)
-/// to [`Shard::start_bg_save`] (per-shard `PersistWorker` does the
-/// disk work; reactor returns `+OK` as soon as the COW
-/// `SnapshotView` is frozen). This test exercises the unblock by
-/// populating a keyspace large enough that a synchronous save would
-/// take noticeable wall time, then proving GET/SET continue to be
-/// served within milliseconds of submitting `SAVE` — long before the
-/// snapshot file lands on disk.
+/// `SAVE` answers once every shard's snapshot is on disk, as Redis's does,
+/// while the shards keep serving: the disk work runs on each shard's
+/// persist worker, so another client's GET is answered while the SAVE
+/// waits.
 #[test]
-fn save_does_not_block_reactor_for_disk_write() {
+fn save_answers_once_the_snapshots_are_on_disk_without_blocking_the_reactor() {
     let dir = kevy_tmpdir::unique_dir("save-async");
     let nshards = 4;
     let port = free_port();
     with_runtime(port, &dir, nshards, |p| {
         let mut c = std::net::TcpStream::connect(("127.0.0.1", p)).unwrap();
-        // 20k 256-byte values ≈ 5 MB — enough that the per-shard
-        // RDB write takes >>1 ms even on NVMe, so a synchronous
-        // save would be observable as a GET stall.
+        // 20k 256-byte values ≈ 5 MB, so each shard's write takes time
         let big = vec![b'x'; 256];
         for i in 0..20_000u32 {
-            let mut argv = req(&[b"SET", format!("k{i}").as_bytes(), &big]);
-            argv.extend_from_slice(&[]);
-            c.write_all(&argv).unwrap();
+            c.write_all(&req(&[b"SET", format!("k{i}").as_bytes(), &big])).unwrap();
             read_reply(&mut c, b"+OK\r\n");
         }
-        // SAVE is async — should return `+OK` near-instantly.
-        let save_t0 = std::time::Instant::now();
         c.write_all(&req(&[b"SAVE"])).unwrap();
-        read_reply(&mut c, b"+OK\r\n");
-        let save_reply_us = save_t0.elapsed().as_micros();
-        // A synchronous 5 MB × 4-shard write is typically 5-30 ms.
-        // The async path frees the reactor in <1 ms (the COW view
-        // freeze + mpsc send to the worker). Be generous to soak
-        // up CI noise (loaded macs in particular).
-        assert!(
-            save_reply_us < 50_000,
-            "SAVE +OK took {save_reply_us} µs — expected <50 ms (\
-             reactor blocked? sync save regression?)"
-        );
-        // Reactor is still serving — issue a GET on a key the
-        // pre-SAVE writes inserted. With sync SAVE this would be
-        // queued behind the disk write; async SAVE serves immediately.
+        let mut other = std::net::TcpStream::connect(("127.0.0.1", p)).unwrap();
         let get_t0 = std::time::Instant::now();
-        c.write_all(&req(&[b"GET", b"k1"])).unwrap();
-        let mut prefix = [0u8; 7];
-        c.read_exact(&mut prefix).unwrap();
-        assert_eq!(&prefix, b"$256\r\nx");
-        // Drain the rest of the value (255 x's + \r\n).
-        let mut rest = vec![0u8; 255 + 2];
-        c.read_exact(&mut rest).unwrap();
+        other.write_all(&req(&[b"GET", b"k1"])).unwrap();
+        let mut got = vec![0u8; 6 + 256 + 2];
+        other.read_exact(&mut got).unwrap();
+        assert!(got.starts_with(b"$256\r\nx"));
         let get_us = get_t0.elapsed().as_micros();
-        assert!(
-            get_us < 50_000,
-            "GET after SAVE took {get_us} µs — expected <50 ms (reactor blocked?)"
-        );
-        // Wait for the bg save to land all shards' dump files
-        // (shutdown drain would do this anyway, but make it explicit
-        // for the assertion below).
-        wait_for("background SAVE to land all shard dumps", || {
-            (0..nshards).all(|s| dir.join(format!("dump-{s}.rdb")).exists())
-        });
+        assert!(get_us < 50_000, "GET during SAVE took {get_us} µs (reactor blocked?)");
+        read_reply(&mut c, b"+OK\r\n");
+        let mut saved = 0;
+        for s in 0..nshards {
+            let file = std::fs::File::open(dir.join(format!("dump-{s}.rdb")))
+                .unwrap_or_else(|e| panic!("dump-{s}.rdb missing when SAVE answered: {e}"));
+            let mut store = kevy_rt::Store::new();
+            kevy_persist::load_snapshot_with_aux(&mut store, std::io::BufReader::new(file), |_| {
+                true
+            })
+            .unwrap();
+            saved += store.dbsize();
+        }
+        assert_eq!(saved, 20_000, "the snapshots on disk when SAVE answered");
     });
     // Restart over the same dir: data must be there (i.e. the async
     // SAVE actually finished durably before runtime exit, via the
@@ -950,10 +940,8 @@ fn save_does_not_block_reactor_for_disk_write() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Shutdown drain: a `SAVE` submitted just
-/// before `stop=true` must still land its `dump-{i}.rdb` rename + AOF
-/// reset, because the client got `+OK` on the COW view freeze and
-/// would otherwise be lied to. `with_runtime`'s normal `stop` →
+/// Shutdown drain: a `SAVE` submitted just before `stop=true` still
+/// lands its `dump-{i}.rdb` rename + AOF reset. `with_runtime`'s normal `stop` →
 /// `handle.join()` is sufficient because both reactor loops
 /// (`run` / `run_uring`) call `drain_persist_on_shutdown` before
 /// returning.
@@ -1048,7 +1036,7 @@ fn writes_after_the_bgsave_swap_survive_a_restart() {
             read_reply(&mut c, b"+OK\r\n");
         }
         c.write_all(&req(&[b"BGSAVE"])).unwrap();
-        read_reply(&mut c, b"+OK\r\n");
+        read_reply(&mut c, BGSAVE_STARTED);
         wait_for("the reset logs to be swapped in", || {
             (0..nshards).all(|s| {
                 dir.join(format!("dump-{s}.rdb")).exists()
@@ -1097,7 +1085,7 @@ fn writes_after_the_rewrite_swap_survive_a_restart() {
             }
         }
         c.write_all(&req(&[b"BGREWRITEAOF"])).unwrap();
-        read_reply(&mut c, b"+OK\r\n");
+        read_reply(&mut c, REWRITE_STARTED);
         wait_for("every compacted log to be swapped in", || {
             (0..nshards).all(|s| {
                 std::fs::read(dir.join(format!("aof-{s}.aof")))
@@ -1495,17 +1483,17 @@ fn a_rewrite_after_a_bgsave_restores_each_write_once() {
         let mut c = std::net::TcpStream::connect(("127.0.0.1", p)).unwrap();
         pairing_writes(&mut c, "pre");
         c.write_all(&req(&[b"BGSAVE"])).unwrap();
-        read_reply(&mut c, b"+OK\r\n");
+        read_reply(&mut c, BGSAVE_STARTED);
         wait_for("every snapshot and log reset", || {
             (0..nshards)
                 .all(|s| dir.join(format!("dump-{s}.rdb")).exists() && !aof_holds(&dir, s, b"pre-"))
         });
         pairing_writes(&mut c, "mid");
-        // a shard skips a rewrite while a background job is in flight
+        // a shard still finishing the snapshot queues the rewrite behind it
+        c.write_all(&req(&[b"BGREWRITEAOF"])).unwrap();
+        let line = read_line(&mut c);
+        assert!(line.starts_with(b"+Background append only file rewriting"), "{line:?}");
         wait_for("every rewritten log", || {
-            c.write_all(&req(&[b"BGREWRITEAOF"])).unwrap();
-            read_reply(&mut c, b"+OK\r\n");
-            std::thread::sleep(std::time::Duration::from_millis(50));
             (0..nshards).all(|s| aof_holds(&dir, s, b"pre-") && !aof_holds(&dir, s, b"mid-old"))
         });
         pairing_writes(&mut c, "post");
@@ -1527,16 +1515,16 @@ fn a_bgsave_after_a_rewrite_restores_each_write_once() {
         let mut c = std::net::TcpStream::connect(("127.0.0.1", p)).unwrap();
         pairing_writes(&mut c, "pre");
         c.write_all(&req(&[b"BGREWRITEAOF"])).unwrap();
-        read_reply(&mut c, b"+OK\r\n");
+        read_reply(&mut c, REWRITE_STARTED);
         wait_for("every rewritten log", || {
             (0..nshards).all(|s| aof_holds(&dir, s, b"pre-new") && !aof_holds(&dir, s, b"pre-old"))
         });
         pairing_writes(&mut c, "mid");
-        // a shard skips a BGSAVE while its rewrite's teardown is in flight
+        // a shard still finishing the rewrite queues the snapshot behind it
+        c.write_all(&req(&[b"BGSAVE", b"SCHEDULE"])).unwrap();
+        let line = read_line(&mut c);
+        assert!(line.starts_with(b"+Background saving"), "{line:?}");
         wait_for("every snapshot and log reset", || {
-            c.write_all(&req(&[b"BGSAVE"])).unwrap();
-            read_reply(&mut c, b"+OK\r\n");
-            std::thread::sleep(std::time::Duration::from_millis(50));
             (0..nshards)
                 .all(|s| dir.join(format!("dump-{s}.rdb")).exists() && !aof_holds(&dir, s, b"mid-"))
         });
@@ -1604,10 +1592,10 @@ fn an_aof_turned_on_at_a_restart_continues_the_snapshot_before_it() {
         assert_eq!(lists(p), before, "the snapshot, then the new log, once");
         let mut c = std::net::TcpStream::connect(("127.0.0.1", p)).unwrap();
         let old = std::fs::metadata(dir.join("dump-0.rdb")).unwrap().modified().unwrap();
+        c.write_all(&req(&[b"BGSAVE", b"SCHEDULE"])).unwrap();
+        let line = read_line(&mut c);
+        assert!(line.starts_with(b"+Background saving"), "{line:?}");
         wait_for("a snapshot the log continues", || {
-            c.write_all(&req(&[b"BGSAVE"])).unwrap();
-            read_reply(&mut c, b"+OK\r\n");
-            std::thread::sleep(std::time::Duration::from_millis(50));
             (0..2).all(|s| {
                 std::fs::metadata(dir.join(format!("dump-{s}.rdb")))
                     .and_then(|m| m.modified())
@@ -1631,12 +1619,10 @@ fn a_log_older_than_the_snapshot_beside_it_is_refused() {
         let mut c = std::net::TcpStream::connect(("127.0.0.1", p)).unwrap();
         c.write_all(&req(&[b"RPUSH", b"l", b"a"])).unwrap();
         read_reply(&mut c, b":1\r\n");
-        wait_for("a snapshot", || {
-            c.write_all(&req(&[b"BGSAVE"])).unwrap();
-            read_reply(&mut c, b"+OK\r\n");
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            dir.join("dump-0.rdb").exists()
-        });
+        c.write_all(&req(&[b"BGSAVE", b"SCHEDULE"])).unwrap();
+        let line = read_line(&mut c);
+        assert!(line.starts_with(b"+Background saving"), "{line:?}");
+        wait_for("a snapshot", || dir.join("dump-0.rdb").exists());
         c.write_all(&req(&[b"RPUSH", b"l", b"b"])).unwrap();
         read_reply(&mut c, b":2\r\n");
     });

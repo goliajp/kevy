@@ -70,6 +70,9 @@ impl<C: Commands> Shard<C> {
     /// first when the op's hooks sent messages another shard must apply.
     pub(crate) fn exec_local(&mut self, conn: u64, seq: u64, op: crate::message::Op) {
         let part = self.exec_op(op);
+        if self.take_save_hold() {
+            return self.hold_save_reply(Deliver::Local { conn, seq, part });
+        }
         self.fold_unless_held(conn, seq, part);
     }
 

@@ -395,6 +395,7 @@ impl<C: Commands> Runtime<C> {
                 repl_waiters: Vec::new(),
                 seen_promotion_epoch: None,
                 persist: crate::persist_worker::PersistWorker::new(),
+                pq: crate::persist_queue::PersistQueue::default(),
                 auto_aof_rewrite_pct: self.auto_aof_rewrite_pct,
                 auto_aof_rewrite_bytes: self.auto_aof_rewrite_bytes,
                 auto_aof_rewrite_interval_secs: self.auto_aof_rewrite_interval_secs,

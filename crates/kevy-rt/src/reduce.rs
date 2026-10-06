@@ -69,7 +69,8 @@ fn materialize_shape(agg: Agg, proto: RespVersion) -> SmallReply {
             }
             SmallReply::from_vec(out)
         }
-        Agg::AllOk => SmallReply::from_slice(b"+OK\r\n"),
+        Agg::AllOk(err) => err.unwrap_or_else(|| SmallReply::from_slice(b"+OK\r\n")),
+        Agg::Persist(reply) => reply.unwrap_or_else(|| SmallReply::from_slice(b"+OK\r\n")),
         Agg::ClientList { text } => {
             let mut out = Vec::with_capacity(text.len() + 24);
             match proto {

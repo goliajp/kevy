@@ -408,6 +408,8 @@ pub(crate) struct Shard<C: Commands> {
     /// `request_batch` / `argv_pool` / `reply_scratch` — and cost ~4% on
     /// the 8sh forward-heavy GET angle). See [`crate::persist_worker`].
     pub(crate) persist: crate::persist_worker::PersistWorker,
+    /// What waits for the persist worker, and the SAVE replies held on it.
+    pub(crate) pq: crate::persist_queue::PersistQueue,
 }
 
 // `SPIN_LIMIT` / `PARK_TIMEOUT_MS` / `TICK_CHECK_EVERY` are per-shard

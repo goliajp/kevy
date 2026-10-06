@@ -69,7 +69,12 @@ pub(crate) enum Agg {
     ReplTokens {
         slots: Vec<Option<(u64, u64)>>,
     },
-    AllOk,
+    /// Every shard answers `+OK`; the first error any shard answers
+    /// instead is the reply.
+    AllOk(Option<SmallReply>),
+    /// BGSAVE / BGREWRITEAOF: an error from any shard wins, then
+    /// "scheduled" over "started".
+    Persist(Option<SmallReply>),
     /// Gathered per-key payloads, reduced by `op` over `keys` (request order).
     Gather {
         op: MultiOp,

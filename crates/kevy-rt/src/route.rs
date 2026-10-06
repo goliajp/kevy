@@ -65,8 +65,9 @@ pub enum Route {
     /// assert_eq!(route("FLUSHALL"), Route::Flush);
     /// ```
     Flush,
-    /// Snapshot every shard's store to disk, synchronously (`SAVE` —
-    /// blocks until durable, the Redis contract for the explicit form).
+    /// Snapshot every shard's store to disk (`SAVE`): each shard's
+    /// snapshot runs on its persist worker, after a rewrite running
+    /// there, and the reply waits until every snapshot is on disk.
     ///
     /// ```
     /// # use kevy_rt::{Route};
@@ -75,7 +76,8 @@ pub enum Route {
     /// ```
     Save,
     /// `BGSAVE` — collect a COW view per shard and persist in the
-    /// background; the command returns once the views are frozen.
+    /// background; the command returns once the views are frozen, and is
+    /// refused while a rewrite runs.
     ///
     /// ```
     /// # use kevy_rt::{Route};
@@ -83,9 +85,18 @@ pub enum Route {
     /// assert_eq!(route("BGSAVE"), Route::BgSave);
     /// ```
     BgSave,
+    /// `BGSAVE SCHEDULE` — [`Route::BgSave`], queued behind a running
+    /// rewrite instead of refused.
+    ///
+    /// ```
+    /// # use kevy_rt::{Route};
+    /// assert_ne!(Route::BgSaveSchedule, Route::BgSave);
+    /// ```
+    BgSaveSchedule,
     /// `BGREWRITEAOF` — rebuild every shard's AOF from in-memory state.
     /// Each shard freezes a COW view and hands the dump to its persist
-    /// worker, so the reply returns before the rewrite is durable.
+    /// worker, so the reply returns before the rewrite is durable; behind
+    /// a running snapshot the rewrite is queued.
     ///
     /// ```
     /// # use kevy_rt::{Route};

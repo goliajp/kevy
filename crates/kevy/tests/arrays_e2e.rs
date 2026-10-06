@@ -79,7 +79,10 @@ fn arrays_survive_a_rewritten_log() {
     run(&dir, true, |c| {
         write(c);
         before = read(c);
-        assert_eq!(c.call(&["BGREWRITEAOF"]), b"+OK\r\n");
+        assert_eq!(
+            c.call(&["BGREWRITEAOF"]),
+            b"+Background append only file rewriting started\r\n"
+        );
         let has = |aof: &[u8], verb: &[u8]| aof.windows(verb.len()).any(|w| w == verb);
         let logs =
             || [0, 1].map(|i| std::fs::read(dir.join(format!("aof-{i}.aof"))).unwrap_or_default());

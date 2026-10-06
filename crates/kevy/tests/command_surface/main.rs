@@ -15,6 +15,7 @@ mod keyspace_events_sharded;
 mod keyspace_notify;
 mod randomkey_is_random;
 mod rename;
+mod save_queue;
 mod scan_is_incremental;
 mod skeleton;
 mod spop_is_random;

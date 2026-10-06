@@ -51,8 +51,9 @@ pub(crate) enum Op {
     /// `FLUSHALL`; `true` frees the old keyspace off the reactor (`ASYNC`).
     Flush(bool),
     Save,
-    /// Background snapshot: freeze a COW view now, persist off-thread.
-    BgSave,
+    /// Background snapshot: freeze a COW view now, persist off-thread;
+    /// `true` (`SCHEDULE`) queues it behind a running rewrite.
+    BgSave(bool),
     /// Rebuild the AOF from this shard's in-memory state (BGREWRITEAOF),
     /// serialized off-thread from a COW view.
     RewriteAof,

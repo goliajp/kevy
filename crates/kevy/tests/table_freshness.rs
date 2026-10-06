@@ -138,7 +138,10 @@ fn a_rewritten_log_keeps_the_stamps() {
     let mut oldest = 0;
     run(&dir, |c| {
         oldest = declare_and_write(c);
-        assert_eq!(c.call(&["BGREWRITEAOF"]), b"+OK\r\n");
+        assert_eq!(
+            c.call(&["BGREWRITEAOF"]),
+            b"+Background append only file rewriting started\r\n"
+        );
         let stamped = |i: usize| {
             let aof = std::fs::read(dir.join(format!("aof-{i}.aof"))).unwrap_or_default();
             aof.windows(16).any(|w| w == b"XINTERNAL.STAMPS")

@@ -227,6 +227,7 @@ impl<C: Commands> Shard<C> {
     /// auto-rewrite threshold.
     pub(crate) fn tick_persist(&mut self) {
         self.poll_persist_done();
+        self.start_queued_persist();
         self.check_tee_overrun();
         self.maybe_auto_rewrite_aof();
         let in_flight =

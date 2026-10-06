@@ -727,11 +727,11 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 ### server
 
 - `BGREWRITEAOF` [write,admin] — Start an append-only-file rewrite in the background.
-  - complexity: O(S) fan-out; each shard freezes a copy-on-write view and hands serialise plus fsync to its own worker
-  - compat: differs: replies +OK rather than Redis's status line, rewrites one AOF per shard, and replies +OK even when AOF is disabled
+  - complexity: O(S) fan-out; each shard freezes a copy-on-write view and hands serialise plus fsync to its own worker, or queues the rewrite behind a running snapshot
+  - compat: differs: rewrites one AOF per shard, and with AOF disabled it answers as Redis does but writes nothing
 - `BGSAVE [SCHEDULE]` [write,admin] — Start a snapshot save in the background.
   - complexity: O(S) fan-out; O(N/S) copy-on-write freeze per shard on the reactor, then serialise off-thread
-  - compat: differs: replies +OK rather than Redis's status line, and writes one dump per shard
+  - compat: differs: writes one dump per shard
 - `TIME` [readonly] — Return the server clock as unix seconds and microseconds.
   - complexity: O(1)
   - compat: full
@@ -765,9 +765,9 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - `MEMORY USAGE key [SAMPLES count] | STATS | DOCTOR | PURGE | MALLOC-STATS` [readonly] — Memory introspection subcommands.
   - complexity: USAGE: O(1) — the accounting is exact, not sampled. STATS: O(1) from the instance-wide gauges
   - compat: differs: USAGE's SAMPLES count is parsed and ignored (our accounting is exact); PURGE is a no-op (system allocator, no arena); DOCTOR and MALLOC-STATS return canned strings; STATS is a trimmed 8-field set
-- `SAVE` [write,admin] — Synchronously snapshot the dataset to disk.
-  - complexity: O(S) fan-out; O(N/S) copy-on-write freeze per shard
-  - compat: differs: SAVE is no longer synchronous-until-durable — it freezes a copy-on-write view and replies OK immediately, so 'SAVE returned, therefore the dump is safe to copy' no longer holds
+- `SAVE` [write,admin] — Snapshot the dataset to disk, replying once every shard's snapshot is on disk.
+  - complexity: O(S) fan-out; O(N/S) copy-on-write freeze per shard, serialised off-thread after any running rewrite
+  - compat: differs: writes one dump per shard, and the shards keep serving other clients while it waits
 - `SHUTDOWN [NOSAVE | SAVE] [NOW] [FORCE] [ABORT]` [write,admin] — Stop the server process (connection drops without a reply).
   - complexity: O(1) to trip the stop flag; the drain that follows is O(N)
   - compat: differs: no shutdown waits for replicas, so NOW changes nothing and ABORT always answers that no shutdown is in progress; the final snapshot is taken while the process drains, so a failed one does not stop the shutdown — every shutdown behaves as SHUTDOWN FORCE

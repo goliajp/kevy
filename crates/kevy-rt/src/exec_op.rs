@@ -385,12 +385,7 @@ impl<C: Commands> Shard<C> {
                 }
                 Part::WatchVersions(out)
             }
-            Op::Save => {
-                // the snapshot is frozen here and written by the persist
-                // worker; the reply does not wait for it to be durable
-                self.start_bg_save();
-                Part::Ok
-            }
+            Op::Save => self.op_save(),
             Op::SlowlogGet => Part::SlowlogEntries(self.slowlog.buf.iter().cloned().collect()),
             Op::SlowlogLen => Part::Int(self.slowlog.buf.len() as i64),
             Op::SlowlogReset => {
@@ -450,19 +445,10 @@ impl<C: Commands> Shard<C> {
             }
             // COW background save: freeze the view here (short pause),
             // serialize + spill on the persist worker; the tick commits.
-            Op::BgSave => {
-                self.start_bg_save();
-                Part::Ok
-            }
-            Op::RewriteAof => {
-                // Each shard rewrites its own AOF via a COW view dumped on
-                // the persist worker (the tick swaps it in). No-op if AOF
-                // is disabled (Redis returns "ERR" in that case; kevy
-                // returns +OK to keep the multi-shard reply aggregation
-                // simple — documented in BGREWRITEAOF's reply).
-                self.start_bg_rewrite();
-                Part::Ok
-            }
+            Op::BgSave(schedule) => self.op_bgsave(schedule),
+            // without an AOF there is nothing to rewrite, and the reply is
+            // the same
+            Op::RewriteAof => self.op_rewrite_aof(),
         }
     }
 

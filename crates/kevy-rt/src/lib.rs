@@ -172,6 +172,7 @@ pub mod park_fence;
 #[cfg(not(loom))]
 mod park_fence;
 mod persist_jobs;
+mod persist_queue;
 mod persist_rewrite;
 mod persist_worker;
 pub mod propagation;

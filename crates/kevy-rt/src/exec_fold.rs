@@ -74,11 +74,9 @@ impl<C: Commands> Shard<C> {
                 }
                 return;
             };
-            // (Agg::AllOk, Part::Ok) `{}` body matches the catch-all `_ => {}`
-            // body but documents the *expected* aggregator/part pairing — the
-            // wildcard arm is the fallback for impossible combinations after
-            // the dispatcher arms. match_same_arms would collapse the two and
-            // hide the contract; keep them separate.
+            // the empty arms name the expected aggregator/part pairings; the
+            // wildcard is the fallback for combinations the dispatcher never
+            // builds
             #[allow(clippy::match_same_arms)]
             match (agg, part) {
                 (Agg::First(dst), Part::Reply(b)) => *dst = Some(b),
@@ -93,7 +91,20 @@ impl<C: Commands> Shard<C> {
                         *s = Some((generation, next_offset));
                     }
                 }
-                (Agg::AllOk, Part::Ok) => {}
+                (Agg::AllOk(_), Part::Ok) => {}
+                (Agg::AllOk(err), Part::Reply(b)) => {
+                    err.get_or_insert(b);
+                }
+                (Agg::Persist(kept), Part::Reply(b)) => {
+                    let rank = |r: &SmallReply| match r.bytes(&[]) {
+                        [b'-', ..] => 2,
+                        r if r.ends_with(b"scheduled\r\n") => 1,
+                        _ => 0,
+                    };
+                    if kept.as_ref().is_none_or(|k| rank(&b) > rank(k)) {
+                        *kept = Some(b);
+                    }
+                }
                 (Agg::ExtensionGather { chunks, .. }, Part::ExtensionChunk(c)) => {
                     chunks.push(c);
                 }

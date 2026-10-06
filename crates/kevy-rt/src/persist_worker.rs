@@ -269,10 +269,9 @@ impl<C: Commands> Shard<C> {
     /// post-collect writes become the reset log), hand off. Skipped with a
     /// log line if a background job or rewrite is already in flight.
     #[cold]
-    pub(crate) fn start_bg_save(&mut self) {
+    pub(crate) fn start_bg_save(&mut self) -> Result<(), String> {
         if self.persist.busy() || self.aof.as_ref().is_some_and(kevy_persist::Aof::is_rewriting) {
-            eprintln!("kevy: shard {} bgsave skipped (persist job in flight)", self.id);
-            return;
+            return Err("a persist job is in flight".into());
         }
         // collect + begin_view_rewrite back-to-back on this thread: no
         // append can land between them (the tee atomicity contract).
@@ -284,8 +283,7 @@ impl<C: Commands> Shard<C> {
                     // A snapshot committed without its log reset would be
                     // restored under a log that repeats its writes; the
                     // previous snapshot and the live log stay the pair.
-                    eprintln!("kevy: shard {} bgsave skipped: aof tee failed: {e}", self.id);
-                    return;
+                    return Err(format!("the snapshot could not start its log reset: {e}"));
                 }
             },
             None => None,
@@ -298,11 +296,13 @@ impl<C: Commands> Shard<C> {
         let job =
             PersistJob::Save { view, snap_path: self.snapshot_path(), aof_reset, cursor, aux };
         if !self.persist.submit(self.id, job) {
-            eprintln!("kevy: shard {} persist worker unavailable", self.id);
             if let Some(aof) = &mut self.aof {
                 aof.abort_concurrent_rewrite();
             }
+            return Err("the persist worker is unavailable".into());
         }
+        self.pq.save_in_flight = true;
+        Ok(())
     }
 
     /// `BGREWRITEAOF` / tick auto-rewrite on this shard: freeze the view,
@@ -365,24 +365,6 @@ impl<C: Commands> Shard<C> {
         }
     }
 
-    /// Shutdown drain: block on any in-flight persist job and commit it
-    /// (rename of `<dump>.tmp` over `dump-{i}.rdb`, AOF reset swap).
-    /// Called from the end of both reactor `run` loops once
-    /// `stop=true`. Idempotent / no-op without an in-flight job, so
-    /// the steady-state shutdown cost is one `Option::is_some` + one
-    /// `bool` check.
-    ///
-    /// **Why needed**: `Op::Save` was migrated from inline
-    /// `save_snapshot` (which blocked the reactor for the entire
-    /// disk write) to [`Self::start_bg_save`] — the COW view is
-    /// frozen on this thread (8 ns/entry), the serialize + fsync
-    /// runs on the per-shard `PersistWorker`, and `+OK` flies back
-    /// to the client as soon as the view is frozen. The on-disk
-    /// rename is gated on the next tick's [`Self::poll_persist_done`]
-    /// to keep that commit in the same lockstep as the AOF reset.
-    /// A `stop=true` between the `start_bg_save` and that tick
-    /// would leave the snapshot orphan + the client's `+OK`
-    /// dishonored. This drain closes the window.
     /// Clean-shutdown half of the feed cursor contract: persist
     /// the `(generation, next_offset)` continuity marker. Only written
     /// here — an unclean stop leaves no marker and the next boot bumps
@@ -410,7 +392,9 @@ impl<C: Commands> Shard<C> {
             // frozen view misses every write since its collect —
             // silent data loss for `appendonly no` deployments.
             self.drain_persist_on_shutdown();
-            self.start_bg_save();
+            if let Err(e) = self.start_bg_save() {
+                eprintln!("kevy: shard {} shutdown save failed: {e}", self.id);
+            }
         }
         self.drain_persist_on_shutdown();
         if let Some(aof) = &mut self.aof {
@@ -419,6 +403,10 @@ impl<C: Commands> Shard<C> {
         self.write_feed_shutdown_marker();
     }
 
+    /// Block on any in-flight persist job and commit it (the dump rename,
+    /// the AOF reset swap), so a stop between a job's start and the tick
+    /// that would commit it does not leave the snapshot behind or a SAVE
+    /// unanswered. Called at the end of both reactor loops.
     pub(crate) fn drain_persist_on_shutdown(&mut self) {
         // The persist worker only handles one job at a time, but a
         // completion could still be sitting in the done channel
@@ -453,29 +441,46 @@ impl<C: Commands> Shard<C> {
     pub(crate) fn commit_persist_done(&mut self, done: PersistDone) {
         match done {
             PersistDone::Save { result: Ok(tmp), snap_path, aof_reset } => {
-                let Some((reset_tmp, aof)) = aof_reset.zip(self.aof.as_mut()) else {
-                    if let Err(e) = std::fs::rename(&tmp, &snap_path) {
-                        eprintln!("kevy: shard {} bgsave rename failed: {e}", self.id);
-                    }
-                    return;
-                };
-                match aof.commit_snapshot(&tmp, &snap_path, &reset_tmp) {
-                    Ok(_) => self.on_aof_reopened(),
-                    Err(e) => {
-                        eprintln!("kevy: shard {} bgsave commit failed: {e}", self.id);
-                        let _ = std::fs::remove_file(&tmp);
-                    }
+                let outcome = self.commit_snapshot(&tmp, &snap_path, aof_reset);
+                if let Err(e) = &outcome {
+                    eprintln!("kevy: shard {} bgsave commit failed: {e}", self.id);
                 }
+                self.after_persist_done(Some(outcome));
             }
             PersistDone::Save { result: Err(e), aof_reset, .. } => {
                 eprintln!("kevy: shard {} bgsave failed: {e}", self.id);
                 self.abort_persist_tee(aof_reset);
+                self.after_persist_done(Some(Err(format!("the snapshot failed: {e}"))));
             }
             done @ (PersistDone::Rewrite { .. }
             | PersistDone::TeeAppend { .. }
             | PersistDone::SwapImage { .. }
             | PersistDone::Cleanup { .. }) => {
                 self.commit_rewrite_done(done);
+                self.after_persist_done(None);
+            }
+        }
+    }
+
+    /// Put a finished snapshot in place: renamed over the shard's dump
+    /// file, with the AOF reset that goes with it.
+    fn commit_snapshot(
+        &mut self,
+        tmp: &std::path::Path,
+        snap_path: &std::path::Path,
+        aof_reset: Option<PathBuf>,
+    ) -> Result<(), String> {
+        let Some((reset_tmp, aof)) = aof_reset.zip(self.aof.as_mut()) else {
+            return std::fs::rename(tmp, snap_path).map_err(|e| format!("rename failed: {e}"));
+        };
+        match aof.commit_snapshot(tmp, snap_path, &reset_tmp) {
+            Ok(_) => {
+                self.on_aof_reopened();
+                Ok(())
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(tmp);
+                Err(format!("commit failed: {e}"))
             }
         }
     }
