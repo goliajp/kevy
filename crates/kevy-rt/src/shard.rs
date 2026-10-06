@@ -358,8 +358,9 @@ pub(crate) struct Shard<C: Commands> {
     /// The route the batch loop worked out for the command it is about to
     /// run, so routing it costs nothing a second time.
     pub(crate) route_hint: Option<crate::batch_ends::RouteHint>,
-    /// Per-shard cap (`max_clients / nshards`). `0` = unlimited.
-    pub(crate) max_clients_per_shard: usize,
+    /// `maxclients`: client connections open across all shards. `0` =
+    /// unlimited.
+    pub(crate) max_clients: usize,
     /// [`crate::CLIENT_INPUT_HARD_LIMIT`], after the debug-env override.
     pub(crate) input_hard_limit: usize,
     /// Accumulator for `rejected_connections` (INFO clients).

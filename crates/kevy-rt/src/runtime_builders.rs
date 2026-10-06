@@ -396,8 +396,10 @@ impl<C: Commands> Runtime<C> {
         self
     }
 
-    /// Total cap on active client connections. `0` = unlimited.
-    /// Default `10_000`. Per-shard slice is `ceil(N / nshards)`.
+    /// `maxclients`: the most client connections open at once across all
+    /// shards (cluster-bus links are not counted). One more is answered
+    /// `-ERR max number of clients reached` and closed, as Redis does.
+    /// `0` = unlimited. Default `10_000`.
     #[must_use]
     pub fn with_max_clients(mut self, n: usize) -> Self {
         self.max_clients = n;

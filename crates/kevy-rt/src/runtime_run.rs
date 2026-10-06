@@ -420,11 +420,7 @@ impl<C: Commands> Runtime<C> {
                 arms_accept: self.accept_shards.is_none_or(|n| id < n),
                 balance: crate::accept_balance::AcceptBalance::new(&accept),
                 route_hint: None,
-                max_clients_per_shard: if self.max_clients == 0 {
-                    0
-                } else {
-                    self.max_clients.div_ceil(n)
-                },
+                max_clients: self.max_clients,
                 rejected_connections: 0,
                 input_hard_limit: std::env::var("KEVY_DEBUG_INPUT_LIMIT")
                     .ok()

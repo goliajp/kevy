@@ -66,6 +66,15 @@ impl<C: Commands> Shard<C> {
         Ok(())
     }
 
+    /// Refuse a client past `maxclients` as Redis does: one error line,
+    /// then the connection closes.
+    pub(crate) fn refuse_client(&mut self, sock: &kevy_sys::Socket) {
+        self.rejected_connections = self.rejected_connections.saturating_add(1);
+        self.balance.left(self.id);
+        // the client may already be gone; the close follows either way
+        if sock.write(b"-ERR max number of clients reached\r\n").is_err() {}
+    }
+
     /// Register an accepted (or passed-in) connection with this shard's poller.
     pub(crate) fn install_polled(
         &mut self,
@@ -73,15 +82,9 @@ impl<C: Commands> Shard<C> {
         cluster: bool,
         unix: bool,
     ) -> io::Result<()> {
-        // Refuse client conns past max_clients_per_shard
-        // (cluster-bus links exempt; they're infra, not user-counted).
-        if !cluster
-            && self.max_clients_per_shard > 0
-            && self.conns.len() >= self.max_clients_per_shard
-        {
-            self.rejected_connections = self.rejected_connections.saturating_add(1);
-            self.balance.left(self.id);
-            drop(sock); // close immediately; client sees EOF/RST.
+        // cluster-bus links are infrastructure, not counted clients
+        if !cluster && !self.clients.admit(self.max_clients) {
+            self.refuse_client(&sock);
             return Ok(());
         }
         sock.set_nonblocking()?;
@@ -92,7 +95,12 @@ impl<C: Commands> Shard<C> {
         let fd = sock.raw();
         let id = self.next_conn_id;
         self.next_conn_id += self.conn_id_step;
-        self.poller.add(fd, kevy_sys::Interest::READ)?;
+        if let Err(e) = self.poller.add(fd, kevy_sys::Interest::READ) {
+            if !cluster {
+                self.clients.give_back();
+            }
+            return Err(e);
+        }
         self.fd_to_conn.insert(fd, id);
         let mut conn = Conn::new(sock);
         conn.cluster = cluster;

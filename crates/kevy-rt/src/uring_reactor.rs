@@ -227,17 +227,6 @@ impl<C: Commands> Shard<C> {
                             // SAFETY: a freshly accepted fd we now own.
                             let sock =
                                 unsafe { <Socket as std::os::fd::FromRawFd>::from_raw_fd(c.res) };
-                            // Refuse client conns past max_clients_per_shard
-                            // (cluster-bus links exempt as infrastructure).
-                            if !cluster
-                                && self.max_clients_per_shard > 0
-                                && self.conns.len() >= self.max_clients_per_shard
-                            {
-                                self.rejected_connections =
-                                    self.rejected_connections.saturating_add(1);
-                                drop(sock); // close fd immediately
-                                continue;
-                            }
                             let sock =
                                 if cluster { Some(sock) } else { self.keep_or_pass(sock, is_unix) };
                             if let Some(sock) = sock {

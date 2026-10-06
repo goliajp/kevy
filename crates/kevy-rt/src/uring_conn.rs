@@ -294,11 +294,6 @@ impl<C: crate::Commands> crate::shard::Shard<C> {
     #[cold]
     pub(crate) fn install_adopted_uring(&mut self, io: &mut kevy_map::KevyMap<u64, UringConn>) {
         for (sock, unix) in self.balance.take_adopted() {
-            if self.max_clients_per_shard > 0 && self.conns.len() >= self.max_clients_per_shard {
-                self.rejected_connections = self.rejected_connections.saturating_add(1);
-                self.balance.left(self.id);
-                continue;
-            }
             self.install_accepted(io, sock, false, unix);
         }
     }
@@ -310,6 +305,11 @@ impl<C: crate::Commands> crate::shard::Shard<C> {
         cluster: bool,
         is_unix: bool,
     ) {
+        // cluster-bus links are infrastructure, not counted clients
+        if !cluster && !self.clients.admit(self.max_clients) {
+            self.refuse_client(&sock);
+            return;
+        }
         if !is_unix {
             // Nagle off is a latency choice, not a correctness one: a
             // kernel that declines it leaves a connection that still
