@@ -358,3 +358,22 @@ fn an_unconstrained_tail_stops_at_an_ascending_str_column() {
     let (lo, hi) = composite_bounds(&vector, &w, 0).unwrap();
     assert_eq!(lo, hi, "a vector column adds no bound");
 }
+
+#[test]
+fn reversed_range_bounds_select_nothing_in_either_order() {
+    for desc in [false, true] {
+        let cols = vec![col("region", ValType::Str, false), col("at", ValType::I64, desc)];
+        let rows: Vec<Vec<Vec<u8>>> =
+            (5..25).map(|n| vec![b"eu".to_vec(), n.to_string().into_bytes()]).collect();
+        let picked = |lo_v: &str, hi_v: &str| {
+            let (lo, hi) =
+                composite_bounds(&cols, &clause(&[("region", "eu")], Some(("at", lo_v, hi_v))), 0)
+                    .unwrap();
+            rows.iter()
+                .filter(|t| (lo.clone()..=hi.clone()).contains(&encode_tuple(&cols, t)))
+                .count()
+        };
+        assert_eq!(picked("10", "20"), 11, "desc={desc}");
+        assert_eq!(picked("20", "10"), 0, "desc={desc}");
+    }
+}

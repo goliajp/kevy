@@ -25,7 +25,7 @@ use std::cmp::Ordering;
 /// assert_eq!(IndexValue::Str(b"kyoto".to_vec()).approx_bytes(), 5);
 /// assert!(IndexValue::F64(-1.0) < IndexValue::F64(0.5));
 /// ```
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum IndexValue {
     /// `TYPE i64`.
@@ -51,6 +51,13 @@ pub enum IndexValue {
     /// assert!(v < IndexValue::Str(b"apple".to_vec()), "bytes compare, not letters");
     /// ```
     Str(Vec<u8>),
+}
+
+// equality is the total order's, so a B-tree lookup and `==` agree
+impl PartialEq for IndexValue {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
 }
 
 impl Eq for IndexValue {}
@@ -98,7 +105,8 @@ impl IndexValue {
                 if f.is_nan() {
                     return None;
                 }
-                Some(IndexValue::F64(f))
+                // -0 and 0 are one value, as they are to a reader
+                Some(IndexValue::F64(f + 0.0))
             }
             crate::ValType::Str => Some(IndexValue::Str(raw.to_vec())),
         }

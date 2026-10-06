@@ -187,10 +187,10 @@ pub fn composite_bounds(
         let col = resolve_col(cols, at, name)?;
         let a = bound_component(col, min, now)?;
         let b = bound_component(col, max, now)?;
-        // A DESC component reverses the encoded order, so the encoded
-        // interval endpoints swap; byte-wise min/max keeps both
-        // directions on one path.
-        let (emin, emax) = if a <= b { (a, b) } else { (b, a) };
+        // A DESC component reverses the encoded order, so its endpoints
+        // swap. Reversed bounds stay reversed (lo above hi), which selects
+        // nothing, as a plain index's RANGE 20 10 does.
+        let (emin, emax) = if col.order == SortOrder::Desc { (b, a) } else { (a, b) };
         lo.extend_from_slice(&emin);
         hi.extend_from_slice(&emax);
         at += 1;
