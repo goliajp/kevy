@@ -125,12 +125,18 @@ impl<C: Commands> Shard<C> {
         self.store.flushall();
         let res = if routed {
             // Single-source mode: the payload is the whole upstream
-            // keyspace — keep only this shard's slice.
+            // keyspace — keep the keys this shard owns, by the routing
+            // client commands use.
             let (id, n) = (self.id, self.nshards);
+            let routing = if self.cluster.is_some() {
+                kevy_persist::Routing::Slots
+            } else {
+                kevy_persist::Routing::KevyHash
+            };
             kevy_persist::load_snapshot_with_aux(
                 &mut self.store,
                 Cursor::new(buf.as_slice()),
-                |key| (kevy_hash::key_hash_slot(key) as usize) % n == id,
+                |key| crate::reduce::shard_of(key, n, routing) == id,
             )
         } else {
             kevy_persist::load_snapshot_with_aux(

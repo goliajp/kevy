@@ -282,7 +282,7 @@ mod tests {
     }
 
     fn primary() -> ReplicationState {
-        ReplicationState::new(1, false, 0)
+        ReplicationState::new(1, None, 0)
     }
 
     #[test]

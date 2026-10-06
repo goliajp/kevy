@@ -141,12 +141,11 @@ pub enum ReplicaApply {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     SnapshotChunk(Vec<u8>),
-    /// Upstream finished the snapshot. The shard hands its buffered
-    /// bytes to `kevy_persist::load_snapshot_from` (replacing the
-    /// `Store` contents) and resumes at `ack_offset` for live frames.
-    /// `routed = true` (single-source mode) means the payload is
-    /// the WHOLE upstream keyspace broadcast to every shard — each
-    /// shard loads only its own hash slice.
+    /// Upstream finished the snapshot. The shard loads its buffered
+    /// bytes (replacing the `Store` contents) and resumes at
+    /// `ack_offset` for live frames. `routed = true` (single-source mode)
+    /// means the payload is the WHOLE upstream keyspace broadcast to every
+    /// shard — each shard keeps only the keys it owns.
     /// `gate`: dropped by the shard after the load lands (see
     /// [`SnapshotGate`]); `None` when the runner has nothing to hang
     /// on the completion.
@@ -170,15 +169,15 @@ pub enum ReplicaApply {
         /// }
         /// ```
         ack_offset: u64,
-        /// `true` when each shard received only its own hash slice;
-        /// `false` when the whole keyspace was broadcast and each shard
-        /// must filter.
+        /// `true` when the whole keyspace was broadcast and each shard
+        /// keeps only the keys it owns (single-source mode); `false` when
+        /// each shard received exactly its own keys from its own upstream.
         ///
         /// ```
         /// use kevy_rt::ReplicaApply;
-        /// // single-source mode broadcasts the whole keyspace: each shard keeps only its slice
-        /// let broadcast = ReplicaApply::SnapshotEnd { ack_offset: 0, routed: false, gate: None };
-        /// assert!(matches!(broadcast, ReplicaApply::SnapshotEnd { routed: false, .. }));
+        /// // single-source mode broadcasts the whole keyspace: each shard keeps only its keys
+        /// let broadcast = ReplicaApply::SnapshotEnd { ack_offset: 0, routed: true, gate: None };
+        /// assert!(matches!(broadcast, ReplicaApply::SnapshotEnd { routed: true, .. }));
         /// ```
         routed: bool,
         /// Dropped by the shard once the load completes, which is how the

@@ -1,7 +1,5 @@
 //! Single-source (embedded-as-primary) half of the replica runner:
 //! ONE upstream connection fans events into EVERY shard's inbox.
-//! Split from `replica_runner.rs` so each file stays under the
-//! 500-LOC house rule.
 
 // An ack to a primary that has gone away. The connection's failure
 // surfaces on the next `next_event()`, which is where the reconnect
@@ -17,15 +15,19 @@ use kevy_rt::{ReplicaApply, ReplicaInboxSender, SnapshotGate};
 use crate::replica_runner_events::{DrainStart, drain_start};
 use crate::state::ReplicaProgress;
 
+/// Every shard's inbox, and the routing that says which shard owns a key.
+pub(crate) type Fanout<'a> = (&'a [ReplicaInboxSender], kevy_persist::Routing);
+
 /// Route one event fan into N shard inboxes: snapshot control/chunks
-/// BROADCAST (each shard loads its own hash slice — SnapshotEnd
-/// carries `routed: true`); keyed frames route by hash slot; the
-/// keyless flushes broadcast; other keyless frames go to shard 0
-/// (pub/sub convention).
+/// BROADCAST (each shard keeps the keys it owns — SnapshotEnd carries
+/// `routed: true`); a keyed frame goes to the shard that owns its key
+/// under `routing`, the same placement client commands get; the keyless
+/// flushes broadcast; other keyless frames go to shard 0 (pub/sub
+/// convention).
 pub(crate) fn route_event(
     event: ReplicaEvent,
     from_offset: &mut u64,
-    senders: &[ReplicaInboxSender],
+    (senders, routing): Fanout<'_>,
     gate: Option<SnapshotGate>,
 ) -> Result<(), ()> {
     let n = senders.len();
@@ -55,11 +57,11 @@ pub(crate) fn route_event(
                     argv: frame.argv.clone(),
                 });
             }
-            let slot = match frame.argv.get(1) {
-                Some(key) => (kevy_hash::key_hash_slot(key) as usize) % n,
+            let shard = match frame.argv.get(1) {
+                Some(key) => kevy_rt::shard_of_key(key, n, routing),
                 None => 0,
             };
-            senders[slot]
+            senders[shard]
                 .send(ReplicaApply::Frame { offset: frame.offset, argv: frame.argv })
                 .map_err(|_| ())
         }
@@ -73,7 +75,7 @@ pub(crate) fn route_event(
 /// shard inboxes). Same `data_gen` contract as [`drain_client`].
 pub(crate) fn drain_client_routed(
     client: &mut ReplicaClient,
-    senders: &[ReplicaInboxSender],
+    fanout: Fanout<'_>,
     stop: &Arc<AtomicBool>,
     runner_slot: usize,
     progress: &Arc<ReplicaProgress>,
@@ -101,7 +103,7 @@ pub(crate) fn drain_client_routed(
                     &mut traced_first_frame,
                 );
                 let gate = loading.observe(&event);
-                if route_event(event, &mut from_offset, senders, gate).is_err() {
+                if route_event(event, &mut from_offset, fanout, gate).is_err() {
                     return from_offset;
                 }
                 crate::replica_runner_events::maybe_ack(

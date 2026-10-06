@@ -140,7 +140,11 @@ impl RuntimeState {
     fn build(cfg: Arc<Config>, data_dir: PathBuf, nshards: usize) -> Result<Self, OwnershipError> {
         let replication = Arc::new(ReplicationState::new(
             nshards,
-            cfg.replication.single_source,
+            cfg.replication.single_source.then_some(if cfg.cluster.enabled {
+                kevy_persist::Routing::Slots
+            } else {
+                kevy_persist::Routing::KevyHash
+            }),
             cfg.server.port,
         ));
         Ok(Self {

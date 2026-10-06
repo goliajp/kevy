@@ -61,10 +61,11 @@ pub(crate) struct ReplicationState {
     /// Current upstream `(host, port_base)` — `None` when not running
     /// as a replica. `ROLE` / `INFO replication` report it.
     upstream: Mutex<Option<(IpAddr, u16)>>,
-    /// Single-source mode (config `--replica-single-source`):
-    /// ONE upstream port, one stream, a single routing runner fanning
-    /// into every shard inbox.
-    single_source: bool,
+    /// Single-source mode (`[replication] single_source`), with the
+    /// routing this runtime places keys by: ONE upstream port, one
+    /// stream, a single runner fanning each frame into the inbox of the
+    /// shard that owns its key. `None` runs one runner per shard.
+    single_source: Option<kevy_persist::Routing>,
     /// Hot-path role flag: `true` while replica runners are
     /// active. Read every client write via `Commands::write_denied`,
     /// so it's an atomic, not the upstream mutex.
@@ -118,7 +119,11 @@ pub(crate) struct ReplicationState {
 impl ReplicationState {
     /// Build the state for an `nshards`-shard runtime, allocating the
     /// per-shard inbox pairs.
-    pub(crate) fn new(nshards: usize, single_source: bool, self_port: u16) -> Self {
+    pub(crate) fn new(
+        nshards: usize,
+        single_source: Option<kevy_persist::Routing>,
+        self_port: u16,
+    ) -> Self {
         let mut senders = Vec::with_capacity(nshards);
         let mut receivers = Vec::with_capacity(nshards);
         for _ in 0..nshards {
@@ -225,7 +230,7 @@ impl ReplicationState {
         // Size the per-runner applied-offset registry BEFORE spawning —
         // a runner's first heartbeat may land before this function
         // returns, and its slot must already exist.
-        let runner_count = if self.single_source { 1 } else { self.senders.len() };
+        let runner_count = if self.single_source.is_some() { 1 } else { self.senders.len() };
         self.progress.size_runner_slots(runner_count);
         *self.runners.lock().expect("runners poisoned") = self.spawn_fleet(host, port_base);
         *self.upstream.lock().expect("upstream poisoned") = Some(upstream);
@@ -255,11 +260,12 @@ impl ReplicationState {
     fn spawn_fleet(&self, host: IpAddr, port_base: u16) -> Vec<ReplicaRunner> {
         let links = self.links.get().cloned();
         let self_port = self.self_port.load(Ordering::Relaxed);
-        if self.single_source {
+        if let Some(routing) = self.single_source {
             return vec![ReplicaRunner::spawn_routed(
                 crate::replica_runner::Dial { addr: (host, port_base), links },
                 format!("kevy-replica-{self_port}#s"),
                 self.senders.clone(),
+                routing,
                 0,
                 Arc::clone(&self.progress),
             )];

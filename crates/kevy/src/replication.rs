@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn a_secure_primary_serves_with_its_own_key_and_the_configured_replicas() {
-        let repl = ReplicationState::new(1, false, 6004);
+        let repl = ReplicationState::new(1, None, 6004);
         assert!(link_security(&repl).is_none(), "no secure link configured");
         let local = kevy_noise::Keypair::from_secret([3; 32]);
         let mut cfg = Config::default();

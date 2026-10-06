@@ -88,10 +88,17 @@ impl ReplicaRunner {
         dial: Dial,
         replica_id: String,
         senders: Vec<ReplicaInboxSender>,
+        routing: kevy_persist::Routing,
         runner_slot: usize,
         progress: Arc<ReplicaProgress>,
     ) -> Self {
-        Self::spawn_target(dial, replica_id, Target::Routed(senders), runner_slot, progress)
+        Self::spawn_target(
+            dial,
+            replica_id,
+            Target::Routed(senders, routing),
+            runner_slot,
+            progress,
+        )
     }
 
     fn spawn_target(
@@ -168,8 +175,9 @@ impl Drop for ReplicaRunner {
 enum Target {
     /// Fleet model: this runner feeds exactly one shard.
     PerShard(ReplicaInboxSender),
-    /// Single-source model: one runner feeds every shard.
-    Routed(Vec<ReplicaInboxSender>),
+    /// Single-source model: one runner feeds every shard, placing keys
+    /// by this runtime's routing.
+    Routed(Vec<ReplicaInboxSender>, kevy_persist::Routing),
 }
 
 /// One dial-and-drain attempt. Returns the offset to resume from — the one
@@ -269,9 +277,9 @@ fn drain_session(
         Target::PerShard(sender) => {
             drain_client(client, sender, stop, runner_slot, progress, data_gen)
         }
-        Target::Routed(senders) => crate::replica_runner_routed::drain_client_routed(
+        Target::Routed(senders, routing) => crate::replica_runner_routed::drain_client_routed(
             client,
-            senders,
+            (senders, *routing),
             stop,
             runner_slot,
             progress,
