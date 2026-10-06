@@ -261,7 +261,9 @@ printing `copied N keys` is the same silence wearing a different verb.
 `PREFIX.DIGEST <prefix>` (server + embedded `prefix_digest`) returns
 `[count, hex64]` — an order-insensitive checksum over canonical row
 bytes (hash fields and set members sorted, zset by score bits then
-member, list in order — list order IS identity). It is insensitive to
+member, list in order — list order IS identity; a stream's entries in
+order, its last ID, and each consumer group's position and pending IDs
+with their consumers, but not delivery times or counts). It is insensitive to
 shard count and insert order, so it compares across topologies.
 `kevy-cli -h A -p port --kevy diff B:port prefix…` exits non-zero on any mismatch.
 

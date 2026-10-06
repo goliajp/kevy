@@ -191,7 +191,38 @@ fn digest_row_body(s: &mut kevy_store::Store, key: &[u8], ty: &str, h: &mut u64)
             }
         }
         "array" => fold_array(s, key, h),
+        "stream" => fold_stream(s, key, h),
         _ => {}
+    }
+}
+
+/// A stream: each entry's ID and fields in order, the last ID, then each
+/// consumer group by name with its position and the IDs pending to whom.
+/// Delivery times and counts follow the clock, so they stay out.
+fn fold_stream(s: &mut kevy_store::Store, key: &[u8], h: &mut u64) {
+    let Ok(Some(st)) = s.stream_view(key) else { return };
+    for (id, fields) in st.entries() {
+        fnv(h, &id.ms.to_le_bytes());
+        fnv(h, &id.seq.to_le_bytes());
+        for (f, v) in fields {
+            fnv(h, f.as_slice());
+            fnv(h, v.as_slice());
+        }
+    }
+    let last = st.last_id();
+    fnv(h, &last.ms.to_le_bytes());
+    fnv(h, &last.seq.to_le_bytes());
+    let mut groups = st.export_groups();
+    groups.sort_by(|a, b| a.name.cmp(&b.name));
+    for g in groups {
+        fnv(h, &g.name);
+        fnv(h, &g.last_delivered.0.to_le_bytes());
+        fnv(h, &g.last_delivered.1.to_le_bytes());
+        for (ms, seq, consumer, _, _) in g.pel {
+            fnv(h, &ms.to_le_bytes());
+            fnv(h, &seq.to_le_bytes());
+            fnv(h, &consumer);
+        }
     }
 }
 
@@ -262,4 +293,35 @@ fn commit_copy(
         commit_write(g, &parts)?;
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "streams-geo"))]
+mod tests {
+    use crate::{Config, Store};
+
+    fn run(s: &Store, cmd: &str) {
+        let argv: Vec<Vec<u8>> = cmd.split(' ').map(|w| w.as_bytes().to_vec()).collect();
+        let mut out = Vec::new();
+        s.dispatch_argv(&argv, &mut out);
+        assert!(!out.starts_with(b"-"), "{cmd}: {}", String::from_utf8_lossy(&out));
+    }
+
+    fn digest_of(cmds: &[&str]) -> (u64, u64) {
+        let s = Store::open(Config::default()).expect("a store");
+        for c in cmds {
+            run(&s, c);
+        }
+        s.prefix_digest(b"x")
+    }
+
+    #[test]
+    fn a_stream_digest_follows_its_entries_and_groups() {
+        let base = ["XADD x 1-0 f a", "XADD x 2-0 f b", "XGROUP CREATE x g 0"];
+        let same = digest_of(&base);
+        assert_eq!(digest_of(&base), same);
+        assert_ne!(digest_of(&["XADD x 1-0 f a", "XADD x 2-0 f c", "XGROUP CREATE x g 0"]), same);
+        assert_ne!(digest_of(&["XADD x 1-0 f a", "XADD x 2-0 f b", "XGROUP CREATE x g $"]), same);
+        let read = [base.as_slice(), &["XREADGROUP GROUP g c COUNT 1 STREAMS x >"]].concat();
+        assert_ne!(digest_of(&read), same);
+    }
 }

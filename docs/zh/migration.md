@@ -134,7 +134,7 @@ exported 4006 keys -> dump.resp
 
 ## 验证
 
-`PREFIX.DIGEST <prefix>`（服务器 + embedded 的 `prefix_digest`）返回 `[count, hex64]`——对规范化行字节的顺序不敏感校验和（hash 字段与 set 成员排序，zset 按 score 位再按成员，list 按顺序——list 的顺序就是身份）。它对 shard 数与插入顺序不敏感，所以能跨拓扑比较。`kevy-cli -h A -p port --kevy diff B:port prefix…` 在任何不一致时以非零退出。
+`PREFIX.DIGEST <prefix>`（服务器 + embedded 的 `prefix_digest`）返回 `[count, hex64]`——对规范化行字节的顺序不敏感校验和（hash 字段与 set 成员排序，zset 按 score 位再按成员，list 按顺序——list 的顺序就是身份；stream 按顺序取条目、最后 ID，以及每个消费组的位置和待确认条目的 ID 与消费者，不含投递时间和投递次数）。它对 shard 数与插入顺序不敏感，所以能跨拓扑比较。`kevy-cli -h A -p port --kevy diff B:port prefix…` 在任何不一致时以非零退出。
 
 TTL 不参与摘要（它们会衰减）；值参与。
 

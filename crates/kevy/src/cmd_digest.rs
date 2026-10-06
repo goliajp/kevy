@@ -75,7 +75,38 @@ fn fold_value(store: &mut Store, key: &[u8], ty: &str, h: &mut u64) {
             }
         }
         "array" => fold_array(store, key, h),
+        "stream" => fold_stream(store, key, h),
         _ => {}
+    }
+}
+
+/// A stream: each entry's ID and fields in order, the last ID, then each
+/// consumer group by name with its position and the IDs pending to whom.
+/// Delivery times and counts follow the clock, so they stay out.
+fn fold_stream(s: &mut kevy_store::Store, key: &[u8], h: &mut u64) {
+    let Ok(Some(st)) = s.stream_view(key) else { return };
+    for (id, fields) in st.entries() {
+        fnv(h, &id.ms.to_le_bytes());
+        fnv(h, &id.seq.to_le_bytes());
+        for (f, v) in fields {
+            fnv(h, f.as_slice());
+            fnv(h, v.as_slice());
+        }
+    }
+    let last = st.last_id();
+    fnv(h, &last.ms.to_le_bytes());
+    fnv(h, &last.seq.to_le_bytes());
+    let mut groups = st.export_groups();
+    groups.sort_by(|a, b| a.name.cmp(&b.name));
+    for g in groups {
+        fnv(h, &g.name);
+        fnv(h, &g.last_delivered.0.to_le_bytes());
+        fnv(h, &g.last_delivered.1.to_le_bytes());
+        for (ms, seq, consumer, _, _) in g.pel {
+            fnv(h, &ms.to_le_bytes());
+            fnv(h, &seq.to_le_bytes());
+            fnv(h, &consumer);
+        }
     }
 }
 
