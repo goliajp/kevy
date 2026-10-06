@@ -92,6 +92,22 @@ impl RateLimiter {
     }
 }
 
+/// The `SCAN MATCH` pattern for every key that starts with `prefix`: the
+/// prefix with its glob characters escaped, then `*`. Unescaped, a prefix
+/// such as `a*` would match keys outside it, which delete-prefix would
+/// then delete.
+pub(crate) fn prefix_pattern(prefix: &[u8]) -> Vec<u8> {
+    let mut p = Vec::with_capacity(prefix.len() + 1);
+    for &b in prefix {
+        if matches!(b, b'*' | b'?' | b'[' | b']' | b'\\') {
+            p.push(b'\\');
+        }
+        p.push(b);
+    }
+    p.push(b'*');
+    p
+}
+
 fn scan_page(
     client: &mut dyn Link,
     cursor: &[u8],
@@ -172,8 +188,7 @@ pub fn run_delete_prefix(
     rate: u64,
     mode: DeleteMode,
 ) -> io::Result<u64> {
-    let mut pattern = prefix.to_vec();
-    pattern.push(b'*');
+    let pattern = prefix_pattern(prefix);
     let mut cursor: Vec<u8> = b"0".to_vec();
     let mut limiter = RateLimiter::new(rate);
     let mut n = 0u64;
@@ -203,6 +218,8 @@ pub fn run_delete_prefix(
 /// Returns what it copied **and what it could not** — same contract as
 /// `export`, for the same reason: the rebuild set does not cover every
 /// type, and a copy that quietly drops one is worse than a refusal.
+/// A destination prefix inside the source one (`a:` to `a:b:`) is
+/// refused: the scan would find the copies and copy them again.
 ///
 /// ```
 /// use kevy_cli::bulk::run_copy_prefix;
@@ -228,8 +245,15 @@ pub fn run_copy_prefix(
     dst_prefix: &[u8],
     rate: u64,
 ) -> io::Result<crate::migrate::Export> {
-    let mut pattern = src_prefix.to_vec();
-    pattern.push(b'*');
+    // a destination inside the source would be scanned as source too, and
+    // copied again, without end
+    if dst_prefix.starts_with(src_prefix) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "copy-prefix: the destination prefix lies inside the source prefix",
+        ));
+    }
+    let pattern = prefix_pattern(src_prefix);
     let mut cursor: Vec<u8> = b"0".to_vec();
     let mut limiter = RateLimiter::new(rate);
     let mut n = 0u64;
@@ -365,8 +389,7 @@ pub fn run_diff(
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn run_inspect(client: &mut dyn Link, prefix: &[u8], mut out: impl Write) -> io::Result<()> {
-    let mut pattern = prefix.to_vec();
-    pattern.push(b'*');
+    let pattern = prefix_pattern(prefix);
     let mut cursor: Vec<u8> = b"0".to_vec();
     let mut total = 0u64;
     let mut by_type: Vec<(String, u64)> = Vec::new();

@@ -120,8 +120,7 @@ pub fn run_export(
 ) -> io::Result<Export> {
     let mut out = BufWriter::new(File::create(out_path)?);
     let mut cursor: Vec<u8> = b"0".to_vec();
-    let mut pattern = prefix.unwrap_or_default().to_vec();
-    pattern.push(b'*');
+    let pattern = crate::bulk::prefix_pattern(prefix.unwrap_or_default());
     let mut n = 0u64;
     // Types with no rebuild verb, counted by name. Silence here is how
     // a migration loses a whole type and reports success.

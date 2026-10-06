@@ -104,7 +104,7 @@ fn via_scan(s: &mut Session, plan: &Plan, out: &mut dyn Write) -> std::io::Resul
     eprint_bytes(&[
         b"kevy-cli: export-csv walks the whole keyspace with SCAN; --via uses an index instead\n",
     ]);
-    let pattern = [plan.prefix.as_slice(), b"*"].concat();
+    let pattern = crate::bulk::prefix_pattern(&plan.prefix);
     let (mut cursor, mut rows) = (b"0".to_vec(), 0u64);
     loop {
         let page = s

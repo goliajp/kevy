@@ -94,6 +94,8 @@ fn encode_body(
                 return Ok(None);
             };
             encode_multi(frame, b"HSET", dst, &items);
+            let fields: Vec<&[u8]> = items.iter().step_by(2).map(Vec::as_slice).collect();
+            append_field_ttls(client, key, dst, &fields, frame)?;
         }
         b"list" => {
             let Some(vals) = fetch_bulks(client, &[b"LRANGE", key, b"0", b"-1"])? else {
@@ -191,24 +193,77 @@ fn fetch_bulks(client: &mut dyn Link, cmd: &[&[u8]]) -> io::Result<Option<Vec<Ve
     ))
 }
 
-/// Encode `<verb> <dst> <vals…>` onto `frame` (HSET / RPUSH / SADD).
+/// Values per rebuild command (even, so pairs stay whole): a collection
+/// of a million members as one command would pass the protocol's
+/// 1048576-argument limit and the import would fail.
+const CHUNK: usize = 1000;
+
+/// Encode `<verb> <dst> <vals…>` onto `frame` (HSET / RPUSH / SADD /
+/// ARMSET), as many commands as [`CHUNK`] asks.
 fn encode_multi(frame: &mut Vec<u8>, verb: &[u8], dst: &[u8], vals: &[Vec<u8>]) {
-    let mut argv: Vec<&[u8]> = vec![verb, dst];
-    argv.extend(vals.iter().map(Vec::as_slice));
-    encode_command_borrowed(frame, &argv);
+    for chunk in vals.chunks(CHUNK) {
+        let mut argv: Vec<&[u8]> = vec![verb, dst];
+        argv.extend(chunk.iter().map(Vec::as_slice));
+        encode_command_borrowed(frame, &argv);
+    }
 }
 
 /// Encode `ZADD <dst> score member …` onto `frame`.
 /// ZADD wants score member; ZRANGE gives member score.
 fn encode_zadd(frame: &mut Vec<u8>, dst: &[u8], flat: &[Vec<u8>]) {
-    let mut argv: Vec<&[u8]> = vec![b"ZADD", dst];
-    for pair in flat.chunks(2) {
-        if pair.len() == 2 {
-            argv.push(&pair[1]);
-            argv.push(&pair[0]);
+    for chunk in flat.chunks(CHUNK) {
+        let mut argv: Vec<&[u8]> = vec![b"ZADD", dst];
+        for pair in chunk.chunks(2) {
+            if pair.len() == 2 {
+                argv.push(&pair[1]);
+                argv.push(&pair[0]);
+            }
+        }
+        encode_command_borrowed(frame, &argv);
+    }
+}
+
+/// Each hash field's own TTL, as absolute `HPEXPIREAT` frames grouped by
+/// deadline. A server without field TTLs answers `HPTTL` with an error,
+/// and there is nothing to carry.
+fn append_field_ttls(
+    client: &mut dyn Link,
+    key: &[u8],
+    dst: &[u8],
+    fields: &[&[u8]],
+    frame: &mut Vec<u8>,
+) -> io::Result<()> {
+    let now = now_ms()?;
+    let mut by_deadline: std::collections::BTreeMap<i64, Vec<&[u8]>> = Default::default();
+    for chunk in fields.chunks(CHUNK) {
+        let n = chunk.len().to_string();
+        let mut argv: Vec<&[u8]> = vec![b"HPTTL", key, b"FIELDS", n.as_bytes()];
+        argv.extend_from_slice(chunk);
+        let Reply::Array(ttls) = client.request_borrowed(&argv)? else { return Ok(()) };
+        for (&f, t) in chunk.iter().zip(ttls) {
+            if let Reply::Int(ms) = t
+                && ms > 0
+            {
+                by_deadline.entry(now + ms).or_default().push(f);
+            }
         }
     }
-    encode_command_borrowed(frame, &argv);
+    for (at, fs) in by_deadline {
+        let at = at.to_string();
+        for chunk in fs.chunks(CHUNK) {
+            let n = chunk.len().to_string();
+            let mut argv: Vec<&[u8]> =
+                vec![b"HPEXPIREAT", dst, at.as_bytes(), b"FIELDS", n.as_bytes()];
+            argv.extend_from_slice(chunk);
+            encode_command_borrowed(frame, &argv);
+        }
+    }
+    Ok(())
+}
+
+fn now_ms() -> io::Result<i64> {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    Ok(since.map_err(io::Error::other)?.as_millis() as i64)
 }
 
 /// TTL rides as an absolute PEXPIREAT follow-up.
@@ -221,11 +276,8 @@ fn append_ttl_frame(
     if let Reply::Int(ms) = client.request_borrowed(&[b"PTTL", key])?
         && ms > 0
     {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(io::Error::other)?
-            .as_millis() as i64;
-        encode_command_borrowed(frame, &[b"PEXPIREAT", dst, (now + ms).to_string().as_bytes()]);
+        let at = (now_ms()? + ms).to_string();
+        encode_command_borrowed(frame, &[b"PEXPIREAT", dst, at.as_bytes()]);
     }
     Ok(())
 }

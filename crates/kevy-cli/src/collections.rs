@@ -23,12 +23,12 @@ pub(crate) fn bulks(reply: Reply) -> Vec<Vec<u8>> {
 
 /// Every key under a prefix, via SCAN so the server is never blocked.
 pub(crate) fn scan_prefix(client: &mut dyn Link, prefix: &str) -> io::Result<Vec<Vec<u8>>> {
-    let pattern = format!("{prefix}*");
+    let pattern = crate::bulk::prefix_pattern(prefix.as_bytes());
     let mut cursor = String::from("0");
     let mut out = Vec::new();
     loop {
         let argv: Vec<&[u8]> =
-            vec![b"SCAN", cursor.as_bytes(), b"MATCH", pattern.as_bytes(), b"COUNT", b"500"];
+            vec![b"SCAN", cursor.as_bytes(), b"MATCH", &pattern, b"COUNT", b"500"];
         let Reply::Array(parts) = client.request_borrowed(&argv)? else {
             return Err(io::Error::other("SCAN did not answer with a cursor and a batch"));
         };
