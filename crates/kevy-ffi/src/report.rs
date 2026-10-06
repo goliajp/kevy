@@ -3,8 +3,7 @@
 //! `Store::open_report()`'s POD projection: counts, the corrupt flag, and
 //! how many quarantine files the open's repair wrote (their paths sit next
 //! to the AOF, named `aof-<id>.aof.corrupt-quarantine.<ts>`, and the boot
-//! WARN line prints them). Split out of `lib.rs` for the 500-LOC house
-//! rule; additive, `KEVY_ABI` unchanged.
+//! WARN line prints them).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -209,7 +208,7 @@ pub struct KevyOpenReport {
 }
 
 /// Fill `*out` with the boot-replay verdict of `db`'s open. Returns 0 on
-/// success, -1 on misuse (null handle/out).
+/// success, -1 on misuse (null handle/out) or if the engine panicked.
 ///
 /// ```
 /// use kevy_ffi::{KevyOpenReport, kevy_close, kevy_open_mem, kevy_open_report};

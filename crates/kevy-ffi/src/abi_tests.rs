@@ -1,7 +1,7 @@
 //! The ABI exercised from Rust — the reason the crate keeps an rlib
-//! target. The C/C++/Go/Bun/Node smokes prove the doors; these prove the
-//! stone under plain `cargo test`, where llvm-cov can see it and where an
-//! ABI regression fails without a C toolchain in the loop.
+//! target. The C/C++/Go/Bun/Node smokes test each language binding; these
+//! test the ABI itself under plain `cargo test`, where llvm-cov can see it
+//! and where an ABI regression fails without a C toolchain in the loop.
 
 //!
 //! # Safety of the calls below

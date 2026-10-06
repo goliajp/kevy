@@ -1,14 +1,15 @@
 //! The scalar lane: `GET` / `SET` without argv assembly or RESP encoding,
-//! plus the zero-copy shared `GET` and its free. Split out of `lib.rs` for
-//! the house 500-LOC rule; additive, `KEVY_ABI` unchanged.
+//! plus the zero-copy shared `GET` and its free.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{KevyBuf, KevyDb};
 
 /// Scalar fast path: `GET` without argv assembly or RESP encoding — the
-/// raw value bytes land in `out`. Returns 1 on hit, 0 on miss, negative on
-/// misuse. This is the lane the mobile bindings' hot path lives on, where
+/// raw value bytes land in `out`. Returns 1 on hit, 0 on miss, -1 on misuse
+/// (a null handle, key or `out`), -2 when the store refuses the read (the
+/// key holds another type) or the engine panicked. This is the lane the
+/// mobile bindings' hot path lives on, where
 /// the bar is an mmap KV's synchronous read.
 ///
 /// ```
@@ -64,11 +65,12 @@ pub unsafe extern "C" fn kevy_get(
 
 /// Scalar GET, **zero-copy shared lane**. For a bulk value the engine's
 /// `Arc<Box<[u8]>>` is cloned (a refcount bump, no byte copy) and handed out as
-/// a buffer that VIEWS the Arc's bytes — the analog of MMKV returning a view of
+/// a buffer that views the Arc's bytes — the analog of MMKV returning a view of
 /// its mmap page; small values get a plain owned Vec (one alloc).
 /// In the returned `KevyBuf`, `ptr`+`len` are the value view and `cap` is an
-/// OPAQUE owner handle. Free ONLY with [`kevy_buf_free_shared`] — never
-/// [`kevy_buf_free`](crate::kevy_buf_free). 1 = hit, 0 = miss, negative = misuse.
+/// opaque owner handle. Free it only with [`kevy_buf_free_shared`], never
+/// [`kevy_buf_free`](crate::kevy_buf_free). 1 = hit, 0 = miss, -1 = misuse,
+/// -2 = the store refused the read (another type) or the engine panicked.
 ///
 /// ```
 /// use kevy_ffi::{KevyBuf, kevy_buf_free_shared, kevy_close, kevy_get_shared, kevy_open_mem, kevy_set};
@@ -142,8 +144,9 @@ pub unsafe extern "C" fn kevy_get_shared(
 }
 
 /// Free a buffer returned by [`kevy_get_shared`] — drops the engine `Arc`.
-/// `ptr`/`len` are ignored; `cap` is the opaque owner handle from the shared
-/// GET. Pairs 1:1 with [`kevy_get_shared`]; do NOT mix with [`kevy_buf_free`](crate::kevy_buf_free).
+/// Pass the triple unchanged: for a small value `ptr` and `len` rebuild the
+/// owned buffer, for a bulk one `cap` names the `Arc` to drop. Pairs 1:1
+/// with [`kevy_get_shared`]; do not mix with [`kevy_buf_free`](crate::kevy_buf_free).
 ///
 /// ```
 /// use kevy_ffi::{KevyBuf, kevy_buf_free_shared, kevy_close, kevy_get_shared, kevy_open_mem, kevy_set};

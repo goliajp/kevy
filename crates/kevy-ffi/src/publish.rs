@@ -4,8 +4,7 @@
 //! to ride `kevy_cmd(["PUBLISH", chan, payload])`: argv marshalling, a
 //! dispatch-table hop, and a RESP `:N\r\n` reply allocated, crossed, parsed,
 //! and freed — all to carry one integer. This entry point calls the store's
-//! publish directly and returns that integer. Split out of `lib.rs` for the
-//! house 500-LOC rule; additive, `KEVY_ABI` unchanged.
+//! publish directly and returns that integer.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

@@ -1,6 +1,5 @@
 //! RESP frame encoding for the polled pub/sub drain.
 //!
-//! Split out of `lib.rs` (the house 500-LOC rule) but semantically one unit:
 //! [`encode_frame`] renders a [`PubsubEvent`] byte-for-byte as the array the
 //! server pushes on the wire, so every binding's RESP parser handles live
 //! frames and command replies with the same code. The raw scalar lane

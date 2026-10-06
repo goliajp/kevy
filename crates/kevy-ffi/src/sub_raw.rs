@@ -4,8 +4,7 @@
 //! known-channel push subscriber does not want: it only needs the payload
 //! bytes. These two entry points hand back **just the payload**, moved out of
 //! the delivered [`PubsubEvent`] with no RESP framing and no re-copy — the
-//! `encode_frame` cost the framed lane pays per frame is gone. Split out of
-//! `lib.rs` for the house 500-LOC rule; a NEW lane, additive to the framed one.
+//! `encode_frame` cost the framed lane pays per frame is gone.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -61,7 +60,7 @@ pub unsafe extern "C" fn kevy_sub_next_raw(sub: *mut KevySub, out: *mut KevyBuf)
     if sub.is_null() {
         return -1;
     }
-    // SAFETY: checked non-null above; the contract requires a live `kevy_open*` handle.
+    // SAFETY: checked non-null above; the contract requires a live `kevy_subscribe*` handle.
     let s = unsafe { &(*sub).sub };
     let drained = catch_unwind(AssertUnwindSafe(|| {
         loop {
@@ -94,7 +93,8 @@ pub unsafe extern "C" fn kevy_sub_next_raw(sub: *mut KevySub, out: *mut KevyBuf)
 /// the raw payload in `out` when a delivery frame arrives; 0 when the wait
 /// times out **or** the waking frame was a control/ack (no payload) — the
 /// caller simply waits again (the poller idiom `if rc != 1 { continue }`).
-/// Negative once the bus tears down or on misuse.
+/// Negative on misuse. With `timeout_ms == 0` it waits until a frame
+/// arrives: the subscription keeps its store alive.
 ///
 /// Same payload-move + lost-channel semantics as [`kevy_sub_next_raw`]. The
 /// blocking companion so a push poller can run a fully RESP-free lane: park in
@@ -140,7 +140,7 @@ pub unsafe extern "C" fn kevy_sub_wait_raw(
     if sub.is_null() {
         return -1;
     }
-    // SAFETY: checked non-null above; the contract requires a live `kevy_open*` handle.
+    // SAFETY: checked non-null above; the contract requires a live `kevy_subscribe*` handle.
     let s = unsafe { &(*sub).sub };
     let waited = catch_unwind(AssertUnwindSafe(|| {
         if timeout_ms == 0 {

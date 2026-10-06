@@ -1,7 +1,6 @@
 //! Lifecycle extras over the C ABI: `kevy_open_with` (open with explicit
 //! durability/rewrite policy — the knobs `kevy_open` locks to defaults)
-//! and `kevy_shutdown` (the deterministic two-line teardown). Split from
-//! `lib.rs` for the 500-LOC house rule; additive, `KEVY_ABI` unchanged.
+//! and `kevy_shutdown` (the deterministic two-line teardown).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -37,7 +36,8 @@ use crate::{KevyDb, open_with};
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct KevyOpenOptions {
-    /// 0 = everysec (default), 1 = always, 2 = no.
+    /// 0 = everysec (default), 1 = always, 2 = no. Any other value
+    /// also means everysec.
     ///
     /// ```
     /// use kevy_ffi::{KevyOpenOptions, kevy_close, kevy_open_with, kevy_set};
@@ -260,7 +260,8 @@ pub unsafe extern "C" fn kevy_open_with(
         };
         Config::default().with_persist(path.to_owned())
     };
-    // SAFETY: checked non-null above; the contract requires a live `kevy_open*` handle.
+    // SAFETY: checked non-null here; the contract requires `opts` to point at
+    // a readable `KevyOpenOptions` when it is not null.
     let cfg = if opts.is_null() { base } else { apply(unsafe { &*opts }, base) };
     open_with(move || cfg)
 }
@@ -269,7 +270,8 @@ pub unsafe extern "C" fn kevy_open_with(
 /// marker, then refuse every later write (reads stay available). The
 /// deterministic teardown for a host's signal handler: `kevy_shutdown(db);
 /// exit(0)`. Idempotent. Returns 0 on success, -1 on misuse, -2 on an
-/// I/O failure (the store is still usable; retry or exit).
+/// I/O failure or a panic. Writes are refused from the start of the call,
+/// so after -2 too the store serves reads only.
 ///
 /// ```
 /// use kevy_ffi::{KevyBuf, kevy_buf_free, kevy_close, kevy_get, kevy_open_mem, kevy_set, kevy_shutdown};
