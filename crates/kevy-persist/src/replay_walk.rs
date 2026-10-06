@@ -162,7 +162,6 @@ pub(crate) fn apply_record(
             // which snapshot the log continues was settled before replay
             if crate::log_base::base_of(args).is_none() {
                 route_frame(args, apply, w);
-                w.replayed += 1;
             }
             w.pos += 8 + u64::from(len);
             true
@@ -175,7 +174,9 @@ pub(crate) fn apply_record(
 }
 
 /// Apply one parsed command, or hold it inside an open transaction, or
-/// act on a transaction marker.
+/// act on a transaction marker. `replayed` counts the commands handed
+/// on, not the markers and not a transaction's held commands until its
+/// commit arrives.
 fn route_frame(args: &mut Argv, apply: &mut Option<Sink<'_>>, w: &mut V2Walk) {
     match txn_marker(args) {
         Some(TxnMarker::Begin) => {
@@ -189,17 +190,19 @@ fn route_frame(args: &mut Argv, apply: &mut Option<Sink<'_>>, w: &mut V2Walk) {
             w.txn_at = w.pos;
         }
         Some(TxnMarker::Commit) => {
-            if let Some(buffered) = w.txn.take()
-                && let Some(f) = apply.as_mut()
-            {
-                for mut a in buffered {
-                    f.deliver(&mut a);
+            if let Some(buffered) = w.txn.take() {
+                w.replayed += buffered.len() as u64;
+                if let Some(f) = apply.as_mut() {
+                    for mut a in buffered {
+                        f.deliver(&mut a);
+                    }
                 }
             }
         }
         None => match w.txn.as_mut() {
             Some(buf) => buf.push(std::mem::take(args)),
             None => {
+                w.replayed += 1;
                 if let Some(f) = apply.as_mut() {
                     f.deliver(args);
                 }

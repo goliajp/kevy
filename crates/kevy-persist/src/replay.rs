@@ -214,6 +214,8 @@ fn replay_v1_slice(
         zero_tail: 0,
         corrupt,
         resynced_ranges: Vec::new(),
+        // a v1 log carries no transaction markers
+        txn_discarded: 0,
     })
 }
 
@@ -326,6 +328,7 @@ fn stream_v2(
         zero_tail: w.zero_tail,
         corrupt,
         resynced_ranges: ranges,
+        txn_discarded: w.txn_discarded + u64::from(w.txn.is_some()),
     })
 }
 
