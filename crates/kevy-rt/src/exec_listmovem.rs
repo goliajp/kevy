@@ -284,6 +284,7 @@ impl<C: Commands> Shard<C> {
             return false;
         }
         self.note_key_mutated(key);
+        self.wake_after_op(key);
         if self.aof.is_some() || self.replicate.is_some() {
             let verb: &[u8] = if left { b"LPUSH" } else { b"RPUSH" };
             let mut frame = vec![verb.to_vec(), key.to_vec()];

@@ -78,12 +78,17 @@ pub struct OpSpec {
     /// assert_eq!(spec("GET").unwrap().notify, None);
     /// ```
     pub notify: Option<NotifyKind>,
-    /// Producer verbs that wake blocked waiters: key arg index.
+    /// Verbs whose write can give a blocked client data: the index of
+    /// the key that gains it, or [`WAKE_AT_STORE`] when that key follows a
+    /// `STORE` / `STOREDIST` option.
     ///
     /// ```
-    /// use kevy_resp::ops_table::spec;
+    /// use kevy_resp::ops_table::{WAKE_AT_STORE, spec};
     /// // LPUSH key ... wakes BLPOP waiters on argv[1]
     /// assert_eq!(spec("LPUSH").unwrap().wake_idx, Some(1));
+    /// // LMOVE src dst ... feeds dst
+    /// assert_eq!(spec("LMOVE").unwrap().wake_idx, Some(2));
+    /// assert_eq!(spec("SORT").unwrap().wake_idx, Some(WAKE_AT_STORE));
     /// assert_eq!(spec("SET").unwrap().wake_idx, None);
     /// ```
     pub wake_idx: Option<u8>,
@@ -109,6 +114,7 @@ const fn op(
     OpSpec { name, write, growing, notify, wake_idx, surfaces }
 }
 
+pub use crate::ops_wake::{WAKE_AT_STORE, wake_key, wake_key_index};
 use NotifyKind as N;
 use surface::{ATOMIC, ESTORE, PIPE, REPLAY, REWRITE, SERVER};
 
@@ -209,14 +215,14 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("BLPOP",        WR, NG,   None,            None,    SERVER | REPLAY),
     op("BRPOP",        WR, NG,   None,            None,    SERVER | REPLAY),
     // Blocking form notifies via its executed effect, not the verb.
-    op("BRPOPLPUSH",   WR, GROW, None,            None,    SERVER | REPLAY),
+    op("BRPOPLPUSH",   WR, GROW, None,            Some(2),    SERVER | REPLAY),
     op("LINDEX",       RD, NG,   None,            None,    SERVER | ESTORE),
     op("LINSERT",      WR, GROW, Some(N::List),            None,    SERVER | ESTORE | REPLAY),
     op("LLEN",         RD, NG,   None,            None,    SERVER | ESTORE | ATOMIC),
-    op("LMOVE",        WR, GROW, Some(N::List),   None,    SERVER | REPLAY),
-    op("BLMOVE",       WR, GROW, None,            None,    SERVER | REPLAY),
-    op("LMOVEM",       WR, GROW, None,            None,    SERVER | REPLAY),
-    op("BLMOVEM",      WR, GROW, None,            None,    SERVER | REPLAY),
+    op("LMOVE",        WR, GROW, Some(N::List),   Some(2),    SERVER | REPLAY),
+    op("BLMOVE",       WR, GROW, None,            Some(2),    SERVER | REPLAY),
+    op("LMOVEM",       WR, GROW, None,            Some(2),    SERVER | REPLAY),
+    op("BLMOVEM",      WR, GROW, None,            Some(2),    SERVER | REPLAY),
     op("LMPOP",        WR, NG,   None,            None,    SERVER | ESTORE | REPLAY),
     op("BLMPOP",       WR, NG,   None,            None,    SERVER | REPLAY),
     op("LPOP",         WR, NG,   Some(N::List),   None,    SERVER | ESTORE | REPLAY),
@@ -229,7 +235,7 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("LSET",         WR, GROW, Some(N::List),   None,    SERVER | ESTORE | REPLAY),
     op("LTRIM",        WR, NG,   Some(N::List),   None,    SERVER | ESTORE | REPLAY),
     op("RPOP",         WR, NG,   Some(N::List),   None,    SERVER | ESTORE | REPLAY),
-    op("RPOPLPUSH",    WR, GROW, Some(N::List),   None,    SERVER | REPLAY),
+    op("RPOPLPUSH",    WR, GROW, Some(N::List),   Some(2),    SERVER | REPLAY),
     op("RPUSH",        WR, GROW, Some(N::List),   Some(1), SERVER | ESTORE | PIPE | ATOMIC | REPLAY | REWRITE),
     // ---- sets ---------------------------------------------------------
     op("SADD",         WR, GROW, Some(N::Set),    None,    SERVER | ESTORE | PIPE | ATOMIC | REPLAY | REWRITE),
@@ -260,11 +266,11 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("ZINCRBY",      WR, GROW, Some(N::Zset),   Some(1), SERVER | ESTORE | PIPE | ATOMIC | REPLAY),
     // Set/zset algebra stores: effect-logged as DEL+ZADD/SADD, so no
     // REPLAY arm of their own is needed (the effect verbs replay).
-    op("ZINTERSTORE",  WR, GROW, Some(N::Zset),   None,    SERVER | ESTORE),
+    op("ZINTERSTORE",  WR, GROW, Some(N::Zset),   Some(1),    SERVER | ESTORE),
     // Delayed-job primitive; embedded logs the ZREM effect.
     op("ZPOPMIN.BELOW", WR, NG,  Some(N::Zset),   None,    SERVER | ESTORE | REPLAY),
-    op("ZUNIONSTORE",  WR, GROW, Some(N::Zset),   None,    SERVER | ESTORE),
-    op("ZDIFFSTORE",   WR, GROW, Some(N::Zset),   None,    SERVER | ESTORE),
+    op("ZUNIONSTORE",  WR, GROW, Some(N::Zset),   Some(1),    SERVER | ESTORE),
+    op("ZDIFFSTORE",   WR, GROW, Some(N::Zset),   Some(1),    SERVER | ESTORE),
     op("ZINTERCARD",   RD, NG,   None,            None,    SERVER | ESTORE),
     op("ZINTER",       RD, NG,   None,            None,    SERVER | ESTORE),
     op("ZUNION",       RD, NG,   None,            None,    SERVER | ESTORE),
@@ -283,8 +289,8 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("ZREM",         WR, NG,   Some(N::Zset),   None,    SERVER | ESTORE | PIPE | ATOMIC | REPLAY),
     op("ZREMRANGEBYRANK",  WR, NG, Some(N::Zset), None,    SERVER | ESTORE | REPLAY),
     op("ZREMRANGEBYLEX",   WR, NG, Some(N::Zset), None,    SERVER | ESTORE | REPLAY),
-    op("ZRANGESTORE",  WR, GROW, Some(N::Zset),   None,    SERVER | ESTORE | REPLAY),
-    op("SORT",         WR, GROW, Some(N::List),   None,    SERVER | ESTORE | REPLAY),
+    op("ZRANGESTORE",  WR, GROW, Some(N::Zset),   Some(1),    SERVER | ESTORE | REPLAY),
+    op("SORT",         WR, GROW, Some(N::List),   Some(WAKE_AT_STORE),    SERVER | ESTORE | REPLAY),
     op("SORT_RO",      RD, NG,   None,            None,    SERVER | ESTORE),
     op("ZRANGEBYLEX",  RD, NG,   None,            None,    SERVER | ESTORE),
     op("ZREVRANGEBYLEX", RD, NG, None,            None,    SERVER | ESTORE),
@@ -340,18 +346,18 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("ARSEEK",       WR, NG,   Some(N::Array),  None,    SERVER | ESTORE | REPLAY | REWRITE),
     op("ARSET",        WR, GROW, Some(N::Array),  None,    SERVER | ESTORE | REPLAY),
     // ---- geo (zset-backed; embedded replay as streams) ----------------
-    op("GEOADD",       WR, GROW, Some(N::Zset),   None,    SERVER | REPLAY),
+    op("GEOADD",       WR, GROW, Some(N::Zset),   Some(1),    SERVER | REPLAY),
     op("GEODIST",      RD, NG,   None,            None,    SERVER),
     op("GEOHASH",      RD, NG,   None,            None,    SERVER),
     op("GEOPOS",       RD, NG,   None,            None,    SERVER),
-    op("GEORADIUS",    WR, GROW, None,            None,    SERVER | REPLAY),
-    op("GEORADIUSBYMEMBER", WR, GROW, None,       None,    SERVER | REPLAY),
+    op("GEORADIUS",    WR, GROW, None,            Some(WAKE_AT_STORE),    SERVER | REPLAY),
+    op("GEORADIUSBYMEMBER", WR, GROW, None,       Some(WAKE_AT_STORE),    SERVER | REPLAY),
     op("GEORADIUS_RO", RD, NG,   None,            None,    SERVER),
     op("GEORADIUSBYMEMBER_RO", RD, NG, None,      None,    SERVER),
     op("GEOSEARCH",    RD, NG,   None,            None,    SERVER),
-    op("GEOSEARCHSTORE", WR, GROW, None,          None,    SERVER | REPLAY),
+    op("GEOSEARCHSTORE", WR, GROW, None,          Some(1),    SERVER | REPLAY),
     // ---- keyspace -------------------------------------------------------
-    op("COPY",         WR, GROW, None,            None,    SERVER | ESTORE),
+    op("COPY",         WR, GROW, None,            Some(2),    SERVER | ESTORE),
     op("DBSIZE",       RD, NG,   None,            None,    SERVER | ESTORE),
     // CDC surface: FEED.* / PREFIX.STATS are namespaced commands;
     // embedded parity = changes_since / changes_tail / feed_shards /
@@ -411,8 +417,8 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("RANDOMKEY",    RD, NG,   None,            None,    SERVER | ESTORE),
     // The server runs RENAME/RENAMENX at the runtime Op level
     // (Route::Rename), which records the move itself.
-    op("RENAME",       WR, NG,   None,            None,    SERVER | ESTORE | REPLAY),
-    op("RENAMENX",     WR, NG,   None,            None,    SERVER | ESTORE | REPLAY),
+    op("RENAME",       WR, NG,   None,            Some(2),    SERVER | ESTORE | REPLAY),
+    op("RENAMENX",     WR, NG,   None,            Some(2),    SERVER | ESTORE | REPLAY),
     op("SCAN",         RD, NG,   None,            None,    SERVER | ESTORE),
     op("TIME",         RD, NG,   None,            None,    SERVER | ESTORE),
     op("TOUCH",        RD, NG,   None,            None,    SERVER | ESTORE),

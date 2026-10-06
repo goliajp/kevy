@@ -75,9 +75,11 @@ pub struct ResolvedCmd {
     /// assert_eq!(ResolvedCmd::new(Route::Single(1)).block_hint, BlockHint::None);
     /// ```
     pub block_hint: BlockHint,
-    /// Index into `args` whose write may wake a `BLPOP` / `XREAD BLOCK`
-    /// waiter parked on that key — `Some(1)` for `LPUSH` / `RPUSH` /
-    /// `XADD`, `None` for every other command (including reads). The
+    /// Where the key sits whose write may wake a client blocked on it —
+    /// an index into `args` (`Some(1)` for `LPUSH`, `Some(2)` for
+    /// `LMOVE`'s destination), or `kevy_resp::ops_table::WAKE_AT_STORE`
+    /// for the key after a `STORE` option; `None` for every command that
+    /// cannot give a waiter data (including reads). The
     /// dispatcher's wake hook is gated on both this being `Some` *and*
     /// the per-shard `BlockedClients` registry being non-empty, so the
     /// steady-state cost when nobody is parked is one `is_empty()` check.

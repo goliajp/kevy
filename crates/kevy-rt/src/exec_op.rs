@@ -42,10 +42,21 @@ impl<C: Commands> Shard<C> {
         Part::Reply(reply)
     }
 
-    /// Execute one op against this shard's store, logging mutations to the AOF.
+    /// Execute one op against this shard's store, logging mutations to the
+    /// AOF, then wake the clients blocked on the keys it gave data to.
+    pub(crate) fn exec_op(&mut self, op: Op) -> Part {
+        let part = self.exec_op_inner(op);
+        if !self.op_wakes.is_empty() {
+            for key in std::mem::take(&mut self.op_wakes) {
+                self.wake_key(&key);
+            }
+        }
+        part
+    }
+
     // LOC-WAIVER: data-driven Op dispatch table — one arm per Op
     // variant (the cross-shard request-side execution dispatcher).
-    pub(crate) fn exec_op(&mut self, op: Op) -> Part {
+    fn exec_op_inner(&mut self, op: Op) -> Part {
         match op {
             Op::Del(keys) => {
                 let key_refs: Vec<&[u8]> = keys.iter().map(Vec::as_slice).collect();
@@ -154,6 +165,7 @@ impl<C: Commands> Shard<C> {
             Op::ZStoreResult { dst, pairs } => {
                 let n = self.store.zstore_result(&dst, &pairs);
                 self.note_key_mutated(&dst);
+                self.wake_after_op(&dst);
                 // Propagate the EFFECT: DEL + plain ZADD (deterministic
                 // on replay/replica regardless of source state — the
                 // campaign's effect-not-condition rule).
@@ -272,6 +284,7 @@ impl<C: Commands> Shard<C> {
                     // AOF + WATCH bump for both src (deleted) and dst (created).
                     self.note_key_mutated(&src);
                     self.note_key_mutated(&dst);
+                    self.wake_after_op(&dst);
                     // Gating the record on the AOF alone meant a
                     // replication-only deployment produced none at all.
                     if self.aof.is_some() || self.replicate.is_some() {
@@ -355,13 +368,9 @@ impl<C: Commands> Shard<C> {
                 self.log_value_placed(&dst, &value, ttl_ms);
                 self.store.put_with_deadline(dst.clone(), value, ttl_ms);
                 self.note_key_mutated(&dst);
-                // The gap this used to document ("cross-shard RENAME
-                // works in-memory but is not replayed through AOF") is
-                // closed by the line above: no MIGRATE/RESTORE binary
-                // frame was needed, because the rewrite serializer
-                // already renders any value as replayable commands. The
-                // source's `DEL` is recorded separately, once this put
-                // has committed — see `log_rename_source_committed`.
+                self.wake_after_op(&dst);
+                // the source's `DEL` is recorded once this put has
+                // committed — see `log_rename_source_committed`
                 Part::RenamePutDone { refused: None }
             }
             Op::CollectWatchVersions(keys) => {
@@ -377,44 +386,8 @@ impl<C: Commands> Shard<C> {
                 Part::WatchVersions(out)
             }
             Op::Save => {
-                // `SAVE` was previously a synchronous
-                // `save_snapshot(&self.store, &path)` on the shard thread,
-                // holding the reactor for the entire RDB serialize + disk
-                // write — the last shard-blocker on the persistence path
-                // (BGSAVE/BGREWRITEAOF/auto-rewrite already run on the
-                // per-shard `PersistWorker`). It now delegates
-                // to [`Self::start_bg_save`]: freeze a COW [`SnapshotView`]
-                // on this thread (O(n) shallow — 8 ns/entry, see
-                // `kevy_store::Store::collect_snapshot`), hand off the
-                // serialize + fsync + rename to the per-shard persist
-                // worker, and reply `+OK` immediately. The AOF reset that
-                // used to be `aof.truncate()` after a successful save is
-                // now the `aof_reset` path inside `start_bg_save` →
-                // `poll_persist_done` (COW tee + `finish_concurrent_rewrite`
-                // → atomic swap to the post-collect log).
-                //
-                // **Semantic change**: SAVE no longer blocks the *client*
-                // until the snapshot is durable on disk. The reply is `+OK`
-                // as soon as the COW view is frozen; durability lands
-                // microseconds-to-seconds later via the persist worker's
-                // completion, committed in the next tick's
-                // `poll_persist_done` rename. Workflows that depend on
-                // "SAVE returned → safe to rsync the .rdb" must now wait
-                // for the next `LASTSAVE` increment / read the file
-                // exists at `dump-{i}.rdb` (the worker's rename is atomic).
-                // The previous behaviour also already pre-committed this
-                // direction for the multi-shard case: a multi-shard SAVE
-                // already aggregated `+OK` after each shard's local
-                // save, with no cross-shard durability barrier — making
-                // the conn block per-shard for completion via a deferred-
-                // reply Inbound channel is a larger refactor (Part::Defer
-                // through fold + cross-shard Response holdback) and was
-                // explicitly out-of-scope for the unblock-the-reactor goal.
-                //
-                // The in-flight-already case still short-circuits: the
-                // existing log + `Part::Ok` matches the previous
-                // `SAVE-during-BGSAVE` behaviour, and `start_bg_save`'s
-                // own busy check is the second line of defence.
+                // the snapshot is frozen here and written by the persist
+                // worker; the reply does not wait for it to be durable
                 self.start_bg_save();
                 Part::Ok
             }

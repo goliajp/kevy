@@ -195,10 +195,10 @@ fn bridge_lua_wake_keys(argv: &[&[u8]], out: &[u8]) {
         let upper = crate::cmd::upper_verb(verb, &mut buf);
         // Single source: the wake set lives in cmd_block (grounded
         // against the OP_TABLE); this used to be a hand-copied list.
-        if crate::cmd_block::wake_idx_for_verb(upper).is_some()
-            && let Some(key) = argv.get(1)
+        if let Some(idx) = crate::cmd_block::wake_idx_for_verb(upper)
+            && let Some(at) = kevy_resp::ops_table::wake_key_index(argv.len(), |i| argv[i], idx)
         {
-            kevy_rt::push_lua_wake_key(key);
+            kevy_rt::push_lua_wake_key(argv[at]);
         }
     }
 }

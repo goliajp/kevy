@@ -369,21 +369,23 @@ pub(crate) fn xreadgroup_route<A: ArgvView + ?Sized>(args: &A) -> Route {
     Route::Local
 }
 
-/// Verbs whose successful write may wake a waiter parked on the key at
-/// `args[idx]`. `Some(1)` for the small set that BLOCK readers watch
-/// (`LPUSH` / `RPUSH` feed `BLPOP` / `BRPOP`; `XADD` feeds `XREAD BLOCK` /
-/// `XREADGROUP BLOCK`); `None` for everything else. The runtime's wake
-/// hook is *also* gated on `BlockedClients::is_empty()`, so a `None`-only
-/// workload (the steady state) pays one inline `Option` discriminant
-/// check on every write.
+/// Verbs whose write may give a client blocked on a list, sorted set or
+/// stream its data, and where the fed key sits (see
+/// `kevy_resp::ops_table::wake_key`): anything that pushes, adds a member
+/// or entry, or puts a whole value at a key. Writes that only shrink a key
+/// cannot satisfy a waiter and are left out. The runtime's wake hook is
+/// also gated on `BlockedClients::is_empty()`, so the steady state pays
+/// one `Option` check per write.
 pub(crate) fn wake_idx_for_verb(upper: &[u8]) -> Option<u8> {
-    // LPUSH / RPUSH feed BLPOP / BRPOP; XADD feeds XREAD BLOCK / XREADGROUP
-    // BLOCK; ZADD / ZINCRBY feed BZPOPMIN (the only ways a sorted set gains
-    // a member from being empty / a smaller-scored member arrives at the
-    // front). ZREM / ZPOPMIN / ZREMRANGEBY* only shrink, so they can't
-    // satisfy a parked BZPOPMIN — leaving them out of the wake set.
-    matches!(upper, b"LPUSH" | b"RPUSH" | b"LPUSHX" | b"RPUSHX" | b"XADD" | b"ZADD" | b"ZINCRBY")
-        .then_some(1)
+    match upper {
+        b"LPUSH" | b"RPUSH" | b"LPUSHX" | b"RPUSHX" | b"XADD" | b"ZADD" | b"ZINCRBY"
+        | b"GEOADD" | b"ZUNIONSTORE" | b"ZINTERSTORE" | b"ZDIFFSTORE" | b"ZRANGESTORE"
+        | b"GEOSEARCHSTORE" => Some(1),
+        b"LMOVE" | b"RPOPLPUSH" | b"BLMOVE" | b"BRPOPLPUSH" | b"LMOVEM" | b"BLMOVEM"
+        | b"RENAME" | b"RENAMENX" | b"COPY" => Some(2),
+        b"SORT" | b"GEORADIUS" | b"GEORADIUSBYMEMBER" => Some(kevy_resp::ops_table::WAKE_AT_STORE),
+        _ => None,
+    }
 }
 
 /// Materialise the parked argv for an `XREAD BLOCK ... STREAMS k1 ...

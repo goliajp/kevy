@@ -156,6 +156,7 @@ impl<C: Commands> Shard<C> {
             self.store.put_with_deadline(key.clone(), value, None);
         }
         self.note_key_mutated(&key);
+        self.wake_after_op(&key);
         if let Some(class) = class {
             self.notify_class_event(class, event, &key);
         }

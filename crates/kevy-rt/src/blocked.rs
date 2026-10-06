@@ -396,6 +396,13 @@ impl BlockedClients {
     }
 }
 
+/// The key a served blocking command gave data to, if it feeds one.
+fn fed_key(argv: &Argv) -> Option<Vec<u8>> {
+    let verb = String::from_utf8_lossy(argv.get(0)?).to_ascii_uppercase();
+    let idx = kevy_resp::ops_table::spec(&verb)?.wake_idx?;
+    kevy_resp::ops_table::wake_key(argv, idx).map(<[u8]>::to_vec)
+}
+
 impl<C: Commands> Shard<C> {
     /// Periodic reactor tick: fire one timeout reply per blocked waiter whose
     /// `deadline_ms <= now`. Cheap when no one is parked (`is_empty()` short-
@@ -437,10 +444,13 @@ impl<C: Commands> Shard<C> {
     /// that may have given blocked readers data. A retry that answers
     /// nothing (the write added nothing, or the data is already taken)
     /// leaves that waiter parked as it was, deadline included, and stops.
+    /// A served command that itself feeds a key (`BLMOVE src dst` pushes
+    /// onto `dst`) wakes that key's waiters in turn.
     pub(crate) fn wake_blocked_on_key(&mut self, key: &[u8]) {
+        let mut fed: Vec<Vec<u8>> = Vec::new();
         while !self.blocked.is_empty() {
             let Some(waiter) = self.blocked.pop_oldest_on_key(key) else {
-                return;
+                break;
             };
             let Some(conn) = self.conns.get_mut(&waiter.conn_id) else {
                 self.blocked.drop_for_conn(waiter.conn_id);
@@ -462,13 +472,19 @@ impl<C: Commands> Shard<C> {
             if !ran {
                 self.record_served(&waiter.argv, key_idx, false);
                 self.blocked.push_back_oldest(key, waiter);
-                return;
+                break;
             }
             conn.blocked = false;
             conn.next_emit += 1;
             self.dirty.push(waiter.conn_id);
             self.blocked.drop_for_conn(waiter.conn_id);
             self.record_served(&waiter.argv, key_idx, true);
+            if let Some(dst) = fed_key(&waiter.argv) {
+                fed.push(dst);
+            }
+        }
+        for dst in fed {
+            self.wake_key(&dst);
         }
     }
 }

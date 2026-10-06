@@ -381,6 +381,9 @@ pub(crate) struct Shard<C: Commands> {
     /// keys this shard owns. Kept separate from `blocked` so the hot
     /// single-key-local path is untouched. Empty in steady state.
     pub(crate) xwaiters: crate::block_xshard::XShardWaiters,
+    /// Keys a cross-shard op gave data to while clients were blocked:
+    /// woken once the op has recorded its own writes (see `exec_op`).
+    pub(crate) op_wakes: Vec<Vec<u8>>,
     /// Cross-shard block serves whose escrow release is waiting on the
     /// reply's write result: `conn -> target_shard`. A serve reply is
     /// buffered but the escrow is NOT released until the write succeeds

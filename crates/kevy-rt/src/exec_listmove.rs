@@ -333,6 +333,7 @@ impl<C: Commands> Shard<C> {
     ) {
         self.note_key_mutated(src);
         self.note_key_mutated(dst);
+        self.wake_after_op(dst);
         self.log_list_pop(src, from_left);
         // Redis announces the push, then the pop, then the emptied source
         self.notify_list_event(dst, to_left, false);
@@ -419,6 +420,7 @@ impl<C: Commands> Shard<C> {
         match pushed {
             Ok(_) => {
                 self.note_key_mutated(key);
+                self.wake_after_op(key);
                 self.log_list_push(key, &value, to_left);
                 Part::ListMovePushed { refused: None }
             }
@@ -440,6 +442,7 @@ impl<C: Commands> Shard<C> {
             self.store.rpush(key, &[value])
         };
         self.note_key_mutated(key);
+        self.wake_after_op(key);
         self.log_list_push(key, value, from_left);
         Part::Ok
     }

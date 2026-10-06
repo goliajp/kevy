@@ -422,7 +422,7 @@ impl<C: Commands> Shard<C> {
         // wake it. Gated on `wake_idx` (None for non-wake writes), so a
         // None-only workload pays one Option discriminant check per write.
         if let Some(idx) = meta.wake_idx
-            && let Some(key) = args.get(idx as usize)
+            && let Some(key) = kevy_resp::ops_table::wake_key(args, idx)
         {
             self.wake_key(key);
         }
@@ -445,6 +445,16 @@ impl<C: Commands> Shard<C> {
     /// `is_empty()` short-circuit when unused, so the steady state pays two
     /// predicted branches. Called from the local write path here and from
     /// the cross-shard forwarded write path in [`crate::exec_op`].
+    /// Note that an op gave `key` data a blocked client may be waiting
+    /// for. The wake runs when the op is done ([`Self::exec_op`]), after
+    /// its own records: a served pop logged before the push it pops would
+    /// replay against an empty list.
+    pub(crate) fn wake_after_op(&mut self, key: &[u8]) {
+        if !self.blocked.is_empty() || !self.xwaiters.is_empty() {
+            self.op_wakes.push(key.to_vec());
+        }
+    }
+
     pub(crate) fn wake_key(&mut self, key: &[u8]) {
         if !self.blocked.is_empty() {
             self.wake_blocked_on_key(key);

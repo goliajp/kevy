@@ -44,6 +44,7 @@ mod error;
 pub mod fuzz;
 mod inline_ranges;
 pub mod ops_table;
+mod ops_wake;
 mod pubsub_event;
 mod reply;
 mod reply_encode;
