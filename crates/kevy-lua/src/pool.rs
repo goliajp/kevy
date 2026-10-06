@@ -139,24 +139,21 @@ impl Bridge {
     }
 
     /// Lazily build the sandbox Vm for `version`. Conservative
-    /// default: base + math + string + table libraries, no JIT,
-    /// no bytecode loading, 200M instruction budget (~5 s on modern
-    /// hardware — Redis's default `lua-time-limit`). The `redis`
+    /// default: base + math + string + table + coroutine libraries,
+    /// no JIT, no bytecode loading; each script gets the instruction
+    /// budget when it starts (see [`Bridge::eval_known`]). The `redis`
     /// host table is installed once at Vm-construction time; KEYS /
     /// ARGV are re-bound per `eval` call (see [`Bridge::eval`]).
     pub(crate) fn vm_for(&mut self, version: LuaVersion) -> &mut VmSlot {
         let slot = &mut self.vms[dialect_slot(version)];
         if slot.is_none() {
-            let mut builder = Vm::sandbox(version)
+            let mut vm = Vm::sandbox(version)
                 .open_base()
                 .open_math()
                 .open_string()
                 .open_table()
-                .open_coroutine();
-            if self.instr_budget > 0 {
-                builder = builder.with_instr_budget(self.instr_budget);
-            }
-            let mut vm = builder.build();
+                .open_coroutine()
+                .build();
             crate::redislib::install(&mut vm, self.version);
             // BullMQ + Sidekiq Pro require the `cmsgpack` global.
             cmsgpack::install_cmsgpack(&mut vm);

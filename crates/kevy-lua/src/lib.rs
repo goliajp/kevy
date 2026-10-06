@@ -122,9 +122,10 @@ use pool::dialect_slot;
 /// insert can't silently re-index the VM pool.
 const N_DIALECTS: usize = 6;
 
-/// 200 M ≈ 5 s on modern hardware; matches Redis's default
-/// `lua-time-limit`. Overridable via [`Bridge::set_instr_budget`].
-/// `0` = unlimited (no budget cap).
+/// 200 M ≈ 5 s on modern hardware, the same length as Redis's default
+/// `lua-time-limit`; unlike Redis, which only starts answering BUSY then,
+/// a script that uses it up is aborted with an error. Overridable via
+/// [`Bridge::set_instr_budget`]. `0` = unlimited (no budget cap).
 const DEFAULT_INSTR_BUDGET: i64 = 200_000_000;
 
 /// A wire-level reply: just the encoded RESP bytes.
@@ -217,16 +218,9 @@ pub struct Bridge {
     version: &'static str,
     /// Results are written in RESP3, for a client that speaks it.
     resp3_replies: bool,
-    /// Per-Vm instruction budget applied at construction time
-    /// (`Vm::sandbox(...).with_instr_budget(N)`). Default 200 M
-    /// (the original hard-coded value). The kevy
-    /// operator wires `[lua] time_limit_ms` through here via
+    /// Instruction budget each script starts with; `0` = no cap. The
+    /// kevy server wires `[lua] time_limit_ms` through here via
     /// [`Bridge::set_instr_budget`].
-    ///
-    /// Changes only affect VMs spawned **after** the setter call;
-    /// the kevy-side wiring sets it before any EVAL so this is fine
-    /// in practice. If a config reload needs to take effect on
-    /// in-flight VMs, call `script_flush` afterwards.
     instr_budget: i64,
     /// Allow-mask, one bit per [`dialect_slot`]. `true` at slot `i`
     /// means dialect `i` is permitted; an EVAL whose shebang asks
@@ -313,10 +307,8 @@ impl Bridge {
 
     /// Restrict which Lua dialects this bridge will spawn VMs for.
     /// An EVAL with `#!lua version=N` for a non-allowed dialect is
-    /// rejected with a `-ERR` reply. The 5.1 default is always
-    /// accessible via scripts with no shebang regardless of this
-    /// setting (you can't disable the ecosystem-default dialect
-    /// without taking a different `with_allowed_dialects` API).
+    /// rejected with a `-ERR` reply. A script with no shebang runs as
+    /// 5.1, so leaving 5.1 out of the list refuses those scripts too.
     ///
     /// Passing an empty slice = no restriction = all five dialects
     /// permitted (the constructor default).

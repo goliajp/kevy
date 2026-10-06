@@ -34,10 +34,14 @@ impl Bridge {
             resp3: std::cell::Cell::new(false),
         };
         let resp3 = self.resp3_replies;
+        let budget = (self.instr_budget > 0).then_some(self.instr_budget);
         let (slot, f) = match self.prepare(&sha1, script) {
             Ok(t) => t,
             Err(reply) => return reply,
         };
+        // the VM's budget counts down across calls and clears when it runs
+        // out, so every script starts with a fresh one
+        slot.vm.set_instr_budget(budget);
         host::bind_keys_argv(&mut slot.vm, keys, args);
         let (result, setresp3) = dispatch::with_run(run, || slot.vm.call_value(f, &[]));
         match result {

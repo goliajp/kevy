@@ -83,13 +83,9 @@ impl Bridge {
         self.resp3_replies = on;
     }
 
-    /// Override the per-Vm instruction budget (~5 s ≈ 200 M instr by
-    /// default). `0` disables the cap (unlimited execution).
-    ///
-    /// Setting it does NOT affect already-spawned VMs in the pool —
-    /// you can pair the call with [`Bridge::script_flush`] to force
-    /// a respawn under the new budget, or leave existing VMs as-is
-    /// and only catch new dialects.
+    /// Override the per-script instruction budget (~5 s ≈ 200 M instr
+    /// by default). `0` disables the cap (unlimited execution). The
+    /// next script to start runs under the new budget.
     ///
     /// ```
     /// let mut b = kevy_lua::Bridge::with_no_dispatch();
