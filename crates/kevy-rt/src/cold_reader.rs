@@ -100,20 +100,23 @@ impl<C: Commands> Shard<C> {
     /// Hand the queued reads to the reader threads, starting them first
     /// if this is the shard's first cold read. If they cannot start, the
     /// reads complete with nothing and their commands read synchronously,
-    /// now and from then on.
+    /// now and from then on; the completions go through the same queue,
+    /// so held connections and forwarded batches resume in order.
     fn cold_submit_threaded(&mut self) {
-        if self.cold.reader.is_none() {
+        if self.cold.reader.is_none() && !self.cold.threads_failed {
             match ColdReader::spawn(self.id, &self.waker, &self.parked[self.id]) {
                 Ok(r) => self.cold.reader = Some(r),
                 Err(e) => {
                     eprintln!("kevy: shard {} cold reader threads failed to start: {e}", self.id);
-                    self.cold.on = false;
-                    for (id, _) in std::mem::take(&mut self.cold.pending) {
-                        self.cold.done.push((id, None));
-                    }
-                    return;
+                    self.cold.threads_failed = true;
                 }
             }
+        }
+        if self.cold.threads_failed {
+            for (id, _) in std::mem::take(&mut self.cold.pending) {
+                self.cold.done.push((id, None));
+            }
+            return;
         }
         let reader = self.cold.reader.as_ref().expect("started above");
         for (id, ticket) in std::mem::take(&mut self.cold.pending) {

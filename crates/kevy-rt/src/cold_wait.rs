@@ -38,6 +38,9 @@ pub(crate) struct ColdWaits {
     pub(crate) next_read: u32,
     /// The reader threads of a reactor without a ring.
     pub(crate) reader: Option<crate::cold_reader::ColdReader>,
+    /// The reader threads could not start: every read completes with
+    /// nothing, and its command reads under the shard.
+    pub(crate) threads_failed: bool,
     /// Submitted reads by id, each with the buffer the kernel
     /// writes into; an entry stays until its completion arrives, whether
     /// or not its connection still exists.
