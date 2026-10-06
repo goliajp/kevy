@@ -43,12 +43,39 @@ pub enum Class {
 /// The bootstrapped whitelist: every server verb, split by [`Class`].
 #[derive(Debug)]
 pub struct Catalog {
-    /// Verbs with no `write` flag. Reachable through `kevy_read`.
+    /// Verbs with neither the `write` nor the `admin` flag. Reachable
+    /// through `kevy_read`.
     read: HashSet<String>,
-    /// Verbs the server flagged `write`. Reachable only through
-    /// `kevy_write`, which exists only under `--allow-writes`.
+    /// Verbs the server flagged `write` or `admin` (an admin verb such as
+    /// `DEBUG SLEEP`, `CLIENT PAUSE` or `CONFIG SET` can stall or change the
+    /// server without writing a key). Reachable only through `kevy_write`,
+    /// which exists only under `--allow-writes`.
     write: HashSet<String>,
 }
+
+/// Verbs that change the state of the connection they run on. kevy-mcp
+/// has one connection for every request, so these would close it, leave
+/// it queuing a transaction, or change how it reads later replies; they
+/// are in neither whitelist.
+const CONNECTION_STATE: &[&str] = &[
+    "QUIT",
+    "RESET",
+    "SELECT",
+    "HELLO",
+    "AUTH",
+    "MULTI",
+    "EXEC",
+    "DISCARD",
+    "WATCH",
+    "UNWATCH",
+    "MONITOR",
+    "SYNC",
+    "PSYNC",
+    "REPLCONF",
+    "READONLY",
+    "READWRITE",
+    "ASKING",
+];
 
 impl Catalog {
     /// Build the catalog from a full `COMMAND DOCS` reply.
@@ -65,10 +92,12 @@ impl Catalog {
             // and pubsub verbs would wedge it into subscriber mode —
             // neither is meaningful through a request/response tool,
             // so they are excluded from BOTH whitelists.
-            if d.flags.iter().any(|f| f == "blocking" || f == "pubsub") {
+            if d.flags.iter().any(|f| f == "blocking" || f == "pubsub")
+                || CONNECTION_STATE.contains(&name.as_str())
+            {
                 continue;
             }
-            if d.flags.iter().any(|f| f == "write") {
+            if d.flags.iter().any(|f| f == "write" || f == "admin") {
                 write.insert(name);
             } else {
                 read.insert(name);
@@ -269,6 +298,37 @@ mod tests {
         assert_eq!(cat.classify("NOPE"), None);
         assert_eq!(cat.read_count(), 1);
         assert_eq!(cat.write_count(), 2);
+    }
+
+    /// A `COMMAND DOCS` reply carrying only names and flags.
+    fn docs_reply(rows: &[(&str, &[&str])]) -> Reply {
+        let bulk = |s: &str| Reply::Bulk(s.as_bytes().to_vec());
+        let mut items = Vec::new();
+        for (name, flags) in rows {
+            items.push(bulk(name));
+            items.push(Reply::Array(vec![
+                bulk("flags"),
+                Reply::Array(flags.iter().map(|f| bulk(f)).collect()),
+            ]));
+        }
+        Reply::Array(items)
+    }
+
+    #[test]
+    fn connection_state_verbs_are_out_and_admin_verbs_need_writes() {
+        let reply = docs_reply(&[
+            ("INFO", &["readonly"]),
+            ("QUIT", &["readonly"]),
+            ("MULTI", &["readonly"]),
+            ("DEBUG", &["readonly", "admin"]),
+            ("CLIENT", &["readonly", "admin"]),
+        ]);
+        let cat = Catalog::from_docs_reply(&reply).expect("builds");
+        assert_eq!(cat.classify("INFO"), Some(Class::Read));
+        assert_eq!(cat.classify("QUIT"), None);
+        assert_eq!(cat.classify("MULTI"), None);
+        assert_eq!(cat.classify("DEBUG"), Some(Class::Write));
+        assert_eq!(cat.classify("CLIENT"), Some(Class::Write));
     }
 
     #[test]
