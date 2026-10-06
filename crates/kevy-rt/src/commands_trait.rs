@@ -63,6 +63,37 @@ pub trait Commands: Clone + Send + 'static {
     ) -> (RespVersion, Vec<u8>) {
         (current_proto, b"+OK\r\n".to_vec())
     }
+
+    /// [`Self::hello_reply`] for the connection with id `conn_id`, the id
+    /// `CLIENT ID` answers, which the reply's `id` field carries. The
+    /// runtime calls this one; the default answers as `hello_reply`.
+    ///
+    /// ```
+    /// # use kevy_rt::{ArgvView, Commands, Route, Store, TxnKind};
+    /// # #[derive(Clone)]
+    /// # struct Minimal;
+    /// # impl Commands for Minimal {
+    /// #     fn route<A: ArgvView + ?Sized>(&self, _a: &A) -> Route { Route::Local }
+    /// #     fn dispatch<A: ArgvView + ?Sized>(&self, _s: &mut Store, _a: &A) -> Vec<u8> {
+    /// #         b"+OK\r\n".to_vec()
+    /// #     }
+    /// #     fn is_quit<A: ArgvView + ?Sized>(&self, _a: &A) -> bool { false }
+    /// #     fn is_write<A: ArgvView + ?Sized>(&self, _a: &A) -> bool { false }
+    /// #     fn txn_kind<A: ArgvView + ?Sized>(&self, _a: &A) -> TxnKind { TxnKind::Other }
+    /// # }
+    /// let hello = kevy_rt::Argv::from(vec![b"HELLO".to_vec()]);
+    /// let (_, reply) = Minimal.hello_reply_for(&hello, kevy_rt::RespVersion::V2, 7);
+    /// assert_eq!(reply, b"+OK\r\n");
+    /// ```
+    fn hello_reply_for<A: ArgvView + ?Sized>(
+        &self,
+        args: &A,
+        current_proto: RespVersion,
+        conn_id: u64,
+    ) -> (RespVersion, Vec<u8>) {
+        let _ = conn_id;
+        self.hello_reply(args, current_proto)
+    }
     #[doc = include_str!("commands_docs/is_quit.md")]
     fn is_quit<A: ArgvView + ?Sized>(&self, args: &A) -> bool;
     #[doc = include_str!("commands_docs/is_write.md")]

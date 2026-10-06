@@ -29,6 +29,7 @@ impl<C: Commands> Shard<C> {
             c.client_name.clear();
             c.proto = RespVersion::V2;
         }
+        self.clients.rename(conn_id, b"");
         self.immediate_reply(conn_id, b"+RESET\r\n".to_vec());
     }
 }

@@ -410,6 +410,8 @@ pub(crate) struct Shard<C: Commands> {
     pub(crate) persist: crate::persist_worker::PersistWorker,
     /// What waits for the persist worker, and the SAVE replies held on it.
     pub(crate) pq: crate::persist_queue::PersistQueue,
+    /// Every client connection's address and name, shared by the shards.
+    pub(crate) clients: std::sync::Arc<crate::client_dir::ClientDirectory>,
 }
 
 // `SPIN_LIMIT` / `PARK_TIMEOUT_MS` / `TICK_CHECK_EVERY` are per-shard

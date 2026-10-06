@@ -448,13 +448,9 @@ fn dispatch_conn<A: ArgvView + ?Sized>(
 
 /// `SELECT <index>` — single-DB acknowledgement.
 ///
-/// kevy is a single-database server (one keyspace per shard pool, no
-/// `databases N` config). For drop-in client compatibility we accept
-/// `SELECT 0` (the Redis default) with `+OK` and reject any other index
-/// with the byte-identical Redis error.
-///
-/// Real multi-DB support (SELECT N + `MOVE` + `SWAPDB` + `databases`
-/// config + per-shard `Vec<Store>`) is intentionally not implemented.
+/// kevy is a single-database server, as Redis is with `databases 1`:
+/// `SELECT 0` answers `+OK` and any other index is out of range, in
+/// Redis's words. Multiple databases are not implemented.
 fn cmd_select<A: ArgvView + ?Sized>(args: &A, out: &mut Vec<u8>) {
     if args.len() != 2 {
         wrong_args(out, "select");
@@ -470,15 +466,7 @@ fn cmd_select<A: ArgvView + ?Sized>(args: &A, out: &mut Vec<u8>) {
     let parsed: Result<i64, _> = s.parse();
     match parsed {
         Ok(0) => encode_simple_string(out, "OK"),
-        // Explicit: kevy is single-DB (unlike valkey's default 16). Tell the
-        // caller *why* it's rejected so they don't assume it's an arbitrary
-        // index out-of-range that they could config their way around.
-        Ok(_) => encode_error(
-            out,
-            "ERR kevy only supports DB 0 (multi-database support is on the v1.1.0 backlog)",
-        ),
-        // Byte-identical to valkey's "value is not an integer or out of range"
-        // — this one is a real parser error, not a kevy-specific limit.
+        Ok(_) => encode_error(out, "ERR DB index is out of range"),
         Err(_) => encode_error(out, "ERR value is not an integer or out of range"),
     }
 }

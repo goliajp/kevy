@@ -96,6 +96,9 @@ impl<C: Commands> Shard<C> {
         self.fd_to_conn.insert(fd, id);
         let mut conn = Conn::new(sock);
         conn.cluster = cluster;
+        if !cluster {
+            self.clients.open(id, conn.peer);
+        }
         self.conns.insert(id, conn);
         // Client connections only — cluster-bus links are internal.
         if !cluster {

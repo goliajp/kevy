@@ -321,6 +321,9 @@ impl<C: crate::Commands> crate::shard::Shard<C> {
         self.next_conn_id += self.conn_id_step;
         let mut conn = crate::conn::Conn::new(sock);
         conn.cluster = cluster;
+        if !cluster {
+            self.clients.open(ncid, conn.peer);
+        }
         self.conns.insert(ncid, conn);
         let mut uc = UringConn::new();
         uc.arm_queued = true;

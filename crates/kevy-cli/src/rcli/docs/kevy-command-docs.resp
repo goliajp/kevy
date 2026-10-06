@@ -6812,8 +6812,8 @@ HELLO
 *14
 $7
 summary
-$72
-Handshake: report server info and switch RESP protocol version (2 or 3).
+$104
+Handshake: report server info, switch RESP protocol version (2 or 3) and optionally name the connection.
 $5
 since
 $5
@@ -6824,16 +6824,16 @@ $10
 connection
 $6
 syntax
-$16
-HELLO [protover]
+$62
+HELLO [protover [AUTH username password] [SETNAME clientname]]
 $10
 complexity
 $4
 O(1)
 $6
 compat
-$168
-differs: only HELLO [2|3] is honoured — the AUTH and SETNAME tails are parsed off and ignored, because kevy has no AUTH and this form does not set the connection name
+$146
+differs: kevy has no AUTH, so the credentials are read and ignored, as Redis's passwordless default user does; server is kevy and modules is empty
 $5
 flags
 *1
@@ -6928,8 +6928,8 @@ $4
 O(1)
 $6
 compat
-$82
-differs: kevy is single-DB — SELECT 0 replies OK and any other index is an error
+$96
+differs: kevy has one database, so any index but 0 is out of range, as in Redis with databases 1
 $5
 flags
 *1

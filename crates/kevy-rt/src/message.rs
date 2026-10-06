@@ -284,6 +284,8 @@ pub(crate) enum Op {
     /// command naming that key alone, run in the waiting conn's protocol
     /// as a write. Reply: [`Part::Reply`], null when the key held nothing.
     FirstHitTry {
+        /// The waiting connection, for the slow log.
+        conn: u64,
         argv: Argv,
         proto: RespVersion,
     },

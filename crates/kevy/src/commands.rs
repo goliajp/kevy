@@ -330,7 +330,21 @@ impl Commands for KevyCommands {
         args: &A,
         current_proto: RespVersion,
     ) -> (RespVersion, Vec<u8>) {
-        cmd_hello::kevy_hello_reply(args, current_proto)
+        self.hello_reply_for(args, current_proto, 0)
+    }
+
+    fn hello_reply_for<A: ArgvView + ?Sized>(
+        &self,
+        args: &A,
+        current_proto: RespVersion,
+        conn_id: u64,
+    ) -> (RespVersion, Vec<u8>) {
+        let facts = cmd_hello::HelloFacts {
+            conn_id,
+            cluster: self.state().config().cluster.enabled,
+            replica: self.state().replication.is_replica(),
+        };
+        cmd_hello::kevy_hello_reply(args, current_proto, &facts)
     }
 
     fn is_write<A: ArgvView + ?Sized>(&self, args: &A) -> bool {

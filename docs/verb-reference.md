@@ -289,10 +289,10 @@ cannot have.
 | Verb | Arity | Flags | Complexity | Redis | Summary |
 |---|---|---|---|---|---|
 | `ECHO message` | 2 | readonly | O(1) | full | Return the given message. |
-| `HELLO [protover]` | -1 | readonly | O(1) | differs: only HELLO [2\|3] is honoured — the AUTH and SETNAME tails are parsed off and ignored, because kevy has no AUTH and this form does not set the connection name | Handshake: report server info and switch RESP protocol version (2 or 3). |
+| `HELLO [protover [AUTH username password] [SETNAME clientname]]` | -1 | readonly | O(1) | differs: kevy has no AUTH, so the credentials are read and ignored, as Redis's passwordless default user does; server is kevy and modules is empty | Handshake: report server info, switch RESP protocol version (2 or 3) and optionally name the connection. |
 | `PING [message]` | -1 | readonly | O(1) | differs: kevy has no RESP2 subscriber mode, so PING while subscribed does not switch to the array form and non-pubsub commands stay legal on a subscribed connection | Ping the server; returns PONG or echoes the optional message. |
 | `QUIT` | -1 | readonly | O(1) | full | Close the connection after replying OK. |
-| `SELECT index` | 2 | readonly | O(1) | differs: kevy is single-DB — SELECT 0 replies OK and any other index is an error | Select the logical database; kevy is single-DB and only accepts index 0. |
+| `SELECT index` | 2 | readonly | O(1) | differs: kevy has one database, so any index but 0 is out of range, as in Redis with databases 1 | Select the logical database; kevy is single-DB and only accepts index 0. |
 | `RESET` | 1 | readonly | O(S) — S the connection's subscriptions | full | Return the connection to its initial state: no transaction, WATCH, subscriptions or name, RESP2. |
 
 ## server

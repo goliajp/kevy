@@ -120,9 +120,7 @@ impl<C: Commands> Shard<C> {
             return;
         }
         let name = args.get(2).unwrap_or(&[]);
-        // Redis disallows whitespace + control bytes in the
-        // name (the LIST output would be ambiguous otherwise).
-        if name.iter().any(|b| b.is_ascii_whitespace() || *b < 0x20) {
+        if !crate::client_name_ok(name) {
             self.immediate_reply(
                 conn_id,
                 b"-ERR Client names cannot contain spaces, newlines or special characters.\r\n"
@@ -134,6 +132,7 @@ impl<C: Commands> Shard<C> {
             c.client_name.clear();
             c.client_name.extend_from_slice(name);
         }
+        self.clients.rename(conn_id, name);
         self.immediate_reply(conn_id, b"+OK\r\n".to_vec());
     }
 

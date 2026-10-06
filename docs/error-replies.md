@@ -19,7 +19,7 @@ Errors are part of kevy's user-facing contract. Adding, renaming, or repurposing
 | `-ERR value is not an integer or out of range` | INCR/DECR-class command on a value that isn't a parsable i64, or numeric arg out of range. | Use `SET` to overwrite with a parsable integer; clamp the input. |
 | `-ERR no such key` | RENAME / RENAMENX / COPY / GETEX targets a key that does not exist. | Treat the key as absent (use `EXISTS` to pre-check if needed). |
 | `-ERR count is out of range, at most 1048576 picks with repeats` | `SRANDMEMBER` / `HRANDFIELD` / `ZRANDMEMBER` with a count below -1048576 on a key that has members. The reply is built whole in memory, so kevy bounds it; Redis builds whatever it is asked for. | Ask in batches of at most 1048576. |
-| `-ERR kevy only supports DB 0` | `SELECT N` issued with N ≠ 0. | kevy has no multi-DB; use separate instances or namespaced keys. |
+| `-ERR DB index is out of range` | `SELECT N` issued with N ≠ 0: kevy has one database. | Use separate instances or namespaced keys. |
 | `-ERR MULTI calls can not be nested` | `MULTI` sent while already inside a MULTI block. | Wait for `EXEC` / `DISCARD` before opening another transaction. |
 | `-ERR EXEC without MULTI` | `EXEC` sent with no open transaction. | Pair with `MULTI`, or drop the command. |
 | `-ERR DISCARD without MULTI` | `DISCARD` sent with no open transaction. | Pair with `MULTI`, or drop the command. |

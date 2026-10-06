@@ -20,6 +20,7 @@ impl<C: Commands> Shard<C> {
     /// `Argv` after the call.
     pub(crate) fn run_dispatch<A: ArgvView + ?Sized>(
         &mut self,
+        conn: u64,
         args: &A,
         proto: RespVersion,
         meta: DispatchMeta,
@@ -35,7 +36,7 @@ impl<C: Commands> Shard<C> {
             &mut self.reply_scratch,
         );
         let reply = SmallReply::from_slice(&self.reply_scratch);
-        self.slowlog_maybe(t0, args);
+        self.slowlog_maybe(t0, args, conn);
         if meta.is_write {
             self.post_write_housekeeping(args, meta);
         }
@@ -400,8 +401,8 @@ impl<C: Commands> Shard<C> {
             Op::StoreValue { key, value, event, class, keep_ttl } => {
                 self.op_store_value(key, value, &event, class, keep_ttl)
             }
-            Op::FirstHitTry { argv, proto } => {
-                self.run_dispatch(&argv, proto, crate::exec_first_hit::FIRST_HIT_META)
+            Op::FirstHitTry { conn, argv, proto } => {
+                self.run_dispatch(conn, &argv, proto, crate::exec_first_hit::FIRST_HIT_META)
             }
             Op::XReadCheck { index, argv } => Part::XReadElement {
                 index,

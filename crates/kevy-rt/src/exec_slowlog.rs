@@ -5,8 +5,8 @@
 //! Timing position: the inline fast-path and the forwarded `Shard::run_dispatch` path
 //! both measure `Instant::now()` around the dispatch call only (no AOF /
 //! WATCH / notify overhead is charged to the recorded micros). Records only
-//! when `state.slower_than_micros >= 0` AND elapsed micros strictly exceed
-//! the threshold (Redis semantics). When OFF (`-1`), `Instant::now()` is
+//! when `state.slower_than_micros >= 0` AND elapsed micros reach the
+//! threshold (Redis semantics). When OFF (`-1`), `Instant::now()` is
 //! never called.
 
 use std::collections::VecDeque;
@@ -32,11 +32,12 @@ pub struct SlowlogEntry {
     /// element is owned bytes — the source `ArgvView` may not outlive
     /// the ring.
     pub argv: Vec<Vec<u8>>,
-    /// "ip:port" of the client, or empty when unknown. v1 always empty;
-    /// hooking sock.peer_addr() is left for a follow-up since the conn
-    /// doesn't currently track its own addr.
+    /// "ip:port" of the client that sent the command, or empty when it
+    /// was not a client connection (a replicated frame, a script's own
+    /// call) or had already closed.
     pub client_addr: Vec<u8>,
-    /// `CLIENT SETNAME` value, or empty. v1 always empty.
+    /// The client's name (`CLIENT SETNAME`) when the command ran, or
+    /// empty.
     pub client_name: Vec<u8>,
 }
 
@@ -44,8 +45,7 @@ pub struct SlowlogEntry {
 /// 4-field add doesn't worsen `shard.rs`'s already-over-cap LOC count.
 pub(crate) struct SlowlogState {
     pub(crate) buf: VecDeque<SlowlogEntry>,
-    /// Record any command whose elapsed micros strictly exceed this
-    /// value. `-1` disables (hot-path checks this first → zero clock
+    /// Record any command whose elapsed micros reach this value. `-1` disables (hot-path checks this first → zero clock
     /// reads); `0` records all (every commands' `Instant::now()`
     /// difference is > 0).
     pub(crate) slower_than_micros: i64,
@@ -83,7 +83,12 @@ impl<C: Commands> Shard<C> {
     /// pair; this function repeats the check defensively but does not
     /// remove the clock read from the caller.
     #[inline]
-    pub(crate) fn slowlog_record<A: ArgvView + ?Sized>(&mut self, args: &A, elapsed_micros: u64) {
+    pub(crate) fn slowlog_record<A: ArgvView + ?Sized>(
+        &mut self,
+        args: &A,
+        elapsed_micros: u64,
+        conn_id: u64,
+    ) {
         let threshold = self.slowlog.slower_than_micros;
         if threshold < 0 {
             return;
@@ -112,13 +117,14 @@ impl<C: Commands> Shard<C> {
                 argv.push(a.to_vec());
             }
         }
+        let who = self.clients.tag(conn_id);
         self.slowlog.buf.push_back(SlowlogEntry {
             id,
             timestamp_secs,
             micros: elapsed_micros,
             argv,
-            client_addr: Vec::new(),
-            client_name: Vec::new(),
+            client_addr: who.addr,
+            client_name: who.name,
         });
         let cap = self.slowlog.max_len as usize;
         while self.slowlog.buf.len() > cap {
@@ -294,7 +300,9 @@ impl SlowlogSub {
     /// ```
     pub fn parse<A: ArgvView + ?Sized>(args: &A) -> SlowlogSub {
         let Some(sub) = args.get(1) else {
-            return SlowlogSub::Err(slowlog_err_bytes("wrong number of arguments for 'slowlog'"));
+            return SlowlogSub::Err(slowlog_err_bytes(
+                "wrong number of arguments for 'slowlog' command",
+            ));
         };
         let mut buf = [0u8; 16];
         let upper = ascii_upper_into(sub, &mut buf);
@@ -302,8 +310,8 @@ impl SlowlogSub {
             b"GET" => parse_slowlog_get(args),
             b"LEN" if args.len() == 2 => SlowlogSub::Len,
             b"RESET" if args.len() == 2 => SlowlogSub::Reset,
-            b"HELP" => SlowlogSub::Help,
-            b"LEN" | b"RESET" => SlowlogSub::Err(slowlog_arg_count_err(upper)),
+            b"HELP" if args.len() == 2 => SlowlogSub::Help,
+            b"LEN" | b"RESET" | b"HELP" => SlowlogSub::Err(slowlog_arg_count_err(upper)),
             _ => SlowlogSub::Err(slowlog_unknown_sub_err(sub)),
         }
     }
@@ -314,7 +322,10 @@ fn parse_slowlog_get<A: ArgvView + ?Sized>(args: &A) -> SlowlogSub {
         return SlowlogSub::Get(None);
     }
     if args.len() != 3 {
-        return SlowlogSub::Err(slowlog_err_bytes("wrong number of arguments for 'slowlog|get'"));
+        return SlowlogSub::Err(slowlog_err_bytes(&format!(
+            "unknown subcommand or wrong number of arguments for '{}'. Try SLOWLOG HELP.",
+            String::from_utf8_lossy(&args[1]),
+        )));
     }
     match kevy_verbs::args::arg_i64(&args[2]) {
         Some(n) if n >= -1 => SlowlogSub::Get(Some(n)),
@@ -324,14 +335,12 @@ fn parse_slowlog_get<A: ArgvView + ?Sized>(args: &A) -> SlowlogSub {
 
 fn slowlog_arg_count_err(sub_upper: &[u8]) -> Vec<u8> {
     let lower: String = sub_upper.iter().map(|b| b.to_ascii_lowercase() as char).collect();
-    slowlog_err_bytes(&format!("wrong number of arguments for 'slowlog|{lower}'"))
+    slowlog_err_bytes(&format!("wrong number of arguments for 'slowlog|{lower}' command"))
 }
 
 fn slowlog_unknown_sub_err(sub: &[u8]) -> Vec<u8> {
-    let msg = format!(
-        "ERR Unknown SLOWLOG subcommand or wrong number of arguments for '{}'",
-        String::from_utf8_lossy(sub),
-    );
+    let msg =
+        format!("ERR unknown subcommand '{}'. Try SLOWLOG HELP.", String::from_utf8_lossy(sub),);
     let mut out = Vec::with_capacity(msg.len() + 3);
     out.push(b'-');
     out.extend_from_slice(msg.as_bytes());

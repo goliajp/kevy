@@ -324,7 +324,7 @@ impl<C: Commands> Shard<C> {
             self.mark_closing(conn_id);
         }
         if shard == self.id {
-            let part = self.run_dispatch(args, proto, meta);
+            let part = self.run_dispatch(conn_id, args, proto, meta);
             self.fold(conn_id, seq, part);
         } else {
             let argv = self.argv_pool.take_filled(args);

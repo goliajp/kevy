@@ -19,7 +19,7 @@ kevy 的错误以 RESP simple-error 字符串传输：`-<PREFIX> <message>\r\n`�
 | `-ERR value is not an integer or out of range` | INCR/DECR 类命令作用在无法解析为 i64 的值上，或数值参数越界。| 用 `SET` 覆盖成可解析的整数；夹紧输入。|
 | `-ERR no such key` | RENAME / RENAMENX / COPY / GETEX 的目标 key 不存在。| 按 key 不存在处理（必要时先用 `EXISTS` 预检）。|
 | `-ERR count is out of range, at most 1048576 picks with repeats` | 对有成员的 key 执行 `SRANDMEMBER` / `HRANDFIELD` / `ZRANDMEMBER`，count 小于 -1048576。回复要在内存里整个拼好，所以 kevy 设了上限；Redis 没有上限，要多少就拼多少。| 分批取，每次不超过 1048576 个。|
-| `-ERR kevy only supports DB 0` | `SELECT N` 且 N ≠ 0。| kevy 没有多 DB；用独立实例或 key 命名空间。|
+| `-ERR DB index is out of range` | `SELECT N` 且 N ≠ 0：kevy 只有一个库。| 用独立实例或 key 命名空间。|
 | `-ERR MULTI calls can not be nested` | 已在 MULTI 块内又发 `MULTI`。| 等 `EXEC` / `DISCARD` 之后再开新事务。|
 | `-ERR EXEC without MULTI` | 没有打开的事务却发了 `EXEC`。| 与 `MULTI` 配对，或丢弃该命令。|
 | `-ERR DISCARD without MULTI` | 没有打开的事务却发了 `DISCARD`。| 与 `MULTI` 配对，或丢弃该命令。|

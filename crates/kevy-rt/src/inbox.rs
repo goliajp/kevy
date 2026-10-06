@@ -402,6 +402,7 @@ impl<C: Commands> Shard<C> {
         if let Some(conn) = self.conns.remove(&conn_id) {
             if !conn.cluster {
                 self.balance.left(self.id);
+                self.clients.close(conn_id);
             }
             let fd = conn.sock.raw();
             let _ = self.poller.delete(fd);

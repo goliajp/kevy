@@ -376,7 +376,7 @@ impl RespClient {
     ///
     /// If a `/db` path segment is present, an explicit `SELECT <db>` is
     /// issued before returning the client. For non-zero indices kevy will
-    /// reply with its "only supports DB 0" error and `connect_url`
+    /// reply "DB index is out of range" and `connect_url`
     /// propagates that as [`io::ErrorKind::Other`].
     ///
     /// `kevys://host:port?server_key=<hex>[&client_key_file=<path>]`

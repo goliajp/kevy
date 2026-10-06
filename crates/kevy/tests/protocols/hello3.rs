@@ -232,3 +232,47 @@ fn aborted_exec_answers_in_the_conns_protocol() {
         assert_eq!(read_n(&mut c, want.len()), want, "HELLO {}", hello[0] as char);
     }
 }
+
+/// One reply line, `\r\n` included.
+fn line(s: &mut std::net::TcpStream) -> Vec<u8> {
+    read_through(s, b"\r\n")
+}
+
+#[test]
+fn hello_setname_names_the_connection_and_its_id_is_client_id() {
+    let srv = Server::start(2);
+    let mut c = srv.connect();
+    c.write_all(&req(&[b"CLIENT", b"ID"])).unwrap();
+    let id = line(&mut c);
+    c.write_all(&req(&[b"HELLO", b"2", b"SETNAME", b"worker-7"])).unwrap();
+    let hello = read_through(&mut c, b"$7\r\nmodules\r\n*0\r\n");
+    let want_id = [&b"$2\r\nid\r\n"[..], &id].concat();
+    assert!(hello.windows(want_id.len()).any(|w| w == want_id), "{hello:?}");
+    c.write_all(&req(&[b"CLIENT", b"GETNAME"])).unwrap();
+    assert_eq!(read_through(&mut c, b"worker-7\r\n"), b"$8\r\nworker-7\r\n");
+}
+
+#[test]
+fn hello_options_are_refused_in_redis_words_and_change_nothing() {
+    let srv = Server::start(1);
+    let mut c = srv.connect();
+    for (args, want) in [
+        (
+            &[&b"HELLO"[..], b"2", b"SETNAME"][..],
+            &b"-ERR Syntax error in HELLO option 'SETNAME'\r\n"[..],
+        ),
+        (&[b"HELLO", b"3", b"FOO"], b"-ERR Syntax error in HELLO option 'FOO'\r\n"),
+        (&[b"HELLO", b"3", b"AUTH", b"default"], b"-ERR Syntax error in HELLO option 'AUTH'\r\n"),
+        (
+            &[b"HELLO", b"3", b"SETNAME", b"a b"],
+            b"-ERR Client names cannot contain spaces, newlines or special characters.\r\n",
+        ),
+        (&[b"HELLO", b"x"], b"-ERR Protocol version is not an integer or out of range\r\n"),
+        (&[b"HELLO", b"9", b"SETNAME", b"n"], b"-NOPROTO unsupported protocol version\r\n"),
+    ] {
+        c.write_all(&req(args)).unwrap();
+        assert_eq!(line(&mut c), want);
+    }
+    c.write_all(&req(&[b"CLIENT", b"GETNAME"])).unwrap();
+    assert_eq!(line(&mut c), b"$-1\r\n", "a refused HELLO named nothing and stayed on RESP2");
+}

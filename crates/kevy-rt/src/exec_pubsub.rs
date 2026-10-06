@@ -373,8 +373,17 @@ impl<C: Commands> Shard<C> {
             Some(c) => c.proto,
             None => return,
         };
-        let (new_proto, reply) = self.commands.hello_reply(args, current);
+        let (new_proto, reply) = self.commands.hello_reply_for(args, current, conn_id);
+        // a refused HELLO changes nothing; an accepted one takes its name
+        let name = if reply.first() == Some(&b'-') { None } else { hello_setname(args) };
+        if let Some(name) = name {
+            self.clients.rename(conn_id, name);
+        }
         if let Some(c) = self.conns.get_mut(&conn_id) {
+            if let Some(name) = name {
+                c.client_name.clear();
+                c.client_name.extend_from_slice(name);
+            }
             c.proto = new_proto;
             c.pending.push_back(PendingSlot {
                 remaining: 1,
@@ -410,4 +419,19 @@ impl<C: Commands> Shard<C> {
             self.send_to(s, Inbound::DeliverPublish(batch));
         }
     }
+}
+
+/// The name a `HELLO [protover [AUTH user pass] [SETNAME name]]` sets.
+fn hello_setname<A: ArgvView + ?Sized>(args: &A) -> Option<&[u8]> {
+    let mut i = 2;
+    while i < args.len() {
+        if args[i].eq_ignore_ascii_case(b"AUTH") {
+            i += 3;
+        } else if args[i].eq_ignore_ascii_case(b"SETNAME") {
+            return args.get(i + 1);
+        } else {
+            return None;
+        }
+    }
+    None
 }

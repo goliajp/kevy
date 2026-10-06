@@ -42,6 +42,7 @@ struct Shared {
     pubsub: PubSubReg,
     pubsub_patterns: PubSubPatternReg,
     restore_gate: Arc<crate::restore_gate::RestoreGate>,
+    clients: Arc<crate::client_dir::ClientDirectory>,
 }
 
 impl Shared {
@@ -77,9 +78,8 @@ impl Shared {
             n <= 64,
             "kevy-rt: shard count {n} exceeds 64 — inbound_dirty bitmap holds one bit per peer in a u64. Reduce --threads or extend to a multi-word bitmap.",
         );
-        // Pad each Arc<AtomicU64> to a full 64-byte cache
-        // line. A `perf c2c` diagnostic showed cross-shard fetch_or vs. owner
-        // swap on adjacent atomics bounced cache lines between cores.
+        // a cache line each: senders' fetch_or and the owner's swap would
+        // otherwise bounce a shared line between cores
         let inbound_dirty: Vec<Arc<CachePadded<AtomicU64>>> =
             (0..n).map(|_| Arc::new(CachePadded::new(AtomicU64::new(0)))).collect();
         Ok(Shared {
@@ -93,6 +93,7 @@ impl Shared {
             pubsub: Arc::new(RwLock::new(HashMap::new())),
             pubsub_patterns: Arc::new(RwLock::new(Vec::new())),
             restore_gate: Arc::new(crate::restore_gate::RestoreGate::new(n)),
+            clients: Arc::new(crate::client_dir::ClientDirectory::new()),
         })
     }
 }
@@ -360,6 +361,7 @@ impl<C: Commands> Runtime<C> {
                 publish_batch_nonempty: 0,
                 parked: shared.parked.clone(),
                 restore_gate: Arc::clone(&shared.restore_gate),
+                clients: Arc::clone(&shared.clients),
                 inbound_dirty: shared.inbound_dirty.clone(),
                 data_dir: self.data_dir.clone(),
                 aof,

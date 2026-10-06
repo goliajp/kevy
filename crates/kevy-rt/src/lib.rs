@@ -113,6 +113,7 @@ mod block_xshard_registry;
 mod block_xshard_target;
 mod blocked;
 mod cache_padded;
+mod client_dir;
 mod client_ops;
 mod cluster;
 mod cold_forward;
@@ -264,6 +265,7 @@ pub(crate) const CLIENT_OUTPUT_HARD_LIMIT: usize = 512 * 1024 * 1024;
 pub(crate) const CLIENT_INPUT_HARD_LIMIT: usize = 1024 * 1024 * 1024;
 
 pub use blocked::{BlockHint, BlockKind};
+pub use client_dir::client_name_ok;
 pub use client_ops::{ClientKillFilter, ClientListError, ClientListFilter, KillReply};
 pub use cluster::{relayed_client, shard_slot_range};
 pub use exec_geostore::GeoHits;

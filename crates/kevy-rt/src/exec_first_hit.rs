@@ -84,7 +84,7 @@ impl<C: Commands> Shard<C> {
             slot.remaining = 1;
             slot.agg = Some(Box::new(Agg::FirstHit { tries, next: next + 1, got: None }));
         }
-        let op = Op::FirstHitTry { argv, proto };
+        let op = Op::FirstHitTry { conn: conn_id, argv, proto };
         if shard == self.id {
             self.exec_local(conn_id, seq, op);
         } else {

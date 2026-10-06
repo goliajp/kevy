@@ -13,14 +13,11 @@
 //! dispatch closure captures `Arc<RuntimeState>` + the owning shard's
 //! id at build time.
 //!
-//! ## Re-entrancy: EVAL inside EVAL → `-ERR`
+//! ## Re-entrancy
 //!
-//! Nested EVAL (a Lua script calls `redis.call('EVAL', ...)` which
-//! routes back through `dispatch_lua`) finds the thread slot already
-//! borrowed and surfaces as
-//! an `-ERR EVAL inside EVAL is not supported…` error. Real Redis
-//! doesn't permit nested EVAL either (the inner call gets a similar
-//! error).
+//! A script's `redis.call('EVAL', ...)` is refused before it gets here,
+//! as Redis refuses it; a call that reaches `dispatch_lua` while this
+//! thread's VM is in use answers the same refusal.
 
 use crate::cmd::wrong_args;
 use crate::cmd_lua_hooks::{LOG_FLOOR, acl_check, apply_lua_config, log_rank, script_log};
@@ -86,7 +83,7 @@ fn sync_with_catalog(ctx: &Ctx<'_>, h: &mut LuaHost<Store>) {
 }
 
 fn emit_reentry_err(out: &mut Vec<u8>) {
-    encode_error(out, "ERR EVAL inside EVAL is not supported in v1.27");
+    encode_error(out, "ERR This Redis command is not allowed from script");
 }
 
 /// Dispatch entry for Lua-scripting commands. Returns `true` when
