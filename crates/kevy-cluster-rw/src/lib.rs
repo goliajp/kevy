@@ -24,6 +24,9 @@
 #![warn(missing_docs)]
 
 mod consistency;
+mod routing;
+pub use routing::is_write_verb;
+use routing::{ascii_upper, cache_key, pin_after};
 
 use std::collections::HashMap;
 use std::io;
@@ -98,19 +101,22 @@ pub struct ReadWriteClient {
     /// the cached writer. Bounded at 4096 entries; the oldest get
     /// dropped wholesale when exceeded (the cache is rebuilt by
     /// the next `-MISDIRECTED` reply, so we don't need an LRU).
-    /// Prefix-shape caching is a follow-up — it requires the
-    /// server to include the prefix in the MISDIRECTED reply.
+    /// A cached writer that answers `-MISDIRECTED` or `-QUIESCED` is
+    /// forgotten and the write goes through the primary again.
     scope_key_targets: HashMap<Vec<u8>, String>,
+    /// A WATCH or MULTI took on the primary's connection and has not yet
+    /// ended: every command goes there until EXEC, DISCARD, UNWATCH or
+    /// RESET.
+    pinned: bool,
 }
 
 /// Cap for [`ReadWriteClient::scope_key_targets`] before bulk-evict.
 const SCOPE_KEY_CACHE_CAP: usize = 4096;
 
 /// Max retries the client attempts after a `-QUIESCED` reply.
-/// Total worst-case wait ≈
-/// `QUIESCE_RETRY_MIN_MS * (2^N - 1)` with N = budget; with
-/// 5 ms / 80 ms / budget = 7 that's ~635 ms ceiling — enough
-/// to ride out a typical KB-sized scope's quiesce window.
+/// The waits double from 5 ms and stop growing at 80 ms, so seven of
+/// them sum to 5 + 10 + 20 + 40 + 80 + 80 + 80 = 315 ms before the final
+/// attempt — enough to ride out a typical KB-sized scope's quiesce window.
 const QUIESCE_RETRY_BUDGET: usize = 7;
 const QUIESCE_RETRY_MIN_MS: u64 = 5;
 const QUIESCE_RETRY_MAX_MS: u64 = 80;
@@ -149,6 +155,7 @@ impl ReadWriteClient {
             encrypted: false,
             scope_writers: HashMap::new(),
             scope_key_targets: HashMap::new(),
+            pinned: false,
         })
     }
 
@@ -167,6 +174,7 @@ impl ReadWriteClient {
             encrypted: std::iter::once(&primary).chain(replicas).any(|u| u.starts_with("kevys://")),
             scope_writers: HashMap::new(),
             scope_key_targets: HashMap::new(),
+            pinned: false,
         })
     }
 
@@ -222,14 +230,35 @@ impl ReadWriteClient {
     /// # }
     /// ```
     pub fn request_write(&mut self, args: &[Vec<u8>]) -> io::Result<Reply> {
+        if self.pinned {
+            return self.request_pinned(args);
+        }
         // Fast path: a prior MISDIRECTED for this key cached its
         // writer's address — skip the primary round-trip.
-        if let Some(key) = args.get(1)
-            && let Some(addr) = self.scope_key_targets.get(key.as_slice()).cloned()
+        if let Some(key) = cache_key(args)
+            && let Some(addr) = self.scope_key_targets.get(key).cloned()
         {
-            return self.request_via_writer(&addr, args);
+            let reply = self.request_via_writer(&addr, args)?;
+            if parse_misdirected(&reply).is_none() && parse_quiesced(&reply).is_none() {
+                return Ok(reply);
+            }
+            // the scope moved on since: forget it and ask the primary
+            self.scope_key_targets.remove(key);
         }
         self.request_write_with_quiesce_retry(args)
+    }
+
+    /// Send `args` on the primary's connection, which holds a watch or a
+    /// transaction, and track whether it still does.
+    fn request_pinned(&mut self, args: &[Vec<u8>]) -> io::Result<Reply> {
+        let reply = self.primary.request(args)?;
+        let mut buf = [0u8; 32];
+        if let Some(verb) = args.first()
+            && let Some(pinned) = pin_after(ascii_upper(verb, &mut buf), &reply)
+        {
+            self.pinned = pinned;
+        }
+        Ok(reply)
     }
 
     /// Send `args` to the primary; on `-QUIESCED`, back off
@@ -245,7 +274,7 @@ impl ReadWriteClient {
         for _ in 0..QUIESCE_RETRY_BUDGET {
             let reply = self.primary.request(args)?;
             if let Some(target_addr) = parse_misdirected(&reply) {
-                if let Some(key) = args.get(1) {
+                if let Some(key) = cache_key(args) {
                     self.remember_key_target(key, &target_addr);
                 }
                 return self.request_via_writer(&target_addr, args);
@@ -309,6 +338,9 @@ impl ReadWriteClient {
         args: &[Vec<u8>],
         consistency: ReadConsistency,
     ) -> io::Result<Reply> {
+        if self.pinned {
+            return self.request_pinned(args);
+        }
         if matches!(consistency, ReadConsistency::Primary) || self.replicas.is_empty() {
             return self.primary.request(args);
         }
@@ -321,7 +353,10 @@ impl ReadWriteClient {
     /// and dispatches to either [`Self::request_write`] or
     /// [`Self::request_read`] ([`ReadConsistency::Eventual`]). Convenience for
     /// callers that don't want to make the read/write decision
-    /// explicit.
+    /// explicit. Between a WATCH or MULTI and the EXEC, DISCARD, UNWATCH
+    /// or RESET that ends it, every command (reads included, here and in
+    /// the explicit calls) goes to the primary, whose connection holds the
+    /// watch or the queued transaction.
     ///
     /// ```
     /// use kevy_cluster_rw::ReadWriteClient;
@@ -354,75 +389,16 @@ impl ReadWriteClient {
         let Some(verb) = args.first() else {
             return self.primary.request(args);
         };
+        let mut buf = [0u8; 32];
+        if self.pinned || matches!(ascii_upper(verb, &mut buf), b"WATCH" | b"MULTI") {
+            return self.request_pinned(args);
+        }
         if is_write_verb(verb) {
             self.request_write(args)
         } else {
             self.request_read(args, ReadConsistency::Eventual)
         }
     }
-}
-
-/// `true` when `verb` must run against the primary: a command the
-/// server counts as a keyspace write, or one that writes no key but
-/// only the primary can answer for. Otherwise a replica can serve it.
-///
-/// The keyspace writes come from the server's command table
-/// (`kevy_resp::ops_table`), the same write column the server's own
-/// classification is held to.
-///
-/// ```
-/// use kevy_cluster_rw::is_write_verb;
-///
-/// assert!(is_write_verb(b"SET"));
-/// assert!(is_write_verb(b"hset")); // case-insensitive
-/// assert!(is_write_verb(b"BLPOP")); // a pop writes
-/// assert!(!is_write_verb(b"GET"));
-/// assert!(!is_write_verb(b"PING")); // keyspace-neutral goes read-side
-/// ```
-pub fn is_write_verb(verb: &[u8]) -> bool {
-    let mut buf = [0u8; 32];
-    let upper = ascii_upper(verb, &mut buf);
-    is_keyspace_write(upper) || runs_on_the_primary(upper)
-}
-
-fn is_keyspace_write(upper: &[u8]) -> bool {
-    use kevy_resp::ops_table::{spec, surface};
-    core::str::from_utf8(upper)
-        .ok()
-        .and_then(spec)
-        .is_some_and(|o| o.write && o.surfaces & surface::SERVER != 0)
-}
-
-/// Commands with no keyspace row that still belong on the primary: a
-/// script may write any key, a transaction's `EXEC` runs its writes,
-/// admin changes the node, and a publish counts the primary's
-/// subscribers.
-fn runs_on_the_primary(upper: &[u8]) -> bool {
-    matches!(
-        upper,
-        b"EVAL"
-            | b"EVALSHA"
-            | b"MULTI"
-            | b"EXEC"
-            | b"DISCARD"
-            | b"WATCH"
-            | b"UNWATCH"
-            | b"CONFIG"
-            | b"SAVE"
-            | b"BGSAVE"
-            | b"BGREWRITEAOF"
-            | b"REPLICAOF"
-            | b"SLAVEOF"
-            | b"PUBLISH"
-    )
-}
-
-fn ascii_upper<'a>(s: &[u8], buf: &'a mut [u8; 32]) -> &'a [u8] {
-    let n = s.len().min(32);
-    for i in 0..n {
-        buf[i] = s[i].to_ascii_uppercase();
-    }
-    &buf[..n]
 }
 
 /// Detect a Phase 3 `-MISDIRECTED writer is <host:port>` reply and
