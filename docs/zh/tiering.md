@@ -172,7 +172,7 @@ cold key ≈ 96 B (entry overhead) + key heap bytes     # value fully reclaimed
 
 - **热路径：结构不变。**热值读写路径只多出一个永远不会命中的 match 分支；分层编译进来但关闭时，perfgate 的 12 项指标按既有容差把关；分层打开且工作集全热时，新的 `tiered_hotset_*` 行以同样方式把关。**基线待专用基准机记录**——门禁行已经存在，在那之前显式跳过并提示。
 - **冷点读 = 一次定位读**加一次 CRC 校验和一次解码。`kevy-vlog` 微基准测得 `read_at` 在各记录大小下为 0.64–14 µs（开发机 NVMe）。门禁要压的端到端 SLA——标量 p99 嵌入式 ≤ 100 µs / 服务端 ≤ 300 µs，整行 hash 物化 ≤ 200 µs / ≤ 500 µs——**服务端已实测**：envelope 运行下标量 p99 落在 79–171 µs、整行 hash 145 µs，数据集从 20 GB 涨到 120 GB（6 倍）延迟基本持平。嵌入式那两个仍是目标——envelope 驱动的是服务端。
-- **嵌入式在冷读期间持有 shard 锁。**进程内没有 reactor 可以把读转交出去：一次冷物化在 shard 写锁下做 pread（1-shard 默认 = 整个 store），期间该 shard 的读者会被停住——NVMe 上是 µs 级，云块存储上可能到 ms 级，值越大按比例越久。嵌入式配置默认把可下沉的最大值封在 **256 KiB**（`max_spill_value`；`with_max_spill_value(bytes)`，0 = 不限），把这个窗口约束住——超限的值就留在热层。服务端不设上限（thread-per-core 的 shard 不共享锁）。彻底消掉这个窗口的 drop-lock / pread / relock 方案已有设计，明确排在 post-v4。
+- **嵌入式读单个键的冷记录时不持有 shard 锁。**针对一个键的命令先拿 shard 锁，发现这个键是冷的，记下记录的位置（并钉住文件，防止被整理掉），然后放锁读盘，再重新加锁；如果这期间键被改过，就改由锁内的读取来回答。读盘期间同一 shard 上的其他键照常服务。涉及多个键的命令和批量水合仍在锁内读盘，期间该 shard 的读者会被停住——NVMe 上是 µs 级，云块存储上可能到 ms 级。为此嵌入式配置默认把可下沉的最大值封在 **256 KiB**（`max_spill_value`；`with_max_spill_value(bytes)`，0 = 不限），超限的值就留在热层。服务端不设上限（thread-per-core 的 shard 不共享锁）。
 - **批量 hydration：每行一次读。**一页 `FIELDS` hydration 或对冷行的 `VIEW.HYDRATE` 会按 log 位置合并读请求、作为一批提交（io_uring：副环上的链式读；poller / 嵌入式：有序定位读循环）。一次读解码一行**全部**被请求的字段——计数器断言 `preads == cold rows`，从不是 `rows × fields`。
 - **index-only 查询零行触达**——FILTER / SORT / COUNT 从常驻 RAM 的索引列作答，所以在一张全冷的表上它们做零次磁盘读（计数器断言）。这正是在分层表上声明 `VALUES` 列的理由：见 [tables.md](tables.md)。
 - **下沉从不无界地停住 reactor**：demote 每次调用限额、tick 上续跑；停顿钳制（下沉引发的 p99 ≤ 1 ms）是一条独立门禁行，同样待基准机实测。
