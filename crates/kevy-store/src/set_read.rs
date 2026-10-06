@@ -52,9 +52,22 @@ impl Store {
     /// members, not removed.
     ///
     /// Two regimes, as Redis has: when `count` is a small fraction of
-    /// the set, probe random slots and reject duplicates — O(count)
-    /// expected. When it is most of the set, rejection would thrash, so
-    /// copy the members out and shuffle a prefix instead.
+    /// the set, probe random slots and skip repeats, O(count log count);
+    /// when it is most of the set, copy the members out and shuffle a
+    /// prefix instead. Either way the answer holds `min(count, size)`
+    /// members.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// let m: Vec<Vec<u8>> = (0..1000).map(|i| format!("m{i}").into_bytes()).collect();
+    /// let refs: Vec<&[u8]> = m.iter().map(Vec::as_slice).collect();
+    /// s.sadd(b"s", &refs)?;
+    /// let mut got = s.srandmember(b"s", 200)?;
+    /// got.sort();
+    /// got.dedup();
+    /// assert_eq!(got.len(), 200);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub fn srandmember(&mut self, key: &[u8], count: usize) -> Result<Vec<Vec<u8>>, StoreError> {
         let mut draws: Vec<u64> =
             (0..count.saturating_mul(3).max(8)).map(|_| self.rng.next_u64()).collect();
@@ -80,21 +93,9 @@ impl Store {
                         all.truncate(k);
                         return Ok(all);
                     }
-                    let mut out: Vec<Vec<u8>> = Vec::with_capacity(count);
-                    for slot in &draws {
-                        if out.len() == count {
-                            break;
-                        }
-                        if let Some(m) = s
-                            .iter_from_slot(*slot as usize)
-                            .next()
-                            .map(kevy_bytes::SmallBytes::to_vec)
-                            && !out.contains(&m)
-                        {
-                            out.push(m);
-                        }
-                    }
-                    Ok(out)
+                    let pick = |d: u64| s.iter_from_slot(d as usize).next().map(|m| m.as_slice());
+                    let all = s.iter().map(kevy_bytes::SmallBytes::as_slice);
+                    Ok(distinct_picks(count, &mut draws, pick, all))
                 }
                 Value::SegSet(s) => Ok(seg_srandmember(s, count, &mut draws)),
                 _ => Err(StoreError::WrongType),
@@ -309,16 +310,56 @@ fn seg_srandmember(
         all.truncate(k);
         return all;
     }
-    let mut out: Vec<Vec<u8>> = Vec::with_capacity(count);
-    for d in draws.iter() {
-        if out.len() == count {
-            break;
-        }
-        if let Some((m, ())) = s.rand_entry(*d)
-            && !out.contains(&m.to_vec())
+    let pick = |d: u64| s.rand_entry(d).map(|(m, ())| m.as_slice());
+    distinct_picks(count, draws, pick, s.keys().map(kevy_bytes::SmallBytes::as_slice))
+}
+
+/// `count` distinct members (`count` below the set's size): one random
+/// member per draw, repeats skipped, and when the draws run out first,
+/// the rest taken at random from the members not yet picked, so the
+/// answer always holds exactly `count`.
+fn distinct_picks<'a>(
+    count: usize,
+    draws: &mut Vec<u64>,
+    pick: impl Fn(u64) -> Option<&'a [u8]>,
+    all: impl Iterator<Item = &'a [u8]>,
+) -> Vec<Vec<u8>> {
+    let mut seen: alloc::collections::BTreeSet<&[u8]> = alloc::collections::BTreeSet::new();
+    let mut out: Vec<&[u8]> = Vec::with_capacity(count);
+    while out.len() < count {
+        let Some(d) = draws.pop() else { break };
+        if let Some(m) = pick(d)
+            && seen.insert(m)
         {
-            out.push(m.to_vec());
+            out.push(m);
         }
     }
-    out
+    if out.len() < count {
+        let mut rest: Vec<&[u8]> = all.filter(|m| !seen.contains(m)).collect();
+        let k = crate::set::shuffle_prefix(&mut rest, count - out.len(), draws);
+        out.extend_from_slice(&rest[..k]);
+    }
+    out.into_iter().map(<[u8]>::to_vec).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::distinct_picks;
+    use alloc::vec::Vec;
+
+    #[test]
+    fn picks_that_keep_repeating_are_topped_up_to_the_count() {
+        let members: Vec<Vec<u8>> = (0..50u8).map(|i| alloc::vec![i]).collect();
+        let all = || members.iter().map(Vec::as_slice);
+        let mut draws: Vec<u64> = (0..30).collect();
+        let got = distinct_picks(10, &mut draws, |_| Some(&members[7][..]), all());
+        let mut d = got.clone();
+        d.sort();
+        d.dedup();
+        assert_eq!((got.len(), d.len()), (10, 10));
+        assert!(got.contains(&alloc::vec![7]));
+        // no draws at all still answers the count
+        let got = distinct_picks(5, &mut Vec::new(), |_| None, all());
+        assert_eq!(got.len(), 5);
+    }
 }
