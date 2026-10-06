@@ -19,16 +19,9 @@ const MS_SYNC: c_int = 4;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 const MS_SYNC: c_int = 0x10;
 
+use crate::os::{OffT, mmap, munmap};
+
 unsafe extern "C" {
-    fn mmap(
-        addr: *mut c_void,
-        len: usize,
-        prot: c_int,
-        flags: c_int,
-        fd: c_int,
-        offset: i64,
-    ) -> *mut c_void;
-    fn munmap(addr: *mut c_void, len: usize) -> c_int;
     fn msync(addr: *mut c_void, len: usize, flags: c_int) -> c_int;
 }
 
@@ -132,8 +125,9 @@ impl FileMap {
         if len == 0 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "an empty mapping"));
         }
-        let offset = i64::try_from(offset)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "offset past i64"))?;
+        let offset = OffT::try_from(offset).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidInput, "offset past this target's off_t")
+        })?;
         // SAFETY: a null hint, a length, flags and a live fd by value; the
         // kernel picks the address and reports failure as MAP_FAILED.
         let p = unsafe {
@@ -199,7 +193,8 @@ impl FileMap {
     /// multiple of 8 or the cell leaves the mapping. Those bytes should
     /// then be read and written only through the atomic.
     pub fn atomic_u64(&self, off: usize) -> &AtomicU64 {
-        assert!(off.is_multiple_of(8) && off + 8 <= self.region.len, "a misplaced atomic cell");
+        let inside = off.checked_add(8).is_some_and(|end| end <= self.region.len);
+        assert!(off.is_multiple_of(8) && inside, "a misplaced atomic cell");
         // SAFETY: the mapping is page-aligned, so an offset that is a multiple
         // of 8 is 8-byte aligned; the cell lies inside the live mapping, which
         // the borrow of `self` keeps alive.
@@ -286,6 +281,23 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "a misplaced atomic cell")]
+    fn an_atomic_cell_whose_end_overflows_is_refused() {
+        let path = tmp("overflow");
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .expect("a file");
+        f.set_len(4096).expect("length");
+        let m = FileMap::map_at(&f, 0, 4096).expect("a mapping");
+        std::fs::remove_file(&path).expect("cleanup");
+        let _ = m.atomic_u64(usize::MAX - 7);
+    }
+
+    #[test]
     fn a_store_through_the_mapping_is_in_the_file() {
         let path = tmp("store");
         let mut f =
@@ -339,7 +351,7 @@ mod tests {
             File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
         let err = FileMap::map_at(&f, u64::MAX, 4096).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-        assert_eq!(err.to_string(), "offset past i64");
+        assert_eq!(err.to_string(), "offset past this target's off_t");
         std::fs::remove_file(&path).unwrap();
     }
 
