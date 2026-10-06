@@ -5,7 +5,7 @@
 //! row → (group, value) reverse map supports O(log) updates — the
 //! same derived-by-construction discipline as [`crate::Segment`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::IndexValue;
 
@@ -92,12 +92,52 @@ pub enum AggRow {
     Excluded,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Group {
     count: u64,
-    sum: f64,
+    /// The finite values' sum. Infinite values are counted instead, so
+    /// retracting one gives the finite sum back rather than NaN.
+    finite: f64,
+    pos_inf: u32,
+    neg_inf: u32,
     /// value → multiplicity; min/max = first/last key.
     values: BTreeMap<IndexValue, u32>,
+}
+
+impl Group {
+    fn add(&mut self, v: &IndexValue) {
+        match v.as_f64() {
+            f64::INFINITY => self.pos_inf += 1,
+            f64::NEG_INFINITY => self.neg_inf += 1,
+            x => self.finite += x,
+        }
+    }
+
+    fn retract(&mut self, v: &IndexValue) {
+        match v.as_f64() {
+            f64::INFINITY => self.pos_inf -= 1,
+            f64::NEG_INFINITY => self.neg_inf -= 1,
+            x => self.finite -= x,
+        }
+    }
+
+    fn sum(&self) -> f64 {
+        match (self.pos_inf > 0, self.neg_inf > 0) {
+            (true, true) => f64::NAN,
+            (true, false) => f64::INFINITY,
+            (false, true) => f64::NEG_INFINITY,
+            (false, false) => self.finite,
+        }
+    }
+
+    fn ranked(&self) -> stats::Ranked<'_> {
+        stats::Ranked {
+            count: self.count,
+            sum: self.sum(),
+            min: self.values.keys().next(),
+            max: self.values.keys().next_back(),
+        }
+    }
 }
 
 /// Sizing counters (memory formula / IDX.LIST).
@@ -186,7 +226,8 @@ pub struct AggSegment {
     groups: HashMap<Vec<u8>, Group>,
     /// row key → (group, value) for O(log) update/remove.
     rows: HashMap<Vec<u8>, (Vec<u8>, IndexValue)>,
-    excluded: u64,
+    /// Rows that exist but cannot participate, until they can or leave.
+    excluded: HashSet<Vec<u8>>,
     /// Running counters, so `stats()` never walks the maps
     /// (the walk ran on every tiering tick). Each mirrors one walking
     /// term of the byte formula; `recompute_stats` is the reference
@@ -217,19 +258,18 @@ impl AggSegment {
         {
             return;
         }
+        if !self.excluded.is_empty() && !excluded_row && self.excluded.remove(key) {
+            self.row_key_bytes -= key.len() as u64 + 10;
+        }
         self.retract_row(key);
         match entry {
             Some((group, val)) => {
-                let g = self.groups.entry(group.clone()).or_insert(Group {
-                    count: 0,
-                    sum: 0.0,
-                    values: BTreeMap::new(),
-                });
+                let g = self.groups.entry(group.clone()).or_default();
                 if g.count == 0 {
                     self.gkey_bytes += group.len() as u64;
                 }
                 g.count += 1;
-                g.sum += val.as_f64();
+                g.add(&val);
                 let slot = g.values.entry(val.clone()).or_insert(0);
                 *slot += 1;
                 if *slot == 1 {
@@ -238,7 +278,9 @@ impl AggSegment {
                 self.row_key_bytes += key.len() as u64 + 10;
                 self.rows.insert(key.to_vec(), (group, val));
             }
-            None if excluded_row => self.excluded += 1,
+            None if excluded_row && self.excluded.insert(key.to_vec()) => {
+                self.row_key_bytes += key.len() as u64 + 10;
+            }
             None => {}
         }
     }
@@ -256,7 +298,8 @@ impl AggSegment {
             return true; // nothing changed
         }
         let g = self.groups.get_mut(group).expect("group of live row");
-        g.sum += val.as_f64() - old_val.as_f64();
+        g.retract(old_val);
+        g.add(val);
         match g.values.get_mut(old_val) {
             Some(m) if *m > 1 => *m -= 1,
             _ => {
@@ -281,7 +324,7 @@ impl AggSegment {
             let empty = {
                 let g = self.groups.get_mut(&old_group).expect("group of live row");
                 g.count -= 1;
-                g.sum -= old_val.as_f64();
+                g.retract(&old_val);
                 match g.values.get_mut(&old_val) {
                     Some(m) if *m > 1 => *m -= 1,
                     _ => {
@@ -303,7 +346,7 @@ impl AggSegment {
         match self.groups.get(group) {
             Some(g) => GroupStats {
                 count: g.count,
-                sum: g.sum,
+                sum: g.sum(),
                 min: g.values.keys().next().cloned(),
                 max: g.values.keys().next_back().cloned(),
             },
@@ -318,38 +361,28 @@ impl AggSegment {
     /// and sorted every group per query (measured as the dominant
     /// per-shard cost at 10k groups); only the winners materialize.
     pub fn top_groups(&self, by: AggBy, limit: usize) -> Vec<(Vec<u8>, GroupStats)> {
-        let score_of = |g: &Group| -> f64 {
-            match by {
-                AggBy::Count => g.count as f64,
-                AggBy::Sum => g.sum,
-                AggBy::Max => {
-                    g.values.keys().next_back().map_or(f64::NEG_INFINITY, IndexValue::as_f64)
-                }
-                AggBy::Min => g.values.keys().next().map_or(f64::NEG_INFINITY, |v| -v.as_f64()),
-            }
+        use std::cmp::Ordering;
+        let order = |a: &(stats::Ranked<'_>, &Vec<u8>), b: &(stats::Ranked<'_>, &Vec<u8>)| {
+            stats::rank(by, a.0, b.0).then_with(|| a.1.cmp(b.1))
         };
-        // float_cmp: exact equality is the tiebreak trigger — an epsilon would
-        // make the top-K selection non-deterministic for equal scores.
-        #[allow(clippy::float_cmp)]
-        let better = |a: (f64, &[u8]), b: (f64, &[u8])| a.0 > b.0 || (a.0 == b.0 && a.1 < b.1);
-        let mut top: Vec<(f64, &Vec<u8>)> = Vec::with_capacity(limit.min(1024) + 1);
+        let mut top: Vec<(stats::Ranked<'_>, &Vec<u8>)> = Vec::with_capacity(limit.min(1024) + 1);
         for (k, g) in &self.groups {
-            let cand = (score_of(g), k);
+            let cand = (g.ranked(), k);
             if top.len() < limit {
                 top.push(cand);
                 if top.len() == limit {
-                    top.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+                    top.sort_by(order);
                 }
             } else if let Some(last) = top.last()
-                && better((cand.0, cand.1), (last.0, last.1))
+                && order(&cand, last) == Ordering::Less
             {
-                let pos = top.partition_point(|e| better((e.0, e.1), (cand.0, cand.1)));
+                let pos = top.partition_point(|e| order(e, &cand) == Ordering::Less);
                 top.insert(pos, cand);
                 top.pop();
             }
         }
         if top.len() < limit {
-            top.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+            top.sort_by(order);
         }
         top.into_iter().map(|(_, k)| (k.clone(), self.group(k))).collect()
     }
@@ -384,7 +417,7 @@ impl AggSegment {
         AggStats {
             groups: self.groups.len() as u64,
             rows: self.rows.len() as u64,
-            excluded: self.excluded,
+            excluded: self.excluded.len() as u64,
             approx_bytes: self.gkey_bytes
                 + self.groups.len() as u64 * 64
                 + self.distinct_total * 18
@@ -398,11 +431,12 @@ impl AggSegment {
     pub(crate) fn recompute_stats(&self) -> AggStats {
         let distinct: u64 = self.groups.values().map(|g| g.values.len() as u64).sum();
         let gkey: u64 = self.groups.keys().map(|k| k.len() as u64).sum();
-        let rowbytes: u64 = self.rows.keys().map(|k| (k.len() + 10) as u64).sum();
+        let rowbytes: u64 =
+            self.rows.keys().chain(&self.excluded).map(|k| (k.len() + 10) as u64).sum();
         AggStats {
             groups: self.groups.len() as u64,
             rows: self.rows.len() as u64,
-            excluded: self.excluded,
+            excluded: self.excluded.len() as u64,
             approx_bytes: gkey + self.groups.len() as u64 * 64 + distinct * 18 + rowbytes,
         }
     }

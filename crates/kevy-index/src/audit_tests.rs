@@ -119,3 +119,56 @@ fn a_view_line_keeps_a_dash_via_and_a_damaged_one_is_refused() {
     assert!(ViewCatalog::from_sidecar("kevy-view-catalog v1\nv n 0 v 0 - (L n  i1)").is_none());
     assert!(ViewCatalog::from_sidecar("kevy-view-catalog v1\nv n 0 v 0 - (L n é1 i1)").is_none());
 }
+
+fn agg_row(g: &[u8], value: IndexValue) -> crate::AggRow {
+    crate::AggRow::Member { group: g.to_vec(), value }
+}
+
+#[test]
+fn an_infinite_value_retracts_cleanly_from_a_sum() {
+    use crate::{AggBy, AggSegment};
+    let mut s = AggSegment::new();
+    s.apply(b"o:3", agg_row(b"g", f(5.0)));
+    s.apply(b"o:1", agg_row(b"g", f(f64::INFINITY)));
+    assert_eq!(s.group(b"g").sum, f64::INFINITY);
+    s.apply(b"o:1", crate::AggRow::Removed);
+    assert_eq!(s.group(b"g").sum, 5.0);
+    // the same-group fast path, both ways
+    s.apply(b"o:3", agg_row(b"g", f(f64::NEG_INFINITY)));
+    s.apply(b"o:3", agg_row(b"g", f(1.0)));
+    assert_eq!(s.group(b"g").sum, 1.0);
+    s.apply(b"o:4", agg_row(b"h", f(f64::INFINITY)));
+    s.apply(b"o:5", agg_row(b"h", f(f64::NEG_INFINITY)));
+    assert!(s.group(b"h").sum.is_nan());
+    assert_eq!(s.top_groups(AggBy::Sum, 2).len(), 2);
+}
+
+#[test]
+fn top_groups_ranks_exact_integers_as_the_reduce_does() {
+    use crate::{AggBy, AggSegment, sort_groups};
+    let mut s = AggSegment::new();
+    s.apply(b"x", agg_row(b"a", i(9_007_199_254_740_992)));
+    s.apply(b"y", agg_row(b"b", i(9_007_199_254_740_993)));
+    for (by, first) in [(AggBy::Max, &b"b"[..]), (AggBy::Min, b"a")] {
+        let mut all = s.all_groups();
+        sort_groups(&mut all, by);
+        assert_eq!(all[0].0, first, "reduce {by:?}");
+        assert_eq!(s.top_groups(by, 1)[0].0, first, "top {by:?}");
+    }
+}
+
+#[test]
+fn an_excluded_row_is_counted_once_while_it_stays_excluded() {
+    use crate::{AggRow, AggSegment};
+    let mut s = AggSegment::new();
+    for _ in 0..3 {
+        s.apply(b"o:1", AggRow::Excluded);
+    }
+    assert_eq!(s.stats().excluded, 1);
+    s.apply(b"o:1", agg_row(b"g", i(1)));
+    assert_eq!(s.stats().excluded, 0);
+    s.apply(b"o:2", AggRow::Excluded);
+    s.apply(b"o:2", AggRow::Removed);
+    assert_eq!(s.stats(), s.recompute_stats());
+    assert_eq!(s.stats().excluded, 0);
+}

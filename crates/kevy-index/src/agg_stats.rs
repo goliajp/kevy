@@ -245,26 +245,40 @@ impl AggBy {
 /// assert_eq!(all[0].0, b"us", "1 is the smallest minimum");
 /// ```
 pub fn sort_groups(all: &mut [(Vec<u8>, GroupStats)], by: AggBy) {
+    all.sort_by(|a, b| rank(by, Ranked::of(&a.1), Ranked::of(&b.1)).then_with(|| a.0.cmp(&b.0)));
+}
+
+/// What ranking a group reads, borrowed from wherever the group lives.
+#[derive(Clone, Copy)]
+pub(crate) struct Ranked<'a> {
+    pub(crate) count: u64,
+    pub(crate) sum: f64,
+    pub(crate) min: Option<&'a IndexValue>,
+    pub(crate) max: Option<&'a IndexValue>,
+}
+
+impl<'a> Ranked<'a> {
+    fn of(g: &'a GroupStats) -> Ranked<'a> {
+        Ranked { count: g.count, sum: g.sum, min: g.min.as_ref(), max: g.max.as_ref() }
+    }
+}
+
+/// `Less` when `a` ranks before `b` under `by`: count, sum and max
+/// descending, min ascending, exact values (not their f64 views), and a
+/// group without a value last. Group keys break ties at the caller.
+pub(crate) fn rank(by: AggBy, a: Ranked<'_>, b: Ranked<'_>) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let present_first = |x: Option<&IndexValue>, y: Option<&IndexValue>, desc: bool| match (x, y) {
+        (Some(x), Some(y)) if desc => y.cmp(x),
+        (Some(x), Some(y)) => x.cmp(y),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    };
     match by {
-        AggBy::Count => all.sort_by(|a, b| b.1.count.cmp(&a.1.count).then_with(|| a.0.cmp(&b.0))),
-        AggBy::Sum => all.sort_by(|a, b| b.1.sum.total_cmp(&a.1.sum).then_with(|| a.0.cmp(&b.0))),
-        AggBy::Min => all.sort_by(|a, b| {
-            match (&a.1.min, &b.1.min) {
-                (Some(x), Some(y)) => x.cmp(y),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => std::cmp::Ordering::Equal,
-            }
-            .then_with(|| a.0.cmp(&b.0))
-        }),
-        AggBy::Max => all.sort_by(|a, b| {
-            match (&a.1.max, &b.1.max) {
-                (Some(x), Some(y)) => y.cmp(x),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => std::cmp::Ordering::Equal,
-            }
-            .then_with(|| a.0.cmp(&b.0))
-        }),
+        AggBy::Count => b.count.cmp(&a.count),
+        AggBy::Sum => b.sum.total_cmp(&a.sum),
+        AggBy::Min => present_first(a.min, b.min, false),
+        AggBy::Max => present_first(a.max, b.max, true),
     }
 }
