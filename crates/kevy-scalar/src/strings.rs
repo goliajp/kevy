@@ -194,7 +194,18 @@ fn repeat(args: &[Scalar]) -> Result<Scalar, ScalarError> {
     if n <= 0 {
         return Ok(Scalar::Text(String::new()));
     }
+    fits("repeat", (s.len() as i64).checked_mul(n))?;
     Ok(Scalar::Text(s.repeat(n as usize)))
+}
+
+/// PG's limit on a value it builds: `bytes` plus the 4-byte varlena
+/// header within `MaxAllocSize` (1 GiB - 1).
+pub(crate) fn fits(func: &'static str, bytes: Option<i64>) -> Result<(), ScalarError> {
+    const MAX_ALLOC: i64 = 0x3fff_ffff;
+    match bytes.and_then(|b| b.checked_add(4)) {
+        Some(total) if total <= MAX_ALLOC => Ok(()),
+        _ => Err(ScalarError::Domain { func, what: "requested length too large" }),
+    }
 }
 
 /// PG `format(fmt, args…)` — the sprintf-shaped subset probe 32 pins:
