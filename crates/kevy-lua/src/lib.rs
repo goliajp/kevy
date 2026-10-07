@@ -106,6 +106,12 @@ pub fn calls_want_resp3() -> bool {
 /// assert!(kevy_lua::script_flags(b"#!lua flags=no-writes\nreturn 1").unwrap().unwrap().no_writes());
 /// assert_eq!(kevy_lua::script_flags(b"#!lua flags=bogus\n").unwrap_err(), b"-ERR Unexpected flag in script shebang: bogus\r\n");
 /// ```
+///
+/// # Errors
+///
+/// Returns the error reply Redis gives for the `#!` line: an engine
+/// other than Lua, an unknown option or Lua version, or a line that is
+/// not well formed.
 pub fn script_flags(script: &[u8]) -> Result<Option<ScriptFlags>, Reply> {
     shebang::parse(script).map(|(sh, _)| sh.flags).map_err(|msg| errfmt::err_line(&msg))
 }

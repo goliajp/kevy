@@ -88,6 +88,12 @@ impl Bridge {
     /// let bad = b.compile(kevy_lua::sha1::sha1(b"return +"), b"return +").unwrap_err();
     /// assert!(bad.starts_with(b"-ERR Error compiling script (new function): user_script:1:"));
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the error reply when the `#!` line is one Redis would refuse,
+    /// when the dialect it names is switched off by `allow_dialects`, or when
+    /// the script does not compile.
     pub fn compile(&mut self, sha1: ScriptSha1, script: &[u8]) -> Result<(), Reply> {
         self.prepare(&sha1, script).map(|_| ())
     }
