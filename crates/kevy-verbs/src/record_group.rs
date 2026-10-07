@@ -1,8 +1,9 @@
 //! How a group's position, its read counter and a consumer it made are
-//! recorded, in forms a 6.4 reader also takes: 6.4 knows `XGROUP CREATE
-//! key group id [MKSTREAM]`, `XGROUP SETID key group id` and `XGROUP
-//! CREATECONSUMER`, and refuses `ENTRIESREAD` and the internal frames. So
-//! the read counter goes in a frame of its own, which 6.4 skips while it
+//! recorded, in forms an older reader also takes: one that knows `XGROUP
+//! CREATE key group id [MKSTREAM]`, `XGROUP SETID key group id` and
+//! `XGROUP CREATECONSUMER`, and refuses `ENTRIESREAD` and the internal
+//! frames. So the read counter goes in a frame of its own, which such a
+//! reader skips while it
 //! still has the group where it stands, and a consumer a command made is
 //! recorded as made before its times are.
 

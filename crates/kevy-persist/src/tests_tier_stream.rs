@@ -1,5 +1,4 @@
-//! T4 persistence-streaming suite (capacity arc, RFC §1 D1 / §2
-//! B10-B11 unit halves): cold values stream from the (pinned) vlog into
+//! Persistence-streaming suite: cold values stream from the (pinned) vlog into
 //! every serializer — AOF rewrite, snapshot write, view-based ship —
 //! with zero promotion; snapshot LOAD demotes inline when the target
 //! store's dataset exceeds its tier budget.
@@ -154,8 +153,8 @@ fn snapshot_load_demotes_inline_when_over_budget() {
     let snap = d.path().join("big.rdb");
     save_snapshot(&src, &snap).unwrap();
 
-    // Must sit above the stub floor (1500 × ~96 B ≈ 144 KB — the RFC's
-    // ENTRY_OVERHEAD model) or the drain can never reach the watermark.
+    // Must sit above the stub floor (1500 × ~96 B ≈ 144 KB under the
+    // per-entry overhead model) or the drain can never reach the watermark.
     let budget = 256 * 1024;
     let mut dst = Store::new();
     dst.enable_tiering(&d.path().join("tier"), budget).unwrap();

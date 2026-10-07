@@ -51,14 +51,6 @@ pub(crate) fn cmd_move_scope_ingest<A: ArgvView + ?Sized>(
     out.extend_from_slice(reply.as_bytes());
 }
 
-/// Replay the shipped frames into `store`, returning how many applied.
-///
-/// The rows land by replaying frames straight in, which bypasses the
-/// write path's derived-structure hook — an ingested row used to exist
-/// in the keyspace and be invisible to every `IDX.QUERY`, with
-/// `IDX.VERIFY` unable to see that direction either. Every emitted
-/// frame is `<VERB> <key> …` by construction (`scope_move_emit`), so
-/// the key is `argv[1]`.
 /// Why an ingest could not complete.
 pub(crate) enum IngestError {
     /// The bulk did not parse as RESP commands.
@@ -68,6 +60,12 @@ pub(crate) enum IngestError {
     Refused(String),
 }
 
+/// Replay the shipped frames into `store`, returning how many applied.
+///
+/// The rows land by replaying frames straight in, which bypasses the
+/// write path's derived-structure hook, so each ingested key is handed
+/// to that hook here. Every emitted frame is `<VERB> <key> …` by
+/// construction (`scope_move_emit`), so the key is `argv[1]`.
 fn apply_ingest_frames(
     ctx: &Ctx<'_>,
     store: &mut Store,
@@ -83,10 +81,8 @@ fn apply_ingest_frames(
             Ok(Some((argv, consumed))) => {
                 scratch.clear();
                 crate::dispatch::dispatch_into(ctx, store, &argv, &mut scratch);
-                // The reply says whether the frame applied. Ignoring it
-                // counted a refusal as a success, the source committed
-                // on that count, and the row ended up unreachable from
-                // both nodes.
+                // the reply says whether the frame applied; the source
+                // commits on this count, so a refusal must fail the ingest
                 if scratch.first() == Some(&b'-') {
                     return Err(IngestError::Refused(refusal_detail(&argv, &scratch)));
                 }

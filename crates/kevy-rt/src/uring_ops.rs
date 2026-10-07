@@ -1,8 +1,7 @@
 //! io_uring reactor constants shared across the uring modules: the
 //! `user_data` op-tag layout (`OP_*` / `CONN_MASK`), the writev iovec
-//! cap, and the errno the buf-ring path special-cases. Split out of
-//! [`crate::uring_reactor`] (500-LOC house rule); that module
-//! re-exports everything, so `crate::uring_reactor::OP_RECV`-style
+//! cap, and the errno the buf-ring path special-cases.
+//! [`crate::uring_reactor`] re-exports everything, so `crate::uring_reactor::OP_RECV`-style
 //! paths keep working.
 
 /// `-ENOBUFS`: the buf ring was momentarily empty; just re-arm (don't close).
@@ -15,15 +14,12 @@ pub(crate) const ENOBUFS: i32 = 105;
 /// `write_byte_cap` + `write_inflight_bytes`) submits one chunk per
 /// arm_conns iter and drops the processed prefix in the CQE handler,
 /// so a 50-sub × 1024-publish pub/sub burst lands in ~2 SQEs per conn
-/// (TCP-ordered, never violating IOV_MAX) instead of forcing the
-/// in-shard memcpy fallback after the prior 256-arc cap.
+/// (TCP-ordered, never violating IOV_MAX) without a memcpy fallback.
 pub(crate) const MAX_IOVECS_PER_WRITEV: usize = 1024;
 
 // `user_data` layout: top 4 bits = op, low 60 bits = conn id.
-// OP_SHIFT was widened from 61 to 60 to add two op tags
-// (`OP_BIG_CANCEL` + `OP_BIG_READ`) for the bigval-SET kernel-direct
-// recv state machine. The 60-bit conn id space (~1.15 × 10^18) stays
-// orders of magnitude beyond any realistic next_conn_id growth rate.
+// The 60-bit conn id space (~1.15 × 10^18) stays orders of magnitude
+// beyond any realistic next_conn_id growth rate.
 pub(crate) const OP_SHIFT: u32 = 60;
 pub(crate) const OP_RECV: u64 = 1 << OP_SHIFT;
 pub(crate) const OP_WRITE: u64 = 2 << OP_SHIFT;
@@ -49,7 +45,7 @@ pub(crate) const OP_BIG_CANCEL: u64 = 8 << OP_SHIFT;
 /// until the entire body is received; the multishot is re-armed on
 /// completion to accept any pipelined commands after the big body.
 pub(crate) const OP_BIG_READ: u64 = 9 << OP_SHIFT;
-/// AOF-offload SQEs (RFC v3-aof-offload S1): positioned append writes
+/// AOF-offload SQEs: positioned append writes
 /// and the everysec DATASYNC. Low bits carry the chunk sequence number
 /// (0 = the fsync) instead of a conn id — the AOF has no connection.
 pub(crate) const OP_AOF: u64 = 10 << OP_SHIFT;

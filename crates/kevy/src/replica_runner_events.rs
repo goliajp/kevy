@@ -1,9 +1,8 @@
 //! What a replica runner does with each event, and the loading gate that
 //! rides along with it.
 //!
-//! Split from `replica_runner.rs` for the house 500-LOC rule, at the seam
-//! the file already had: everything above owns the thread, the socket and
-//! the reconnect loop; everything here decides what one `ReplicaEvent`
+//! `replica_runner.rs` owns the thread, the socket and the reconnect
+//! loop; everything here decides what one `ReplicaEvent`
 //! means — whether it raises or lowers the `-LOADING` gate, what apply it
 //! turns into, and which shard inbox it goes to.
 

@@ -42,7 +42,7 @@ const SLOT: usize = 24;
 /// logical offsets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StageHead {
-    /// The id of the AOF this ring continues (see `Aof::log_id`).
+    /// The id of the AOF this ring continues (see `aof_stage::log_id`).
     pub(crate) log_id: u64,
     /// The AOF's length right after the last drain.
     pub(crate) aof_len: u64,

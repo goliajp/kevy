@@ -25,7 +25,6 @@ const WRONGTYPE: &str = "WRONGTYPE Operation against a key holding the wrong kin
 /// algebra arms of `finalize_gather` — SINTER/SUNION/SDIFF go from
 /// `*N` Array to `~N` Set under RESP3). Every other arm is the same
 /// bytes on both protos.
-/// An aggregate's reply in the conn's protocol.
 pub(crate) fn materialize(agg: Agg, proto: RespVersion) -> SmallReply {
     let reply = materialize_shape(agg, proto);
     if proto == RespVersion::V3 { reply.resp3_nulls() } else { reply }
@@ -164,10 +163,7 @@ fn encode_inline_int(n: i64) -> SmallReply {
     SmallReply::Inline { len, buf: out }
 }
 
-/// KEYS: a flat array of every shard's matches. This used to dispatch on a
-/// KeyShape enum shared with SCAN and RANDOMKEY; both grew their own
-/// aggregators (a paging orchestrator and a weighted reservoir) and the enum
-/// retired with them.
+/// KEYS: a flat array of every shard's matches.
 fn finalize_keys(acc: Vec<Vec<u8>>) -> Vec<u8> {
     let mut out = Vec::new();
     encode_array_len(&mut out, acc.len() as i64);
@@ -284,8 +280,7 @@ fn finalize_set_algebra(
 }
 
 /// The `ZINTERCARD` arm of [`finalize_set_algebra`] — reduce the Scored
-/// gather to `:count`. Extracted verbatim (single call site,
-/// `inline(always)`) purely for the 50-LOC fn rule.
+/// gather to `:count`.
 #[inline(always)]
 fn finalize_zintercard(
     limit: usize,
@@ -368,8 +363,8 @@ pub(crate) fn drain_front(conn: &mut Conn) {
 /// `n == 1` short-circuits to 0 (every key is local; common when running
 /// `--threads 1` benchmarks). Two routing schemes:
 ///
-/// - [`Routing::KevyHash`] (default): `kevy_hash::KevyHash` (FxFmix —
-///   word-at-a-time, ~4× faster than the previous FNV-1a byte loop).
+/// - [`Routing::KevyHash`] (default): `kevy_hash::KevyHash` (FxFmix,
+///   word-at-a-time).
 /// - [`Routing::Slots`] (cluster mode): Redis-cluster slots —
 ///   `key_hash_slot` (CRC16 of the `{hashtag}` & 16383), then contiguous
 ///   even slot ranges per shard ([`crate::shard_slot_range`]), so external

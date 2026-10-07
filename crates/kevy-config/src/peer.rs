@@ -4,8 +4,9 @@
 
 use crate::error::ValueError;
 
-/// One scope declaration parsed from the TOML
-/// `scopes = "prefix=writer[|fallback],..."` shape. Mirrors the
+/// One scope declaration parsed from a TOML `scopes` entry,
+/// `prefix=writer[|fallback]` (an array element, or one item of the
+/// comma-separated string form). Mirrors the
 /// `kevy_scope::Scope` data; kept duplicated here so kevy-config
 /// stays leaf-level and doesn't depend on kevy-scope (the dependency
 /// direction is kevy-scope ← kevy-config consumer, not the other
@@ -38,7 +39,7 @@ pub struct ScopeEntry {
     /// assert_eq!(s.writer, "n1");
     /// ```
     pub writer: String,
-    /// Optional fallback node id (F4).
+    /// Optional fallback node id.
     ///
     /// ```
     /// use kevy_config::ScopeEntry;
@@ -159,10 +160,9 @@ impl ScopeEntry {
     }
 }
 
-/// One peer in the `kevy-elect` quorum, parsed from the TOML
-/// shape `peers = "id@host:port,id@host:port,..."` — a
-/// parser-extension-free representation
-/// that works with kevy-config's flat KV-only TOML.
+/// One peer in the `kevy-elect` quorum, parsed from a TOML `peers`
+/// entry, `id@host:port` (an array element, or one item of the
+/// comma-separated string form).
 ///
 /// The extended syntax adds an optional second port for the
 /// **client-facing** address (used by `-MISDIRECTED writer is`
@@ -170,8 +170,7 @@ impl ScopeEntry {
 /// form is used, kevy-elect still binds the elect_port, while
 /// kevy-scope's MISDIRECTED encoder reports `host:client_port` to
 /// the client so the client can actually reconnect to the writer.
-/// Without the extended form, MISDIRECTED reports `host:elect_port`
-/// (documented legacy behaviour, retained for compat).
+/// Without the extended form, MISDIRECTED reports `host:elect_port`.
 ///
 /// A fourth field, `id@host:elect_port:client_port:repl_port_base`,
 /// names where the peer accepts replicas when it does not use the

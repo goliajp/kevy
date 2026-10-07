@@ -1,8 +1,7 @@
 //! The origin-shard aggregation half of [`crate::message`]: how a
 //! command's (possibly multi-shard) result is accumulated ([`Agg`]) and
-//! held awaiting sub-results ([`PendingSlot`]). Split out of `message.rs`
-//! (500-LOC house rule); `message` re-exports everything, so paths are
-//! unchanged. All crate-private.
+//! held awaiting sub-results ([`PendingSlot`]). `message` re-exports
+//! everything. All crate-private.
 
 use crate::message::{Gathered, MultiOp, Op, SmallReply, ZCombine};
 use kevy_resp::{Argv, RespVersion};
@@ -362,7 +361,6 @@ pub(crate) struct PendingSlot {
     pub(crate) proto: RespVersion,
 }
 
-// A slot rides every pipelined command; it was 168 bytes while the
-// largest aggregator sat inline.
+// a slot rides every pipelined command, so its size is pinned
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(core::mem::size_of::<PendingSlot>() == 48);

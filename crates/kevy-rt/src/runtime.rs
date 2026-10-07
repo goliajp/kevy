@@ -64,9 +64,8 @@ pub struct Runtime<C: Commands> {
     /// for the per-shard counter; the [`Shard`] field carries it
     /// forward into the loop.
     pub(crate) spin_limit: u32,
-    /// `Some(N)` = only shards `0..N` arm accept SQE. `None`
-    /// = every shard accepts (the default; byte-identical to the
-    /// pre-flag behaviour).
+    /// `Some(N)` = only shards `0..N` accept new connections. `None`
+    /// = every shard accepts (the default).
     pub(crate) accept_shards: Option<usize>,
     /// Total cap on active client conns. `0` = unlimited.
     pub(crate) max_clients: usize,
@@ -109,9 +108,8 @@ pub struct Runtime<C: Commands> {
     /// Fed from `[replication] replication_buffer_size`. Default
     /// `256 MiB` (matches the kevy-config default).
     pub(crate) replication_buffer_size: u64,
-    /// v3-cluster replication listener: shard `i` binds at
-    /// `replication_port_base + i` (mirrors cluster listener pattern;
-    /// per Issue Ledger I2). `None` = no listener (producer side runs
+    /// Replication listener: shard `i` binds at
+    /// `replication_port_base + i` (mirrors the cluster listener). `None` = no listener (producer side runs
     /// without a network surface, backlog accumulates and evicts —
     /// useful for benchmarks). Default `None`.
     pub(crate) replication_port_base: Option<u16>,
@@ -235,7 +233,6 @@ impl<C: Commands> Runtime<C> {
         self
     }
 
-    /// Spawn one thread per shard and run until `stop` is set.
     /// UDS: also bind a Unix-domain stream listener at `path`. Lets
     /// local clients (and benchmarks) skip the TCP loopback round-trip.
     /// Bound on shard 0 only (no SO_REUSEPORT for AF_UNIX, single global
@@ -248,6 +245,5 @@ impl<C: Commands> Runtime<C> {
     }
 
     // `run` (and its per-stage build helpers) lives in
-    // [`crate::runtime_run`] — same `impl<C: Commands> Runtime<C>`,
-    // split out so this file stays under the 500-LOC house rule.
+    // [`crate::runtime_run`] — same `impl<C: Commands> Runtime<C>`.
 }

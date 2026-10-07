@@ -1,10 +1,7 @@
 //! The byte-level walk over v2 frames.
 //!
-//! Split out of `replay.rs` when that file hit the workspace's 500-line
-//! ceiling for the third time in a day — the third trip is the signal to
-//! cut, not to shave another comment. The boundary is the one that was
-//! already there: this file decides what a stretch of bytes IS, and
-//! `replay.rs` decides what to do about it and what to report.
+//! This file decides what a stretch of bytes is; `replay.rs` decides what
+//! to do about it and what to report.
 
 use std::io::{self, Read};
 
@@ -23,8 +20,8 @@ pub(crate) enum ReplayStop {
     /// partial frame from a crash mid-append is at most one record, and a
     /// claim of megabytes with megabytes behind it is corruption wearing
     /// truncation's clothes. Separated from `TruncatedTail` so the operator
-    /// message stops calling it "a partial frame (crash mid-append,
-    /// recoverable)": CI printed exactly that for 27,485,178 bytes.
+    /// message does not call it "a partial frame (crash mid-append,
+    /// recoverable)".
     LengthOutranFile {
         claimed: u64,
         available: u64,

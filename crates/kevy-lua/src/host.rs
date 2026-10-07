@@ -1,19 +1,9 @@
-//! Lua-side `redis` host table + KEYS / ARGV globals.
+//! KEYS / ARGV globals and the `redis.*` host function bodies.
 //!
-//! Every per-dialect Vm gets one of these installed exactly once
-//! (right after construction in `Bridge::vm_for`). The bindings are
-//! per-Vm — every shard's bridge owns its own Vm pool, so the globals
-//! never cross shard boundaries.
-//!
-//! P3a (this file): the redis.* surface is **stubbed**. `redis.call`
-//! and `redis.pcall` raise a Lua error (so scripts that try to use
-//! the keyspace fail loudly rather than silently misbehave); the
-//! reply-builders (`status_reply`, `error_reply`) construct the right
-//! tables; `sha1hex` / `log` / `replicate_commands` are no-op stubs.
-//!
-//! P3b will replace `redis.call` with the real HostDispatch
-//! callback. The native fn signatures stay the same; only the body
-//! grows.
+//! The `redis` table itself is installed once per Vm by
+//! `crate::redislib::install`, right after construction in
+//! `Bridge::vm_for`. The bindings are per-Vm — every shard's bridge owns
+//! its own Vm pool, so the globals never cross shard boundaries.
 
 // Seeding the sandbox's globals (`KEYS`, `ARGV`, `redis`). A VM that
 // refuses a global assignment is a VM that is about to fail the script
@@ -30,13 +20,10 @@ use luna_core::runtime::value::Value;
 use luna_core::vm::error::LuaError;
 use luna_core::vm::exec::Vm;
 
-/// Install the seven `redis.*` host methods and bind KEYS / ARGV
-/// globals from this script's invocation. Called once per
-/// `Bridge::eval` so subsequent EVALs see fresh argv tables.
-///
-/// `vm_install_redis_table` is called exactly once per Vm in
-/// [`super::Bridge::vm_for`] — the table doesn't carry per-script
-/// state, only KEYS/ARGV change between calls.
+/// Bind the KEYS / ARGV globals from this script's invocation. Called
+/// once per `Bridge::eval` so subsequent EVALs see fresh argv tables;
+/// the `redis` table carries no per-script state and is installed once
+/// per Vm (`crate::redislib::install`).
 pub(crate) fn bind_keys_argv(vm: &mut Vm, keys: &[&[u8]], args: &[&[u8]]) {
     let keys_t = build_byte_array(vm, keys);
     let _ = vm.set_global("KEYS", Value::Table(keys_t));
@@ -56,8 +43,7 @@ fn build_byte_array(
         entries.push(((i + 1) as i64, s));
     }
     // table_of needs a const-size array but we have a runtime length —
-    // fall back to new_table + with(). Pre-sized via with_capacity on
-    // the builder.
+    // fall back to new_table + with()
     let mut b = vm.new_table();
     for (k, v) in entries {
         b = b.with(k, v);
@@ -65,9 +51,7 @@ fn build_byte_array(
     b.build()
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // redis.* host functions
-// ─────────────────────────────────────────────────────────────────────
 
 /// `redis.status_reply(msg)` → `{ok = msg}`. Anything but exactly one
 /// string argument returns Redis's argument error object instead.
@@ -121,9 +105,7 @@ pub(crate) fn redis_replicate_commands(vm: &mut Vm, fs: u32, _nargs: u32) -> Res
     Ok(vm.nat_return(fs, &[Value::Bool(true)]))
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // helpers
-// ─────────────────────────────────────────────────────────────────────
 
 /// The argument of a call that takes exactly one string (a number does
 /// not count, as with Lua's `lua_type`).

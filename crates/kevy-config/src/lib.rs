@@ -5,7 +5,8 @@
 //!
 //! Supported TOML subset:
 //! - `[section]` table headers (one level deep)
-//! - `key = value` with `value` ∈ {string, integer, boolean, size literal}
+//! - `key = value` with `value` ∈ {string, integer, boolean, size literal,
+//!   array of strings}
 //! - String literals: `"double-quoted"` and `'single-quoted'`
 //! - Integers: signed decimal (`123`, `-7`); prefixed forms (0x/0o/0b) NOT supported
 //! - Booleans: `true` / `false`
@@ -16,7 +17,7 @@
 //! INTENTIONALLY UNSUPPORTED (TOML spec features kevy doesn't need):
 //! - dotted keys (`a.b.c = ...`)
 //! - multi-line strings (`"""…"""`)
-//! - arrays / arrays of tables
+//! - arrays of tables, and arrays of anything but strings
 //! - inline tables (`{ a = 1, b = 2 }`)
 //! - datetime literals
 //!
@@ -114,10 +115,8 @@ impl Config {
     /// Parse a TOML string (no file I/O). `source_path` is used for error
     /// reporting and `CONFIG REWRITE` write-back; pass `None` for in-memory.
     ///
-    /// C6: marked `#[cold]` — only ever runs at server startup + on
-    /// `CONFIG REWRITE`, never on the request hot path. Keeps the
-    /// ~15.9 KB TOML-parse code off the iTLB pages around the steady-state
-    /// dispatcher.
+    /// Marked `#[cold]`: it only runs at server startup and on
+    /// `CONFIG REWRITE`, never on the request hot path.
     ///
     /// ```
     /// use kevy_config::{Config, EvictionPolicy};
@@ -146,9 +145,10 @@ impl Config {
 
     /// Overlay environment variable values onto `self`. Iterates a
     /// caller-provided `(name, value)` list so tests can pump a fixture
-    /// without touching the real env. The recognised variables match the
-    /// pre-`kevy-config` set:
+    /// without touching the real env. The recognised variables:
     /// - `KEVY_BIND` / `KEVY_PORT` / `KEVY_THREADS` / `KEVY_DIR` / `KEVY_AOF`
+    /// - `KEVY_CLUSTER` / `KEVY_ACCEPT_SHARDS` / `KEVY_PACKED_ROWS` /
+    ///   `KEVY_TIER_BUDGET`
     ///
     /// Unknown variables are silently ignored (env may contain many
     /// unrelated keys).
@@ -213,10 +213,10 @@ impl Config {
         Ok(())
     }
 
-    // NOTE: `to_toml_string` (the CONFIG REWRITE template) lives in
-    // [`crate::emit`] together with the canonical pair list the
-    // preserving path shares — both serializers in one file so a new
-    // schema section can't be added to one and missed by the other.
+    // `to_toml_string` (the CONFIG REWRITE template) lives in
+    // [`crate::emit`] with the canonical pair list the preserving path
+    // shares, so a new schema section cannot reach one serializer and
+    // miss the other
 }
 
 /// Optional CLI overrides applied via [`Config::merge_cli`].

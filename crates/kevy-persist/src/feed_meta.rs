@@ -5,9 +5,10 @@
 //!
 //! - **`feed-{i}.gen`** — the generation high-water mark. Written +
 //!   fsynced at every generation bump (rare: FLUSHALL, restore,
-//!   unclean-boot recovery). Survives crashes, so a new generation is
-//!   always numerically above every generation ever served from this
-//!   data dir — the uniqueness half of the contract.
+//!   unclean-boot recovery). A new generation is drawn at random and
+//!   differs from the one it replaces, so two histories — on this node
+//!   or on another — do not share an identity; this file records which
+//!   one this data dir serves.
 //! - **`feed-{i}.meta`** — the clean-shutdown continuity marker:
 //!   `generation offset` on one line. Written on clean shutdown,
 //!   **deleted at boot**. Present + valid at boot = the previous
@@ -19,10 +20,10 @@
 //!
 //! | feed-{i}.gen | feed-{i}.meta        | result                     |
 //! |--------------|----------------------|----------------------------|
-//! | absent       | absent               | gen 1, offset 0 (fresh)    |
-//! | G            | absent               | gen G+1, offset 0 (bumped) |
-//! | G            | `G off` (matching)   | gen G, offset off (resume) |
-//! | G            | mismatched/corrupt   | gen G+1, offset 0 (bumped) |
+//! | absent       | any                  | random gen, offset 0 (fresh)  |
+//! | G            | absent               | random gen ≠ G, offset 0      |
+//! | G            | `G off` (matching)   | gen G, offset off (resume)    |
+//! | G            | mismatched/corrupt   | random gen ≠ G, offset 0      |
 //!
 //! ```
 //! use kevy_persist::feed_meta::{boot_position, write_feed_meta};
@@ -130,13 +131,10 @@ pub fn boot_position(dir: &Path, shard: usize) -> io::Result<FeedPosition> {
     let marker = read_meta(dir, shard);
     let _ = fs::remove_file(meta_path(dir, shard));
     let at = match (highwater, marker) {
-        // Fresh dir and unclean boot both DRAW a random generation —
-        // a generation is a history identity, not a counter. Fixed
-        // starts (1) or increments (g+1) collide across nodes: every
-        // fresh node called its history "1", a startup election and a
-        // failover promotion both called theirs "2", and a replica's
-        // stale cursor then passed the generation fence into offset
-        // aliasing (the availgate failover wedge).
+        // fresh dir and unclean boot both draw a random generation: a
+        // generation is a history identity, not a counter, and fixed
+        // starts or increments would collide across nodes, letting a
+        // replica's stale cursor pass the generation fence
         (None, _) => FeedPosition::new(fresh_generation(0), 0),
         (Some(g), Some((mg, off))) if mg == g => FeedPosition::new(g, off),
         (Some(g), _) => FeedPosition::new(fresh_generation(g), 0),

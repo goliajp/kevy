@@ -1,8 +1,7 @@
 //! kevy-lua — Redis EVAL / EVALSHA / SCRIPT surface backed by luna-core.
 //!
-//! kevy's script-host layer. Thin "cement" crate (per the
-//! stone-cement-stone model) — it carries no algorithmic content, only
-//! the bridge between kevy-rt's command dispatch path, kevy-resp's
+//! kevy's script-host layer. A thin crate — it carries no algorithmic
+//! content, only the bridge between kevy-rt's command dispatch path, kevy-resp's
 //! wire codec, and luna-core's sandboxed `Vm`.
 //!
 //! Design lock-in:
@@ -228,7 +227,7 @@ pub struct Bridge {
     /// default.
     allow: [bool; N_DIALECTS],
     /// SHA1 → raw script bytes (including shebang). Populated by
-    /// `script_load` and by every successful `eval`. EVALSHA reads
+    /// `script_load` and by every `eval` (before the script runs). EVALSHA reads
     /// from here; SCRIPT FLUSH empties it; SCRIPT EXISTS probes it.
     ///
     /// Per-shard cache: kevy runs thread-per-core and each shard
@@ -255,7 +254,7 @@ impl Bridge {
     ///
     /// For embedders that don't need real keyspace access (e.g.
     /// pure-computation EVAL), [`Bridge::with_no_dispatch`] installs
-    /// a default that returns `-ERR redis.call: no dispatch wired`
+    /// a default that returns `-ERR redis.call: no host dispatch wired`
     /// for every call.
     ///
     /// ```
@@ -395,7 +394,7 @@ impl Bridge {
         r
     }
 
-    /// Run a previously-cached script by SHA1 hex.
+    /// Run a previously-cached script by its 20-byte SHA1 digest.
     ///
     /// Returns `-NOSCRIPT ...` if the script isn't in the cache.
     /// Identical to running `eval` with the cached bytes — the same

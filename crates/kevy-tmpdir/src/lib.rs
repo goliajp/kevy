@@ -1,28 +1,10 @@
 //! A temporary directory that is actually unique, and cleans up after itself.
 //!
-//! Nine files in this workspace had invented their own, and five different ways
-//! of trying to make the name unique:
-//!
-//! ```text
-//! kevy-persist/feed_meta.rs    process::id() + Instant::now()
-//! kevy-persist/shards_meta.rs  process::id() + process::id()
-//! kevy-persist/reshard.rs      SystemTime
-//! kevy-cli/backup.rs           nanos
-//! kevy-uring/ring_tests.rs     process::id()
-//! …
-//! ```
-//!
-//! None of them is unique. `process::id()` is the SAME for every test in a
-//! binary — cargo runs them as threads, not processes — so two tests in the same
-//! file get the same directory and stamp on each other's files. A clock is
-//! unique only until two threads read it inside the same tick, which under
-//! parallel test execution is exactly what happens. That is a flake: green on a
-//! quiet machine, red under load, and it looks like the code is broken rather
-//! than the fixture.
-//!
-//! A process id and a monotonic counter, together, cannot collide: the counter
-//! separates threads within a process and the pid separates processes. That is
-//! the whole trick, and it is why this is one crate instead of nine copies.
+//! The name is unique per call: a process id and a monotonic counter,
+//! together, cannot collide — the counter separates threads within a
+//! process and the pid separates processes. A pid alone is the same for
+//! every test in a binary (cargo runs them as threads), and a clock is
+//! unique only until two threads read it inside the same tick.
 //!
 //! ```
 //! let dir = kevy_tmpdir::TmpDir::new("readme");
@@ -44,15 +26,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// A unique directory as a bare path: created, PRE-CLEARED, and owned by the
-/// caller — for call sites that already carry their own cleanup, and for the
-/// one production path (kevy-cli's embed scratch) where the directory must
-/// outlive the function that made it.
+/// A unique directory as a bare path: created, cleared first, and owned by
+/// the caller — for call sites that carry their own cleanup, or where the
+/// directory must outlive the function that made it.
 ///
-/// The pre-clear matters more than it looks. The old pid-only scratch dir was
-/// never cleared, so a recycled pid inherited the PREVIOUS run's data files —
-/// `create_dir_all` on an existing directory succeeds silently, and the loader
-/// then read a mix of stale and fresh dumps as though they were one dataset.
+/// The clear matters: a recycled pid could otherwise inherit a previous
+/// run's files, since `create_dir_all` on an existing directory succeeds
+/// silently.
 ///
 /// # Panics
 ///
@@ -91,7 +71,7 @@ pub fn unique_dir(label: &str) -> PathBuf {
 ///
 /// Dropped on unwind too, so a failing test does not leave litter behind for the
 /// next one to trip over.
-#[derive(Debug)]
+///
 /// # Examples
 ///
 /// ```
@@ -102,6 +82,7 @@ pub fn unique_dir(label: &str) -> PathBuf {
 /// drop(dir);
 /// assert!(!kept.exists(), "the guard deletes the directory it made");
 /// ```
+#[derive(Debug)]
 pub struct TmpDir(PathBuf);
 
 impl TmpDir {

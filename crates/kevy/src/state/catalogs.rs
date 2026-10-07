@@ -31,11 +31,10 @@ pub(crate) struct CatalogState {
     view_gen: AtomicU64,
     /// The table catalog (TABLE.DECLARE / TABLE.DROP / sidecar boot).
     table: RwLock<Option<Arc<TableCatalog>>>,
-    /// Bumped (Release) on every table-catalog install. A table used to
-    /// carry no per-shard state — its runtime footprint was its compiled
-    /// indexes — but the packed representation gave it one: a declaration
-    /// has to reach the rows that were already there, and a shard learns a
-    /// new declaration exists by this moving.
+    /// Bumped (Release) on every table-catalog install. A declaration has
+    /// to reach the rows that were already there (the packed
+    /// representation), and a shard learns a new declaration exists by
+    /// this moving.
     table_gen: AtomicU64,
     /// The refusal log (the auto-declaration loop's observation
     /// face): written at the origin reduce when a query is refused
@@ -326,8 +325,8 @@ impl RuntimeState {
 
     /// Swap in a new index catalog (IDX.CREATE / IDX.DROP / sidecar
     /// boot). Bumps the generation (shards refresh their segment
-    /// lists lazily), then the control epoch (writer protocol step ②
-    /// — every shard's gate bits re-derive `IDX_NONEMPTY` on their
+    /// lists lazily), then the control epoch (every
+    /// shard's gate bits re-derive `IDX_NONEMPTY` on their
     /// next command).
     pub(crate) fn install_index_catalog(&self, c: Catalog) {
         let names: Vec<Vec<u8>> = c.iter().map(|(s, _)| s.name().to_vec()).collect();

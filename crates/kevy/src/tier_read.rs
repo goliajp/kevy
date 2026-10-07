@@ -6,7 +6,8 @@
 //!   SQEs per `io_uring_enter`, submitted and WAITED synchronously
 //!   inside the op (one enter for N reads; the kernel runs them
 //!   concurrently). The socket ring and the reactor CQE loop are never
-//!   touched; fully-async cold reads are post-v4 by RFC §7. Created
+//!   touched (single-key cold reads off the reactor thread are
+//!   `kevy_rt`'s path, not this batch reader's). Created
 //!   lazily on the first cold batch; honors `KEVY_IO_URING=0/off/no/
 //!   false` (the reactor's own kill-switch) and degrades loudly to the
 //!   sync loop when the host can't build a ring (seccomp, pre-5.19) —

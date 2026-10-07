@@ -1,7 +1,6 @@
 //! AOF-rewrite tests: full-keyspace reconstruction, atomic log swap,
 //! size accounting, the non-blocking (concurrent) rewrite, and the
-//! stream consumer-group section. Split from `tests_aof.rs` to keep
-//! both under the 500-LOC house rule.
+//! stream consumer-group section.
 
 use super::*;
 use crate::tests_aof::temp_aof;
@@ -468,7 +467,7 @@ fn rewrite_reconstructs_stream_groups() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// The tailgate storm's crash class: a big collection must rewrite as
+/// A big collection must rewrite as
 /// MANY bounded frames (Redis's 64-items-per-command batching), never
 /// one giant Argv whose u32 offset table can wrap. 200 list items →
 /// ceil(200/64) = 4 RPUSH frames, order preserved end to end; 100 hash
@@ -586,7 +585,7 @@ fn quiet_replay_reports_identically() {
     std::fs::remove_file(&path).ok();
 }
 
-/// The two-phase handoff (S4): early tee generations are appended to the
+/// The two-phase handoff: early tee generations are appended to the
 /// tmp image off-thread (simulated here), later writes keep teeing into a
 /// fresh generation, and the final swap applies only the last one. Replay
 /// must see every write exactly once, in order.
@@ -661,7 +660,7 @@ fn deferred_rewrite_reanchors_at_current_size() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// The tee pool (S5-F): a returned generation buffer is reused by the
+/// The tee pool: a returned generation buffer is reused by the
 /// next `take_tee_for_handoff` (warm pages, no fresh mapping), and
 /// teardown drains every retained buffer for the off-thread drop.
 #[test]

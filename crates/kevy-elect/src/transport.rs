@@ -7,16 +7,14 @@
 //! outbound peer** + **one orchestrator thread** that owns the
 //! `Elector` and drives `tick` / `on_message` against it. Inbound
 //! frames + outbound dispatch + tick fire all flow through MPSC
-//! channels into the orchestrator (single-threaded against the
-//! elector — no Mutex on the hot path).
+//! channels into the orchestrator, which holds the elector's lock only
+//! while it runs a message or a tick.
 //!
 //! Sockets are blocking TCP — kevy-elect's traffic is rare
 //! (heartbeats at 5 Hz default) so the busy-wait / async machinery
 //! that the keyspace plane needs is overkill here. The orchestrator
 //! checks the inbound channel with `recv_timeout(hb_interval)` so
 //! ticks fire at the configured cadence without burning a core.
-//!
-//! Out of scope (Phase 1.5): TLS / auth / connection pooling.
 //!
 //! ```
 //! # use std::net::{IpAddr, Ipv4Addr}; use std::time::{Duration, Instant};
@@ -186,8 +184,9 @@ impl Transport {
     /// Like [`Self::spawn`], with a topology-change
     /// callback: fired from the orchestrator thread whenever
     /// `(role, current_primary)` changes after a message or tick.
-    /// Arguments: the new local role, and `Some((primary_id,
-    /// primary_addr))` when a primary is known. The callback MUST be
+    /// Arguments: the new local role, the current primary's id when one
+    /// is known, and whether this node has a quorum (see
+    /// [`TopologyCallback`]). The callback must be
     /// quick and non-reentrant into the elector (it runs outside the
     /// elector lock but on the tick thread).
     ///
@@ -463,7 +462,7 @@ pub struct ElectorSnapshot {
     pub current_primary: Option<String>,
     /// Peers (excluding self) whose last `HB` is older than
     /// `ElectConfig::down_after` — i.e. the down-set this node would
-    /// vote on at quorum time. kevy-scope's F4 fallback reads this
+    /// vote on at quorum time. kevy-scope's fallback reads this
     /// to decide whether the declared scope writer is reachable;
     /// when the writer's id is present, the fallback takes over the
     /// scope's writes.

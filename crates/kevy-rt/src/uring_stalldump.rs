@@ -1,7 +1,6 @@
 //! Stall diagnostics for the io_uring reactor: the opt-in
 //! `KEVY_DEBUG_STALL_MS` dump that names every connection which can no
-//! longer make progress on its own. Split out of [`crate::uring_arm`]
-//! so that file stays under the 500-LOC house rule.
+//! longer make progress on its own.
 
 use crate::Commands;
 use crate::shard::Shard;
@@ -9,9 +8,8 @@ use crate::uring_conn::{BigArgState, UringConn};
 use kevy_map::KevyMap;
 
 /// Name the big-arg sub-state: which variant, how far the body got, and
-/// every flag the cycle waits on. `big_arg=true` alone could not tell a
-/// legitimately in-flight read from a wedge — that missing detail cost
-/// three rounds of source-reasoning on the deep-pipeline wedge.
+/// every flag the cycle waits on, so a legitimately in-flight read can be
+/// told from a wedge.
 fn describe_big_arg(uc: &UringConn) -> String {
     match uc.pending_big_arg.as_deref() {
         None => String::from("none"),
@@ -48,12 +46,9 @@ impl<C: Commands> Shard<C> {
     /// [`Self::mark_arm_pending`] short-circuits on that flag, so every
     /// later attempt to wake the conn is a no-op.
     ///
-    /// Written for `bench/xshardwedge.sh`, which reproduces exactly that
-    /// shape. The reactor keeps looping during that wedge (the bounded
-    /// park wakes on its timeout, which is why threads read 0% CPU rather
-    /// than spinning) and `CLIENT LIST` — an all-shards fan-out — still
-    /// answers and still lists the wedged conn, so the shard and its
-    /// cross-core messaging are fine and the fault is local to one conn.
+    /// `bench/xshardwedge.sh` reproduces that shape. The reactor keeps
+    /// looping during such a wedge (the bounded park wakes on its
+    /// timeout), so the dump runs and names the conn.
     pub(crate) fn uring_maybe_dump_stalled(
         &self,
         every: Option<std::time::Duration>,
@@ -66,10 +61,8 @@ impl<C: Commands> Shard<C> {
             return;
         }
         *last = now;
-        // Heartbeat first, unconditionally: without it a silent dump is
-        // ambiguous between "ran and found nothing" and "never ran", and
-        // the first capture of this wedge hit exactly that ambiguity.
-        // The counters are the cross-core ones worth having anyway.
+        // heartbeat first, unconditionally: without it a silent dump is
+        // ambiguous between "ran and found nothing" and "never ran"
         eprintln!(
             "kevy: STALLDUMP shard {} conns={} arm_pending={} xshard_inflight={} \
              backlog={} dirty={}",
@@ -85,15 +78,11 @@ impl<C: Commands> Shard<C> {
                 eprintln!("kevy: STALL shard {} conn {cid}: no UringConn entry", self.id);
                 continue;
             };
-            // `closing` is NOT a reason to skip, and used to be one.
-            //
-            // The other two are: an armed recv and an in-flight write each
-            // have an outstanding completion that brings the conn back.
-            // A closing conn has no such guarantee — it is waiting on
-            // `uring_reap_closed`, whose own two terms can stay false
+            // `closing` is not a reason to skip. An armed recv and an
+            // in-flight write each have an outstanding completion that
+            // brings the conn back; a closing conn has no such guarantee —
+            // it waits on `uring_reap_closed`, whose terms can stay false
             // forever, and whose candidate list it may never have entered.
-            // Skipping it made the dump silent on the one shape it was
-            // built to name: decided-to-close, never landed.
             if uc.closing {
                 self.dump_closing_conn(*cid, conn, uc);
                 continue;

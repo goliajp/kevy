@@ -158,9 +158,9 @@ impl Bridge {
         self.vms.iter().filter(|s| s.is_some()).count()
     }
 
-    /// Lazily build the sandbox Vm for `version`. Conservative
-    /// default: base + math + string + table + coroutine libraries,
-    /// no JIT, no bytecode loading; each script gets the instruction
+    /// Lazily build the sandbox Vm for `version`: base + math + string +
+    /// table + coroutine libraries, plus Redis's `bit`, `struct`,
+    /// `cjson` and `cmsgpack` globals; no JIT, no bytecode loading; each script gets the instruction
     /// budget when it starts (see [`Bridge::eval_known`]). The `redis`
     /// host table is installed once at Vm-construction time; KEYS /
     /// ARGV are re-bound per `eval` call (see [`Bridge::eval`]).
@@ -175,7 +175,6 @@ impl Bridge {
                 .open_coroutine()
                 .build();
             crate::redislib::install(&mut vm, self.version);
-            // BullMQ + Sidekiq Pro require the `cmsgpack` global.
             cmsgpack::install_cmsgpack(&mut vm);
             cjson::install_cjson(&mut vm);
             install_globals(&mut vm);

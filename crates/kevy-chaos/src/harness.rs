@@ -101,10 +101,8 @@ impl Harness {
 
     fn start_child(&mut self) -> io::Result<()> {
         std::fs::create_dir_all(&self.config.data_dir)?;
-        // Build the kevy command line. `appendfsync` is set via env var
-        // until kevy CLI supports a flag (the existing CLI accepts
-        // `--no-aof` but not `--appendfsync`; the env-var path is the
-        // documented override per kevy-config).
+        // build the kevy command line; `appendfsync` and the other
+        // settings the CLI has no flag for go into kevy.toml
         let cfg_path = self.config.data_dir.join("kevy.toml");
         std::fs::write(&cfg_path, self.build_child_toml())?;
         // Route kevy's stderr to a file under the data dir so test
@@ -174,12 +172,8 @@ impl Harness {
     /// Wait until the child answers PING.
     ///
     /// A child that died and a child that is slow are not the same failure,
-    /// and a probe that only connects reports them as one. Two primaries
-    /// timed out here in a parallel `cargo test --workspace` and left an
-    /// empty stderr log and a data dir holding nothing, so "kevy ready
-    /// timeout" was the whole of what ten seconds could be asked about. Each
-    /// round now asks the child whether it is still running, and an exit is
-    /// reported as an exit.
+    /// so each round asks the child whether it is still running, and an
+    /// exit is reported as an exit rather than as a ready timeout.
     fn wait_ready(&mut self) -> io::Result<()> {
         let deadline = Instant::now() + self.config.spawn_timeout;
         let addr = (format!("127.0.0.1:{}", self.config.port).as_str())
@@ -239,7 +233,7 @@ impl Harness {
     }
 
     /// The last of what the child wrote to stderr, or that it wrote nothing
-    /// — which is itself worth reading, and was the case both times.
+    /// (itself worth reading).
     fn stderr_tail(&self) -> String {
         let path = self.config.data_dir.join("kevy.stderr.log");
         match std::fs::read_to_string(&path) {
@@ -376,15 +370,10 @@ fn apply_rlimits(nofile: u64, fsize: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// A port for a server this process is about to start.
-///
-/// [`kevy_testnet::free_port`], which is the one implementation of this
-/// question in the workspace. What stood here was the other one: bind
-/// `127.0.0.1:0`, read the port, drop the listener — which leaves the port
-/// unowned between that drop and the server's own bind, and under a parallel
-/// `cargo test --workspace` something else can be in the gap. free_port hands
-/// out from a block this process owns alone and probes by connecting, so it
-/// holds nothing it hands over.
+/// A port for a server this process is about to start: returns
+/// [`kevy_testnet::free_port`]`()`, which hands out from a block this
+/// process owns alone and probes by connecting, so it holds nothing it
+/// hands over.
 ///
 /// ```
 /// let port = kevy_chaos::pick_free_port();

@@ -1,5 +1,4 @@
-//! Target-side half of the cross-shard block protocol, split from
-//! `block_xshard.rs` for the 500-LOC house rule.
+//! Target-side half of the cross-shard block protocol.
 //!
 //! The target owns the key: it arms waiters, signals readiness, runs the
 //! serve, and holds the serve's undo in escrow until the origin says
@@ -133,11 +132,7 @@ impl<C: Commands> Shard<C> {
         // BOTH a cross-shard waiter AND a blocking client on this very
         // shard. `dispatch_into` writes straight to the store, bypassing
         // the commit path that normally wakes them, so wake the same two
-        // registries a normal write does (`wake_key`). Waking only the
-        // cross-shard half left a local BLPOP on the restored key parked
-        // until timeout -- a nondeterministic hang that surfaced as a
-        // slow-runner test failure precisely because the victim shard is
-        // hash-dependent.
+        // registries a normal write does (`wake_key`)
         let key = undo[1].to_vec();
         self.wake_key(&key);
     }
@@ -146,12 +141,9 @@ impl<C: Commands> Shard<C> {
 /// Test seam: widen the window between "the origin asked for a serve"
 /// and "the reply gets back", so a disconnect can be landed inside it.
 ///
-/// The cross-shard serve drop is unreachable from a test otherwise --
-/// the race needs cancel propagation to lose to a push, which does not
-/// happen on an unloaded machine, and a test that only sometimes
-/// exercises the defect it guards is worse than one that clearly does
-/// not. Widening the window is the honest way round: it makes the lossy
-/// interleaving certain rather than making it rare enough to hide.
+/// The race needs cancel propagation to lose to a push, which does not
+/// happen on an unloaded machine; widening the window makes the
+/// interleaving certain in a test.
 ///
 /// Debug builds only, and only when the variable is set, so it cannot
 /// exist in a shipped binary.

@@ -8,20 +8,9 @@
 //! decides what must never reach a read-only replica. That is a different
 //! question from `kevy_resp::ops_table::OP_TABLE`'s `write` column, which
 //! is the AOF/propagation gate: does the verb ITSELF produce the
-//! replayable effect. They agree on 138 of the 152 verbs carrying both
-//! rows, and deliberately differ on fourteen — RENAME/RENAMENX (routed at
-//! the runtime Op level), BLPOP/BRPOP (the blocked-serve path logs the
-//! LPOP/RPOP), and the IDX./VIEW./TABLE. catalog mutations
-//! (sidecar-persisted, not data writes). Each of those is a write to a
-//! client and not a write to the AOF, and `tests_verb_meta.rs` holds that
-//! set exactly, in both directions.
-//!
-//! An earlier version of this note said the doc face mirrors OP_TABLE's
-//! column **literally**, and named those same quirks as classifying here
-//! as reads. They never have. Nothing checked it either: the sibling
-//! parity test asks whether every OP_TABLE verb HAS a doc row, never
-//! whether the two rows agree. Following the old note would have told
-//! every client that IDX.CREATE and BLPOP are readonly.
+//! replayable effect. They agree on every verb carrying both rows, and
+//! `tests_verb_meta.rs` holds that agreement with an exact ledger of
+//! divergences, which is empty.
 //!
 //! Verbs without an OP_TABLE row (connection/admin/tx/pubsub/script/_RO
 //! twins) are classified here directly.
@@ -167,9 +156,8 @@ const fn v(
 
 /// The registry, assembled from the per-family tables in `verb_meta/`.
 ///
-/// Split by family because one file with 183 rows would blow the 500-LOC house
-/// cap, and a `const fn` concat keeps `VERB_META` a plain `&[VerbMeta]` so no
-/// caller has to know it was split.
+/// Split by family; a `const fn` concat keeps `VERB_META` a plain
+/// `&[VerbMeta]` so no caller has to know it was split.
 mod admin;
 mod arrays;
 mod collections;

@@ -1,8 +1,7 @@
 //! Process-level runtime state.
 //!
 //! [`RuntimeState`] is the single owner of every cross-shard piece of
-//! server state that used to live in process-wide statics: the live
-//! config, the scope-routing tables, the election plane, the shared
+//! server state: the live config, the scope-routing tables, the election plane, the shared
 //! catalogs and the observability slots. [`KevyCommands`] carries an
 //! `Arc<RuntimeState>` into every shard (the `kevy-rt` runtime clones
 //! its `Commands` value once per shard), plus a per-shard private
@@ -228,8 +227,7 @@ impl RuntimeState {
 
     /// Data dir for the index/view catalog sidecars. `None` when this
     /// state was built without one (embedded / test use) — catalog
-    /// mutations then skip persistence, matching the pre-4.0 embedded
-    /// behaviour.
+    /// mutations then skip persistence.
     pub(crate) fn sidecar_dir(&self) -> Option<&Path> {
         if self.data_dir.as_os_str().is_empty() { None } else { Some(&self.data_dir) }
     }
@@ -255,7 +253,8 @@ impl RuntimeState {
         &self.control_epoch
     }
 
-    /// Writer protocol step ② for non-replication cold writers
+    /// The epoch bump that follows a field write, for non-replication
+    /// cold writers
     /// (IDX/VIEW catalog installs, MOVE-SCOPE migration transitions):
     /// publish an authority change to every shard's gate cache.
     pub(crate) fn bump_control_epoch(&self) {

@@ -1,7 +1,6 @@
 //! The outbound half of the shard transport: cross-core sends (ring push +
-//! backlog spill + coalesced wakeups) and connection output flushing. Split
-//! out of [`crate::shard`] to keep that file under the 500-LOC house rule —
-//! every method here is on the same `impl<C: Commands> Shard<C>`.
+//! backlog spill + coalesced wakeups) and connection output flushing, on
+//! the same `impl<C: Commands> Shard<C>` as [`crate::shard`].
 
 // Wakes and poller edits are advisory: a wake that does not land
 // delays the work to the next natural wakeup, and deleting an fd
@@ -21,12 +20,9 @@ impl<C: Commands> Shard<C> {
     /// A spinning peer needs no syscall — it will see the message on its next
     /// poll(0). This is what removes the per-message wakeup under load.
     ///
-    /// Fast-path split: a perf
-    /// diagnostic showed flush_wakes at 0.88 % self per reactor iter
-    /// even with the existing bitmap short-circuit — almost all from
-    /// the fn-call overhead, since at -c1 with no cross-shard traffic
-    /// `pending_wakes` is always zero. The hot bail check inlines flat
-    /// into the reactor loop; the cold wake body is outlined as
+    /// Fast-path split: with no cross-shard traffic `pending_wakes` is
+    /// always zero, so the hot bail check inlines flat into the reactor
+    /// loop; the cold wake body is outlined as
     /// `flush_wakes_slow` with `#[inline(never)]` so its bulk + the
     /// SeqCst fence + the parked-load chain stay off the hot iTLB
     /// pages. Same shape as the drain_inbound split.
@@ -122,9 +118,7 @@ impl<C: Commands> Shard<C> {
     /// Re-push each per-target backlog into its ring (filled when a ring was full
     /// last iteration). Stops at the first target whose ring is still full.
     ///
-    /// Fast-path split: same shape as flush_wakes —
-    /// 0.76 % self per reactor iter at -c1 was almost all fn-call cost.
-    /// Tiny `#[inline]` wrapper inlines into the loop; cold body is
+    /// Fast-path split, same shape as flush_wakes: a tiny `#[inline]` wrapper inlines into the loop; cold body is
     /// outlined as `flush_backlog_slow` with `#[inline(never)]`.
     #[inline]
     pub(crate) fn flush_backlog(&mut self) {
@@ -184,16 +178,11 @@ impl<C: Commands> Shard<C> {
     /// WouldBlock, drop the conn once closing + fully drained, and keep the
     /// poller's write-interest in sync with whether output remains.
     ///
-    /// **Bug fix**: the GET inline fast path
-    /// (`exec_dispatch::try_inline_local`) pushes `Value::ArcBulk` bodies
-    /// into `conn.output_arcs` instead of memcpying them into
-    /// `conn.output` — the io_uring reactor's `prep_writev` builds an
-    /// iovec list spanning both, but this epoll path used to ignore
-    /// `output_arcs` entirely (writing only the header + CRLF, dropping
-    /// the value body silently). The bench box runs io_uring and never
-    /// hit this, but a macOS / older-kernel epoll fallback would have
-    /// served truncated GET replies for any value > `BULK_THRESHOLD`. We
-    /// now materialise the iovec content into `output` before the write loop.
+    /// The GET inline fast path (`exec_dispatch::try_inline_local`) pushes
+    /// `Value::ArcBulk` bodies into `conn.output_arcs` instead of memcpying
+    /// them into `conn.output`. The io_uring reactor's `prep_writev` builds
+    /// an iovec list spanning both; this path has no iovec write, so it
+    /// materialises the arcs into `output` before the write loop.
     pub(crate) fn flush_conn(&mut self, conn_id: u64) -> io::Result<()> {
         if self.park_if_held(conn_id)? {
             return Ok(());
@@ -222,7 +211,7 @@ impl<C: Commands> Shard<C> {
             if conn.write_pos == conn.output.len() {
                 conn.output.clear();
                 conn.write_pos = 0;
-                // H1.C: output fully drained — clear the pub/sub dedup flag so
+                // output fully drained — clear the pub/sub dedup flag so
                 // the next deliver_publish re-pushes onto `dirty`. Full-drain
                 // gated: clearing it with output remaining would re-push on
                 // every no-op flush and defeat the dedup.
@@ -266,7 +255,7 @@ impl<C: Commands> Shard<C> {
         Ok(())
     }
 
-    /// S3 Always gate: a write's reply bytes stay in `conn.output`
+    /// `always`-fsync gate: a write's reply bytes stay in `conn.output`
     /// until the writer lane's fsync proves its records durable.
     /// Returns true when the conn is parked (or gone) — the caller
     /// skips the write. Parked conns drop write interest (a
@@ -302,7 +291,7 @@ impl<C: Commands> Shard<C> {
         Ok(true)
     }
 
-    /// S2/S3 Always reply gate, capture half: the queued-record
+    /// `always`-fsync reply gate, capture half: the queued-record
     /// watermark BEFORE a dispatch, `Some` only when a gate-bearing
     /// driver is active (io_uring offload or the writer lane) under
     /// `appendfsync=always`. Compare with the watermark after the
@@ -346,7 +335,7 @@ impl<C: Commands> Shard<C> {
         }
     }
 
-    /// Send a cross-shard response batch — or, when the S2 gate is
+    /// Send a cross-shard response batch — or, when the `always`-fsync gate is
     /// active and this batch's dispatch appended records past `w0`,
     /// hold it until the fsync CQE proves them durable
     /// (`uring_flush_held_responses` sends it then).
@@ -364,9 +353,7 @@ impl<C: Commands> Shard<C> {
 
 /// Materialise a conn's pending arc-bulk bodies into `conn.output` at
 /// their recorded positions (the epoll write loop below has no iovec
-/// path). Extracted verbatim from [`Shard::flush_conn`] (single call
-/// site, `inline(always)`) purely for the 50-LOC fn rule — codegen is
-/// the manual-inline equivalent.
+/// path). Called from [`Shard::flush_conn`].
 #[inline(always)]
 fn splice_output_arcs(conn: &mut crate::conn::Conn) {
     if conn.output_arcs.is_empty() {

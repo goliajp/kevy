@@ -1,9 +1,9 @@
-//! S3: the epoll/kqueue reactors' AOF writer lane — the poll-based
+//! The epoll/kqueue reactors' AOF writer lane — the poll-based
 //! counterpart of the io_uring offload (`uring_aof`). Appends queue on
-//! [`kevy_persist::Aof`] exactly as under S1; a per-shard thread drains
+//! [`kevy_persist::Aof`] as they do there; a per-shard thread drains
 //! them with sequential `write_all`s on a cloned O_APPEND handle
 //! (byte-identical to the synchronous path) and runs the fsyncs, so
-//! the reactor never blocks on either. Fsync completions carry the S2
+//! the reactor never blocks on either. Fsync completions carry the
 //! record watermark: under `always` the reply gate in `flush_conn`
 //! holds output until the covering fsync lands, and the lane wakes the
 //! shard through its poller waker to release it.
@@ -16,10 +16,10 @@
 // A discarded fsync. A transient failure self-heals — `dirty` stays
 // set and the next tick retries — but a persistent one (full disk,
 // read-only remount, EIO) means `appendfsync everysec` has quietly
-// become "never" with nothing saying so. Open question §2.
+// become "never" with nothing saying so.
 #![expect(
     clippy::let_underscore_must_use,
-    reason = "a persistent fsync failure is invisible; an open question"
+    reason = "a transient fsync failure is retried on the next tick"
 )]
 
 use std::fs::File;
@@ -62,7 +62,7 @@ pub(crate) struct AofWriterLane {
     /// An append completed since the last fsync completion.
     dirty_since_sync: bool,
     last_sync: Instant,
-    /// Records fsync-proven durable (S2 semantics — compare against
+    /// Records fsync-proven durable (compare against
     /// [`kevy_persist::Aof::queued_watermark`] stamps).
     pub(crate) durable_watermark: u64,
     /// Conns whose output the always gate held; flushed on watermark
@@ -328,7 +328,7 @@ impl<C: Commands> Shard<C> {
         self.epoll_release_held();
     }
 
-    /// S3 stamp (the epoll counterpart of `uring_stamp_hold`): if the
+    /// The epoll counterpart of `uring_stamp_hold`: if the
     /// dispatch bracketed by `w0` appended queued records, mark the
     /// conn's pending output as held until the covering fsync. A conn
     /// holding replies for several batches keeps the highest stamp.

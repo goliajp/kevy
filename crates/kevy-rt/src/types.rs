@@ -1,7 +1,6 @@
 //! Public command-classification + live-config types for the [`Commands`]
 //! trait (`ResolvedCmd`, `LiveRuntimeConfig`).
-//! Split out of `lib.rs` (500-LOC house rule); all re-exported from the
-//! crate root, so the public paths (`kevy_rt::ResolvedCmd`, …) are unchanged.
+//! All re-exported from the crate root (`kevy_rt::ResolvedCmd`, …).
 //!
 //! [`Commands`]: crate::Commands
 

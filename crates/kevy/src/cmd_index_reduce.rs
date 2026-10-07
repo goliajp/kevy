@@ -1,6 +1,5 @@
-//! IDX.* origin-side reduce: merge per-shard chunks into RESP
-//! (split from [`crate::cmd_index_query`] under the 500-LOC rule
-//! into submodules — [`chunk`] readers/wire helpers,
+//! IDX.* origin-side reduce: merge per-shard chunks into RESP, in
+//! submodules — [`chunk`] readers/wire helpers,
 //! [`query`] scalar/admin reduces, [`agg`] TPUT top-K, [`ranked`]
 //! MATCH/KNN/HYBRID).
 
@@ -121,7 +120,7 @@ fn reduce_admin(catalogs: &CatalogState, argv: &[Vec<u8>], chunks: &[Vec<u8>]) -
 
 /// Status triage: any BADARGS / NOINDEX / BUILDING wins the reply.
 /// Errors are SELF-EXPLAINING — they name the verb and the
-/// index and point at the discovery surface, so an agent that hits
+/// index and point at the discovery surface, so a caller that hits
 /// one can recover without out-of-band knowledge.
 fn triage_status(argv: &[Vec<u8>], chunks: &[Vec<u8>]) -> Option<Vec<u8>> {
     let verb = argv.first().map(Vec::as_slice).unwrap_or(b"");

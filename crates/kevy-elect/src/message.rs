@@ -2,7 +2,7 @@
 //!
 //! All messages travel as RESP2 multi-bulk arrays (same format as
 //! the kevy keyspace plane), so encode/decode reuses `kevy-resp`'s
-//! borrowed parser. See [`docs/protocol.md`](../../docs/protocol.md)
+//! borrowed parser. See [`docs/protocol.md`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-elect/docs/protocol.md)
 //! for the wire shape per variant and the state machine that
 //! consumes them.
 //!
@@ -16,7 +16,7 @@
 //!
 //! The numeric fields (epoch, offset) ride as RESP bulk-string
 //! decimals — same convention as `kevy-replicate`'s
-//! `REPLICATE FROM <offset> ID <replica_id>` handshake. Keeps every
+//! `REPLICATE FROM <generation> <offset> ID <replica_id>` handshake. Keeps every
 //! frame text-friendly for tcpdump / strace debugging.
 //!
 //! ```
@@ -140,7 +140,7 @@ impl Role {
 #[non_exhaustive]
 pub enum Message {
     /// `HB <epoch> <node_id> <role> <repl_offset>` — heartbeat.
-    /// Sent every `hb_interval_ms` (default 200 ms) by every node
+    /// Sent every `hb_interval` (default 200 ms) by every node
     /// to every other peer. Receiver updates its per-peer
     /// last-seen + cached view; there is no ACK.
     ///
@@ -309,7 +309,7 @@ pub enum Message {
 
     /// `ANNOUNCE <epoch> <new_primary_id> <new_primary_addr>` —
     /// the winning candidate broadcasts this on hitting quorum
-    /// `N/2 + 1` ACCEPTs. Peers update their `current_epoch` and
+    /// `N/2 + 1` ACCEPTs. Peers update their `epoch` and
     /// `current_primary`, then retarget `kevy-replicate` at the
     /// new primary. The old primary (if alive) sees this with a
     /// newer epoch and demotes.

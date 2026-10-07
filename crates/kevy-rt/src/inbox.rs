@@ -3,8 +3,6 @@
 //! (accept_ready, flush_conn, flush_dirty, maybe_auto_rewrite_aof), and
 //! cross-shard send/backlog plumbing live in [`crate::shard`]; the
 //! *semantics* (routing, execution, reduction) live in [`crate::exec`].
-//! Split out so each file stays under the 500-LOC house rule without
-//! breaking the established two-impl-block layering.
 
 // Wakes and poller edits are advisory: a wake that does not land
 // delays the work to the next natural wakeup, and deleting an fd
@@ -28,7 +26,7 @@ impl<C: Commands> Shard<C> {
     /// into the connection's read buffer — no per-cmd memcpy. We swap
     /// `conn.input` onto the stack (`mem::take`) for the parse-and-dispatch
     /// loop so the borrowed argv doesn't conflict with `&mut self`; a
-    /// cursor advances past each command and ONE final `drain` moves the
+    /// cursor advances past each command and one final `drain` moves the
     /// (usually empty) unparsed tail to the front before the buf is
     /// swapped back into the connection (if it still exists). Cross-
     /// shard / MULTI queue / AOF call `args.to_argv()` at the handoff
@@ -59,7 +57,7 @@ impl<C: Commands> Shard<C> {
             // Connection was closed mid-batch; drop the rest of the buf.
             return Ok(());
         }
-        // ONE tail drain (usually empty) — `dispatch_batch`'s cursor already
+        // one tail drain (usually empty) — `dispatch_batch`'s cursor already
         // walked the cmds, so nothing memmoves per command.
         input_buf.drain(..outcome.consumed);
         if let Some(c) = self.conns.get_mut(&conn_id) {
@@ -96,9 +94,7 @@ impl<C: Commands> Shard<C> {
 
     /// Drain the readable socket into `conn.input` (until WouldBlock / EOF /
     /// error; EOF and errors flag the conn closing). Returns `false` when
-    /// the conn no longer exists. Extracted verbatim from
-    /// [`Self::conn_readable`] (single call site, `inline(always)`) purely
-    /// for the 50-LOC fn rule — codegen is the manual-inline equivalent.
+    /// the conn no longer exists. Called from [`Self::conn_readable`].
     #[inline(always)]
     fn read_socket_into_input(&mut self, conn_id: u64) -> bool {
         let Some(conn) = self.conns.get_mut(&conn_id) else {
@@ -146,9 +142,8 @@ impl<C: Commands> Shard<C> {
     }
 
     /// The fsync-only bracket for reactor batches: one fsync per batch
-    /// under `always`, NO transaction markers — a pipelined batch is
-    /// not a transaction, and the marker pair cost ~65 B per
-    /// single-command batch. Pair with [`Self::aof_end_group`] (COMMIT
+    /// under `always`, no transaction markers — a pipelined batch is
+    /// not a transaction. Pair with [`Self::aof_end_group`] (COMMIT
     /// is skipped there when no marker window is open).
     #[inline]
     pub(crate) fn aof_begin_fsync_window(&mut self) {
@@ -181,13 +176,9 @@ impl<C: Commands> Shard<C> {
     /// Drain inbound cross-core messages from every peer ring; returns
     /// whether any were processed (the epoll reactor's entry point).
     ///
-    /// Fast-path split: a perf
-    /// diagnostic showed `uring_drain_inbound` at 3.59 % self at -c1
-    /// despite the Acquire-load short-circuit — almost all of that
-    /// was the cost of *calling* a non-trivial monomorphised function
-    /// per busy-poll iter. Split the fast-path Acquire check into a
-    /// tiny `#[inline]` wrapper that LLVM can fold into the reactor
-    /// loop body and outline the cold drain logic as
+    /// Fast-path split: the Acquire check is a tiny `#[inline]` wrapper
+    /// that folds into the reactor loop body, so an idle busy-poll
+    /// iteration pays no call; the cold drain logic is outlined as
     /// `#[inline(never)]` so its bulk stays off the hot iTLB pages.
     #[inline]
     pub(crate) fn drain_inbound(&mut self) -> io::Result<bool> {
@@ -221,17 +212,13 @@ impl<C: Commands> Shard<C> {
         // messages processed, a batch counted by its requests: the
         // reactor's nap rung reads it as the aggregation signal
         let mut did: usize = 0;
-        // Per-source, per-call budget. Without one, a peer ring fed as
-        // fast as it drains keeps the `while pop()` below alive
-        // indefinitely: the zadd-storm heartbeat caught the hot-key
-        // owner inside ONE drain call for 1.6 s, during which its own
-        // direct clients — accepts, fresh-conn recvs — starved (the
-        // "zadd >3 s pause": not a wedge, not the kernel, this loop).
-        // The budget bounds an iteration to low single-digit ms; a
-        // whole envelope may overshoot it (batches are not split), and
-        // an exhausted source has its dirty bit put BACK, because a
-        // bit lost here strands the ring's tail until that peer's next
-        // send — forever, if the storm just ended.
+        // Per-source, per-call budget: a peer ring fed as fast as it
+        // drains would keep the `while pop()` below alive indefinitely
+        // and starve this shard's own clients (accepts, fresh-conn
+        // recvs). The budget bounds an iteration to low single-digit ms;
+        // a whole envelope may overshoot it (batches are not split), and
+        // an exhausted source has its dirty bit put back, because a bit
+        // lost here strands the ring's tail until that peer's next send.
         const DRAIN_SRC_BUDGET: usize = 2048;
         let mut mask = dirty;
         while mask != 0 {
@@ -249,7 +236,7 @@ impl<C: Commands> Shard<C> {
                     did += self.handle_inbound::<DIRECT_FLUSH>(src, msg)?;
                 }
                 if did - src_start >= DRAIN_SRC_BUDGET {
-                    // The ring may hold more; the bit MUST go back or
+                    // The ring may hold more; the bit must go back or
                     // its tail strands until the peer's next send.
                     self.inbound_dirty[me].fetch_or(1 << src, Ordering::Release);
                     break;
@@ -309,16 +296,16 @@ impl<C: Commands> Shard<C> {
                 extra = resps.items.len().saturating_sub(1);
                 self.fold_response_batch::<DIRECT_FLUSH>(src, resps, spare)?;
             }
+            Inbound::Adopt { sock, unix } => self.balance.adopt(sock, unix),
             // Fire-and-forget batched pub/sub delivery; appended
             // subscriber output is flushed via `flush_dirty` (epoll)
             // or the arm/write loop (io_uring).
-            Inbound::Adopt { sock, unix } => self.balance.adopt(sock, unix),
             Inbound::DeliverPublish(batch) => {
                 for m in &batch {
                     self.deliver_publish(&m.0, &m.1);
                 }
             }
-            // ── Cross-shard BLOCK arbiter (see `block_xshard`) ──
+            // Cross-shard BLOCK arbiter (see `block_xshard`)
             Inbound::BlockArm { origin, conn, key, kind, serve_argv, proto } => {
                 self.target_arm(origin, conn, key, kind, serve_argv, proto)
             }
@@ -346,7 +333,7 @@ impl<C: Commands> Shard<C> {
                 self.target_apply_escrow(origin, conn);
             }
             Inbound::BlockCancel { origin, conn } => self.target_cancel(origin, conn),
-            // ── WAIT / REPL.WAIT barriers ──
+            // WAIT / REPL.WAIT barriers
             Inbound::ReplWaitArm { origin, conn, seq, need, deadline_ms } => {
                 self.arm_repl_wait(origin, conn, seq, need, deadline_ms);
             }
@@ -377,7 +364,7 @@ impl<C: Commands> Shard<C> {
     /// per-`UringConn` `arm_queued` flag dedupes the final push, so
     /// a redundant call here costs at most one extra Vec entry.
     ///
-    /// We deliberately do NOT short-circuit on `conn.pending_write`:
+    /// We deliberately do not short-circuit on `conn.pending_write`:
     /// that flag tracks the pub/sub write-coalesce state (cleared
     /// only when the entire `write_buf` drains in `uring_on_write`).
     /// A forwarded reply that lands while `pending_write` is still

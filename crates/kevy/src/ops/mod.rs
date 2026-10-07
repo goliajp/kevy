@@ -1,14 +1,11 @@
 //! Operational commands required by valkey-compat clients but not tied
-//! to keyspace state: `INFO`, `CLUSTER INFO / NODES`, `DEBUG SLEEP`,
-//! `WAIT`, `SHUTDOWN`, `CONFIG`. All replies match the shape canonical
-//! valkey clients (redis-rs, go-redis, jedis, etc.) expect at
-//! handshake / housekeeping time.
+//! to keyspace state: `INFO`, `CLUSTER`, `DEBUG`, `SHUTDOWN`, `CONFIG`,
+//! `CLIENT`, `ROLE`, `MEMORY` and the scope moves (`WAIT` and
+//! `REPL.*` are dispatched here and served by `crate::cmd_repl`). All
+//! replies match the shape canonical valkey clients (redis-rs,
+//! go-redis, jedis, etc.) expect at handshake / housekeeping time.
 //!
-//! `CLIENT *` lives in a follow-up commit — it needs per-connection
-//! state plumbed through the reactor → dispatch boundary.
-//!
-//! Subcommand-heavy verbs (currently `CONFIG`) live in submodules to
-//! keep file size in line with the project's ≤ 500 LOC rule.
+//! Subcommand-heavy verbs live in submodules.
 
 // INFO emits ~20 lines per call, called once per session handshake — the
 // `push_str(&format!(...))` shape is the legible per-line pattern; `write!`
@@ -78,7 +75,7 @@ pub(crate) fn dispatch_ops<A: ArgvView + ?Sized>(
     true
 }
 
-// ───────────── INFO ─────────────
+// INFO
 
 pub(crate) fn cmd_info<A: ArgvView + ?Sized>(
     ctx: &Ctx<'_>,
@@ -169,7 +166,7 @@ fn want_section(want: Option<&[u8]>, name: &str) -> bool {
     }
 }
 
-// ───────────── DEBUG ─────────────
+// DEBUG
 
 fn cmd_debug<A: ArgvView + ?Sized>(ctx: &Ctx<'_>, args: &A, out: &mut Vec<u8>) {
     let sub = match args.get(1) {
@@ -206,7 +203,7 @@ fn cmd_debug<A: ArgvView + ?Sized>(ctx: &Ctx<'_>, args: &A, out: &mut Vec<u8>) {
 // barrier through the runtime; the dispatch fallback there handles
 // arity errors, the replica rejection, and runtime-less contexts).
 
-// ───────────── SHUTDOWN ─────────────
+// SHUTDOWN
 
 fn cmd_shutdown<A: ArgvView + ?Sized>(ctx: &Ctx<'_>, args: &A, out: &mut Vec<u8>) {
     // SHUTDOWN [NOSAVE | SAVE] [NOW] [FORCE] [ABORT] — a successful
@@ -243,7 +240,7 @@ fn cmd_shutdown<A: ArgvView + ?Sized>(ctx: &Ctx<'_>, args: &A, out: &mut Vec<u8>
     }
 }
 
-// ───────────── value → string converters (shared with config submodule) ─────────────
+// value → string converters (shared with config submodule)
 
 // the Redis spellings are the config crate's canonical names
 pub(super) fn appendfsync_str(v: kevy_config::AppendFsync) -> &'static str {
@@ -258,7 +255,7 @@ pub(super) fn log_level_str(v: kevy_config::LogLevel) -> &'static str {
     v.as_str()
 }
 
-// ───────────── helpers ─────────────
+// helpers
 
 pub(super) fn wrong_args(out: &mut Vec<u8>, name: &str) {
     encode_error(out, &format!("ERR wrong number of arguments for '{name}' command"));

@@ -1,4 +1,4 @@
-//! Linux io_uring **completion**-based reactor for a [`Shard`] — the Phase-2
+//! Linux io_uring **completion**-based reactor for a [`Shard`] — the
 //! alternative to the readiness loop in [`crate::shard`].
 //!
 //! Same command semantics (it reuses `handle_command`, `exec_op`, `fold`,
@@ -7,15 +7,16 @@
 //! then issuing a `read`/`write` syscall each, we **submit** accept/read/write
 //! SQEs and reap their CQEs, batching socket I/O through one `io_uring_enter`.
 //!
-//! Opted into on Linux via `KEVY_IO_URING=1` (see [`crate::Runtime`]); the
-//! readiness reactor stays the default and the macOS path.
+//! The default on Linux when the host can build the rings;
+//! `KEVY_IO_URING=0` selects the readiness reactor, which is also the
+//! macOS path (see `runtime_thread`).
 //!
-//! Scope: accept + per-conn read → dispatch → write, plus the cross-core
-//! drain. Idle handling is a spin → nap → park ladder; the park rung is the
-//! epoll reactor's park translated to the ring: `parked[me]` + a waker-pipe
-//! read SQE + an `IORING_OP_TIMEOUT` bound, all satisfied by one blocking
-//! `submit_and_wait(1)`. Pub/sub's direct `flush_conn` write is not yet
-//! wired here (no pub/sub in `sharded`).
+//! Scope: accept + per-conn read → dispatch → write, pub/sub delivery,
+//! plus the cross-core drain. Idle handling is the ladder described at
+//! its comment in `run_uring` (spin, a batch-gated hot idle, park); the
+//! park rung is the epoll reactor's park translated to the ring:
+//! `parked[me]` + a waker-pipe read SQE + an `IORING_OP_TIMEOUT` bound,
+//! all satisfied by one blocking `submit_and_wait(1)`.
 
 use crate::Commands;
 use crate::shard::Shard;
@@ -30,20 +31,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-// SQPOLL is OFF by default in the shard reactor — it spawns one kernel
+// SQPOLL is off by default in the shard reactor — it spawns one kernel
 // poll thread per shard, each spinning at ~100% on the same core set as
-// the shard threads, halving effective CPU (see the SQPOLL entries in
-// bench/PERF-ATTACK-LOG for the measured regressions). The
+// the shard threads, halving effective CPU. The
 // `KEVY_SQPOLL=1` env switch (see `uring_setup::build_uring`) opts in
 // for A/B measurement on layouts with spare cores; the wire-level
 // support lives in `kevy_uring::IoUring::new_sqpoll`.
-/// Busy-poll iterations after the last work before yielding the core (mirrors
-/// the epoll reactor's `SPIN_LIMIT`). Keeps -c1 latency low without spinning a
-/// quiet shard at 100% forever.
+/// Busy-poll iterations after the last work before yielding the core (the
+/// epoll reactor reads `Shard::spin_limit` instead). Keeps -c1 latency low
+/// without spinning a quiet shard at 100% forever.
 const URING_SPIN_LIMIT: u32 = 256;
 // The `user_data` op-tag layout (`OP_*` / `CONN_MASK`), the writev
-// iovec cap, and the special-cased errnos live in [`crate::uring_ops`]
-// — split out so this file stays under the 500-LOC house rule.
+// iovec cap, and the special-cased errnos live in [`crate::uring_ops`].
 // Re-exported so the sibling uring modules keep their
 // `crate::uring_reactor::…` paths.
 use crate::uring_idle::{IdleStep, ReplyWait, idle_step};
@@ -58,10 +57,8 @@ impl<C: Commands> Shard<C> {
     /// drives socket I/O through io_uring instead of the readiness poller.
     /// The ring pair comes from [`build_uring`] at the spawn site (see the
     /// fallback rationale there).
-    // Busy-poll reactor main loop — per-iter overhead is the proven
-    // perf-sensitive surface here (measured: per-iter
-    // amortization moves throughput where per-op µs shaving does not);
-    // stage extraction risks codegen change for zero readability win.
+    // Busy-poll reactor main loop — per-iter overhead is the
+    // perf-sensitive surface here, so it stays one body.
     // LOC-WAIVER: busy-poll reactor main loop (per-iter perf-sensitive).
     pub(crate) fn run_uring(
         mut self,
@@ -78,14 +75,11 @@ impl<C: Commands> Shard<C> {
         // kernels AND for per-shard setup failure — see `build_uring`).
         let (mut ring, mut pbuf) = ring_pair;
         self.uring_publish_ring(&mut ring);
-        // Replication listener accept must NOT block the reactor.
-        // The epoll path sets this in `shard::run` via `poller.add`-side
-        // setup; the io_uring path originally didn't. `accept_ready_replication`
-        // (called per-tick) loops until `WouldBlock` — which never fires
-        // on a blocking socket, so the first `accept()` call stalls the
-        // entire shard until a replica connects. Root cause of an earlier
-        // finding: primary kevy with `[replication] role = "primary"` was
-        // unresponsive to client PING under the io_uring reactor.
+        // Replication listener accept must not block the reactor:
+        // `accept_ready_replication` (called per-tick) loops until
+        // `WouldBlock`, which never fires on a blocking socket, so the
+        // listener must be non-blocking (the epoll path sets this in
+        // `shard::run`).
         if let Some(rl) = &self.replication_listener {
             rl.set_nonblocking()?;
         }
@@ -119,7 +113,7 @@ impl<C: Commands> Shard<C> {
         };
         let mut last_tick = Instant::now();
         let mut tick_check_counter: u32 = 0;
-        // 1/16 cadence: reap is 5.7 % of -c50 -P16 SET CPU, rarely fruitful.
+        // 1/16 cadence: the reap is rarely fruitful and not free
         let mut reap_counter: u32 = 0;
 
         while !stop.load(Ordering::Relaxed) {
@@ -169,14 +163,11 @@ impl<C: Commands> Shard<C> {
             // `park_timeout_ms`, and treating that as work would reset the
             // idle ladder into a 100 %-CPU spin burst per tick.
             let mut io_work = false;
-            // E11: dispatch loop body. RECV / WRITE dominate at -c1
-            // (every request is one recv + one write); ACCEPT / WAKER /
-            // TIMEOUT fire once at conn start and at park transitions.
-            // Reorder so the hot arms are first AND tag the cold tail
-            // with `#[cold]` so LLVM keeps it off the predicted-taken
-            // fall-through. `perf record -e branch-misses` before E11
-            // showed the closure was 33% of all branch mispredictions —
-            // the per-completion dispatch was a major source.
+            // Dispatch loop body. RECV / WRITE dominate at -c1 (every
+            // request is one recv + one write); ACCEPT / WAKER / TIMEOUT
+            // fire once at conn start and at park transitions. The hot
+            // arms come first and the cold tail is tagged `#[cold]` so it
+            // stays off the predicted-taken fall-through.
             #[cold]
             #[inline(never)]
             fn cold_path_hint() {}
@@ -363,10 +354,8 @@ impl<C: Commands> Shard<C> {
             // frames + drives snapshot ship chunks. Hoist the
             // "is this shard actually doing replication" predicate to
             // the call site so the steady-state standalone workload
-            // pays one branch instead of two function-call frames
-            // (perf-record measured 1.0% + 1.0% self-time on the empty
-            // gates inside the functions; the gate-hoist drops both to
-            // 0). If new replication-side work shows up here, audit
+            // pays one branch instead of two function-call frames. If new
+            // replication-side work shows up here, audit
             // whether it needs to run on standalone shards too.
             if self.replicate.is_some() || !self.replicas.is_empty() {
                 self.pump_replication()?;
@@ -376,7 +365,7 @@ impl<C: Commands> Shard<C> {
             // thread and apply them. Every iteration, not the interval
             // tick — at tick cadence the 1024-event budget caps apply
             // throughput at ~10k frames/s, far under what an upstream
-            // primary emits (the repligate drain regression). Gated at
+            // primary emits. Gated at
             // the call site like the pump above.
             if self.replica_inbox.is_some() {
                 self.drain_replica_inbox();
@@ -396,15 +385,11 @@ impl<C: Commands> Shard<C> {
             //      CQE, the waker pipe, or the bounding timeout. A truly
             //      idle shard costs ~zero CPU.
             //
-            // The middle rung used to be `thread::sleep(200 µs)`. It kept
-            // the owner unparked too, but deaf: a client that paused
-            // between pipelined batches whose keys lived on another shard
-            // paid up to 200 µs per batch, about 15x its latency, and so
-            // did every client behind a proxy. Removing the rung instead
-            // cost the 8-shard shape 18–21 % (`legacy_8sh_set`
-            // 9.98M → 7.6M): parked owners make every origin pay a wake.
-            // The price of polling is CPU: up to HOT_IDLE of one core
-            // per idle episode that follows forwarded work.
+            // The middle rung polls rather than sleeps, so a client that
+            // pauses between pipelined batches is answered at once, and
+            // parked owners would make every origin pay a wake. The price
+            // is CPU: up to HOT_IDLE of one core per idle episode that
+            // follows forwarded work.
             //
             // A non-empty backlog means a peer ring is full — keep
             // spinning to re-attempt the flush (nothing would wake us
@@ -440,7 +425,7 @@ impl<C: Commands> Shard<C> {
                         }
                     }
                 } else {
-                    // E12: signal the CPU that we are in a spin-wait loop.
+                    // signal the CPU that we are in a spin-wait loop:
                     // Compiles to `PAUSE` on x86 / `YIELD` on ARM. Reduces
                     // power draw, frees pipeline bandwidth for the SMT
                     // sibling, and lowers branch-history pollution from the
@@ -478,8 +463,7 @@ impl<C: Commands> Shard<C> {
     }
 
     // Module map (all on the same `impl<C: Commands> Shard<C>`, only
-    // ever called from `run_uring` above; split per the 500-LOC house
-    // rule): `uring_arm_conns` → [`crate::uring_arm`]; `uring_on_recv` /
+    // ever called from `run_uring` above): `uring_arm_conns` → [`crate::uring_arm`]; `uring_on_recv` /
     // `uring_mark_closing` / `uring_on_write` → [`crate::uring_io`];
     // `uring_drain_inbound` + `uring_reap_closed` → [`crate::uring_inbox`];
     // the bounded park → [`crate::uring_park`]; the shared op-tag

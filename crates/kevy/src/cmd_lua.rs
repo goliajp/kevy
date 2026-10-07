@@ -88,8 +88,7 @@ fn emit_reentry_err(out: &mut Vec<u8>) {
 
 /// Dispatch entry for Lua-scripting commands. Returns `true` when
 /// the command was recognised (handler ran, reply appended to
-/// `out`).
-/// EVAL and its kind; `resp3` when the client speaks RESP3, which the
+/// `out`). `resp3` is set when the client speaks RESP3, which the
 /// script's result is written in.
 pub(crate) fn dispatch_lua<A: ArgvView + ?Sized>(
     ctx: &Ctx<'_>,
@@ -124,9 +123,7 @@ pub(crate) fn dispatch_lua<A: ArgvView + ?Sized>(
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // EVAL / EVAL_RO
-// ─────────────────────────────────────────────────────────────────────
 
 /// How a script runs: read-only (`_RO`), and in which protocol its result
 /// is written.
@@ -293,9 +290,7 @@ fn before_run(
     })
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // EVALSHA / EVALSHA_RO
-// ─────────────────────────────────────────────────────────────────────
 
 fn cmd_evalsha<A: ArgvView + ?Sized>(
     ctx: &Ctx<'_>,
@@ -328,9 +323,7 @@ fn cmd_evalsha<A: ArgvView + ?Sized>(
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // SCRIPT subcommands
-// ─────────────────────────────────────────────────────────────────────
 
 fn cmd_script<A: ArgvView + ?Sized>(ctx: &Ctx<'_>, args: &A, out: &mut Vec<u8>) {
     if args.len() < 2 {
@@ -398,15 +391,13 @@ fn script_flush<A: ArgvView + ?Sized>(ctx: &Ctx<'_>, args: &A, out: &mut Vec<u8>
     out.extend_from_slice(b"+OK\r\n");
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // helpers
-// ─────────────────────────────────────────────────────────────────────
 
-/// Shared EVAL / EVALSHA prelude: parse `numkeys`, collect the
-/// `KEYS` / `ARGV` slices, and run the cluster cross-slot check.
 /// KEYS / ARGV borrowed slices for one EVAL invocation.
 type KeysArgv<'a> = (Vec<&'a [u8]>, Vec<&'a [u8]>);
 
+/// Shared EVAL / EVALSHA prelude: parse `numkeys`, collect the
+/// `KEYS` / `ARGV` slices, and run the cluster cross-slot check.
 /// `None` = an error reply was already appended to `out`.
 fn parse_eval_keys_argv<'a, A: ArgvView + ?Sized>(
     ctx: &Ctx<'_>,

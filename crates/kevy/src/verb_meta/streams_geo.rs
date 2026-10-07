@@ -11,7 +11,7 @@ use super::{VerbMeta, v};
 
 #[rustfmt::skip]
 pub(super) const ROWS: &[VerbMeta] = &[
-    // ---- stream ----------------------------------------------------
+    // stream
     v("XACK",        "stream", -4, W, "Acknowledge pending entries for a consumer group.", "1.0.0", "XACK key group id [id ...]",
       "O(A log P)",
       "full"),
@@ -66,7 +66,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("XTRIM",       "stream", -4, W, "Trim a stream by length or minimum ID.", "1.0.0", "XTRIM key MAXLEN|MINID [=|~] threshold [LIMIT count] [KEEPREF | DELREF | ACKED]",
       "O(R log N + N*F) for R evicted entries; DELREF adds O(R log P) per group, ACKED O(G log P) per entry looked at",
       "differs: answers as valkey 9.1 does, an approximate '~' KEEPREF trim removing only whole nodes as XADD's does; with DELREF or ACKED it goes entry by entry, as Redis 8.10 does"),
-    // ---- geo -------------------------------------------------------
+    // geo
     v("GEOADD",      "geo", -5, W, "Add geospatial members (longitude/latitude) to a geo set.", "1.0.0", "GEOADD key [NX|XX] [CH] longitude latitude member [longitude latitude member ...]",
       "O(M log N); CH adds an O(M^2) term",
       "full"),

@@ -341,9 +341,8 @@ fn build_runtime(cfg: &kevy_config::Config, commands: KevyCommands) -> Runtime<K
         runtime = runtime.with_feed(true).with_feed_buffer_size(cfg.feed.feed_buffer_size);
     }
     runtime = wire_tiering(runtime, cfg);
-    // UDS: opt-in via `KEVY_UNIX_SOCKET=/path/to/sock` env var. Lets
-    // local clients (and benches) skip TCP loopback overhead — fair
-    // comparison against valkey/redis's `unixsocket` config.
+    // UDS: opt-in via `KEVY_UNIX_SOCKET=/path/to/sock` (listed in
+    // `--help`), so local clients skip TCP loopback overhead
     if let Ok(path) = std::env::var("KEVY_UNIX_SOCKET")
         && !path.is_empty()
     {
@@ -412,8 +411,8 @@ pub fn drain_commands(
     }
 }
 
-/// Blocking single-connection handler. Shares command logic with the reactor;
-/// retained for tests and simple uses.
+/// Blocking single-connection handler for tests and simple uses. Shares
+/// command logic with the reactor.
 ///
 /// ```
 /// use std::io::{Read, Write};

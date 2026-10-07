@@ -336,10 +336,8 @@ impl ReplicationSource {
 
         self.bytes_in_buf += frame_len;
         self.buf.push_back(Frame { offset, bytes });
-        self.next_offset = self
-            .next_offset
-            .checked_add(1)
-            .expect("replication offset wrap — i64::MAX guard tripped");
+        self.next_offset =
+            self.next_offset.checked_add(1).expect("replication offset overflowed u64");
         offset
     }
 
@@ -411,20 +409,15 @@ impl ReplicationSource {
         // from < next_offset: the requested frame either is still in
         // the backlog or was evicted. Empty buf with from < next_offset
         // means every frame ever pushed has been evicted — same TooOld
-        // outcome as `from < oldest`. (Without this branch the function
-        // returns an empty iterator and the streaming pump silently
-        // stalls — an embed-replica restart test caught this.)
+        // outcome as `from < oldest`; an empty iterator here would stall
+        // the streaming pump silently.
         match self.oldest_offset() {
             Some(oldest) if from < oldest => return Err(FromOffset::TooOld),
             None => return Err(FromOffset::TooOld),
             _ => {}
         }
-        // Offsets are monotonic, so the start index is a binary search. The
-        // comment here used to say exactly that — and then called
-        // `iter().position(...)`, an O(B) walk of the whole backlog, on a path
-        // that both FEED.READ and the replica stream take on every poll. A
-        // consumer resuming from an old cursor paid for the entire backlog
-        // before it saw its first frame.
+        // Offsets are monotonic, so the start index is a binary search: both
+        // FEED.READ and the replica stream take this path on every poll.
         //
         // `VecDeque` is two contiguous runs, each individually sorted, so
         // `partition_point` on each half gives the answer in O(log B).

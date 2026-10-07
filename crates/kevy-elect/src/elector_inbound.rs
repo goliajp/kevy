@@ -1,6 +1,5 @@
-//! Inbound-message handlers + policy helpers for [`crate::Elector`]
-//! — pulled out of `elector.rs` so that file stays under the
-//! project's 500-LOC ceiling. Same `impl Elector`, called from
+//! Inbound-message handlers + policy helpers for [`crate::Elector`].
+//! Same `impl Elector`, called from
 //! [`crate::Elector::on_message`] and the tick path.
 
 use std::time::Instant;

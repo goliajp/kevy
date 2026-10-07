@@ -1,6 +1,5 @@
 //! The clauses that read a stored value — `FILTER` and `SORT` — with
-//! their shapes and parsers. Split from `args.rs` for the 500-LOC house
-//! rule (a `#[path]` child of `args`).
+//! their shapes and parsers (a `#[path]` child of `args`).
 
 use super::MatchArgs;
 

@@ -1,14 +1,12 @@
-//! Page-cache hygiene for the streamed rewrite image — split from
-//! `rewrite_fmt.rs` at the 500-LOC line. See the drop-behind note in
-//! [`crate::dump_aof`].
+//! Page-cache hygiene for the streamed rewrite image. See the
+//! drop-behind note in [`crate::dump_aof`].
 
-// A discarded fsync. A transient failure self-heals — `dirty` stays
-// set and the next tick retries — but a persistent one (full disk,
-// read-only remount, EIO) means `appendfsync everysec` has quietly
-// become "never" with nothing saying so. Open question §2.
+// The fdatasync here only lets the kernel drop the pages it just wrote;
+// the image's durability comes from the rewrite's own fsync before the
+// rename, so a failed sync here costs cache, not data.
 #![expect(
     clippy::let_underscore_must_use,
-    reason = "a persistent fsync failure is invisible; an open question"
+    reason = "a failed drop-behind sync costs page cache, not durability"
 )]
 
 use std::fs::File;

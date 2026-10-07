@@ -1,15 +1,11 @@
-//! Cache-line-padded wrapper for cross-shard atomics. Introduced after
-//! a `perf c2c` diagnostic showed
-//! `Arc<AtomicU64>` allocations in `inbound_dirty` landing on adjacent
-//! cache lines — cross-shard `fetch_or` from the sender and `swap` from
-//! the owner bounced the line between cores. Padding each atomic to a
-//! full 64-byte line eliminates the bounce.
+//! Cache-line-padded wrapper for cross-shard atomics, so a sender's
+//! `fetch_or` and the owner's `swap` do not bounce a line shared with a
+//! neighbouring allocation between cores.
 
 /// 64-byte-aligned wrapper around an atomic to prevent false sharing.
 ///
 /// 64 bytes matches the x86_64 L1d cache-line size; aarch64 N1 / N2 / V1
-/// are also 64. (Comet Lake reference: H1 validated L1d-miss = 24.6%
-/// of backend stalls.)
+/// are also 64.
 ///
 /// Use `Arc<CachePadded<T>>` for atomics that are touched cross-shard
 /// (currently `inbound_dirty` and `parked`). The inner `T` is reachable

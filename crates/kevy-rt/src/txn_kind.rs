@@ -51,11 +51,11 @@ pub enum TxnKind {
     /// ```
     Reset,
     /// Everything else: queued inside MULTI, dispatched outside it.
-    #[default]
     ///
     /// ```
     /// // A plain command resolves here unless told otherwise.
     /// assert_eq!(kevy_rt::ResolvedCmd::new(kevy_rt::Route::Single(1)).txn_kind, kevy_rt::TxnKind::Other);
     /// ```
+    #[default]
     Other,
 }

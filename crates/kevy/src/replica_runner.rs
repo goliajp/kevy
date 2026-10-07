@@ -3,7 +3,7 @@
 //! drives a `kevy_replicate::replica::ReplicaClient`. Each event the
 //! client surfaces is forwarded into the matching shard's
 //! `ReplicaInboxSender`, where the reactor thread picks
-//! it up at the next tick and applies it under
+//! it up on its next loop iteration and applies it under
 //! `ReplicatedApplyGuard`.
 //!
 //! Fleet model: one runner per local shard, one upstream port per
@@ -165,12 +165,6 @@ impl Drop for ReplicaRunner {
     }
 }
 
-/// Runner body. Connects → loops `next_event` → forwards via sender →
-/// reconnect on failure. Tracks `from_offset` to resume after a
-/// reconnect within the upstream's backlog window. The `socket_slot`
-/// holds the current upstream socket's `try_clone`'d handle so the
-/// shutdown path can `Shutdown::Both` it from another thread,
-/// unblocking any in-flight blocking read.
 /// Where a runner delivers events.
 enum Target {
     /// Fleet model: this runner feeds exactly one shard.
@@ -183,9 +177,8 @@ enum Target {
 /// One dial-and-drain attempt. Returns the offset to resume from — the one
 /// it reached, or the one it was given when the dial failed.
 ///
-/// Split from `run_loop` for the 50-line rule, at the seam that function
-/// already had: the loop above owns the stop flag and the backoff, this
-/// owns one connection's lifetime.
+/// `run_loop` owns the stop flag and the backoff; this owns one
+/// connection's lifetime.
 #[allow(clippy::too_many_arguments)]
 fn one_session(
     dial: &Dial,
@@ -222,6 +215,12 @@ fn one_session(
     }
 }
 
+/// Runner body. Connects → loops `next_event` → forwards via sender →
+/// reconnect on failure. Tracks `from_offset` to resume after a
+/// reconnect within the upstream's backlog window. The `socket_slot`
+/// holds the current upstream socket's `try_clone`'d handle so the
+/// shutdown path can `Shutdown::Both` it from another thread,
+/// unblocking any in-flight blocking read.
 fn run_loop(
     dial: Dial,
     replica_id: String,

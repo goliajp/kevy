@@ -139,7 +139,7 @@ fn target_stores<C: Commands>(
 /// the TEMP store's vlog — a foreign log the target cannot read — so
 /// the source side materializes before shipping (`load_value`'s Cold
 /// arm is unreachable by this contract); the target demotes inline to
-/// stay under its own budget (B11).
+/// stay under its own budget.
 fn redistribute(temp: &Store, target: ShardsMeta, stores: &mut [Store]) {
     temp.snapshot_each(|key, value, ttl_ms| {
         let hot;

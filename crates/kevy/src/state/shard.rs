@@ -4,11 +4,10 @@
 //! the manual `Clone` impl gives every clone a **fresh** `ShardCtx`,
 //! so nothing here ever leaks across shards. Interior mutability is
 //! `Cell` / `RefCell` — a shard is single-threaded by construction
-//! (thread-per-core), so no atomics are needed. This zone replaces
-//! every `thread_local!` the kevy crate used to keep: since each
-//! shard's `KevyCommands` clone is only touched by its own reactor
-//! thread, a field here is exactly as private as a thread-local and
-//! cheaper to reach (no TLS addressing).
+//! (thread-per-core), so no atomics are needed. Since each shard's
+//! `KevyCommands` clone is only touched by its own reactor thread, a
+//! field here is exactly as private as a thread-local and cheaper to
+//! reach (no TLS addressing).
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -18,11 +17,11 @@ use super::RuntimeState;
 use super::obs::ShardStats;
 use crate::ops::replication::ReplicationView;
 
-// ───────────── gate bits ─────────────
+// gate bits
 //
 // One `control_epoch` Acquire load per use answers "did any cold-side
-// authority change?"; on a hit the cached bits below stand in for the
-// 4-7 shared loads the availability gates used to pay per command.
+// authority change?"; otherwise the cached bits below stand in for the
+// 4-7 shared loads the availability gates would pay per command.
 // Bits answer "possibly gated" only — a set bit sends the command to
 // the precise (and slower) judge; a clear bit is a guaranteed pass.
 
@@ -44,10 +43,7 @@ pub(crate) const VIEW_NONEMPTY: u32 = 1 << 4;
 /// representation.
 ///
 /// Separate from `IDX_NONEMPTY` on purpose: a table that declares columns
-/// and no index is legal, and its rows are as declared as any other. Hanging
-/// the representation off the index gate made a convenience of implementation
-/// into a precondition of the feature, and the rows silently kept the general
-/// form.
+/// and no index is legal, and its rows are as declared as any other.
 pub(crate) const TABLE_NONEMPTY: u32 = 1 << 5;
 
 /// The per-shard gate cache: bits valid for exactly one value of
@@ -95,8 +91,7 @@ fn rebuild_gate(state: &RuntimeState) -> u32 {
 pub(crate) struct ShardCtx {
     /// This shard's id, written by `Commands::on_shard_start`. `None`
     /// outside a reactor thread (embedded / tests / the runtime main
-    /// thread) — readers fall back to shard 0, the same convention the
-    /// pre-4.0 thread-locals used.
+    /// thread) — readers fall back to shard 0.
     shard_id: Cell<Option<usize>>,
     /// Set for the duration of a `MOVE-SCOPE-INGEST` dispatch.
     /// `RuntimeState::route_write` checks this FIRST and treats a
@@ -138,8 +133,7 @@ pub(crate) struct ShardCtx {
     ///
     /// (The per-shard `LuaHost` is NOT here: it is `!Send` — luna-core's
     /// `Vm` holds `Rc`s — and `kevy_rt::Commands` requires `Send`, so
-    /// it parks in `kevy_lua_host::with_thread_host`'s thread slot,
-    /// the steel-side twin of this zone.)
+    /// it parks in `kevy_lua_host::with_thread_host`'s thread slot.)
     pub(crate) views: RefCell<crate::view_runtime::ShardViews>,
     /// Gate cache — see the bit constants above.
     gate: Cell<GateCache>,

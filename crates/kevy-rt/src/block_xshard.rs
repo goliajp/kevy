@@ -1,6 +1,7 @@
-//! Cross-shard BLOCK arbiter — the path for a `BLPOP` / `BRPOP` /
-//! `XREAD BLOCK` / `XREADGROUP BLOCK` whose watched keys are not all on the
-//! conn's own shard (a single remote key, or any multi-key form). The
+//! Cross-shard BLOCK arbiter — the path for a blocking command (`BLPOP` /
+//! `BRPOP`, `BZPOPMIN` / `BZPOPMAX`, `BLMOVE` / `BRPOPLPUSH` / `BLMOVEM`,
+//! `BLMPOP` / `BZMPOP`, `XREAD BLOCK` / `XREADGROUP BLOCK`) whose watched
+//! keys are not all on the conn's own shard (a single remote key, or any multi-key form). The
 //! single-key-on-this-shard case stays on the in-shard fast path
 //! ([`crate::blocked::BlockedClients`]); this module is untouched by it.
 //!
@@ -52,7 +53,7 @@ pub(crate) struct OriginBlock {
     pub(crate) serving: bool,
     /// The client went away while `serving` was set. The record outlives
     /// the connection on purpose: the serve already popped, and dropping
-    /// the record here is what used to lose the element.
+    /// the record here would lose the element.
     pub(crate) abandoned: bool,
     pub(crate) keys: Vec<OriginKey>,
 }
@@ -172,9 +173,8 @@ impl<C: Commands> Shard<C> {
 
     /// A parked BRPOPLPUSH whose destination lives on another shard cannot be
     /// served by a local dispatch on the source's shard: `rpoplpush` would push
-    /// the element into THAT shard's keyspace, where no reader of the
-    /// destination will ever look. That is how this silently lost 9 of 12
-    /// elements on an 8-shard server. Run the cross-shard orchestrator instead
+    /// the element into that shard's keyspace, where no reader of the
+    /// destination will ever look. Run the cross-shard orchestrator instead
     /// — it takes from the source's shard, pushes to the destination's,
     /// restores on WRONGTYPE, and hands the reply back through
     /// `origin_on_serve_resp`.
@@ -376,10 +376,9 @@ impl<C: Commands> Shard<C> {
     /// Disconnect cleanup: cancel a cross-shard-blocked conn's target
     /// registrations. Called from `close_conn` (origin side).
     pub(crate) fn cancel_xshard_on_close(&mut self, conn: u64) {
-        // A serve in flight has already popped on the target. Tearing the
-        // record down here is what used to drop the reply on the floor and
-        // lose the element -- so mark it and let `origin_on_serve_resp`
-        // resolve it, exactly as the timeout sweep already does.
+        // a serve in flight has already popped on the target; tearing the
+        // record down here would lose the element, so mark it and let
+        // `origin_on_serve_resp` resolve it, as the timeout sweep does
         if let Some(ob) = self.origin_blocks.get_mut(&conn)
             && ob.serving
         {
@@ -393,12 +392,12 @@ impl<C: Commands> Shard<C> {
 
     /// Test seam: hold a cross-shard-serving conn's teardown so the serve
     /// reply is processed while the disconnect is still unnoticed — the
-    /// exact load-induced ordering that lost an element (the reply reaches
+    /// load-induced ordering where an element could be lost (the reply reaches
     /// `origin_on_serve_resp` with `abandoned` false and the socket already
     /// dead). Deferring `close_conn` for such a conn keeps it present with
     /// `abandoned` false, so the peek-at-delivery guard is what has to catch
-    /// it. Without a seam the window is real but load-only; this makes it
-    /// certain, the honest way (per the existing serve-delay seam).
+    /// it. Without a seam the window only opens under load; this makes it
+    /// certain, like the serve-delay seam.
     ///
     /// Debug builds only, and only when the variable is set.
     #[cfg(debug_assertions)]

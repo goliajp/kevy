@@ -1,7 +1,6 @@
-//! Runtime builder methods split out of [`crate::runtime`] so that
-//! file stays under the 500-LOC project ceiling. Same `impl Runtime<C>`,
-//! split purely by responsibility: construction + boot live in
-//! `runtime.rs`; the `with_*` configuration setters live here.
+//! Runtime builder methods. Same `impl Runtime<C>` as
+//! [`crate::runtime`], split by responsibility: construction + boot live
+//! in `runtime.rs`; the `with_*` configuration setters live here.
 
 use std::path::PathBuf;
 
@@ -11,7 +10,7 @@ use crate::Commands;
 use crate::runtime::Runtime;
 
 impl<C: Commands> Runtime<C> {
-    /// v3-cluster replication producer side: when `enabled`, each shard
+    /// Replication producer side: when `enabled`, each shard
     /// runs a per-shard `ReplicationSource` whose byte budget
     /// [`Self::with_replication_buffer_size`] sets. Every applied
     /// mutation is pushed to the backlog for connected replicas to
@@ -110,7 +109,7 @@ impl<C: Commands> Runtime<C> {
     }
 
     /// Bring up a replication listener per shard at
-    /// `port_base + shard_id` (per Issue Ledger I2 — mirrors the
+    /// `port_base + shard_id` (mirrors the
     /// cluster listener pattern). Replica clients connect to each
     /// per-shard port to mirror the full keyspace. This is independent
     /// of [`Self::with_replication`]: a primary that runs the producer
@@ -254,7 +253,8 @@ impl<C: Commands> Runtime<C> {
     /// [`crate::replica_inbox_pair`], keeps the senders to hand to
     /// the per-shard replica runner threads, and passes the receivers
     /// here. The order of `receivers` is shard-major: index `i` ↔
-    /// shard `i`. Length must equal `nshards`. When this builder
+    /// shard `i`. Pass exactly `nshards` receivers: extras are ignored,
+    /// and a shard past the end gets no inbox. When this builder
     /// isn't called, no shard has an inbox (standalone /
     /// primary-only behaviour).
     #[must_use]
@@ -321,11 +321,11 @@ impl<C: Commands> Runtime<C> {
         self
     }
 
-    /// Reactor tuning knobs (`[advanced]` config section). Defaults
-    /// match the original hardcoded constants. `ring_capacity` is
-    /// applied at SPSC ring construction (startup only); the other
-    /// three are read at each iteration of the reactor loop, so
-    /// values applied here take effect from the next shard.run() call.
+    /// Reactor tuning knobs (`[advanced]` config section). Defaults:
+    /// `spin_limit` 256, `park_timeout_ms` 50, `tick_check_every` 256,
+    /// `ring_capacity` 1024. All four are read when the runtime starts:
+    /// `ring_capacity` sizes the SPSC rings, the other three steer each
+    /// shard's reactor loop.
     #[must_use]
     pub fn with_advanced(
         mut self,
@@ -371,25 +371,18 @@ impl<C: Commands> Runtime<C> {
 
     /// Set the directory where shards snapshot to / load from. Default: `.`.
     ///
-    /// This sets the RUNTIME's directory. It does not reach a
-    /// [`Commands`](crate::Commands) implementation's own configuration,
-    /// which is a separate object — so a server built this way answers
-    /// `CONFIG GET dir` from that config rather than from here, and the
-    /// two disagree unless the embedder sets both.
-    ///
-    /// `kevy::serve` builds both from one `Config`, so the shipped
-    /// binary never sees the gap; a programmatic build can, and a test
-    /// that used `CONFIG GET dir` to identify its own server found `.`
-    /// where it had passed a temp directory.
+    /// This sets the runtime's directory; each shard hands it to the
+    /// [`Commands`](crate::Commands) implementation through
+    /// `Commands::on_data_dir` at start, so an implementation that
+    /// answers `CONFIG GET dir` can report it.
     #[must_use]
     pub fn with_data_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.data_dir = dir.into();
         self
     }
 
-    /// Only shards `0..N` arm accept SQE; rest stay compute-only.
-    /// `None` = every shard accepts (the default; byte-identical to
-    /// the pre-flag behaviour).
+    /// Only shards `0..N` accept new connections; the rest stay
+    /// compute-only. `None` = every shard accepts (the default).
     #[must_use]
     pub fn with_accept_shards(mut self, n: Option<usize>) -> Self {
         self.accept_shards = n;

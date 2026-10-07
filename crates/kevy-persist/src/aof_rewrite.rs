@@ -1,6 +1,5 @@
 //! The concurrent (non-blocking) rewrite family of [`Aof`] — begin /
-//! tee handoff / finish / abort — split from `aof.rs` at the 500-LOC
-//! line when the two-phase handoff grew it past the cap. The two-phase
+//! tee handoff / finish / abort. The two-phase
 //! protocol's driver lives in kevy-rt (`advance_rewrite_handoff`); this
 //! file owns the Aof-side state transitions.
 
@@ -215,8 +214,8 @@ impl Aof {
     /// is returned to the caller instead of dropped here — both
     /// ping-pong buffers carry the FIRST generation's capacity forever
     /// (a clear never shrinks), so "the smaller one" can still be
-    /// gigabytes, and a GB munmap on the reactor was the finish-tick
-    /// stall the diag timers caught at 288 ms. The caller ships it to
+    /// gigabytes, and a GB munmap on the reactor would stall it. The
+    /// caller ships it to
     /// the worker like every other GB-scale free.
     #[must_use]
     pub fn stash_tee_spare(&mut self, mut buf: Vec<u8>) -> Option<Vec<u8>> {
@@ -257,9 +256,8 @@ impl Aof {
     ) -> io::Result<(RewriteStats, Vec<Vec<u8>>)> {
         // Both the live tee and the passed generation can carry the
         // FIRST generation's GB-scale capacity (clears never shrink);
-        // hand them back to the caller instead of dropping here — on
-        // the reactor a GB munmap is the finish-tick stall the diag
-        // timers measured at 288 ms.
+        // hand them back to the caller instead of dropping here, since
+        // a GB munmap would stall the reactor
         let mut spent: Vec<Vec<u8>> = self.rewrite_tee.take().into_iter().collect();
         {
             let mut f = OpenOptions::new().append(true).open(tmp)?;
@@ -361,7 +359,7 @@ impl Aof {
 
     /// The graveyard hardlink from the last swap, for the caller's
     /// off-thread unlink. `None` outside queued mode (the epoll path
-    /// keeps the classic inline drop — pre-existing behavior).
+    /// drops it inline).
     pub fn take_swap_trash(&mut self) -> Option<PathBuf> {
         self.swap_trash.take()
     }

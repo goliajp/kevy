@@ -152,12 +152,8 @@ fn generic_probe_rejects_small_append() {
 
 #[test]
 fn generic_probe_matches_bare_set() {
-    // Plain `SET k <BIG>` (no
-    // options, big value as last bulk) IS accepted by the generic
-    // probe. The original bare-SET fast path was retired
-    // because its zero-copy Arc adoption bypassed cross-shard
-    // routing — the FrameStitch redispatch through `dispatch_batch`
-    // is the correctness-preserving path.
+    // plain `SET k <BIG>` (no options, big value as last bulk) is
+    // accepted by the generic probe
     let frame = make_set_frame(b"k", 8192);
     assert!(matches!(probe_generic_bigbulk(&frame), BigArgGenericProbe::Promote { .. }));
 }

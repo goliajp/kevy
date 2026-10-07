@@ -6,15 +6,15 @@
 //! `serve_confirm[conn] = target_shard` and lets the write outcome decide:
 //! a clean flush on a live conn releases the escrow, a teardown (the FIN was
 //! read, or a write errored) restores the element. Both reactors resolve by
-//! the same two entry points here; split from `block_xshard` for the LOC cap.
+//! the same two entry points here.
 
 use crate::Commands;
 use crate::message::Inbound;
 use crate::shard::Shard;
 
 /// A signal, counted in debug builds, that a cross-shard serve reply was processed by the
-/// origin (i.e. `origin_on_serve_resp` ran). The escrow regression uses it
-/// to tell a genuine cross-shard placement from a co-located one: with N
+/// origin (i.e. `origin_on_serve_resp` ran). Tests use it to tell a
+/// genuine cross-shard placement from a co-located one: with N
 /// shards a random key lands on the conn's own shard ~1/N of the time, and
 /// that takes the LOCAL block path, not this cross-shard one — so the test
 /// retries until it provably exercised the cross-shard code. Non-I/O, so it
@@ -44,7 +44,6 @@ pub mod counters {
     /// assert!(CROSS_SHARD_SERVES.load(Relaxed) > before);
     /// ```
     pub static CROSS_SHARD_SERVES: AtomicU64 = AtomicU64::new(0);
-    #[inline]
     /// Record one cross-shard serve. Relaxed and non-I/O, so arming the
     /// counter cannot change the timing it is there to observe.
     ///
@@ -53,6 +52,7 @@ pub mod counters {
     /// kevy_rt::serve_counters::note_cross_shard_serve();
     /// assert!(kevy_rt::serve_counters::cross_shard_serves() > before);
     /// ```
+    #[inline]
     pub fn note_cross_shard_serve() {
         CROSS_SHARD_SERVES.fetch_add(1, Relaxed);
     }

@@ -1,7 +1,5 @@
-//! The shard tick's free helpers (child module via `#[path]`, the
-//! house pattern) — split from `commands.rs` at the 500-LOC ceiling.
-//! The seam is real: everything here runs on the 100 ms tick, not on
-//! a request path.
+//! The shard tick's free helpers (a `#[path]` child of `commands`).
+//! Everything here runs on the 100 ms tick, not on a request path.
 
 use kevy_store::Store;
 
@@ -11,8 +9,7 @@ use kevy_rt::Commands as _;
 /// Hand back free pages this shard's allocator holds. Returning pages
 /// is the one thing kevy-alloc does that glibc's brk arena cannot, and
 /// it does nothing until something asks: an allocator has no tick of its
-/// own. Measured with it unwired, the resident ratio was 2.39x against
-/// glibc's 2.40x — the design's whole point, absent.
+/// own, so this tick is what makes it return pages at all.
 #[inline]
 pub(super) fn alloc_reclaim_tick() {
     #[cfg(feature = "kevy-alloc")]
@@ -26,9 +23,7 @@ pub(super) fn alloc_reclaim_tick() {
 /// is idempotent and cheap (compares + assigns two scalars + may
 /// recompute soft-limit accounting); paying it every 100 ms is well
 /// below the noise floor of any benchmark. The instance bound is
-/// divided across shards here exactly as at `on_shard_init` —
-/// this re-apply used to hand every shard the WHOLE figure, so
-/// the init-time division was overwritten within one tick.
+/// divided across shards here exactly as at `on_shard_init`.
 pub(super) fn maxmemory_tick(c: &KevyCommands, store: &mut Store, cfg: &kevy_config::Config) {
     let n = c.state().nshards().max(1) as u64;
     store.set_max_memory(cfg.memory.maxmemory / n, cfg.memory.maxmemory_policy);
@@ -70,12 +65,10 @@ pub(super) fn tier_tick(c: &KevyCommands, store: &mut Store, bits: u32, cfg: &ke
 /// identically — no logging needed here, the same determinism argument as
 /// key TTLs.
 ///
-/// The reaper already returns the keys whose fields it dropped. Throwing
-/// that away left every structure derived from those rows believing the
-/// field was still there: a covering `VALUES` copy outlived the field it
-/// copies, so `FILTER` went on selecting rows by a value `HGET` already
-/// answered nil for. A field expiring is not a write and reaches no hook on
-/// its own — announcing it here is what makes it one.
+/// The reaper returns the keys whose fields it dropped. A field expiring
+/// is not a write and reaches no hook on its own, so it is announced here
+/// as one: structures derived from those rows (a covering `VALUES` copy)
+/// must drop the field too.
 pub(super) fn sweep_hash_field_ttls(cmds: &KevyCommands, store: &mut Store) {
     for (key, _fields) in store.tick_hash_ttl(64) {
         cmds.on_write(store, &key);

@@ -14,7 +14,7 @@
 //! — the receiver-local monotonic clock, never wall-clock; no cross-
 //! host clock-sync assumptions.
 //!
-//! See [`docs/protocol.md`](../../docs/protocol.md) for the wire-level
+//! See [`docs/protocol.md`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-elect/docs/protocol.md) for the wire-level
 //! spec this struct implements.
 //!
 //! ```
@@ -40,8 +40,8 @@ use crate::elector_inbound::PeerView;
 use crate::message::{Message, Role};
 use crate::persist::{ElectorPersist, NoPersist};
 
-/// Top-level state machine for a single kevy node in the v3-cluster
-/// Phase 1.5 election. One per process (election is per-node, not
+/// Top-level state machine for a single kevy node in the cluster
+/// election. One per process (election is per-node, not
 /// per-shard).
 ///
 /// A one-node cluster elects itself once the cold-start grace window
@@ -116,9 +116,8 @@ pub struct Elector {
 }
 
 /// One message + recipient that the elector wants to send. The
-/// transport layer drains
-/// `Transport` each loop iteration and writes to the
-/// per-peer TCP connections.
+/// transport layer collects these each loop iteration and writes them
+/// to the per-peer TCP connections.
 ///
 /// ```
 /// use std::time::Instant;

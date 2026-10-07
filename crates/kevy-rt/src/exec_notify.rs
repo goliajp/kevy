@@ -70,10 +70,6 @@ impl<C: Commands> Shard<C> {
         }
     }
 
-    /// Single-key dispatched cmd (`Shard::run_dispatch`). Classify the verb, gate
-    /// on the per-class flag, then fire one keyspace event for the cmd's
-    /// key (`args[1]` per Redis convention — keyless cmds short-circuit
-    /// inside `Commands::notify_class` returning `None`).
     /// Whether generic-class keyspace events (`del`, `rename_*`,
     /// `copy_to`, …) are published.
     pub(crate) fn generic_events_on(&self) -> bool {
@@ -90,6 +86,10 @@ impl<C: Commands> Shard<C> {
         }
     }
 
+    /// Single-key dispatched cmd (`Shard::run_dispatch`). Classify the verb, gate
+    /// on the per-class flag, then fire one keyspace event for the cmd's
+    /// key (`args[1]` per Redis convention — keyless cmds short-circuit
+    /// inside `Commands::notify_class` returning `None`).
     pub(crate) fn maybe_notify_dispatch<A: ArgvView + ?Sized>(
         &mut self,
         args: &A,
@@ -233,20 +233,12 @@ impl<C: Commands> Shard<C> {
         }
     }
 
-    /// Publish the store-origin events captured since the last drain
-    /// (`new` / `expired` / `evicted`). The capture mask mirrors the
-    /// live flags, so everything in the buffer is publishable as-is.
-    /// Called on write paths (so a `new` precedes its command's class
-    /// event) and on the shard tick (reaper batches + read-path lazy
-    /// expiry); the steady-state cost is one length check.
     /// Maintain derived state for keys the store dropped on expiry.
     ///
     /// An expiring key is a write nobody issued: the store removes it
     /// on its own, inside a `reap` that the runtime never sees, so
-    /// neither the index hook nor the WATCH bump fires — and the index
-    /// keeps serving the row forever. Measured before the fix: a key
-    /// with a 50 ms TTL was gone from `EXISTS` and still returned by
-    /// `IDX.QUERY` twelve seconds later, hydrating to nil fields.
+    /// neither the index hook nor the WATCH bump fires unless this
+    /// drain announces it.
     ///
     /// Drained beside `drain_store_notify` because they are the same
     /// moment; kept separate because that one is observability and this
@@ -260,6 +252,12 @@ impl<C: Commands> Shard<C> {
         }
     }
 
+    /// Publish the store-origin events captured since the last drain
+    /// (`new` / `expired` / `evicted`). The capture mask mirrors the
+    /// live flags, so everything in the buffer is publishable as-is.
+    /// Called on write paths (so a `new` precedes its command's class
+    /// event) and on the shard tick (reaper batches + read-path lazy
+    /// expiry); the steady-state cost is one length check.
     pub(crate) fn drain_store_notify(&mut self) {
         if !self.store.has_notify_events() {
             return;

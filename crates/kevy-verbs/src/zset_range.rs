@@ -1,5 +1,5 @@
-//! Sorted-set range reads (by rank and by score, both directions), the
-//! pops, and `ZSCAN`.
+//! Sorted-set range reads (by rank, score and lex, both directions),
+//! `ZRANGESTORE`, `ZREMRANGEBYLEX`, `ZPOPMIN.BELOW` and `ZSCAN`.
 
 use kevy_resp::{ArgvView, RespVersion, encode_array_len, encode_bulk, encode_error};
 use kevy_store::{LexEnd, Store, StoreError, ZSpan};

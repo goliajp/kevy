@@ -24,15 +24,11 @@ pub(crate) fn cmd_client<A: ArgvView + ?Sized>(args: &A, out: &mut Vec<u8>, prot
         None => return wrong_args(out, "client"),
     };
     match sub.as_slice() {
-        // ID: 1 unique-but-stable for the lifetime of the process. Clients
-        // that need uniqueness across reconnects don't get it; we don't
-        // track per-conn ids.
+        // ID / GETNAME / SETNAME: a runtime-less dispatch has no conn, so
+        // the id is a fixed 1, there is no name, and SETNAME is accepted
+        // and discarded; on a server the reactor intercept answers these
         b"ID" => encode_integer(out, 1),
-        // GETNAME: empty bulk (no name set — we don't track per-conn names).
         b"GETNAME" => encode_bulk(out, &[]),
-        // SETNAME <name>: accept and discard. Redis clients use this
-        // for human-readable identification in CLIENT LIST output;
-        // since our CLIENT LIST is also a stub, the discard is consistent.
         b"SETNAME" => {
             if args.len() == 3 {
                 encode_simple_string(out, "OK");
@@ -64,8 +60,8 @@ pub(crate) fn cmd_client<A: ArgvView + ?Sized>(args: &A, out: &mut Vec<u8>, prot
         // NO-EVICT: accept; kevy has no client eviction
         // (maxmemory-clients), so this is trivially honored.
         b"NO-EVICT" => encode_simple_string(out, "OK"),
-        // PAUSE / UNPAUSE / REPLY / TRACKING / TRACKINGINFO etc. —
-        // tolerant OK so clients that probe defensively don't error out.
+        // PAUSE / UNPAUSE / REPLY / TRACKING / TRACKINGINFO and anything
+        // else: unknown subcommand
         _ => encode_error(
             out,
             &format!(

@@ -147,8 +147,7 @@ fn dispatch_with_proto<A: ArgvView + ?Sized>(
     // fast path otherwise would silently apply locally). The
     // SCOPE_ACTIVE gate bit is one cached-epoch check + branch —
     // predicted away when no scopes are declared (the scope-free
-    // hot path eats one mispredict-resistant load on every command,
-    // which is below measurable noise per `bench/perfgate.sh`).
+    // hot path pays one well-predicted load on every command).
     if crate::cmd::is_write_verb(cmd) && scope_redirect(ctx, args, out) {
         return;
     }
@@ -199,7 +198,7 @@ fn dispatch_with_proto<A: ArgvView + ?Sized>(
         kevy_verbs::cmd::array_resp3(cmd, out, mark);
     }
     // Post-write: trim back under `maxmemory` per the active policy. Gated on
-    // both `maxmemory > 0` (the F3 hoist) and `is_grow` so the default unlimited
+    // both `maxmemory > 0` and `is_grow` so the default unlimited
     // case is two not-taken branches.
     if is_grow && store.maxmemory() > 0 {
         store.try_evict_after_write();
@@ -380,9 +379,8 @@ pub(crate) fn record_spop(key: &[u8], popped: &[Vec<u8>]) {
 }
 
 // `try_resp3_overrides` + the `emit_*_resp3` helpers live in
-// [`crate::dispatch_resp3`] — split out so this file stays under the
-// 500-LOC house rule. Same dispatch fan-out, same call shape; the
-// V3 arm in `dispatch_with_proto` calls into the sibling module.
+// [`crate::dispatch_resp3`]; the V3 arm in `dispatch_with_proto` calls
+// into it.
 
 /// `TIME` — the clock, and nothing else: no key, no shard, which is why
 /// it sits with the introspection verbs rather than the keyspace ones.
@@ -438,8 +436,7 @@ fn dispatch_conn<A: ArgvView + ?Sized>(
         b"FAILOVER" => crate::cmd_failover::cmd_failover(ctx, args, out),
         b"HELLO" => cmd_hello(out),
         b"QUIT" => encode_simple_string(out, "OK"),
-        // CONFIG moved to crate::ops::dispatch_ops (real GET reads Config;
-        // SET / REWRITE return helpful errors until v1.x).
+        // CONFIG lives in crate::ops::dispatch_ops
         b"SELECT" => cmd_select(args, out),
         _ => return false,
     }

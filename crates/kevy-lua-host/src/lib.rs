@@ -3,8 +3,8 @@
 //!
 //! `kevy-lua`'s dispatch closure type is
 //! `Fn(&[&[u8]], bool) -> Vec<u8> + 'static`. The `'static` bound is
-//! mandatory — luna-core stores the closure as Vm userdata (`Any + 'static`).
-//! That makes it impossible to capture `&mut T` directly. This crate
+//! mandatory — `kevy_lua::Bridge` keeps the closure as an `Rc<dyn Fn>`
+//! for its whole life. That makes it impossible to capture `&mut T` directly. This crate
 //! offers a tiny `LuaHost<T>` wrapper that re-introduces the borrow via
 //! a scoped thread-local pointer set inside `LuaHost::eval` and cleared
 //! right after. The dispatch closure consults the pointer.
@@ -43,9 +43,8 @@
 //!   `LuaHost<T>` and runs on a dedicated thread. The thread-local
 //!   gives correct isolation without any synchronisation overhead.
 //!
-//! The unsafe footprint is **one** `unsafe { &mut *p }` inside
-//! `with_current` plus the `Cell::set(ptr)` ergonomics. Audit it on
-//! every commit touching this file.
+//! The unsafe footprint is one `unsafe { &mut *p }` inside
+//! `with_current` plus the `Cell::set(ptr)` ergonomics.
 
 #![doc(html_no_source)]
 #![warn(missing_docs)]

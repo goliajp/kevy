@@ -120,11 +120,8 @@ pub(crate) fn on_tick(ctx: &Ctx<'_>) {
     }
 }
 
-/// Σ approximate heap bytes of this shard's materialized view sets —
-/// the view half of the tier's `reserved_bytes` floor feed.
-/// Virtual views hold no set, so they contribute nothing.
 /// FLUSHALL/FLUSHDB emptied the keyspace: every materialized set
-/// clears with it (twin of `index_runtime::on_flush`).
+/// clears with it, as `index_runtime::on_flush` resets the indexes.
 pub(crate) fn on_flush(ctx: &Ctx<'_>) {
     let mut st = ctx.shard.views.borrow_mut();
     refresh(&ctx.state.catalogs, &mut st);
@@ -138,6 +135,9 @@ pub(crate) fn on_flush(ctx: &Ctx<'_>) {
     }
 }
 
+/// Σ approximate heap bytes of this shard's materialized view sets —
+/// the view half of the tier's `reserved_bytes` floor feed.
+/// Virtual views hold no set, so they contribute nothing.
 /// Served from the generation cache.
 pub(crate) fn reserved_bytes(ctx: &Ctx<'_>) -> u64 {
     let mut st = ctx.shard.views.borrow_mut();
@@ -181,8 +181,6 @@ pub(crate) fn shard_page(
             // Virtual: stream the ORDER index in order and probe
             // membership per candidate — O(limit / selectivity)
             // probes instead of materializing the member set
-            // (which measured 9.6ms p99 at 1M×2 components; the
-            // RFC clamp is 3ms).
             let spec = vs.spec.clone();
             Ok(virtual_page(ctx, &spec, after, limit))
         }

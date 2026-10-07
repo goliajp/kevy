@@ -1,6 +1,6 @@
 //! The `SCAN` cursor orchestrator — wire-cursor encoding and the
 //! per-call shard paging that makes kevy's SCAN a real bounded-work,
-//! rehash-tolerant iterator (v4).
+//! rehash-tolerant iterator.
 //!
 //! Wire cursor layout (u64, decimal on the wire like Redis):
 //!

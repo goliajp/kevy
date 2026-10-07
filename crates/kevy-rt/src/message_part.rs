@@ -1,8 +1,6 @@
 //! [`Part`] — the partial result one shard ships back to the shard that
 //! took the command.
 //!
-//! Split out of [`crate::message`] under the 500-LOC house rule, the same
-//! way [`crate::message_agg`] took [`Agg`](crate::message::Agg) out of it.
 //! One enum per file where the enum is large enough to be its own subject.
 
 use crate::message::SmallReply;

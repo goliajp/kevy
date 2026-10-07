@@ -1,13 +1,14 @@
 //! Host-dispatch plumbing — the real `redis.call` / `redis.pcall`.
 //!
-//! P3b wires the `redis.call` native fn to a host-side closure that
-//! returns RESP reply bytes. In the kevy-rt integration that closure
+//! The `redis.call` native fn calls a host-side closure that returns
+//! RESP reply bytes. In the kevy-rt integration that closure
 //! reaches the normal command dispatch path; in tests it's a stub
 //! in-memory keyspace.
 //!
 //! ## Flow
 //!
-//! 1. `Bridge::new(dispatch)` stores `Rc<dyn Fn(&[&[u8]]) -> Vec<u8>>`.
+//! 1. `Bridge::new(dispatch)` stores `Rc<dyn Fn(&[&[u8]], bool) -> Vec<u8>>`
+//!    (the flag is `read_only`, see [`DispatchFn`]).
 //! 2. Each script runs inside [`with_run`], which puts the handle, the
 //!    read-only flag and the `os.clock` source where the natives find
 //!    them; nothing of the host's is visible to the script.
@@ -30,6 +31,9 @@
 //! | `$N\r\n…\r\n`             | string                      | same                     |
 //! | `$-1\r\n`                 | boolean `false`             | same                     |
 //! | `*N\r\n…`                 | 1-indexed table             | same                     |
+//!
+//! After `redis.setresp(3)` the RESP3 types (maps, sets, doubles, …) are
+//! converted by `crate::resp3_parse`.
 
 use crate::errfmt;
 use luna_core::runtime::value::Value;

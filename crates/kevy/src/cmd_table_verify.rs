@@ -1,21 +1,10 @@
 //! `TABLE.VERIFY`'s per-index counters — both directions of the audit.
-//! Split from `cmd_table` for the 500-LOC house rule.
 
 use kevy_store::Store;
 
 use crate::index_runtime;
 use crate::state::Ctx;
 
-/// One compiled index's per-shard verify counters — both directions
-/// (the embedded face's `shard_index_counts` is the byte-parity
-/// twin, and the oracle holds them together).
-///
-/// index→row: the IDX.VERIFY drift recheck. row→index: every prefix row
-/// classifies against the spec with the cause kept — fresh
-/// `coerce_failures` (present-but-wrong-type only; the 4.0 lifetime
-/// counter also swallowed absences), `excluded` (composite oversize),
-/// `absent` (NULL by design), and `missing` (derives a value, has no
-/// entry — the class a drift walk cannot see).
 /// The row→index half of the walk, under the no-promote peek: every
 /// prefix row classified by cause.
 /// Returns `[coerce_fresh, excluded, absent, rows, missing]`.
@@ -24,9 +13,7 @@ use crate::state::Ctx;
 /// if they reached a cold segment, and a row lost between the two
 /// structures sits below the boundary exactly like a legitimate one.
 /// So they are counted, not exempted, and reconciled against the live
-/// cold entries at the end. Without any of this a windowed path reports
-/// every slid row as a hole in its own index (17500 of them on a
-/// 20000-row table); exempting them by position instead reports zero
+/// cold entries at the end: exempting them by position would report zero
 /// even when rows really are lost.
 pub(crate) fn classify_prefix_rows(
     s: &mut Store,
@@ -93,6 +80,15 @@ fn slid_out(
     }
 }
 
+/// One compiled index's per-shard verify counters — both directions
+/// (the embedded face's `shard_index_counts` is the byte-parity
+/// twin, and the oracle holds them together).
+///
+/// index→row: the IDX.VERIFY drift recheck. row→index: every prefix row
+/// classifies against the spec with the cause kept — fresh
+/// `coerce_failures` (present-but-wrong-type only), `excluded` (composite oversize),
+/// `absent` (NULL by design), and `missing` (derives a value, has no
+/// entry — the class a drift walk cannot see).
 pub(crate) fn index_verify_counts(
     ctx: &Ctx<'_>,
     store: &mut Store,

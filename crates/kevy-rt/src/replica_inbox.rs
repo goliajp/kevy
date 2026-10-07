@@ -3,10 +3,10 @@
 //! thread (it does blocking `TcpStream` reads from the upstream
 //! primary via `ReplicaClient`); applying mutations to the shard's
 //! `Store` must happen on the shard's reactor thread, so the runner
-//! drops events into this channel and the shard drains it once per
-//! tick.
+//! drops events into this channel and the shard drains it on every
+//! reactor loop iteration.
 //!
-//! The kevy server (the embedder) creates one [`ReplicaInbox`] pair
+//! The kevy server (the embedder) creates one [`replica_inbox_pair`]
 //! per shard before `Runtime::run`, hands the receivers to the
 //! runtime via `with_replica_inboxes`, and keeps the senders to wire
 //! into the runner threads. One runner is spawned per shard
@@ -15,18 +15,14 @@
 //!
 //! Known cap: events are unbounded. Each [`ReplicaApply::Frame`]
 //! carries an owned [`Argv`] (snapshot path is `Vec<u8>` chunks); for
-//! a slow shard this can grow. Backpressure / capping is tracked as a
-//! follow-up. The unbounded channel never blocks the runner thread, so
+//! a slow shard this can grow. The unbounded channel never blocks the runner thread, so
 //! a stuck shard never stalls the runner's TCP read (it just buffers).
 //!
 //! Wake contract: a send signals the shard's [`Waker`] so a reactor
 //! parked in `Poller::wait` drains promptly — the flag in
 //! [`InboxSignal`] collapses a burst into one self-pipe write. Without
-//! this, drain only ran when *other* traffic happened to wake the
-//! reactor, and a fast upstream buried a quiet replica in backlog
-//! (found by repligate: ~7s of undrained frames after the primary
-//! froze, unmasked when `frames_from` went O(B) → O(log B) and the
-//! primary started feeding at full speed).
+//! the wake, a quiet replica would drain only when other traffic woke
+//! its reactor.
 
 // Wakes and poller edits are advisory: a wake that does not land
 // delays the work to the next natural wakeup, and deleting an fd
@@ -50,8 +46,7 @@ use crate::Argv;
 /// Aligned to a cache line: eight shards' signals are allocated
 /// back-to-back at startup, and an unaligned flag shares its line with
 /// a neighbouring shard's — every reactor iteration polls the flag, so
-/// a shared line ping-pongs across cores at reactor frequency (the
-/// sadd L1-miss A/B that caught it).
+/// a shared line would ping-pong across cores at reactor frequency.
 #[repr(align(64))]
 #[derive(Debug)]
 pub(crate) struct InboxSignal {

@@ -1,15 +1,13 @@
 //! Transaction brackets for the AOF: the begin/commit markers that make
 //! a group of appends replay all-or-nothing, plus the group-commit
-//! window they pair with. Split from `aof.rs` to keep that file under
-//! the 500-LOC house rule.
+//! window they pair with.
 //!
 //! Why markers and not just group commit: group commit defers the
 //! *fsync*, but the AOF writes through a 256 KiB buffer, so a longer
 //! transaction still hands whole, valid frames to the kernel as that
-//! buffer fills — and `kill -9` leaves them there. Measured before these
-//! existed: a 20,000-mutation block killed mid-commit replayed 6,393 of
-//! them. The markers move "did this transaction finish" out of "how much
-//! got flushed" and into the log itself.
+//! buffer fills — and `kill -9` leaves them there. The markers move "did this transaction finish" out of "how much
+//! got flushed" and into the log itself, so a transaction replays whole
+//! or not at all.
 
 use super::Aof;
 use crate::Fsync;
@@ -21,9 +19,8 @@ impl Aof {
     ///
     /// Group commit alone only defers the *fsync*; the frames still reach
     /// the kernel whenever the write buffer fills, so a `kill -9` during
-    /// a transaction larger than that buffer leaves a durably
-    /// half-applied block — measured at 6393/20000 before these markers
-    /// existed. Bracketing the frames means replay can tell a completed
+    /// a transaction larger than that buffer would leave a durably
+    /// half-applied block. Bracketing the frames means replay can tell a completed
     /// transaction from a torn one regardless of size:
     /// [`crate::replay_aof`] buffers everything after a begin marker and
     /// applies it only on seeing the matching commit marker, discarding

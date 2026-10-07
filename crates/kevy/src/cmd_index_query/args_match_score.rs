@@ -1,6 +1,5 @@
-//! The internal `MATCH.SCORE` (pass 2) argv parser, split from
-//! `args.rs` for the 500-LOC house rule. A `#[path]` child of `args`,
-//! so it shares the clause helpers.
+//! The internal `MATCH.SCORE` (pass 2) argv parser. A `#[path]` child
+//! of `args`, so it shares the clause helpers.
 
 use super::MatchArgs;
 

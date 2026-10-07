@@ -1,5 +1,4 @@
-//! Single-target dispatch hot path — extracted from [`crate::exec`] to
-//! keep that file under the 500-LOC house rule.
+//! Single-target dispatch hot path.
 //!
 //! [`Shard::start_single`] is the entry point for the vast majority of
 //! commands (any `Route::Local` or `Route::Single` — GET/SET/INCR/PING/

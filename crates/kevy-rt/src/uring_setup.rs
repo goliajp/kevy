@@ -1,4 +1,4 @@
-//! io_uring setup face split from `uring_reactor.rs` (500-LOC rule):
+//! io_uring setup face:
 //! ring capacities, the global availability probe, the per-shard
 //! ring builder the spawn site uses for the auto-mode epoll fallback,
 //! and the shard's pre-loop preparation.
@@ -83,11 +83,8 @@ impl<C: Commands> Shard<C> {
     }
 }
 
-/// SQ/CQ depth per-shard, raised to fix a cliff at 10,000 connections.
+/// SQ/CQ depth per shard, deep enough for 10,000 connections.
 pub(crate) const URING_ENTRIES: u32 = 2048;
-// The nap rung was removed (see the idle-ladder comment in `run_uring`).
-// URING_NAP_LIMIT / URING_NAP_MICROS / `uring_nap` are gone; spin →
-// park is the whole ladder now.
 pub(crate) const PBUF_SIZE: u32 = 16 * 1024;
 pub(crate) const PBUF_GROUP: u16 = 0;
 

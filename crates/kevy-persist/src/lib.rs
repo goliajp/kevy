@@ -153,7 +153,7 @@ pub use snapshot_write::{
 /// view reads through the `Arc<VlogFile>` pins captured at collect
 /// time) one value at a time, so serializer memory stays bounded and
 /// nothing is ever promoted into the hot map. SEG-backed stubs pass
-/// through AS STUBS: their data is truth in the segment directory, and
+/// through as stubs: their data is truth in the segment directory, and
 /// the consumers persist the reference, not the payload.
 ///
 /// Hosts implement it for their own aggregates (the embedded store

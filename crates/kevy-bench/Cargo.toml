@@ -11,14 +11,10 @@ readme = "README.md"
 homepage.workspace = true
 documentation = "https://docs.rs/kevy-bench"
 keywords = ["benchmark", "bench", "perf", "median", "kevy"]
-categories = ["development-tools::testing", "no-std"]
-# v6: published. The question this comment used to leave open — "reusable
-# enough as a standalone bench library?" — was answered by measurement
-# rather than taste: four published stones ship tests/perf_gate.rs and an
-# examples/bench_*.rs that import this crate, while `cargo package` drops a
-# path-only dev-dependency, so those crates arrive on crates.io carrying
-# source they cannot compile. A stone promises "any project could take
-# these"; that promise needs this harness on the registry.
+categories = ["development-tools::testing"]
+# Published because other published crates ship tests/perf_gate.rs and
+# examples/bench_*.rs that import it, and `cargo package` drops a path-only
+# dev-dependency.
 #
 # examples/ is excluded because it drives the very crates that depend on
 # this one (kevy-store, kevy-map, kevy-ring, …). Versioning those

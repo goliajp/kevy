@@ -2,11 +2,9 @@
 //! RESP write commands that reconstruct it (`BGREWRITEAOF`'s output), plus the
 //! shared multi-bulk frame writer / size estimator the live append path uses.
 //!
-//! Split out of `lib.rs` (the binary-snapshot format) to keep both files under
-//! the 500-LOC house cap. TTL is emitted as an absolute `PEXPIREAT` deadline
-//! so a replay reconstructs the original instant rather than
-//! re-anchoring to replay-time (re-anchoring silently extends every
-//! TTL by the key's age — a production incident class).
+//! TTL is emitted as an absolute `PEXPIREAT` deadline so a replay
+//! reconstructs the original instant rather than re-anchoring to
+//! replay-time (which would silently extend every TTL by the key's age).
 
 use crate::SNAPSHOT_BUF_CAP;
 use kevy_resp::ArgvView;
@@ -17,17 +15,6 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
-/// Write `src`'s state (a live `Store` or a frozen
-/// [`kevy_store::SnapshotView`]) to `path` as a sequence of mutating RESP
-/// commands prefixed with `crate::aof::AOF_MAGIC`; flush + fsync before
-/// returning. Returns `(keys, bytes)`. The magic header is consistent with
-/// `Aof::open`'s fresh-file behavior so BGREWRITEAOF-produced files replay
-/// the same way live-appended ones do.
-///
-/// `pub` (not just crate-internal) because the COW rewrite path calls it
-/// from a background thread: [`crate::Aof::begin_view_rewrite`] starts the
-/// tee, this serializes the frozen view to the temp file off-thread, and
-/// `finish_concurrent_rewrite` swaps it in.
 /// Write one command in the image's format: bare multibulk (v1) or a
 /// checksummed record envelope (v2).
 pub(crate) fn emit<W: Write, A: kevy_resp::ArgvView + ?Sized>(
@@ -56,7 +43,16 @@ fn noted_seg_stub(value: &kevy_store::Value, cold_seqs: &mut Vec<u32>) -> bool {
 
 /// Serialize `src`'s whole state to a fresh compacted AOF at `path`
 /// (fsynced): the rewrite image — always the v2 checksummed-record
-/// format. Returns the keys written and the file's size.
+/// format, prefixed with [`crate::AOF2_MAGIC`] like a fresh
+/// `Aof::open` file, so BGREWRITEAOF-produced files replay the same way
+/// live-appended ones do. `src` is a live `Store` or a frozen
+/// [`kevy_store::SnapshotView`]. Returns the keys written and the file's
+/// size.
+///
+/// The COW rewrite path calls it from a background thread:
+/// [`crate::Aof::begin_view_rewrite`] starts the tee, this serializes the
+/// frozen view to the temp file off-thread, and
+/// `finish_concurrent_rewrite` swaps it in.
 ///
 /// ```
 /// use kevy_store::{SetCondition, Store};
@@ -75,7 +71,6 @@ fn noted_seg_stub(value: &kevy_store::Value, cold_seqs: &mut Vec<u32>) -> bool {
 pub fn dump_aof<S: crate::SnapshotSource>(path: &Path, src: &S) -> io::Result<crate::RewriteStats> {
     // Drop-behind stride — a multi-GB image left dirty floods the page
     // cache into direct reclaim inside the server's own fault paths
-    // (5.2M pages scanned vs 6.6k without; the S5-E/F finding).
     const DROP_BEHIND: u64 = 64 << 20;
     let f = File::create(path)?;
     let mut w = BufWriter::with_capacity(SNAPSHOT_BUF_CAP, f);
@@ -182,7 +177,7 @@ pub(crate) fn write_hash_ttl_frames<W: Write, S: crate::SnapshotSource>(
 /// Emit one (or two, if TTL'd) RESP write commands that, when replayed,
 /// reconstruct `key`'s `value` and TTL exactly.
 ///
-/// C6: marked `#[cold]` — AOF rewrite only runs on `BGREWRITEAOF`
+/// Marked `#[cold]` — AOF rewrite only runs on `BGREWRITEAOF`
 /// or `auto-aof-rewrite-percentage`, never on the live write path.
 /// The full type-switch over `Value` variants is ~9 KB; pushing it
 /// off the hot iTLB pages around `start_command` is the point.
@@ -209,12 +204,12 @@ pub(crate) fn write_value_as_commands<W: Write>(
             ));
         }
         Value::Str(s) => write_verb_items(w, b"SET", key, 1, [s.to_vec()], fmt, scratch)?,
-        // L2: persist Int as the canonical ASCII bytes; replay's SET
+        // persist Int as the canonical ASCII bytes; replay's SET
         // auto-detects it back to Int via parse_canonical_i64.
         Value::Int(n) => {
             write_verb_items(w, b"SET", key, 1, [n.to_string().into_bytes()], fmt, scratch)?
         }
-        // L1: Arc-bulk serialises via the same SET argv path; replay picks
+        // Arc-bulk serialises via the same SET argv path; replay picks
         // ArcBulk again for > BULK_THRESHOLD bytes.
         Value::ArcBulk(a) => {
             write_verb_items(w, b"SET", key, 1, [a.as_ref().to_vec()], fmt, scratch)?
@@ -223,7 +218,7 @@ pub(crate) fn write_value_as_commands<W: Write>(
             let fv = h.iter().flat_map(|(f, v)| [f.to_vec(), v.to_vec()]);
             write_verb_items(w, b"HSET", key, 2, fv, fmt, scratch)?;
         }
-        // A.8: inline hash / list / zset rewrite to the same HSET / RPUSH
+        // inline hash / list / zset rewrite to the same HSET / RPUSH
         // / ZADD forms as their heap-backed twins; replay re-runs the
         // encoding switch so small values land inline again.
         Value::SmallHashInline(h) => {
@@ -254,7 +249,7 @@ pub(crate) fn write_value_as_commands<W: Write>(
         Value::SmallListInline(l) => {
             write_verb_items(w, b"RPUSH", key, 1, l.iter().map(<[u8]>::to_vec), fmt, scratch)?;
         }
-        // A.7 O5: inline-encoded set rewrites to the same SADD command form
+        // inline-encoded set rewrites to the same SADD command form
         // as the heap-backed `Value::Set`; replaying through the live SADD
         // handler re-runs the encoding switch (small → inline, big → KevySet).
         Value::Set(s) => {

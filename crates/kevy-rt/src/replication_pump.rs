@@ -1,8 +1,7 @@
 //! Per-iter producer pump that drains the per-shard
 //! [`kevy_replicate::source::ReplicationSource`] backlog into the
-//! output buffers of streaming replicas. Split out of
-//! [`crate::replication`] (which holds the accept + handshake state
-//! machine) so each file stays under the 500-LOC house rule.
+//! output buffers of streaming replicas ([`crate::replication`] holds the
+//! accept + handshake state machine).
 //!
 //! Called from [`crate::shard::Shard::run`] once per reactor iteration.
 //! Cost when replication is off = one `Option::is_none()` check; cost
@@ -154,17 +153,12 @@ impl<C: Commands> Shard<C> {
     /// forever — until the new history grows past it and the pump
     /// starts serving aliased frames. Both failure shapes die here.
     ///
-    /// The fence has no fresh-cursor exception. It used to ADOPT the
-    /// feed generation for a `0 / 0` cursor and stream from offset 0,
-    /// which reconstructs a replica only when the offset space has
-    /// covered the store's whole life. A generation bump breaks exactly
-    /// that: promotion — and an unclean boot with data
-    /// (`kevy_persist::feed_meta`) — restart the offsets at 0 while the
-    /// store keeps every key. The adopted cursor then sat at
-    /// `sent_offset == primary_next == 0`, read as exactly caught up,
-    /// and was shipped nothing while the 1 Hz heartbeat kept the link
-    /// `up` — keyspaces diverged in silence (the availgate
-    /// crash-failover convergence wedge).
+    /// The fence has no fresh-cursor exception: streaming a `0 / 0`
+    /// cursor from offset 0 reconstructs a replica only when the offset
+    /// space has covered the store's whole life, and a generation bump
+    /// (promotion, or an unclean boot with data — see
+    /// `kevy_persist::feed_meta`) restarts the offsets at 0 while the
+    /// store keeps every key.
     // LOC-WAIVER: per-iter replication pump body (gen fence +
     // backpressure gate + backlog window walk + resync arms) — one
     // protocol state machine.
@@ -199,12 +193,10 @@ impl<C: Commands> Shard<C> {
             return;
         }
         if sent_offset == primary_next {
-            return; // caught up — EXACTLY equal only. An offset AHEAD
+            return; // caught up — exactly equal only. An offset ahead
             // of this generation's history is a forked/foreign cursor
             // and must fall through to frames_from, whose Future arm
-            // ships a snapshot. The old `>=` shadowed that arm: the
-            // ahead cursor sat "caught up" with heartbeats flowing
-            // and never converged (the availgate failover wedge).
+            // ships a snapshot
         }
         let pending = self.replicas[idx].pending_out();
         if pending >= STREAMING_OUTPUT_CAP / 2 {
@@ -235,9 +227,8 @@ impl<C: Commands> Shard<C> {
                 // rejoining old primary carrying a forked suffix
                 // (writes taken after the failover). The contract:
                 // the fork is DISCARDED — full snapshot resync, same
-                // ship pipeline as TooOld. (Pre-failover this was
-                // treated as corruption and closed; an epoch-fenced
-                // world makes the ahead-replica case a legal state.)
+                // ship pipeline as TooOld. In an epoch-fenced cluster
+                // an ahead replica is a legal state, not corruption.
                 eprintln!(
                     "kevy: replica fd {} sent_offset {} > primary next {} — \
                      forked history (old primary rejoin); shipping snapshot",

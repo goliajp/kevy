@@ -1,6 +1,5 @@
 //! AOF replay path — turns a byte stream back into the command series
-//! that wrote it. Carved out of lib.rs to keep the production cap honest;
-//! the public re-export in lib.rs keeps the API surface unchanged.
+//! that wrote it, re-exported from the crate root.
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -16,12 +15,9 @@ pub use crate::replay_report::ReplayReport;
 ///
 /// Always emits a one-line summary to stderr when the file has any bytes,
 /// so operators can immediately see how many commands were replayed and
-/// how many bytes were dropped (truncated tail or parse error). A
-/// production incident once went unnoticed through a 70-day silent
-/// failure window because this summary was opt-in — making it
-/// always-on is cheap (one line per restart) and turns
-/// silent-empty-store from a multi-hour outage into a one-line log
-/// hit.
+/// how many bytes were dropped (truncated tail or parse error). It is
+/// always on — one line per restart — so an empty store after a restart
+/// is never silent.
 ///
 /// Three outcomes:
 ///
@@ -37,8 +33,8 @@ pub use crate::replay_report::ReplayReport;
 ///   preview of the bad region. Common cause: deploy pipeline wrote
 ///   non-kevy bytes (e.g. SSH stderr) into the AOF path.
 ///
-/// A missing file is treated as an empty log (returns Ok(()) silently,
-/// no log line).
+/// A missing file is treated as an empty log (returns an empty
+/// [`ReplayReport`] silently, no log line).
 ///
 /// Note: RESP has an *inline* form (space-separated tokens) for backward
 /// compatibility, so a stderr line like `Warning: Permanently added ...`
@@ -224,8 +220,8 @@ fn replay_v1_slice(
 /// a false accept needs a ~2⁻³² checksum collision AND a clean parse) and
 /// keep replaying. The skipped ranges come back in
 /// [`ReplayReport::resynced_ranges`]; `corrupt` stays true so the caller
-/// still alerts. A real incident dropped a 231 MB tail of well-formed
-/// frames over one bad record — this is the lane that gets them back.
+/// still alerts. A tail of well-formed frames behind one bad record is
+/// what this lane gets back.
 /// v1 files have no checksums to anchor on: they replay strictly here
 /// too (their first rewrite upgrades them into resync's world).
 ///
@@ -253,16 +249,6 @@ pub fn replay_aof_resync<F: FnMut(Argv)>(path: &Path, mut apply: F) -> io::Resul
     replay_with(path, true, false, Sink::Owned(&mut apply))
 }
 
-/// Byte length of the AOF at `path` up to and including the last
-/// **complete** RESP frame (after the magic header). Trailing bytes
-/// beyond it — a partial frame from a crash mid-append, or a zero-filled
-/// region from a crash with un-fsynced pages — are not replayable.
-/// [`crate::aof::Aof::open`] truncates the file to this before the first
-/// append, so new writes stay contiguous with the replayable prefix
-/// instead of landing behind the torn tail (where the next replay would
-/// stop and silently orphan them). Uses the same parser as
-/// [`replay_aof`], so the truncation point and the replay stop point can
-/// never disagree. A missing file is length 0.
 /// Which encoding the file at `path` speaks, by magic sniff. Only an
 /// exact `KEVYAOF2\n` head is V2; short, missing, or other files are V1
 /// (the lenient legacy path — an empty or stub file replays as nothing
@@ -307,8 +293,8 @@ fn stream_v2(
     let mut w = walk_v2(&mut r, magic.len() as u64, &mut apply)?;
     let corrupt = matches!(w.stop, ReplayStop::CorruptFrame(_));
     let mut ranges: Vec<(u64, u64)> = Vec::new();
-    // Any non-clean stop, not only the ones the walk calls corrupt — see
-    // `resync_on_a_non_clean_stop` above for why a torn tail is asked too.
+    // any non-clean stop, not only the ones the walk calls corrupt (see
+    // this function's doc for why a torn tail is asked too)
     if resync && !matches!(w.stop, ReplayStop::Clean) {
         crate::replay_resync::resync_fallback(path, &mut w, &mut apply, &mut ranges)?;
     }
@@ -332,7 +318,6 @@ fn stream_v2(
     })
 }
 
-/// The valid prefix's length and the zero tail after it (always 0 for v1).
 /// The replay's summary lines. `quiet_info` silences only the
 /// informational outcomes; the corrupt WARN always prints.
 fn log_v2_outcome(
@@ -361,6 +346,17 @@ fn log_v2_outcome(
     }
 }
 
+/// Byte length of the AOF at `path` up to and including the last
+/// **complete** RESP frame (after the magic header). Trailing bytes
+/// beyond it — a partial frame from a crash mid-append, or a zero-filled
+/// region from a crash with un-fsynced pages — are not replayable.
+/// [`crate::aof::Aof::open`] truncates the file to this before the first
+/// append, so new writes stay contiguous with the replayable prefix
+/// instead of landing behind the torn tail (where the next replay would
+/// stop and silently orphan them). Uses the same parser as
+/// [`replay_aof`], so the truncation point and the replay stop point can
+/// never disagree. A missing file is length 0.
+/// Returns the length and the zero tail after it (always 0 for v1).
 pub(crate) fn valid_prefix_len_of_file(path: &Path, resync: bool) -> io::Result<(u64, u64)> {
     // v2 streams (O(largest record) memory — the same walk replay does, so
     // the truncation point and the replay stop can never disagree). Under

@@ -123,7 +123,7 @@ pub enum Route {
     /// ```
     Gather(crate::MultiOp),
     /// zset/set algebra `*STORE` family: gather sources, combine
-    /// per [`crate::message::ZCombine`], materialize at `args[1]`.
+    /// per [`crate::ZCombine`], materialize at `args[1]`.
     ///
     /// ```
     /// # use kevy_rt::{Route, ZCombine};
@@ -263,7 +263,7 @@ pub enum Route {
     /// assert_eq!(route("RANDOMKEY"), Route::RandomKey);
     /// ```
     RandomKey,
-    /// `SUBSCRIBE` / `UNSUBSCRIBE` — connection-level (modifies this conn).
+    /// `SUBSCRIBE` — connection-level (modifies this conn).
     ///
     /// ```
     /// # use kevy_rt::{Route};

@@ -1,6 +1,5 @@
-//! Connection-lifecycle helpers split out of [`crate::shard`] so that
-//! file stays under the 500-LOC project ceiling. Still the same
-//! `impl Shard` — same private state, called from `run()` and the
+//! Connection-lifecycle helpers on the same `impl Shard` as
+//! [`crate::shard`] — same private state, called from `run()` and the
 //! conn-close paths in [`crate::inbox`].
 
 // Wakes and poller edits are advisory: a wake that does not land
@@ -41,10 +40,8 @@ impl<C: Commands> Shard<C> {
 
     /// Drain one listener's accept queue.
     ///
-    /// The selector is an enum rather than the `cluster: bool` it used to
-    /// be: there are three listeners now, and the unix one arrived after
-    /// the boolean did — which is how it ended up bound but never
-    /// accepted on this reactor for a whole release.
+    /// The selector names one of the three listeners (client TCP, cluster,
+    /// unix socket).
     pub(crate) fn accept_ready(&mut self, from: Accepted) -> io::Result<()> {
         let cluster = from == Accepted::Cluster;
         loop {

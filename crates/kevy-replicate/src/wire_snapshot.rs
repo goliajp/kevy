@@ -1,7 +1,6 @@
-//! Snapshot ship wire format — split out of [`crate::wire`]
-//! to keep that file under the 500-LOC project ceiling.
+//! Snapshot ship wire format, re-exported from [`crate::wire`].
 //!
-//! See `docs/snapshot.md` for the full spec. The primary sends:
+//! See `crates/kevy-replicate/docs/snapshot.md` for the full spec. The primary sends:
 //!
 //!   `+SNAPSHOT\r\n`
 //!   `$L1\r\n<L1 bytes>\r\n`  (chunk 1)
@@ -17,8 +16,7 @@ use crate::wire::{WireError, find_crlf, parse_decimal, push_u64};
 
 /// Per-chunk cap: a chunk's `$L\r\n` length must not exceed this.
 /// Replica drops the link if a chunk header reports a larger size.
-/// 64 KiB matches a typical TCP segment + keeps the per-chunk
-/// allocation modest. The primary may pick any chunk size from
+/// 64 KiB keeps the per-chunk allocation modest. The primary may pick any chunk size from
 /// `1` up to this.
 ///
 /// ```
@@ -32,9 +30,9 @@ use crate::wire::{WireError, find_crlf, parse_decimal, push_u64};
 /// ```
 pub const SNAPSHOT_CHUNK_MAX: usize = 64 * 1024;
 
-/// Maximum length of a snapshot control line (`+SNAPSHOT_END N\r\n`).
-/// 256 B is generous — the longest legal line is `+SNAPSHOT_END ` +
-/// 20 digits + `\r\n` = 38 B.
+/// Maximum length of a control line (`+SNAPSHOT_END N\r\n`,
+/// `+PING <gen> <offset>\r\n`). 256 B is generous — the longest legal
+/// line is `+PING ` + 20 digits + space + 20 digits + `\r\n` = 49 B.
 ///
 /// ```
 /// use kevy_replicate::wire::{SNAPSHOT_LINE_MAX, WireError, decode_snapshot_marker};
@@ -92,7 +90,7 @@ pub enum SnapshotMarker {
     /// token generations against the replica's last-seen upstream
     /// generation. A legacy one-number `+PING <next_offset>\r\n` line
     /// still decodes — `generation` reads as `0`, the "unknown" value
-    /// no real feed ever serves (feed generations start at 1).
+    /// no real feed ever serves (feed generations are never 0).
     ///
     /// ```
     /// use kevy_replicate::feed::FeedPosition;
@@ -174,7 +172,7 @@ pub fn encode_ping(tail: FeedPosition) -> Vec<u8> {
 
 /// Encode the replica→primary acknowledgment line:
 /// `REPLCONF ACK <offset>\r\n` — inline RESP, written back on the
-/// SAME replication connection (the pump drains it non-blocking).
+/// same replication connection (the pump drains it non-blocking).
 ///
 /// ```
 /// use kevy_replicate::wire::{decode_replconf_ack, encode_replconf_ack};
@@ -250,7 +248,7 @@ pub fn encode_snapshot_end(ack_offset: u64) -> Vec<u8> {
 /// - `Err(WireError::Truncated)` — buffer starts with `+` but the
 ///   `\r\n` terminator is not yet in the buffer.
 /// - `Err(WireError::BadEnvelope)` — buffer starts with `+` but the
-///   line is neither `+SNAPSHOT` nor `+SNAPSHOT_END <N>`, or the
+///   line is none of `+SNAPSHOT`, `+SNAPSHOT_END <N>` and `+PING …`, or the
 ///   line exceeds [`SNAPSHOT_LINE_MAX`].
 ///
 /// ```

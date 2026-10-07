@@ -1,7 +1,6 @@
-//! Bareset local-shard cancel/single-shot/re-arm
-//! cycle handlers. Split out of [`crate::uring_bigbulk`] so that file
-//! stays under the 500-LOC house rule; every method here is on the
-//! same `impl<C: Commands> Shard<C>`.
+//! Bare-SET local-shard cancel/single-shot/re-arm cycle handlers. Every
+//! method here is on the same `impl<C: Commands> Shard<C>` as
+//! [`crate::uring_bigbulk`].
 //!
 //! Flow per local-shard bare-`SET key <BIG>`:
 //!
@@ -130,10 +129,8 @@ impl<C: Commands> Shard<C> {
         // is gone" signal — `uring_on_recv` clears it on EVERY terminal
         // (cancel or not), and that terminal always precedes the -ENOENT
         // ack, so it is already false here. Treat it as the target side
-        // being done: waiting only on `target_canceled` wedged the conn
-        // forever in BareSetCancelling under a deep pipeline of big-arg
-        // SETs (captured: big_arg=true recv_armed=false, target_canceled
-        // never set).
+        // being done; waiting only on `target_canceled` would leave the
+        // conn in BareSetCancelling forever.
         let multishot_gone = !uc.recv_armed;
         let Some(state) = uc.pending_big_arg.as_mut() else {
             // The body completed via multishot slabs while the cancel

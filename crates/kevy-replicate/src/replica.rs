@@ -145,7 +145,7 @@ pub struct ReplicaClient {
     /// In this state, only chunk + end-marker bytes are valid; a
     /// `*2\r\n` (live frame envelope) returns
     /// [`ReplicaError::UnexpectedInSnapshot`] — interleaving live
-    /// frames inside a snapshot is forbidden (`docs/snapshot.md`).
+    /// frames inside a snapshot is forbidden (`crates/kevy-replicate/docs/snapshot.md`).
     pub(crate) in_snapshot: bool,
     /// `Some` on a Noise-protected link.
     pub(crate) noise: Option<crate::replica_secure::ClientNoise>,
@@ -155,7 +155,8 @@ impl ReplicaClient {
     /// Connect to `addr` with no continuity claim (generation 0),
     /// send `REPLICATE FROM 0 <from_offset> ID <replica_id>`, read
     /// the `+ACK <gen> <offset>` reply, and return a ready-to-iterate
-    /// client. Blocks until the handshake completes or 5 s pass.
+    /// client. Blocks until the handshake completes: the connect and the
+    /// `+ACK` read each wait up to 5 s, per address `addr` resolves to.
     /// Callers resuming with data from a prior session must use
     /// [`Self::connect_with`] and present that data's generation — a
     /// gen-0 claim with a nonzero offset makes the primary ship a

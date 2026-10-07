@@ -1,8 +1,6 @@
 //! Per-completion I/O handlers for the io_uring reactor: recv pump (with
 //! provided-buffer copy-out + dispatch), write progress, and the
-//! mark-closing teardown helper. Split out of [`crate::uring_reactor`] so
-//! that file stays under the 500-LOC house rule; every method here is on
-//! the same `impl<C: Commands> Shard<C>` and is only ever called from
+//! mark-closing teardown helper. Every method here is on the same `impl<C: Commands> Shard<C>` and is only ever called from
 //! `run_uring`.
 
 use crate::Commands;
@@ -18,7 +16,7 @@ use kevy_uring::{Completion, ProvidedBufRing};
 /// Threshold above which the tail `$<N>\r\n` header in a freshly-received
 /// chunk triggers an explicit `Vec::reserve` on the conn-input buffer. Set
 /// to the multishot recv slab size so big-arg ingress avoids the 0→16→32→
-/// 48→64K realloc storm on cold conns (identified by decomposition).
+/// 48→64K realloc storm on cold conns.
 const BIG_ARG_RESERVE_THRESHOLD: usize = 16 * 1024;
 
 /// Scan the tail of `buf` for a `$<digits>\r\n` bulk header and, if found
@@ -125,7 +123,7 @@ impl<C: Commands> Shard<C> {
     /// a prior partial frame is already buffered, recycle the slab, and
     /// re-arm if the SQE ended.
     ///
-    /// Two decomposition-driven restructurings shape this path:
+    /// Two choices shape this path:
     /// - **parse-from-slab** when `conn.input` is empty, the parser
     ///   borrows directly from `pbuf.bytes(bid, n)` and only the unparsed
     ///   suffix (rare — only on a partial trailing frame) is copied into

@@ -1,6 +1,5 @@
 //! One shard thread: pick the reactor, run it, and on the way out let the
-//! restore gate know this shard will not hold the others back. Split from
-//! `runtime_run.rs` for the 500-LOC house rule.
+//! restore gate know this shard will not hold the others back.
 
 use crate::Commands;
 use crate::shard::Shard;
@@ -48,11 +47,9 @@ pub(crate) fn reactor_choice(_recv_buffers: u16) -> (bool, bool) {
 ///
 /// Per-shard ring setup is attempted BEFORE committing to the
 /// io_uring path. The global probe proves one ring builds; N shards
-/// need N rings, and a late failure (ENOMEM under pressure) used to
-/// kill the shard thread and leave a half-dead server (found via
-/// GH-runner CI: blocking_cross_shard hangs). Auto mode now degrades
-/// that shard to epoll, loudly. A forced KEVY_IO_URING=1 keeps the
-/// old fail-loud contract.
+/// need N rings, and a late failure (ENOMEM under pressure) must not
+/// leave a half-dead server. Auto mode degrades that shard to epoll,
+/// loudly; a forced KEVY_IO_URING=1 fails loudly instead.
 pub(crate) fn run_shard_thread<C: Commands>(
     shard: Shard<C>,
     stop: Arc<AtomicBool>,

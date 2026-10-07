@@ -1,6 +1,4 @@
-//! Stream AOF-rewrite encoding — split from `rewrite_fmt.rs` when the
-//! seg-collection arms pushed it against the 500-LOC cap. The XADD /
-//! id-fixup / group reconstruction command stream for one stream value.
+//! Stream AOF-rewrite encoding: the XADD / id-fixup / group reconstruction command stream for one stream value.
 
 use crate::rewrite_fmt::emit;
 use kevy_resp::Argv;
@@ -150,9 +148,9 @@ fn xclaim_argv(
 
 /// Consumer-group section of a stream rewrite: `XGROUP CREATE … MKSTREAM`
 /// (MKSTREAM covers groups on a virgin empty stream), `XGROUP SETID …
-/// ENTRIESREAD n` when the read counter is known (its own frame, which a
-/// 6.4 reader skips and still has the group), one `XGROUP CREATECONSUMER`
-/// per known consumer (so a 6.4 reader has the consumers the internal
+/// ENTRIESREAD n` when the read counter is known (its own frame, which an
+/// older reader skips and still has the group), one `XGROUP CREATECONSUMER`
+/// per known consumer (so an older reader has the consumers the internal
 /// frames below would give it), one `XCLAIM … TIME t RETRYCOUNT n FORCE
 /// JUSTID` per live PEL row — full delivery_time/count fidelity, the same
 /// technique Redis's own AOF rewrite uses — then one internal

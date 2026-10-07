@@ -1,11 +1,8 @@
 //! The table catalog's own write hook.
 //!
-//! Split from the index hook because the two conditions differ: a table that
-//! declares columns and no index is legal, and its rows are as declared as
-//! any other. Hanging the representation off `IDX_NONEMPTY` made a
-//! convenience of implementation into a precondition of the feature — the
-//! rows silently kept the general form, and the end-to-end measurement read
-//! as "the packed row barely helps" when nothing had been packed at all.
+//! Separate from the index hook because the two conditions differ: a table
+//! that declares columns and no index is legal, and its rows are as declared
+//! as any other, so the representation does not hang off `IDX_NONEMPTY`.
 
 use kevy_store::Store;
 use kevy_store::packed_row::ColumnNames;
@@ -21,9 +18,8 @@ use crate::state::Ctx;
 /// costs one comparison per table and nothing else.
 ///
 /// Off unless `Store::set_packed_rows` is on. The conversion reads the row
-/// back and builds a buffer, so it is paid once per row — at its FIRST write,
-/// which for a bulk load is every row. That is where the cost shows, and it
-/// is measured on the load axis rather than argued about.
+/// back and builds a buffer, so it is paid once per row — at its first write,
+/// which for a bulk load is every row.
 pub(crate) fn on_write(ctx: &Ctx<'_>, store: &mut Store, key: &[u8]) {
     if !store.packed_rows_enabled() {
         return;

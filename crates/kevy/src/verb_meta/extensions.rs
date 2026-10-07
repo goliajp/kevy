@@ -11,7 +11,7 @@ use super::{VerbMeta, v};
 
 #[rustfmt::skip]
 pub(super) const ROWS: &[VerbMeta] = &[
-    // ---- index -----------------------------------------------------
+    // index
     v("IDX.ADVISE",  "index", 1,  RX, "The declarations refused queries have been asking for, most-refused first — each rendered as the command that would serve it.", "4.2.0", "IDX.ADVISE",
       "O(observed families); the refusal log is bounded (128 families, least-refused evicted) and cleared on every catalog install",
       "kevy-only: no Redis analogue — the refusal log turns 'no such index' into the declaration that would have served the query"),
@@ -42,7 +42,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("IDX.VERIFY",  "index", 2,  RX, "Verify an index. Scalar kinds re-read every held entry against its row and report entries/bytes/coerce_failures/duplicates/drift/checked/missing (both audit directions); agg/text/ann answer their own sizing vocabulary (rows|docs|vectors, bytes, ...) and carry no row-keyed audit.", "3.0.0", "IDX.VERIFY name",
       "O(N) per shard — every held entry is re-read against its row and re-coerced, which is the point: it makes index drift falsifiable rather than merely asserted",
       "kevy-only: no Redis analogue — RediSearch's index is asynchronously maintained and offers no consistency-verify verb"),
-    // ---- table -----------------------------------------------------
+    // table
     v("TABLE.DECLARE", "table", -9, WX, "Declare a relational table that compiles at declare time into named indexes (catalog mutation, sidecar-persisted).", "4.0.0", "TABLE.DECLARE name PREFIX prefix PK col COLUMN name i64|f64|str [COLUMN ...] [INDEX col range|unique [VALUES col ...] [GLOBAL [SPLIT AT v ...]]] [ORDERPATH name ON col [DESC] [THEN col [DESC]] ... [GLOBAL [SPLIT AT 0xhex ...]]] [WINDOW col SPAN n BUCKET n] [AUTODECLARE n]",
       "O(declaration size) at the call; each compiled index then backfills like IDX.CREATE (2048 rows per tick per shard). The engine gains no query planner: queries name the compiled paths (`<table>.<col>`, `<table>.<orderpath>`) explicitly",
       "kevy-only: nearest is CREATE TABLE in an RDBMS — but this is a declaration compiler, not a schema enforcer: a row with a missing column is a row with an absent field (NULL semantics), never an error, and no SQL executes at query time"),
@@ -64,7 +64,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("TABLE.VERIFY",  "table", 2,  RX, "Verify a table: each compiled index's full drift recheck plus a bounded column-type spot check over sampled rows.", "4.0.0", "TABLE.VERIFY name",
       "O(sum of compiled index entries) per shard for the drift recheck (the IDX.VERIFY discipline, composites re-derive their byte encoding) plus a bounded 64-row-per-shard column spot check through the no-promote peek",
       "kevy-only: nearest is a relational fsck; verify-not-enforce is the declarative fence"),
-    // ---- view ------------------------------------------------------
+    // view
     v("VIEW.CREATE", "view", -8, WX, "Declare a composed view over indexes with an ORDER BY (catalog mutation, sidecar-persisted).", "3.0.0", "VIEW.CREATE name QUERY tree ORDER BY index [DESC] [MODE virtual|materialized] [TOPK k] [VIA template] (tree = '( AND|OR|DIFF sub sub )' | 'index RANGE min max' | 'index EQ value')",
       "O(tree size) at the call. A materialized view builds lazily on the next tick (a full eval_tree plus an O(M log M) sort); a virtual view builds nothing, ever",
       "kevy-only: no Redis analogue. A view is neither a stored query nor a join — it is a named composition tree over declared indexes that stores membership and order only, never field values"),
@@ -89,7 +89,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("VIEW.VERIFY", "view", 2,  RX, "Verify a view and report member/byte statistics.", "3.0.0", "VIEW.VERIFY name",
       "materialized: O(M). virtual: O(sum over leaves of (log N + leaf range) + M) — a full fresh evaluation just to report cardinality, which is the one place a virtual view is the expensive one",
       "kevy-only"),
-    // ---- feed ------------------------------------------------------
+    // feed
     v("FEED.READ",   "feed", -4, RX, "Read change-feed frames from one shard past a generation/offset cursor.", "3.0.0", "FEED.READ shard generation offset [COUNT n] [PREFIX prefix ...]",
       "A single shard (the shard is an argument, not a fan-out). O(log B) to locate the start offset in the backlog plus O(count * frame size) to decode and re-encode. COUNT defaults to 256 and is hard-capped at 4096",
       "kevy-only: no clean Redis analogue. Keyspace notifications are fire-and-forget with no cursor and no replay; Redis Streams have cursors but are a stream you must dual-write to, not a feed over your existing keyspace; the replication backlog is what this is built on, but Redis exposes it only to replicas. kevy is deliberately not a broker: no consumer groups, no server-side positions, no global cross-shard order"),
@@ -99,7 +99,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("FEED.TAIL",   "feed", 2,  RX, "Return a shard's current feed generation and next offset.", "3.0.0", "FEED.TAIL shard",
       "O(1) on a single shard",
       "kevy-only: nearest is INFO replication's master_repl_offset, which is not a resumable per-shard CDC cursor"),
-    // ---- migration -------------------------------------------------
+    // migration
     v("PREFIX.STATS", "migration", 2, RX, "Report key-count and byte statistics for a key prefix.", "3.0.0", "PREFIX.STATS prefix",
       "O(keys on the shard) — a full keyspace walk on every shard; the prefix cannot be precomputed",
       "kevy-only: nearest is INFO keyspace's db0:keys=N,expires=M — the same two counters, but whole-DB and O(1) off a counter, where ours is per-prefix and therefore O(keyspace)"),

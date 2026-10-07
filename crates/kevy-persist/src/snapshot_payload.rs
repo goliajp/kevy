@@ -2,9 +2,7 @@
 //!
 //! Each `write_*_payload` helper emits one type variant's body
 //! (already preceded by the record's op-code + ttl + key by
-//! `crate::write_entry`). Split out of `crate::lib` to keep that
-//! file under the 500-LOC house cap; the wire format itself is
-//! unchanged.
+//! `crate::write_entry`).
 //!
 //! The snapshot wire format is encoding-agnostic for the inline /
 //! heap pair — `Value::Set(Arc<KevySet>)` and
@@ -99,7 +97,7 @@ pub(crate) fn write_set_payload<W: Write>(w: &mut W, set: &kevy_store::SetData) 
     Ok(())
 }
 
-/// A.7 O5: inline-encoded set payload — same OP_SET wire shape as
+/// Inline-encoded set payload — same OP_SET wire shape as
 /// [`write_set_payload`], sourced from the packed inline buffer.
 pub(crate) fn write_small_set_payload<W: Write>(
     w: &mut W,
@@ -112,7 +110,7 @@ pub(crate) fn write_small_set_payload<W: Write>(
     Ok(())
 }
 
-/// A.8: inline hash payload — same OP_HASH wire shape as
+/// Inline hash payload — same OP_HASH wire shape as
 /// [`write_hash_payload`].
 pub(crate) fn write_small_hash_payload<W: Write>(
     w: &mut W,
@@ -126,7 +124,7 @@ pub(crate) fn write_small_hash_payload<W: Write>(
     Ok(())
 }
 
-/// A.8: inline list payload — same OP_LIST wire shape as
+/// Inline list payload — same OP_LIST wire shape as
 /// [`write_list_payload`].
 pub(crate) fn write_small_list_payload<W: Write>(
     w: &mut W,
@@ -139,7 +137,7 @@ pub(crate) fn write_small_list_payload<W: Write>(
     Ok(())
 }
 
-/// A.8: inline zset payload — same OP_ZSET wire shape as
+/// Inline zset payload — same OP_ZSET wire shape as
 /// [`write_zset_payload`].
 pub(crate) fn write_small_zset_payload<W: Write>(
     w: &mut W,

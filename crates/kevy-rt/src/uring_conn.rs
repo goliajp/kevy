@@ -1,6 +1,5 @@
 //! io_uring per-connection / park state — the byte buffers and flags whose
-//! addresses in-flight SQEs point at. Split from [`crate::uring_reactor`]
-//! to keep that file under the 500-LOC house rule.
+//! addresses in-flight SQEs point at.
 
 use kevy_uring::{Iovec, KernelTimespec};
 use std::sync::Arc;
@@ -27,13 +26,9 @@ use std::sync::Arc;
 ///    routing, same AOF, same reply emission.
 ///
 /// Eliminates the conn.input realloc storm. The final `Arc::from(&[u8])`
-/// memcpy at SET adoption remains (the handlers take borrowed slices)
-/// — a lever to revisit once frame stitching is proven. The
-/// originally-shipped bare-SET zero-copy adoption was retired
-/// because it bypassed cross-shard routing (`self.store.set` writes
-/// directly to the connection's owning shard rather than the key's
-/// owning shard — a silent data-loss bug on multi-shard setups when
-/// the key hashes off-shard).
+/// memcpy at SET adoption remains (the handlers take borrowed slices).
+/// A bare SET on a key this shard owns uses the `BareSet*` states
+/// instead, which read the body straight into the value.
 ///
 /// Variants supported (last bulk must be the big one):
 /// - `SET key <BIG>` (plain 3-arg)
@@ -230,7 +225,7 @@ pub(crate) struct UringConn {
     /// completion (full body + CRLF received) or on connection close.
     /// See [`BigArgState`] for the full state machine.
     pub(crate) pending_big_arg: Option<Box<BigArgState>>,
-    /// S2 Always reply gate: `Some(w)` = this conn's pending output
+    /// `always`-fsync reply gate: `Some(w)` = this conn's pending output
     /// answers writes queued up to record-watermark `w`, and must not
     /// be swapped into a write SQE until the shard's fsync-proven
     /// durable watermark reaches `w` (see `uring_aof`).
@@ -280,6 +275,14 @@ pub(crate) struct ParkState {
 }
 
 impl<C: crate::Commands> crate::shard::Shard<C> {
+    /// Install the connections other shards passed here since the last drain.
+    #[cold]
+    pub(crate) fn install_adopted_uring(&mut self, io: &mut kevy_map::KevyMap<u64, UringConn>) {
+        for (sock, unix) in self.balance.take_adopted() {
+            self.install_accepted(io, sock, false, unix);
+        }
+    }
+
     /// Take a freshly accepted socket into the shard: give it an id, a
     /// [`Conn`], a [`UringConn`], and a place in the arm queue.
     ///
@@ -290,14 +293,6 @@ impl<C: crate::Commands> crate::shard::Shard<C> {
     /// conn with no state and drops it.
     ///
     /// `is_unix` skips `TCP_NODELAY`, which AF_UNIX does not have.
-    /// Install the connections other shards passed here since the last drain.
-    #[cold]
-    pub(crate) fn install_adopted_uring(&mut self, io: &mut kevy_map::KevyMap<u64, UringConn>) {
-        for (sock, unix) in self.balance.take_adopted() {
-            self.install_accepted(io, sock, false, unix);
-        }
-    }
-
     pub(crate) fn install_accepted(
         &mut self,
         io: &mut kevy_map::KevyMap<u64, UringConn>,

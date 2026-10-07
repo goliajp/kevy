@@ -1,70 +1,27 @@
-//! Background-I/O thread — the orthodox valkey `bio.c` model in pure Rust.
+//! Background-I/O thread: frees heavy values off the reactor cores, the
+//! same job valkey's `bio.c` / `lazyfree.c` does.
 //!
-//! **Why this exists**:
-//!
-//! The 10 KB SET tail max sat at 130-160 ms, isolated by
-//! decomposition to the
-//! synchronous `Drop` of overwritten `Value::ArcBulk(Arc<[u8]>)` — when the
-//! Arc refcount hits zero, `Box::<[u8]>::drop` of a 10 KB jemalloc large-class
-//! slot can stall on `madvise`/`munmap` for tens to hundreds of microseconds
-//! (worst-case milliseconds when the slab consolidates). valkey solves this
-//! identically via `lazyfree.c` — the dict overwrite enqueues the old
-//! `robj` to a bio thread instead of `free()`-ing inline.
-//!
-//! An earlier attempt (reverted) tried
-//! deferring drops to a per-shard `pending_drops: Vec<Value>` drained after
-//! `flush_conn`. Measured finding: that's WORSE (p999 +144 µs / 1 spike 64 ms),
-//! because single-threaded deferred bunching converts the steady-state inline
-//! drop into a periodic batched-drop stall *bigger* than the inlines it
-//! replaced. The lesson is the same one valkey's lazyfree authors learned:
-//! deferral without a separate thread carrying the work away is just a
-//! rescheduling of the same critical-section cost. A real bio thread
-//! actually removes the free from the reactor core's CPU budget.
-//!
-//! **Architecture** (B2 from the RFC table — single global thread, MPSC
-//! `std::sync::mpsc`, work-item enum extensible to BGSAVE/BGREWRITEAOF
-//! migration later):
+//! Dropping an overwritten large value (a multi-KB `Value::ArcBulk`, a big
+//! collection) can stall in the allocator's `madvise`/`munmap` for tens of
+//! microseconds to milliseconds. Deferring the drop on the same thread only
+//! batches that cost into a bigger periodic stall; a separate thread takes
+//! it off the reactor's CPU budget.
 //!
 //! - One global thread for the whole `Runtime`, spawned in
-//!   [`crate::Runtime::run`] BEFORE shards (so a shard's first overwrite
-//!   already has a live consumer).
-//! - `std::sync::mpsc::Sender<BioWork>` is `Clone + Send`; each shard
-//!   gets a clone, then installs it on its `Store` via
-//!   [`kevy_store::Store::set_bio_drop_sender`].
-//! - The store's overwrite hot paths
-//!   ([`kevy_store::Store::set_value_no_evict`] and the `maxmemory > 0`
-//!   eviction-aware [`kevy_store::Store::set_value`]) take the old
-//!   `Value` and `try_send` it to the bio thread when
-//!   [`kevy_store::Value::is_heap_heavy`] is true. On a closed channel
-//!   (bio thread joined → channel dropped — shouldn't happen mid-run)
-//!   the value falls back to inline drop, preserving correctness.
-//! - **Shutdown**: when [`crate::Runtime::run`] returns, the held
-//!   `bio_send` field on the runtime is dropped. Once every cloned
-//!   sender on every shard's `Store` is also dropped (shards joined),
-//!   the channel closes, `recv()` returns `Err`, and the bio thread
-//!   exits cleanly. The `JoinHandle` is `join()`-ed inside
-//!   `Runtime::run` so the process doesn't exit while a free is in
-//!   flight (correctness for `madvise` returning the page to the
-//!   kernel before the process state is torn down).
+//!   [`crate::Runtime::run`] before the shards, so a shard's first
+//!   overwrite already has a live consumer.
+//! - Each shard installs a clone of the sender on its `Store` via
+//!   [`kevy_store::Store::set_bio_drop_sender`]. The store's overwrite
+//!   paths collect values for which [`kevy_store::Value::is_heap_heavy`]
+//!   is true, and the reactor sends the batch once per loop iteration
+//!   (`Store::flush_pending_drops`). On a closed channel the values drop
+//!   inline.
+//! - Shutdown: once the runtime's sender and every shard's clone are
+//!   dropped, the channel closes, `recv()` returns `Err` and the thread
+//!   exits. `Runtime::run` joins it, so the process does not exit while a
+//!   free is in flight.
 //!
-//! **Channel shape extension**: today the channel carries
-//! `Vec<Box<kevy_store::Value>>` (batch-send model — one mpsc
-//! send per shard-flush, amortising the per-send atomic + cross-
-//! thread cacheline cost across N drops). The follow-up uses are
-//! wired by promoting this to a `BioWork` enum here; the per-shard
-//! `BioSender` clone is already in place. Candidates:
-//! - `Save { view, snap_path, … }` — migrate `start_bg_save` off the
-//!   per-shard `PersistWorker` mpsc onto this thread to consolidate
-//!   resource use (the orthodox valkey model: one bio thread total).
-//! - `RewriteAof { view, tmp }` — same migration for BGREWRITEAOF.
-//! - `Fsync { aof_path }` — `appendfsync=always` durability without
-//!   stalling the reactor on the `fdatasync` syscall.
-//!
-//! **CPU**: bio thread blocks on `recv()` — zero idle CPU. Each item is
-//! the typical Linux `free()` of a ≤ 10s-KB Box, which the OS may or
-//! may not return to the kernel (madvise) — single-digit µs amortised
-//! per drop in steady state; the spike-killing property comes from
-//! moving the wait OFF the reactor core.
+//! The thread blocks on `recv()`, so it costs no idle CPU.
 
 use kevy_store::{BioDropSender, Value};
 use std::sync::mpsc;
@@ -74,22 +31,9 @@ use std::thread;
 /// `Runtime::run` holds both: the sender is cloned into every shard's
 /// `Store` via [`kevy_store::Store::set_bio_drop_sender`]; the handle
 /// is `join()`-ed after the shard threads exit so the process doesn't
-/// tear down while a free is still in flight.
-///
-/// **Channel shape**: the sender carries `Vec<Value>` — a batch
-/// of heavy values produced by one shard since its last flush
-/// (batch-send model). The reactor calls
-/// `Store::flush_pending_drops` at the end of every iter to push the
-/// batch; the bio thread iterates the Vec and drops each `Box<Value>`.
-/// Future extensions — `BGSAVE`/`BGREWRITEAOF` migration off
-/// `PersistWorker`, `Fsync` off-thread for `appendfsync=always` — will
-/// replace this with a `BioWork` enum carrying both `DropBatch(Vec<…>)`
-/// and a `Save{…}` variant; the `BioDropSender` type alias on
-/// `kevy-store` will then re-shape to `Sender<BioWork>`. Those
-/// follow-ups share the
-/// same single-thread B2 topology, so the call-site plumbing established
-/// here (sender clone per shard, drop-on-shutdown channel close, join
-/// on the held handle) is reused unchanged.
+/// tear down while a free is still in flight. The channel carries
+/// `Vec<Value>`: one batch of heavy values per shard flush, so the
+/// per-send cost is paid once per batch.
 pub(crate) fn spawn() -> (BioDropSender, thread::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel::<Vec<Value>>();
     let handle = thread::Builder::new()

@@ -213,10 +213,9 @@ fn emit_line(line: &Line, pairs: &[CanonicalPair], emitted: &mut [bool], out: &m
 }
 
 // Canonical schema → TOML pairs live in [`crate::emit`], shared with
-// the fixed template so the two serializers can't drift (a fuzz run
-// once found six sections existing in neither list).
+// the fixed template so the two serializers can't drift.
 
-// ───────────── line classification ─────────────
+// line classification
 
 /// The line's kind, or `None` when it opens an array it does not close.
 fn classify_line(

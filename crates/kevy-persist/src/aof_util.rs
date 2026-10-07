@@ -1,6 +1,5 @@
 //! File-level AOF utilities — the quarantine copy, the fresh rewrite
-//! base, and the rewrite temp path. Split from `aof.rs` for the 500-LOC
-//! house rule; behaviour unchanged.
+//! base, and the rewrite temp path.
 
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom};
@@ -73,8 +72,7 @@ pub(crate) fn settle_tail(
 /// appends stay contiguous with the replayable prefix (Redis
 /// `aof-load-truncated`) — but FIRST copy the dropped region
 /// aside: after a corrupt frame MID-file the region is mostly
-/// well-formed frames (a real incident dropped 231 MB over a
-/// few-KB bad frame), and the forensic copy is the only way to
+/// well-formed frames, and the forensic copy is the only way to
 /// ever get them back.
 pub(crate) fn repair_tail(
     path: &Path,

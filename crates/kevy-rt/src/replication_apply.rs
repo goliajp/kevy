@@ -3,13 +3,13 @@
 //! `Store`. The runner thread runs blocking
 //! `kevy_replicate::replica::ReplicaClient::next_event` reads and
 //! drops each event into the per-shard [`crate::ReplicaInboxSender`];
-//! once per reactor tick, [`Shard::drain_replica_inbox`] empties the
+//! on every reactor loop iteration, [`Shard::drain_replica_inbox`] empties the
 //! channel and applies each event on the reactor's own thread (so
 //! the `Store` is touched only by its owner, never cross-thread).
 //!
 //! Snapshot path: accumulates [`ReplicaApply::SnapshotChunk`] bytes
 //! in `Shard.replica_snapshot_buf` until [`ReplicaApply::SnapshotEnd`]
-//! arrives, then hands the buffer to `kevy_persist::load_snapshot_from`
+//! arrives, then hands the buffer to `kevy_persist::load_snapshot_with_aux`
 //! → the local `Store` is replaced.
 //!
 //! Live-frame path: each [`ReplicaApply::Frame`] runs through
@@ -29,8 +29,8 @@ use crate::shard::Shard;
 
 impl<C: Commands> Shard<C> {
     /// Drain every pending replica-runner event for this shard,
-    /// applying each on the reactor thread. Called from the per-tick
-    /// housekeeping branch alongside [`Self::tick_persist`]. No-op
+    /// applying each on the reactor thread. Called on every reactor loop
+    /// iteration. No-op
     /// (one `Option::is_none` check) when this shard isn't running
     /// as a replica.
     pub(crate) fn drain_replica_inbox(&mut self) {
@@ -39,13 +39,10 @@ impl<C: Commands> Shard<C> {
         };
         // The wake contract says every send raises this flag, so a
         // lowered flag means an empty channel — return before touching
-        // it. This line is load-bearing for throughput, not style: the
-        // reactor calls this every iteration, and the unconditional
-        // body (one Vec allocation + an idle mpsc probe, millions of
-        // times a second across shards) took 27 % of ALL L1 misses in
-        // a sadd A/B — the channel-state atomics of the eight shards
-        // sat densely packed on shared cache lines and ping-ponged
-        // profiled at 27% of ALL L1 misses before the gate existed.
+        // it. The reactor calls this every iteration, so the
+        // unconditional body (one Vec allocation + an idle mpsc probe,
+        // on channel atomics packed onto shared cache lines) would cost
+        // throughput.
         if !inbox.signal.wake_pending.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
@@ -112,9 +109,8 @@ impl<C: Commands> Shard<C> {
     }
 
     /// Replace the local keyspace with a shipped snapshot and jump the
-    /// apply position to its `ack_offset`. Split out of
-    /// [`Self::apply_replica_event`] to keep that dispatcher under the
-    /// house fn-length rule.
+    /// apply position to its `ack_offset`. Called from
+    /// [`Self::apply_replica_event`].
     fn apply_snapshot_end(&mut self, ack_offset: u64, routed: bool) {
         let buf = std::mem::take(&mut self.replica_snapshot_buf);
         // A snapshot ship REPLACES local state, it does not merge into

@@ -1,8 +1,6 @@
 //! Multi-target route builders — translate a multi-shard [`crate::Route`] into
 //! the `(targets, aggregator)` pair that [`crate::exec`] dispatches and folds.
-//!
-//! Split out of `exec.rs` so that file stays under the 500-LOC house rule.
-//! Everything here is still on the same `impl<C: Commands> Shard<C>`.
+//! Same `impl<C: Commands> Shard<C>` as `exec.rs`.
 
 use crate::Commands;
 use crate::Route;
@@ -288,10 +286,9 @@ impl<C: Commands> Shard<C> {
         (targets, Agg::Gather { op: MultiOp::ZInterCard, limit, keys, got: HashMap::new() })
     }
 
-    /// Fan a key-collection out to every shard — KEYS, and only KEYS now.
-    /// SCAN pages one shard at a time through its own builder, and RANDOMKEY
-    /// draws one weighted candidate per shard; the KeyShape enum this used to
-    /// dispatch on retired with them.
+    /// Fan a key-collection out to every shard — KEYS only. SCAN pages one
+    /// shard at a time through its own builder, and RANDOMKEY draws one
+    /// weighted candidate per shard.
     fn fanout_keys(&self, pat: Option<Vec<u8>>) -> (Vec<(usize, Op)>, Agg) {
         let targets = (0..self.nshards).map(|s| (s, Op::CollectKeys(pat.clone(), None))).collect();
         (targets, Agg::Keys { acc: Vec::new() })

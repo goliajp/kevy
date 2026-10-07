@@ -99,7 +99,8 @@ pub use search::{ScoreRanges, neighbor_ranges, neighbor_score_ranges};
 
 /// Encode `(longitude, latitude)` as the 52-bit interleaved geohash
 /// stored as a ZSet score. Returns `None` if either coordinate is out
-/// of WGS84 range. The score is a non-negative integer ≤ 2⁵² so its
+/// of the Web Mercator range geohash scores cover (latitude ±85.05°).
+/// The score is a non-negative integer ≤ 2⁵² so its
 /// f64 representation is exact (within the 53-bit f64 mantissa).
 ///
 /// Bit layout matches Redis: latitude bits at even positions
@@ -120,7 +121,7 @@ pub use search::{ScoreRanges, neighbor_ranges, neighbor_score_ranges};
 ///
 /// ```
 /// use kevy_geo::encode_score;
-/// assert!(encode_score(0.0, 86.0).is_none(), "beyond the WGS84 latitude");
+/// assert!(encode_score(0.0, 86.0).is_none(), "beyond the Mercator latitude");
 /// assert!(encode_score(181.0, 0.0).is_none());
 /// assert!(encode_score(f64::NAN, 0.0).is_none());
 /// assert!(encode_score(0.0, f64::INFINITY).is_none());
@@ -141,7 +142,7 @@ pub fn encode_score(lon: f64, lat: f64) -> Option<f64> {
 
 /// Inverse of [`encode_score`]: decode a ZSet score back to the
 /// `(longitude, latitude)` *centre* of its geohash cell. Out-of-range
-/// scores saturate to the WGS84 bounds rather than producing garbage.
+/// scores saturate to the Mercator bounds rather than producing garbage.
 ///
 /// # Examples
 ///
@@ -172,10 +173,11 @@ pub fn decode_score(score: f64) -> (f64, f64) {
 /// Great-circle distance in metres between two `(longitude, latitude)`
 /// points on the WGS84 sphere (mean radius — matches Redis). Returns
 /// `0.0` if the inputs are equal.
+///
 /// # Examples
 ///
-/// The Sicily fixture the cross-engine differential uses — Palermo to
-/// Catania, the same pair `GEODIST` is checked against.
+/// The Sicily fixture — Palermo to Catania, the pair Redis's `GEODIST`
+/// documentation uses.
 ///
 /// ```
 /// let d = kevy_geo::haversine_meters(13.361_389, 38.115_556, 15.087_269, 37.502_669);
@@ -211,9 +213,10 @@ pub fn haversine_meters(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> f64 {
 
 /// Encode `(lon, lat)` as the 11-character base32 geohash string Redis
 /// returns from `GEOHASH`. Uses the **standard** lat range [-90, 90]
-/// (NOT the WGS84 ±85.05 range used for the score). The high 55 bits
-/// of a step-26 standard-range encoding are emitted in 5-bit groups;
-/// the low 3 bits of the 11th char are always zero (52 ÷ 5 = 10 r 2).
+/// (not the Mercator ±85.05 range used for the score). The high 50 of
+/// the 52 bits of a step-26 standard-range encoding fill the first 10
+/// characters in 5-bit groups; the 11th character is always `'0'`, as
+/// Redis pads it.
 ///
 /// # Examples
 ///
@@ -224,9 +227,7 @@ pub fn haversine_meters(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> f64 {
 /// assert_eq!(&h, b"sqc8b49rny0");
 /// ```
 ///
-/// The eleventh character is always a zero-padded group — 52 bits do not
-/// divide into eleven groups of five — so every hash this returns ends in
-/// a character from the low half of the alphabet:
+/// The eleventh character is always the padding `'0'`:
 ///
 /// ```
 /// for (lon, lat) in [(0.0, 0.0), (-180.0, -90.0), (179.9, 89.9)] {
@@ -341,43 +342,19 @@ fn score_to_bits(score: f64) -> u64 {
     n.min(max)
 }
 
-// ───────────── neighbor score ranges ─────────────
-
-/// Compute up to 9 ZSet-score ranges (closed-inclusive `(min, max)` as
-/// f64-encoded 52-bit integers) that cover **at least** the disc of
-/// `radius_m` metres around `(lon, lat)`. Each range maps a step-`k`
-/// geohash cell to its contiguous score interval in the step-26 layout.
-///
-/// Returns the ranges sorted by `min`, with adjacent ranges merged so
-/// the caller can iterate them as `ZRANGEBYSCORE` queries without
-/// redundant work. The set over-approximates the circle by at most one
-/// cell width — callers MUST filter by exact distance afterwards.
-///
-/// Returns a single all-key range `(0, 2⁵² − 1)` when the radius is
-/// large enough to span the globe or the centre is invalid.
-// similar_names (ilat/ilon, dlat/dlon): the lat/lon pairing is the geo
-// domain's standard vocabulary; renaming would hurt, not help.
 #[cfg(test)]
 mod tests {
     use super::*;
 
     // Reference values produced by valkey 9.1 + redis 7.4 (both agree) for
-    // the canonical Sicily fixture. Regression guards for the two geo
-    // encoding bugs the cross-engine differential (`bench/compat3.sh`)
-    // caught: GEOHASH 11th-char padding and GEOPOS cell-midpoint rounding.
+    // the canonical Sicily fixture: GEOHASH 11th-char padding and GEOPOS
+    // cell-midpoint rounding.
     const PALERMO: (f64, f64) = (13.361_389, 38.115_556);
     const CATANIA: (f64, f64) = (15.087_269, 37.502_669);
 
-    // `neighbor_score_ranges` had no test at all. A per-region coverage
-    // reading found every one of this crate's four
-    // never-executed regions inside it, which is what a public function
-    // with zero direct coverage looks like from the outside: exercised
-    // through the GEO commands, never at its own edges.
-
     /// A radius past the Mercator span collapses the step to 1, and the
     /// function answers with the whole keyspace rather than nine cells.
-    /// Reaching that branch needs `radius_m >= MERCATOR_MAX`, which no
-    /// caller had ever passed.
+    /// Reaching that branch needs `radius_m >= MERCATOR_MAX`.
     #[test]
     fn a_radius_larger_than_the_world_returns_the_whole_range() {
         let whole = (0.0, (1u64 << 52) as f64 - 1.0);
@@ -393,7 +370,7 @@ mod tests {
 
     /// Near the latitude limit the 3x3 neighbourhood runs off the top of
     /// the grid, and those cells are skipped rather than wrapped —
-    /// longitude wraps, latitude does not. Nothing had exercised the skip.
+    /// longitude wraps, latitude does not.
     #[test]
     fn cells_past_the_latitude_limit_are_skipped_not_wrapped() {
         let polar = neighbor_score_ranges(0.0, GEO_LAT_MAX - 0.000_01, 100.0);

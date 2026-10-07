@@ -1,7 +1,6 @@
-//! The queued-append half of [`Aof`] (RFC v3-aof-offload S1) — the
-//! driver-facing drain API plus the honest synchronous fallback the
-//! structural entry points call. Split from `aof.rs` at the 500-LOC
-//! line; the mode's contract lives on the `queue` field's doc.
+//! The queued-append half of [`Aof`] — the driver-facing drain API plus
+//! the synchronous fallback the structural entry points call. The mode's
+//! contract lives on the `queue` field's doc.
 
 use std::io::{self, Write};
 use std::time::Instant;
@@ -33,7 +32,7 @@ impl Aof {
         Some((at, chunk))
     }
 
-    /// S2 reply-gate watermark: how many records have ever been queued.
+    /// `always` reply-gate watermark: how many records have ever been queued.
     /// Monotone for the life of this log (never resets on rewrite), so
     /// the driver can compare it against its fsync-proven durable
     /// watermark without wedging held replies across a file swap.
@@ -89,7 +88,7 @@ impl Aof {
     }
 
     /// A cloned handle to the live log file (the writer-thread lane's
-    /// target — S3). The clone shares the O_APPEND file description,
+    /// target). The clone shares the O_APPEND file description,
     /// so the thread's sequential `write_all`s land exactly where the
     /// synchronous path's would; after a rewrite swap the caller must
     /// hand the lane a FRESH clone (the old one points at the

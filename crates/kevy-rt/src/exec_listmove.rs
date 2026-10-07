@@ -1,15 +1,10 @@
-//! `RPOPLPUSH` / `LMOVE` / `BRPOPLPUSH` across shards.
+//! `RPOPLPUSH` / `LMOVE` / `BRPOPLPUSH` / `BLMOVE` across shards.
 //!
 //! The source and the destination are different keys, so on a
-//! thread-per-core server they routinely live on different cores. Until
-//! this module existed, these verbs fell through the router's catch-all
-//! (`Route::Single(1)`, "hash args[1]") and executed entirely on the
-//! SOURCE's shard — including the push. The element was written into a
-//! keyspace nobody would ever look in, while the command returned the moved
-//! value, so the caller believed it had worked. On an 8-shard server 11 of
-//! 12 moves lost the element. The store layer knew: `list_ops.rs` said the
-//! helpers "operate on whatever the local `Store` holds for `dst`" and left
-//! the orchestrator as "a later runtime concern". This is that concern.
+//! thread-per-core server they routinely live on different cores. The pop
+//! must run on the source's shard and the push on the destination's;
+//! pushing on the source's shard would write the element into a keyspace
+//! no reader of the destination looks in.
 //!
 //! Same-shard pairs take one atomic Op and behave exactly as Redis does.
 //! Cross-shard pairs run Take → Push, with a Restore step that fires only if
@@ -346,10 +341,8 @@ impl<C: Commands> Shard<C> {
     /// One `LPOP` / `RPOP` effect record. The pushed half is logged by
     /// [`Self::log_list_push`] on whichever shard actually took the element.
     pub(crate) fn log_list_pop(&mut self, key: &[u8], from_left: bool) {
-        // Built whenever there is anywhere for it to go. Gating on the
-        // AOF alone meant a replication-only deployment (AOF off) never
-        // produced the record at all, so the move reached neither disk
-        // nor replica.
+        // built whenever there is anywhere for it to go: a
+        // replication-only deployment (AOF off) needs it too
         if self.aof.is_some() || self.replicate.is_some() {
             let mut c = kevy_resp::Argv::with_capacity(2, 0);
             c.push(if from_left { b"LPOP" } else { b"RPOP" });
@@ -386,7 +379,7 @@ impl<C: Commands> Shard<C> {
         self.notify_keyspace_event(event, key);
     }
 
-    /// `Op::ListMoveTake` — split out of `exec_op` for the LOC ceiling.
+    /// `Op::ListMoveTake`.
     pub(crate) fn op_list_move_take(&mut self, key: &[u8], from_left: bool) -> Part {
         // Step 1 of the cross-shard move: pop one element. The
         // destination is not touched until the element is in hand, so
@@ -407,7 +400,7 @@ impl<C: Commands> Shard<C> {
         }
     }
 
-    /// `Op::ListMovePush` — split out of `exec_op` for the LOC ceiling.
+    /// `Op::ListMovePush`.
     pub(crate) fn op_list_move_push(&mut self, key: &[u8], value: Vec<u8>, to_left: bool) -> Part {
         // Step 2. A destination that exists and is not a list refuses
         // the element and hands it back — the orchestrator restores it
@@ -428,7 +421,7 @@ impl<C: Commands> Shard<C> {
         }
     }
 
-    /// `Op::ListMoveRestore` — split out of `exec_op` for the LOC ceiling.
+    /// `Op::ListMoveRestore`.
     pub(crate) fn op_list_move_restore(
         &mut self,
         key: &[u8],

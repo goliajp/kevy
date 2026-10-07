@@ -1,6 +1,5 @@
 //! [`ReplicaProgress`] — the narrow heartbeat/offset slice replica
-//! runner threads write into. Split out of the replication-state
-//! module to keep both files under the 500-LOC house rule.
+//! runner threads write into.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

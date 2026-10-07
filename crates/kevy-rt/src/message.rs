@@ -359,7 +359,6 @@ pub(crate) use crate::batch_lane::RespBatch;
 pub(crate) use crate::message_inbound::Inbound;
 
 // The aggregation half (`Agg` / `RenameStep` / `PendingSlot`) lives in
-// [`crate::message_agg`] — split out so this file stays under the
-// 500-LOC house rule. Re-exported here so every user keeps its
+// [`crate::message_agg`], re-exported here so every user keeps its
 // `crate::message::…` path.
 pub(crate) use crate::message_agg::{Agg, PendingSlot, RenameStep};

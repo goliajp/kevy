@@ -1,7 +1,5 @@
-//! Bodies of the persist worker's teardown/swap jobs — split from
-//! `persist_worker.rs` at the 500-LOC line. All run on the worker
-//! thread; rationale for keeping this work off the reactor lives in
-//! the S5 findings in bench/.
+//! Bodies of the persist worker's teardown/swap jobs. All run on the
+//! worker thread, so file teardown and swaps never stall the reactor.
 
 use crate::persist_worker::{PersistDone, PersistJob};
 use std::path::PathBuf;

@@ -77,14 +77,10 @@ pub(super) fn run_parsed(ctx: &Ctx<'_>, store: &mut Store, q: &Query, verb: &[u8
 /// (`None` = scalar kind, fall through to the segment path).
 fn verify_kind_stats(ctx: &Ctx<'_>, store: &mut Store, name: &[u8]) -> Option<Vec<u8>> {
     let kind = ctx.state.catalogs.index().and_then(|c| c.get(name).map(|(s, _)| s.kind()))?;
-    // Each kind answers with its own numbers UNDER ITS OWN NAMES. These
-    // used to be four bare u64s that the reducer labelled positionally
-    // with the scalar audit's vocabulary — a healthy 3-doc text index
-    // answered `coerce_failures 7, duplicates 7` (its postings and
-    // token counts), which reads as an integrity warning. The tag byte
-    // after the status is what lets the reducer tell the truth. The ann
-    // row also carried two facts in one number (`links +
-    // rebuild_recommended`); they travel separately now.
+    // each kind answers with its own numbers under its own names: the tag
+    // byte after the status tells the reducer which labels apply, so a
+    // text index's postings are never read as the scalar audit's
+    // failure counters
     let res = match kind {
         kevy_index::IndexKind::Agg => index_runtime::with_ready_agg(ctx, name, |a| {
             let st = a.stats();
@@ -143,12 +139,7 @@ fn run_scalar_query(ctx: &Ctx<'_>, store: &mut Store, q: &Query, verb: &[u8]) ->
         // VERIFY answers "does the index still agree with the keyspace?".
         // The segment cannot be walked and the store re-read at the same time
         // (`with_ready_segment` holds the store), so snapshot the held
-        // (key, value) pairs here and do the recheck outside — which is what
-        // this arm was always shaped for, except the snapshot was collected,
-        // thrown away with `let _ = (...)`, and the drift it was for never
-        // computed. That left an O(N) walk plus an O(N) allocation per shard
-        // per VERIFY, producing nothing, while `verb_meta` and the docs
-        // advertised a drift statistic the reply did not carry.
+        // (key, value) pairs here and do the recheck outside
         Shape::Verify => {
             let mut entries: Vec<(Vec<u8>, IndexValue)> = Vec::new();
             seg.each_entry(|k, v| entries.push((k.to_vec(), v.clone())));

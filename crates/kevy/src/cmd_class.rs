@@ -1,6 +1,5 @@
-//! Verb classification tables (write / growing-write / notify class),
-//! split from [`crate::cmd`] under the 500-LOC house rule. Re-exported
-//! by `crate::cmd` so call sites keep their `cmd::*` paths.
+//! Verb classification tables (write / growing-write / notify class).
+//! Re-exported by `crate::cmd` so call sites keep their `cmd::*` paths.
 
 use kevy_rt::NotifyKind;
 
@@ -76,7 +75,7 @@ pub(crate) fn notify_class_for_verb(cmd: &[u8]) -> Option<NotifyKind> {
         // List — class `l`.
         b"LPUSH" | b"RPUSH" | b"LPUSHX" | b"RPUSHX" | b"LPOP" | b"RPOP" | b"LSET" | b"LREM"
         | b"LTRIM" | b"LINSERT" | b"RPOPLPUSH" | b"LMOVE" | b"SORT" => NotifyKind::List,
-        // Set — class `s` (SINTERSTORE/SUNIONSTORE/SDIFFSTORE not yet impl'd).
+        // Set — class `s`.
         b"SADD" | b"SREM" | b"SMOVE" | b"SPOP" | b"SINTERSTORE" | b"SUNIONSTORE"
         | b"SDIFFSTORE" => NotifyKind::Set,
         // Sorted set — class `z`. GEOADD writes a ZSet under the hood,
@@ -121,10 +120,7 @@ pub(crate) fn notify_class_for_verb(cmd: &[u8]) -> Option<NotifyKind> {
 /// and `FLUSH*` actively rescues us from OOM. Keeping them out of the precheck
 /// list lets a NoEviction-configured shard always accept shrinkers, matching
 /// Redis exactly.
-// >50-LOC exemption: pure data-driven verb match table (no control flow).
-// LOC-WAIVER: data-driven verb list (one matches! arm per growing verb) —
-// the same waiver its sibling `is_write_verb` carries; this list only
-// crossed fifty when BITOP and COPY joined it.
+// LOC-WAIVER: data-driven verb list (one matches! arm per growing verb)
 pub(crate) fn is_growing_write_verb(cmd: &[u8]) -> bool {
     matches!(
         cmd,

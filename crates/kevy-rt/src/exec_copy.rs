@@ -11,8 +11,7 @@
 //! because step 1 takes the source away, so an NX-refused put has to
 //! give it back. COPY *clones*: a refused put leaves both keys exactly
 //! as they were, and the worst a crash between the steps can do is not
-//! write the destination. That is the safe direction, and it is why
-//! this file is half the length of `exec_rename.rs`.
+//! write the destination, which is the safe direction.
 //!
 //! Same-shard pairs take one atomic `Op::Copy` and behave exactly as
 //! Redis's COPY does.
@@ -24,13 +23,8 @@ use crate::reduce::drain_front;
 use crate::shard::Shard;
 use kevy_resp::ArgvView;
 
-/// What a cross-shard copy needs to know, in one place.
-///
-/// The alternative was eight parameters and the
-/// `clippy::too_many_arguments` suppression its RENAME twin carries. A
-/// parameter list that long is a struct that has not been written down
-/// yet, and the two shard indices in the middle of it are exactly the
-/// pair a caller can transpose without the compiler noticing.
+/// What a cross-shard copy needs to know, in one place — named fields,
+/// so the two shard indices cannot be transposed by a caller.
 struct CopyPlan {
     src: Vec<u8>,
     dst: Vec<u8>,
@@ -58,10 +52,8 @@ impl<C: Commands> Shard<C> {
             // The same-shard path takes ONE op, but it folds into the
             // same orchestrator slot as the cross-shard one — at its
             // last step, so `Part::CopyPutDone` lands in `stored` and
-            // finalize turns it into the reply. The first draft gave
-            // this path an `Agg::First`, which has no arm for that Part:
-            // the fold ignored it and the client got the materialize
-            // fallback, `-ERR internal error`.
+            // finalize turns it into the reply (`Agg::First` has no arm
+            // for that Part)
             let agg = Agg::CopyOrchestrator {
                 step: CopyStep::Put,
                 replace,

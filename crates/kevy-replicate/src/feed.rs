@@ -5,16 +5,16 @@
 //! Cursor contract:
 //! - `generation` identifies one unbroken offset history. A given
 //!   `(gen, offset)` pair refers to the same stream prefix forever.
-//!   The value is an OPAQUE random identity, not a counter: two nodes
+//!   The value is an opaque random identity, not a counter: two nodes
 //!   counting in lockstep (a startup election on one, a failover
-//!   promotion on the other) land on the same number for different
-//!   histories, and a stale cursor then slips through the fence into
-//!   offset aliasing (the availgate failover wedge). Randomness is
+//!   promotion on the other) would land on the same number for different
+//!   histories, and a stale cursor would then slip through the fence into
+//!   offset aliasing. Randomness is
 //!   what makes cross-node fencing sound; there is no ordering.
 //! - Clean shutdown + restart preserves both (continuity); FLUSHALL,
 //!   restore-from-snapshot, or an unclean shutdown draws a fresh
 //!   `gen` and resets `offset` to 0.
-//! - A cursor from any OTHER generation, or one whose offsets were
+//! - A cursor from any other generation, or one whose offsets were
 //!   evicted, answers `FeedRead::Resync` carrying the current tail —
 //!   the consumer rebuilds (SCAN) and resumes from there.
 //!
@@ -137,7 +137,7 @@ pub enum FeedRead {
         /// ```
         tail: FeedPosition,
     },
-    /// Cursor is ahead of the stream (`offset > next`) in the CURRENT
+    /// Cursor is ahead of the stream (`offset > next`) in the current
     /// generation — caller bug or epoch confusion; reject the read.
     /// (A mismatched generation is `Resync`, never `Future`:
     /// generations carry no order to be "ahead" in.)
@@ -229,7 +229,8 @@ pub struct FeedSource {
 
 impl FeedSource {
     /// Wrap a backlog at an explicit generation (loaded from the feed
-    /// sidecar at boot, or 1 for a fresh data dir).
+    /// sidecar at boot, or freshly drawn by [`fresh_generation`] for a
+    /// fresh data dir).
     ///
     /// ```
     /// use kevy_replicate::feed::{FeedPosition, FeedSource};
@@ -327,7 +328,7 @@ impl FeedSource {
 
     /// Serve up to `max` frames at cursor `at`.
     ///
-    /// - Any OTHER generation → `Resync` (the cursor belongs to a
+    /// - Any other generation → `Resync` (the cursor belongs to a
     ///   different offset history — uniqueness of `(gen, offset)`
     ///   forbids serving it; generations are identities, not ordered).
     /// - Offset ahead of this generation's stream → `Future`.
@@ -362,12 +363,12 @@ impl FeedSource {
 }
 
 /// Draw a fresh generation: a random nonzero u64 distinct from `old`.
-/// A generation is a HISTORY IDENTITY. Counters are unsound here: two
+/// A generation is a history identity. Counters are unsound here: two
 /// nodes bumping in lockstep (startup election vs failover promotion)
-/// collide on the same number for different histories, and a replica's
-/// stale cursor then passes the generation fence into offset aliasing
-/// — served as "caught up" at a foreign offset, it wedges forever
-/// (the availgate failover-convergence flake). `RandomState`
+/// would collide on the same number for different histories, and a
+/// replica's stale cursor would then pass the generation fence into
+/// offset aliasing — served as "caught up" at a foreign offset, it would
+/// never converge. `RandomState`
 /// carries the process's OS-seeded entropy; identity, not crypto.
 ///
 /// Values fit in 53 bits, so they survive a round trip through a

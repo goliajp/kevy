@@ -11,7 +11,7 @@ use super::{VerbMeta, v};
 
 #[rustfmt::skip]
 pub(super) const ROWS: &[VerbMeta] = &[
-    // ---- scan ------------------------------------------------------
+    // scan
     v("KEYS",        "scan", 2,  R, "Return every key matching the glob pattern (cross-shard gather).", "1.0.0", "KEYS pattern",
       "O(N) keys in the whole keyspace — every shard walks its entire map, plus an O(P*K) glob match per key",
       "full"),
@@ -21,7 +21,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("SCAN",        "scan", -2, R, "Iterate the keyspace incrementally: each call walks ~COUNT buckets of one shard and returns the next cursor.", "4.0.0", "SCAN cursor [MATCH pattern] [COUNT count] [TYPE type]",
       "O(COUNT) buckets per call, amortised O(N) for a full sweep — reverse-binary cursor, rehash-tolerant (a key present for the whole sweep is returned at least once even across table growth)",
       "differs: cursors encode (shard, position), so a cursor is only valid on the server and shard count that issued it — the same per-node property Redis Cluster cursors have. MATCH and TYPE filter after collection; COUNT bounds the buckets visited, not the keys returned"),
-    // ---- generic ---------------------------------------------------
+    // generic
     v("DEL",         "generic", -2, W, "Delete one or more keys.", "1.0.0", "DEL key [key ...]",
       "O(N) keys, plus O(M) per key holding a collection of M elements (the drop walks the container)",
       "differs: the multi-key form is split by shard and summed with no barrier, so it is not atomic across shards; the single-key form is"),
@@ -88,7 +88,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("UNLINK",      "generic", -2, W, "Delete one or more keys (alias of DEL in kevy's shard model).", "1.0.0", "UNLINK key [key ...]",
       "O(N) keys, plus O(M) per collection-typed key — identical to DEL",
       "differs: UNLINK is an alias of DEL — the value is freed inline on the owning shard's reactor thread, not by a background thread, so it gives no latency benefit"),
-    // ---- string ----------------------------------------------------
+    // string
     v("APPEND",      "string", 3,  W, "Append bytes to a string value; returns the new length.", "1.0.0", "APPEND key value",
       "O(1) amortised while the value is <= 64 B; O(N) per call once it exceeds that (the Arc payload is copied out and re-boxed on every append), so building a large string by repeated APPEND is O(N^2)",
       "full"),

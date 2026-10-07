@@ -5,11 +5,12 @@
 //! RESP3-extended frame format with an offset envelope. New replicas join
 //! via an inline snapshot ship, then catch up from the live frame stream.
 //!
-//! - [`wire`] — RESP-based frame format (see `docs/wire.md`).
+//! - [`wire`] — RESP-based frame format (see `crates/kevy-replicate/docs/wire.md`).
 //! - `wire_snapshot` (internal) — snapshot-ship framing for the joining
 //!   replica.
 //! - [`source`] — primary-side bounded backlog indexed by offset.
-//! - [`handshake`] — `REPLICATE FROM <offset> ID <id>` parse + `+ACK` format.
+//! - [`handshake`] — `REPLICATE FROM <generation> <offset> ID <id>` parse +
+//!   `+ACK <generation> <offset>` format.
 //! - [`slot`] — per-replica state + reconnect-window expiry.
 //! - [`replica`] — replica-side blocking TCP client (handshake +
 //!   frame-decoding iterator).

@@ -160,7 +160,7 @@ impl ReplicationState {
         Arc::clone(&self.control_epoch)
     }
 
-    /// Step ② of the writer protocol: publish a gate-authority change.
+    /// Publish a gate-authority change after a field write.
     /// The preceding field write may stay `Relaxed` — an Acquire load
     /// of the bumped counter synchronizes-with this `Release`
     /// `fetch_add`, so the observer's rebuild sees the new field.
@@ -242,11 +242,6 @@ impl ReplicationState {
         Ok(())
     }
 
-    /// Spawn the runner fleet for `(host, port_base)`. Id
-    /// `kevy-replica-<client_port>#<stream>`: the port prefix keeps
-    /// replicas in distinct ack slots + names one INFO entry per
-    /// process. Single-source spawns one routing runner; the fleet
-    /// model spawns one runner per shard at `port_base + shard_id`.
     /// Install the secure-link keys; boot calls this once, before any
     /// runner or listener exists.
     pub(crate) fn set_links(&self, links: crate::secure::ReplLinks) {
@@ -257,6 +252,11 @@ impl ReplicationState {
         self.links.get()
     }
 
+    /// Spawn the runner fleet for `(host, port_base)`. Id
+    /// `kevy-replica-<client_port>#<stream>`: the port prefix keeps
+    /// replicas in distinct ack slots + names one INFO entry per
+    /// process. Single-source spawns one routing runner; the fleet
+    /// model spawns one runner per shard at `port_base + shard_id`.
     fn spawn_fleet(&self, host: IpAddr, port_base: u16) -> Vec<ReplicaRunner> {
         let links = self.links.get().cloned();
         let self_port = self.self_port.load(Ordering::Relaxed);

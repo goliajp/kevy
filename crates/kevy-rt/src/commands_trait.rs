@@ -1,5 +1,5 @@
 //! The [`Commands`] trait — the seam between the runtime and a command
-//! implementation. Split from `lib.rs` for the 500-LOC house rule.
+//! implementation.
 
 use crate::{
     BlockHint, BlockKind, ExtensionReduced, GeoHits, LiveRuntimeConfig, NotifyKind, ReplicaViewRow,

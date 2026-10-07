@@ -1,7 +1,6 @@
 //! Pub/sub fast-path methods on `Shard`. `SUBSCRIBE` / `UNSUBSCRIBE` /
-//! `PUBLISH` and the per-loop publish-batch flush. Split out so [`crate::exec`]
-//! stays under the 500-LOC house rule; everything is still on the same
-//! `impl<C: Commands> Shard<C>`.
+//! `PUBLISH` and the per-loop publish-batch flush, on the same
+//! `impl<C: Commands> Shard<C>` as [`crate::exec`].
 
 use crate::Commands;
 use crate::message::{Inbound, Part, PendingSlot};
@@ -26,25 +25,16 @@ use std::sync::Arc;
 /// (`networking.c::tryAvoidBulkStrCopyToReply`).
 const PUBSUB_BODY_ARC_THRESHOLD: usize = 256;
 
-/// Correctness cap (later lifted by chunked writev):
-/// maximum `output_arcs` entries we allow per connection before
-/// falling back to memcpy on subsequent publishes (until the current
-/// arcs drain).
+/// Maximum `output_arcs` entries per connection before later publishes
+/// fall back to memcpy (until the current arcs drain).
 ///
-/// Before chunked writev, this had to stay ≤ 511 because one `writev(2)` /
-/// `IORING_OP_WRITEV` SQE is capped at Linux `IOV_MAX = 1024`
-/// vectors, and the splice produces up to `2 × arcs + 1` iovecs.
-/// 256 arcs ⇒ ≤ 513 iovecs, well under the kernel cap. With
-/// chunked writev (see `uring_reactor::MAX_IOVECS_PER_WRITEV`
-/// and `UringConn::arcs_in_flight`), the reactor now submits one
-/// writev chunk per arm_conns iter and the per-conn arc accumulator
-/// can grow past IOV_MAX without truncation — the bottleneck moved
-/// from the iovec cap to per-conn memory footprint. Bumped to
-/// 4096 so a pipelined PUBLISH flood (`BATCH = 1024` × multi-iter
-/// stacking) zero-copies almost every publish; epoll's flush_conn
-/// path still materialises arcs into a linear `Vec` so any cap on
-/// per-conn memory is more about steady-state liveness than wire
-/// correctness.
+/// The reactor submits writev in chunks (see
+/// `uring_reactor::MAX_IOVECS_PER_WRITEV` and
+/// `UringConn::arcs_in_flight`), so the accumulator can grow past
+/// `IOV_MAX` without truncation; the cap bounds per-conn memory, and
+/// 4096 lets a pipelined PUBLISH flood zero-copy almost every publish.
+/// Epoll's `flush_conn` materialises arcs into a linear `Vec`, so there
+/// too the cap is about memory, not wire correctness.
 const PUBSUB_ARC_FLUSH_AT: usize = 4096;
 
 impl<C: Commands> Shard<C> {
@@ -121,13 +111,12 @@ impl<C: Commands> Shard<C> {
         Some((out, changed))
     }
 
-    /// H1.B: mirror real (sub/unsub) transitions into the per-channel
+    /// Mirror real (sub/unsub) transitions into the per-channel
     /// local subscriber index. Done here (not in `apply_sub_to_registry`)
     /// because the registry is the cross-shard count/bits view, while
     /// `subs_by_channel` is this shard's local conn-id list keyed by
     /// channel — used by `deliver_publish` to skip the global conns iter.
-    /// Extracted verbatim from [`Self::apply_sub_to_conn`] (single call
-    /// site, `inline(always)`) purely for the 50-LOC fn rule.
+    /// Called from [`Self::apply_sub_to_conn`].
     #[inline(always)]
     fn mirror_subs_by_channel(&mut self, conn_id: u64, changed: &[Vec<u8>], subscribe: bool) {
         for ch in changed {
@@ -178,10 +167,8 @@ impl<C: Commands> Shard<C> {
     /// registry (channel-precise + pattern matches; no cross-shard
     /// aggregation), then deliver the message fire-and-forget to exactly the
     /// shards that hold a subscriber (in parallel; no replies fold back).
-    /// Replaces the old all-shards SumInt fan-out, which cost ~2N cross-core
-    /// ops per publish (N sends + N replies).
-    // LOC-WAIVER: hot PUBLISH fan-out path (H1.A single-shard inline +
-    // per-target batch); splitting risks codegen on the pubsub angle.
+    // LOC-WAIVER: hot PUBLISH fan-out path (single-shard inline + per-target
+    // batch); kept whole so its codegen stays one body.
     pub(crate) fn do_publish<A: ArgvView + ?Sized>(&mut self, conn_id: u64, seq: u64, args: &A) {
         let (mut count, mut bits) =
             self.pubsub.read().expect("pubsub registry").get(&args[1]).copied().unwrap_or((0, 0));
@@ -209,8 +196,7 @@ impl<C: Commands> Shard<C> {
             // When nshards==1 (every `--threads 1` deployment),
             // the cross-shard fan-out path is dead code — skip the
             // Arc::new + 2 × to_vec allocation and deliver inline from the
-            // borrowed argv slices. Saves ~0.18 µs/publish at subs=10 (per
-            // the pub/sub edge decomposition, sub-Q1).
+            // borrowed argv slices.
             if self.nshards == 1 {
                 debug_assert!(bits == 1 && self.id == 0);
                 self.deliver_publish(&args[1], &args[2]);
@@ -266,15 +252,15 @@ impl<C: Commands> Shard<C> {
     /// upfront so the per-subscriber loop is one extend, not a full
     /// reencode (saves N alloc on a wide fan-out).
     pub(crate) fn deliver_publish(&mut self, channel: &[u8], msg: &[u8]) -> usize {
-        // H1.B: O(1) per-channel index lookup replaces the O(total_conns)
-        // global iter + filter. Empty/missing-channel = zero subscribers
+        // O(1) per-channel index lookup, no walk over every conn.
+        // Empty/missing-channel = zero subscribers
         // on this shard — pattern path still runs below.
         let n_subs = match self.subs_by_channel.get(channel) {
             Some(v) => v.len(),
             None => 0,
         };
         if n_subs > 0 {
-            // H2.A: above-threshold bodies splice via Arc<[u8]> + iovec
+            // above-threshold bodies splice via Arc<[u8]> + iovec
             // (one alloc + memcpy of the body for the whole publish,
             // then per-subscriber: one Arc::clone atomic-inc + one
             // header memcpy of ~30 B + one (pos, arc) tuple). Below
@@ -310,7 +296,7 @@ impl<C: Commands> Shard<C> {
                     }),
                 };
                 c.output.extend_from_slice(frame);
-                // H1.C dedup: only push the conn id onto `dirty` if not
+                // dedup: only push the conn id onto `dirty` if not
                 // already pending a write this drain.
                 if !c.pending_write {
                     c.pending_write = true;
@@ -400,10 +386,8 @@ impl<C: Commands> Shard<C> {
     /// per message. Call once per reactor loop iteration.
     #[inline]
     pub(crate) fn flush_publish(&mut self) {
-        // E17 attempted same outline pattern as E15/E16 for this fn too
-        // and reverted (see flush_requests revert note in exec.rs) —
-        // body is small enough that LLVM already inlines it; forcing
-        // the outline added a fn call on the cross-shard fan-out path.
+        // small enough to inline whole; outlining would add a call on the
+        // cross-shard fan-out path
         if self.publish_batch_nonempty == 0 {
             return;
         }

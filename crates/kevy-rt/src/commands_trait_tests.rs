@@ -2,9 +2,6 @@
 //! [`Commands`](crate::Commands) implementor gains them without
 //! changing — and a default body nothing calls is a never-executed
 //! region. The first one showed up dead in coverage the day it was added.
-//!
-//! Split out of `commands_trait.rs`, which crossed the 500-LOC house
-//! rule the moment a second hook arrived with its example.
 
 use crate::{ArgvView, Commands, Route, Store, TxnKind};
 

@@ -10,8 +10,8 @@
 //! 2. Flips the local migration state to MIGRATING; subsequent
 //!    writes for the prefix return `-QUIESCED migrating to
 //!    <to-host:port>` (wired through scope routing in dispatch).
-//! 3. Serializes the prefix's keyspace slice (all 6 data types:
-//!    string / hash / list / set / zset / stream — streams carry
+//! 3. Serializes the prefix's keyspace slice (every data type:
+//!    string / hash / list / set / zset / stream / array — streams carry
 //!    entries, scalar state, consumer groups, and live PEL rows;
 //!    TTLs as absolute `PEXPIREAT`).
 //! 4. Connects to the target's data port and sends one

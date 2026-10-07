@@ -37,8 +37,8 @@ pub(crate) struct ShardStats {
     /// (gauge, published per tick alongside `clients_connected`).
     pub blocked_clients: AtomicU64,
     /// High-water mark of the reactor tick's lateness (µs over its
-    /// interval) — the single-iteration stall upper bound (V3 tail
-    /// train). fetch_max'd from the tick, never reset.
+    /// interval) — the single-iteration stall upper bound.
+    /// fetch_max'd from the tick, never reset.
     pub tick_gap_max_us: AtomicU64,
     /// Connections closed for crossing the query-buffer cap. Redis
     /// calls this `client_query_buffer_limit_disconnections`; it exists

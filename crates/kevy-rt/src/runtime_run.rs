@@ -1,7 +1,6 @@
 //! [`Runtime::run`] — validate config, build the cross-shard mesh and
 //! every [`Shard`], spawn one thread per core, and join. Cold startup
-//! path (runs once per process); split out of `runtime.rs` for the
-//! 500-LOC house rule and decomposed into per-stage helpers.
+//! path (runs once per process), decomposed into per-stage helpers.
 
 // Teardown. `join` returns what the thread panicked with and the
 // thread is already being abandoned; a flush on the way out has
@@ -73,7 +72,7 @@ impl Shared {
             (0..n).map(|_| Arc::new(CachePadded::new(park_fence::new_flag()))).collect();
         // Per-shard inbox-dirty bitmaps (one u64 bit per peer src).
         // Senders OR a bit on the target's dirty word; the target's
-        // `drain_inbound_core` swaps and short-circuits when 0.
+        // `drain_inbound` short-circuits when 0, `drain_inbound_core_slow` swaps.
         assert!(
             n <= 64,
             "kevy-rt: shard count {n} exceeds 64 — inbound_dirty bitmap holds one bit per peer in a u64. Reduce --threads or extend to a multi-word bitmap.",
@@ -166,8 +165,7 @@ impl<C: Commands> Runtime<C> {
             ));
         }
         // Same overflow check for the replication port range
-        // (`base + 0 .. base + n`). See Issue Ledger I2 for the
-        // per-shard listener decision.
+        // (`base + 0 .. base + n`), one listener per shard
         if let Some(base) = self.replication_port_base
             && base as usize + n > u16::MAX as usize + 1
         {
@@ -272,7 +270,7 @@ impl<C: Commands> Runtime<C> {
                 Some(base) => Some(kevy_sys::Socket::tcp_listen(self.ip, base + id as u16, 1024)?),
                 None => None,
             };
-            // Replication listener (per Issue Ledger I2): per-shard
+            // Replication listener: per-shard
             // deterministic port, same `tcp_listen` (no SO_REUSEPORT)
             // pattern as cluster. A replica's shard-aware client will
             // connect to every `base + id` to mirror the full keyspace.
@@ -411,10 +409,8 @@ impl<C: Commands> Runtime<C> {
                 publish_batch: (0..n).map(|_| Vec::new()).collect(),
                 request_batch: (0..n).map(|_| Default::default()).collect(),
                 // Seed from the live config at construction, not default():
-                // these flags were otherwise blind until the first 100 ms
-                // shard tick, so a write landing before that never fired
-                // its keyspace notification (CI-visible flake; a real
-                // startup gap for any pre-configured notify_keyspace_events).
+                // otherwise a write landing before the first 100 ms shard
+                // tick would fire no keyspace notification
                 notify_flags: self.commands.live_runtime_config().notify_flags.unwrap_or_default(),
                 spin_limit: self.spin_limit,
                 arms_accept: self.accept_shards.is_none_or(|n| id < n),

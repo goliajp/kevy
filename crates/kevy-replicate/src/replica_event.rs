@@ -1,6 +1,5 @@
-//! The events a [`crate::replica::ReplicaClient`] yields — split from
-//! `replica.rs` so each file stays under the 500-LOC house rule.
-//! Re-exported from [`crate::replica`], so caller paths are unchanged.
+//! The events a [`crate::replica::ReplicaClient`] yields, re-exported
+//! from [`crate::replica`].
 
 use crate::feed::FeedPosition;
 use crate::replica::DecodedFrame;

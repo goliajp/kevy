@@ -1,6 +1,5 @@
 //! `value_as_v1_frames` — the rewrite serializer, reachable by callers
-//! that need the commands rather than an AOF file. Split from
-//! `rewrite_fmt` for the 500-LOC house rule.
+//! that need the commands rather than an AOF file.
 
 // `write!` into an in-memory buffer returns a `Result` because
 // `fmt::Write` / `io::Write` must, not because it can fail: the

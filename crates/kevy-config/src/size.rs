@@ -45,9 +45,7 @@ pub fn parse_size(input: &str) -> Result<u64, ValueError> {
         .ok_or_else(|| ValueError::new(format!("size literal {input:?} overflows u64")))?;
     // The TOML lexer reads bare integers as i64 and the emitter writes
     // sizes as bare integers, so a size past i64::MAX would serialize
-    // but never reparse (the config_toml fuzz target caught the
-    // asymmetry live: `maxmemory = "<huge>gb"` accepted, its emitted
-    // form refused). No real byte budget approaches 8 EiB; refuse at
+    // but never reparse. No real byte budget approaches 8 EiB; refuse at
     // the door so parse and reparse agree.
     if total > i64::MAX as u64 {
         return Err(ValueError::new(format!("size literal {input:?} exceeds the 8 EiB ceiling")));
@@ -74,8 +72,8 @@ mod tests {
     #[test]
     fn sizes_past_i64_max_are_refused() {
         // Emit writes sizes as bare TOML integers and the lexer reads
-        // them as i64 — anything larger must fail HERE so parse and
-        // reparse agree (fuzz config_toml regression).
+        // them as i64 — anything larger must fail here so parse and
+        // reparse agree
         assert!(parse_size("9223372036854775807").is_ok()); // i64::MAX exactly
         assert!(parse_size("9223372036854775808").is_err()); // one past
         assert!(parse_size("9007199254740993gb").is_err()); // huge via unit

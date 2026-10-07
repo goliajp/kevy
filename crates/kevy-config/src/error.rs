@@ -1,8 +1,7 @@
 //! `ConfigError` — the error type [`crate::Config::load`] /
 //! [`crate::Config::from_toml_str`] / `merge_env` / `merge_cli` return.
-//! Lifted out of `schema.rs` to keep that file under the 500-LOC
-//! house rule; the schema module now stays focused on the data
-//! definitions while this one owns the failure surface.
+//! The schema module holds the data definitions; this one owns the
+//! failure surface.
 
 use std::path::PathBuf;
 

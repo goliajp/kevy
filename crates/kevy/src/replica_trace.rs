@@ -1,7 +1,6 @@
-//! Trace-only observability helpers for the replica runner — the
-//! availgate failover-wedge instrumented-reproduction probe surface
-//! (replica side). Split from [`crate::replica_runner`] to keep that
-//! file under the 500-LOC house rule. Every fn gates on
+//! Trace-only observability helpers for the replica runner: one stderr
+//! line per handshake and per event that changes the replica's position,
+//! for reproducing a failover by hand. Every fn gates on
 //! [`kevy_rt::repl_trace`] and costs nothing when
 //! `KEVY_DEBUG_REPL_TRACE` is off.
 

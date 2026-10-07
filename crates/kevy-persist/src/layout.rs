@@ -3,6 +3,10 @@
 //!
 //! - `dump-{i}.rdb` — shard `i`'s snapshot ([`crate::save_snapshot`])
 //! - `aof-{i}.aof` — shard `i`'s append-only log ([`crate::Aof`])
+//! - `aof-{i}.aof.stage` — its mapped staging ring ([`stage_path`])
+//! - `segs-{i}/` — its segment directory ([`segs_dir`])
+//! - `feed-{i}.gen` / `feed-{i}.meta` — its change-feed generation and
+//!   clean-shutdown marker ([`crate::feed_meta`])
 //! - `shards.meta` — the layout record ([`crate::ShardsMeta`])
 //! - `LOCK` — the directory's advisory lock ([`crate::DirLock`])
 //!

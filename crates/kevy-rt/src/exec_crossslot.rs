@@ -14,13 +14,9 @@ impl<C: Commands> Shard<C> {
     /// `-CROSSSLOT` reply; else fall through to the standard `start_multi`
     /// fan-out path.
     ///
-    /// `inline(never)`: this is `start_command`'s cold catch-all arm.
-    /// Left to the cost model, fat LTO fuses this whole multi-key
-    /// orchestrator into the per-op hot `start_command` body (+41%
-    /// code size measured), degrading its register
-    /// allocation and I-cache locality — measured +1.9% instructions
-    /// per op on the legacy_8sh SET workload. Pinning it out restores
-    /// the compact hot-path codegen; multi-key commands pay one call.
+    /// `inline(never)`: this is `start_command`'s cold catch-all arm, and
+    /// fusing it into the hot body would cost the single-key path code
+    /// size and register allocation; multi-key commands pay one call.
     #[inline(never)]
     pub(crate) fn start_multi_or_crossslot<A: ArgvView + ?Sized>(
         &mut self,

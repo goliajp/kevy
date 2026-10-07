@@ -1,11 +1,10 @@
-//! Generate `llms.txt` and `docs/verb-reference.md` from
-//! [`kevy::verb_meta::VERB_META`], the same table COMMAND DOCS and
-//! the MCP schema answer from. One source of truth, three faces.
+//! Generate `llms.txt`, `docs/verb-reference.md` and
+//! `web/src/commands.json` from [`kevy::verb_meta::VERB_META`], the same
+//! table COMMAND DOCS and the MCP schema answer from.
 //!
 //! ```text
-//! gen_docs <repo-root>          — (re)write both files
-//! gen_docs <repo-root> --check  — exit 1 if either file is stale
-//!                                  (the aigate phase-2 CI clamp)
+//! gen_docs <repo-root>          — (re)write all three files
+//! gen_docs <repo-root> --check  — exit 1 if any file is stale (for CI)
 //! ```
 
 // `write!` into a `String` returns a `Result` because `fmt::Write` must,

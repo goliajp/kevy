@@ -1,7 +1,6 @@
 //! Redis-compatible config enums (`appendfsync` / `maxmemory-policy` /
 //! log level / log sink) with their canonical-name `as_str` / `parse`
-//! pairs. Split out of `schema.rs` to keep it under the 500-LOC house
-//! cap; every variant and name is verbatim from before the move.
+//! pairs.
 
 use std::path::PathBuf;
 

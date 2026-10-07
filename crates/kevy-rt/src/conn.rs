@@ -8,44 +8,21 @@ use std::sync::Arc;
 
 /// Per-connection state owned by its origin shard.
 ///
-/// `#[repr(C)]` + hot-first field order. Two independent perf
-/// diagnostics both showed L1D-miss in the busy-poll
-/// reactor body. Per-request work touches `sock` (raw fd for write
-/// SQE), `input`/`output` (recv → parse → reply), `pending` (push +
-/// pop + front), `write_pos`, `next_seq`, `next_emit`, plus the five
-/// boolean / enum flags. The four collection fields (`sub`, `psub`,
-/// `multi`, `watched`) are PUBLISH / MULTI / WATCH only — touched
-/// zero times on the steady-state GET/SET loop.
-///
-/// Layout under `#[repr(C)]`:
-///
-/// ```text
-///   offset  bytes  field
-///   0       4      sock        (raw fd)
-///   8       24     input       (Vec ptr + len + cap)
-///   32      24     output      (Vec ptr + len + cap)
-///   56      32     pending     (VecDeque<PendingSlot>)
-///   88      8      write_pos
-///   96      8      next_seq
-///   104     8      next_emit
-///   112     1      proto       (enum tag)
-///   113     1      closing
-///   114     1      want_write
-///   115     1      blocked
-///   116     1      cluster
-///   117     1      pending_write
-///   ──── ~120 B = 2 cache lines worth of hot state ────
-///   COLD
-///   ?       ?      sub, psub, multi, watched
-/// ```
+/// `#[repr(C)]` + hot-first field order. Per-request work touches `sock`
+/// (raw fd for the write SQE), `input` / `output` / `output_arcs` (recv →
+/// parse → reply), `pending` (push + pop + front), `write_pos`,
+/// `next_seq`, `next_emit` and the small flags that follow them. The
+/// collection fields further down (`sub`, `psub`, `multi`, `watched`)
+/// are PUBLISH / MULTI / WATCH only — touched zero times on the
+/// steady-state GET/SET loop.
 ///
 /// Without `#[repr(C)]`, the default `repr(Rust)` layout reorders for
 /// alignment + size and intersperses cold collections among the hot
-/// flags. With this attribute the hot fields are guaranteed
-/// contiguous at the front of the struct, fitting two cache lines.
+/// flags. With this attribute the hot fields stay contiguous at the
+/// front of the struct.
 #[repr(C)]
 pub(crate) struct Conn {
-    // ── HOT (~2 cache lines, touched on every recv/dispatch/write iter) ──
+    // hot: touched on every recv/dispatch/write iteration
     pub(crate) sock: Socket,
     pub(crate) input: Vec<u8>,
     pub(crate) output: Vec<u8>,
@@ -73,8 +50,7 @@ pub(crate) struct Conn {
     /// QUIT / EOF / protocol error seen — close once drained & flushed.
     pub(crate) closing: bool,
     pub(crate) want_write: bool,
-    /// Set while this conn is parked in a `BLPOP` / `BRPOP` /
-    /// `XREAD BLOCK` waiter. The dispatcher refuses new command processing
+    /// Set while this conn is parked in a blocking command's waiter. The dispatcher refuses new command processing
     /// on this conn until a wake (write to a watched key) or a tick-driven
     /// timeout clears the flag.
     pub(crate) blocked: bool,
@@ -100,8 +76,8 @@ pub(crate) struct Conn {
     /// per actually-touched conn per drain).
     pub(crate) pending_write: bool,
 
-    // ── COLD (PUBLISH / MULTI / WATCH only; never touched on the
-    //    GET/SET steady state) ──
+    // cold: PUBLISH / MULTI / WATCH only, never touched on the GET/SET
+    // steady state
     /// Channels this connection is subscribed to (pub/sub).
     pub(crate) sub: HashSet<Vec<u8>>,
     /// Glob patterns this connection has `PSUBSCRIBE`-d. Disjoint from
@@ -120,7 +96,7 @@ pub(crate) struct Conn {
     /// `WATCH` time. `EXEC` fans these out via `Op::CheckWatch`; if any
     /// shard reports a mismatch, the transaction aborts (nil multi-bulk).
     pub(crate) watched: Vec<(Vec<u8>, u64)>,
-    /// S3 Always reply gate: `Some(w)` = this conn's pending output
+    /// `always`-fsync reply gate: `Some(w)` = this conn's pending output
     /// answers writes queued up to record-watermark `w` and must not
     /// leave until the writer lane's durable watermark reaches `w`
     /// (see `aof_writer` — the epoll counterpart of

@@ -1,6 +1,5 @@
 //! Recording a write as something other than its argv: the cold side of
-//! [`Shard::post_write_housekeeping`], split from [`crate::exec_dispatch`]
-//! for the 500-line rule.
+//! [`Shard::post_write_housekeeping`].
 
 use kevy_resp::{Argv, ArgvView};
 

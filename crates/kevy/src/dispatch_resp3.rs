@@ -1,7 +1,6 @@
-//! RESP3-shape reply overrides — extracted from [`crate::dispatch`] to
-//! keep that file under the 500-LOC house rule.
+//! RESP3-shape reply overrides.
 //!
-//! Spec-legal gradual migration: each command listed here gets a RESP3
+//! Each command listed here gets a RESP3
 //! reply (Map / Set / Double / Verbatim / …); everything else keeps its
 //! V2 wire on a RESP3 connection until a sibling arm gets added. The
 //! caller in `dispatch_with_proto` runs this chain BEFORE the V2 chain
@@ -20,11 +19,9 @@ use kevy_store::{Store, StoreError};
 /// differs from the V2 form. Returns `true` if the cmd matched + the
 /// reply was emitted (so the caller skips the V2 chain).
 ///
-/// Adding a new override here is the P3-style migration point: each
-/// arm is a 1:1 swap from a V2 helper to a RESP3 helper (Map / Set /
-/// Double / Verbatim / …). All other commands keep their V2 wire on
-/// RESP3 conns until they get an override — spec-legal gradual
-/// migration.
+/// Each arm is a 1:1 swap from a V2 helper to a RESP3 helper (Map /
+/// Set / Double / Verbatim / …). All other commands keep their V2 wire
+/// on RESP3 conns.
 // LOC-WAIVER: data-driven RESP3-override verb table — one arm per shape-changing verb.
 pub(crate) fn try_resp3_overrides<A: ArgvView + ?Sized>(
     ctx: &Ctx<'_>,
@@ -39,11 +36,8 @@ pub(crate) fn try_resp3_overrides<A: ArgvView + ?Sized>(
             crate::cmd_command::cmd_command(args, out, kevy_resp::RespVersion::V3);
             true
         }
-        // Found by bench/resp3gate.sh, which asks the pinned redis which
-        // verbs change shape under HELLO 3 rather than trusting this table
-        // to be complete. It was not: five verbs sent the RESP2 wire to a
-        // client that had negotiated RESP3, while the site said in three
-        // languages that a client library would not notice.
+        // bench/resp3gate.sh checks this table against the verbs the
+        // reference redis reshapes under HELLO 3
         b"HRANDFIELD" if args.len() == 4 && args[3].eq_ignore_ascii_case(b"WITHVALUES") => {
             // RESP3 nests each field with its value; RESP2 flattens them.
             match arg_i64(&args[2]) {

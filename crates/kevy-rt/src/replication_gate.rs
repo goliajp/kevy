@@ -7,10 +7,8 @@
 //! every applied frame to its own downstream replicas, double-counting
 //! the offset and creating infinite chains.
 //!
-//! Chain replication is explicitly out of scope,
-//! so the gate is defensive: it documents intent
-//! and prevents the misconfig — primary + REPLICAOF together — from
-//! silently corrupting the downstream offset stream.
+//! The gate keeps a primary + REPLICAOF configuration from corrupting
+//! the downstream offset stream: applied frames are never re-emitted.
 //!
 //! Usage:
 //!

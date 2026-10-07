@@ -16,13 +16,8 @@ pub(crate) enum Value {
     Int(i64),
     /// `true` / `false`.
     Bool(bool),
-    /// `["a", "b"]` — an array of strings.
-    ///
-    /// This is what a TOML list looks like, and it is what anyone who knows
-    /// TOML will type. The comma-separated-string form (`peers = "a,b"`) still
-    /// parses, because configs in the wild use it — but a file that says
-    /// `allow_dialects = ["5.1"]` is no longer a startup error, which is what it
-    /// was while the documentation told people to write exactly that.
+    /// `["a", "b"]` — an array of strings. List fields also take the
+    /// comma-separated-string form (`peers = "a,b"`).
     Arr(Vec<String>),
 }
 
@@ -119,9 +114,6 @@ impl Parser {
         Ok(())
     }
 
-    /// Expect either a `Newline` or EOF. Anything else (a second token on
-    /// the same line) is rejected — we don't support multiple assignments
-    /// per line.
     /// One value token — scalar or array. Leaves `self.pos` ON the value's
     /// last token (the scalar itself, or the array's `]`); the caller does the
     /// shared `self.pos += 1`.
@@ -178,6 +170,9 @@ impl Parser {
         }
     }
 
+    /// Expect either a `Newline` or EOF. Anything else (a second token on
+    /// the same line) is rejected — we don't support multiple assignments
+    /// per line.
     fn expect_eol(&mut self, ctx: &str) -> Result<(), ConfigError> {
         match self.tokens.get(self.pos) {
             None => Ok(()),
@@ -189,8 +184,8 @@ impl Parser {
         }
     }
 
-    /// "Unexpected end of input" anchored at the end-of-input position
-    /// (fuzz-found: this class used to report 0:0).
+    /// "Unexpected end of input" anchored at the end-of-input position,
+    /// not at 0:0.
     fn eof(&self, msg: &str) -> ConfigError {
         ConfigError::Parse {
             line: self.eof_pos.0,

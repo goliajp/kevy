@@ -11,12 +11,9 @@ use std::time::Duration;
 use crate::AckEntry;
 
 /// Verify that every entry in `acks` is readable from kevy at `port`,
-/// using a SINGLE pipelined TCP connection (one thread writes every
-/// GET while this one reads the replies, parsed in order). This avoids the
-/// ephemeral-port exhaustion that ruined an earlier run of this suite,
-/// where each GET opened a fresh TCP conn (Mac's ~16 k ephemeral
-/// ports × 60 s TIME_WAIT capped sustainable rate at ~267 conns/s; the
-/// chaos test verifies hundreds of thousands of ACKs per run).
+/// using a single pipelined TCP connection (one thread writes every
+/// GET while this one reads the replies, parsed in order), so verifying
+/// hundreds of thousands of ACKs does not exhaust ephemeral ports.
 ///
 /// Returns Ok(()) if every entry reads back as written. Otherwise the
 /// Err lists every entry that came back different (a wrong value, an

@@ -1,17 +1,16 @@
-//! Auto-rewrite policy — WHEN the AOF should compact itself. Split from
-//! `aof.rs` for the 500-LOC house rule; the mechanics (rewrite_from /
-//! concurrent rewrite) stay there, this file owns only the decision.
+//! Auto-rewrite policy — when the AOF should compact itself. The
+//! mechanics (rewrite_from / concurrent rewrite) live in `aof.rs` and
+//! `aof_rewrite.rs`; this file owns only the decision.
 
 use crate::aof::Aof;
 
-/// When to auto-compact the AOF. Three independent triggers — ANY hit fires
+/// When to auto-compact the AOF. Three independent triggers — any hit fires
 /// a rewrite (each disabled by its zero): growth (`pct` percent past the
 /// last-rewrite size, gated by `min_size` — Redis's classic pair), an
 /// absolute cap (`bytes`), and staleness (`interval_secs` since the last
 /// rewrite, provided the log actually grew). The growth rule alone is too
-/// sluggish for long-lived instances: a 2.2 GB log must reach 4.4 GB before
-/// 100% growth fires, and a real deployment rode that to 12-second replays
-/// and an OOM loop — the absolute and time rules exist to cap exactly that.
+/// sluggish for long-lived instances (a 2.2 GB log must reach 4.4 GB
+/// before 100% growth fires); the absolute and time rules cap that.
 ///
 /// The default has every rule off: the log is never compacted on its own.
 ///

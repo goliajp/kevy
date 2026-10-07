@@ -1,5 +1,4 @@
-//! Append-only command log. Split out from `lib.rs` to keep that file
-//! under the 500-LOC house rule; the snapshot writer/reader stays there.
+//! Append-only command log.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
@@ -23,8 +22,9 @@ use crate::modes::ReplayMode;
 use crate::record::RECORD_HEADER;
 use crate::record_pieces::{record_header, write_frame};
 
-/// 9-byte file-format header written at the start of every kevy-managed
-/// AOF. `replay_aof` strips it before parsing RESP, so
+/// 9-byte header of a V1 (record format 1) kevy-managed AOF; new logs
+/// start with [`crate::AOF2_MAGIC`] instead. `replay_aof` strips either
+/// before parsing, so
 /// non-kevy bytes accidentally written into the AOF path (e.g. a deploy
 /// pipeline redirecting shell stderr into the file) get the same loud
 /// rejection as any other corrupt frame. Legacy AOFs (no magic) still
@@ -49,15 +49,11 @@ use crate::record_pieces::{record_header, write_frame};
 /// ```
 pub const AOF_MAGIC: &[u8; 9] = b"KEVYAOF1\n";
 
-/// AOF write buffer capacity. `BufWriter`'s default is 8 KiB — a single
-/// 4 KiB value fills it in two writes, so the append path spends ~half
-/// its time in the `write` syscall (perf-measured: SET 4 KiB, 52% in
-/// `write`/`ksys_write`, on both tmpfs and ext4). MMKV's mmap append
-/// pays no syscall at all; a larger buffer amortises the write across
-/// many appends the same way. `No` and `EverySec` empty the buffer on
-/// every tick, so its size does not widen the loss window.
-/// 256 KiB holds ~64 4 KiB appends per syscall; per-shard cost is one
-/// such buffer.
+/// AOF write buffer capacity: 256 KiB holds ~64 4 KiB appends per
+/// `write` syscall, where `BufWriter`'s 8 KiB default would pay one per
+/// couple of appends. `No` and `EverySec` empty the buffer on every tick,
+/// so its size does not widen the loss window; per-shard cost is one such
+/// buffer.
 pub(crate) const AOF_BUF_CAP: usize = 256 * 1024;
 
 /// An append-only command log. Each write command is appended as a RESP
@@ -126,7 +122,7 @@ pub struct Aof {
     /// Recycled tee buffer (two-phase rewrite): the worker returns each
     /// appended generation's buffer CLEARED, and the next generation
     /// grows into its warm pages instead of faulting a fresh range —
-    /// the reactor-vs-worker mmap churn convicted in the S5-E finding.
+    /// so the reactor and the worker do not churn mmaps.
     pub(crate) tee_spare: Option<Vec<u8>>,
     /// The pre-swap log's graveyard hardlink, awaiting an off-thread
     /// unlink (see `swap_image` — rename must not drop a multi-GB
@@ -156,12 +152,12 @@ pub struct Aof {
     /// taken down around a file swap, so the swap maps the new file.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) maps: bool,
-    /// `Some` = queued-append mode (RFC v3-aof-offload S1): encoded
+    /// `Some` = queued-append mode: encoded
     /// record bytes accumulate here instead of hitting `file`, and the
     /// DRIVER (the io_uring reactor) drains them via
     /// [`Aof::take_pending`] as async write SQEs at
     /// [`Aof::append_offset`]. `None` = every append writes
-    /// synchronously — today's behavior, and the epoll / test default.
+    /// synchronously (the default without a driver).
     ///
     /// Contract for the driver: before any structural file operation
     /// (truncate, rewrite finish, fsync-policy upgrade to Always) the
@@ -175,7 +171,7 @@ pub struct Aof {
     /// non-overlapping explicit offsets in their SQEs.
     pub(crate) queued_offset: u64,
     /// Monotone count of records ever pushed into `queue`. The uring
-    /// driver's Always reply-gate (S2) compares this watermark against
+    /// driver's `always` reply gate compares this watermark against
     /// the fsync-proven durable watermark; unlike file offsets it never
     /// resets across a rewrite swap, so held replies cannot wedge.
     pub(crate) queued_seq: u64,
@@ -184,19 +180,15 @@ pub struct Aof {
 impl Aof {
     /// The on-disk record format this file currently speaks.
     ///
-    /// A `V1` answer means a 3.x binary can still open this file — the
-    /// downgrade window `UPGRADING.md` describes is a *state*, and this
-    /// is where an embedder reads it instead of telling their users
-    /// "assume it closed" (an embedder's dogfood ask: their `doctor`
-    /// command wanted to say "you can still swap the binary back" and
-    /// could not, because this was `pub(crate)`).
+    /// A `V1` answer means a 3.x binary can still open this file (the
+    /// downgrade window `UPGRADING.md` describes); `V2` means it cannot.
     #[must_use]
     pub fn format(&self) -> crate::AofFormat {
         self.format
     }
 
     /// Open (creating if needed) `path` for appending. New files get the
-    /// 9-byte `AOF_MAGIC` header so replays can identify the file as
+    /// [`crate::AOF2_MAGIC`] header so replays can identify the file as
     /// kevy-managed. Pre-existing files (legacy bare-RESP or already-
     /// magic'd) are left untouched.
     pub fn open(path: &Path, fsync: Fsync) -> io::Result<Self> {
@@ -381,8 +373,9 @@ impl Aof {
     }
 
     /// Empty the log (after a snapshot has captured the full state). The
-    /// post-truncate file keeps the `AOF_MAGIC` header so replays of
-    /// the freshly-trimmed log still identify as kevy-managed.
+    /// post-truncate file starts with the [`crate::AOF2_MAGIC`] header
+    /// (an empty log restarts in V2), so replays still identify it as
+    /// kevy-managed.
     pub fn truncate(&mut self) -> io::Result<()> {
         self.flush_queued()?;
         self.unmap()?;
@@ -441,8 +434,7 @@ impl Aof {
     ///
     /// **Synchronous** — the calling shard blocks for the rewrite's
     /// duration. Each shard owns its own AOF, so the shards' rewrites
-    /// proceed independently; per-shard blocking matches Redis's `BGSAVE`
-    /// cost in a typical single-key-per-shard workload. Concurrent
+    /// proceed independently. Concurrent
     /// (rewrite-during-writes) incrementalisation is deliberately not
     /// attempted here.
     ///

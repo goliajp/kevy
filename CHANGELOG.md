@@ -14,7 +14,7 @@ written holds log frames — and, after a process was killed, files — that
 A wire client needs no code change, and a 6.4 data directory opens as it
 is. Read [docs/upgrading-6.4-to-7.0.md](docs/upgrading-6.4-to-7.0.md)
 (also in Chinese and Japanese) before upgrading if you set `maxmemory`
-(`used_memory` reads about 1.5 times higher for the same data), run
+(`used_memory` reads about 1.3 times higher for the same data), run
 replicas (upgrade the primary first), may go back to 6.4, script kevy-cli
 tools as bare words, or use kevy as a Rust library. Every statement there
 about mixing versions was measured against the 6.4.0 release binary.

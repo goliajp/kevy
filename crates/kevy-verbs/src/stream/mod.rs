@@ -1,6 +1,7 @@
 //! The stream commands: `XADD`, `XLEN`, `XRANGE`, `XREVRANGE`, `XDEL`,
 //! `XTRIM`, `XSETID`, `XREAD` and the consumer-group family (`XGROUP`,
-//! `XREADGROUP`, `XACK`, `XPENDING`, `XCLAIM`, `XAUTOCLAIM`, `XINFO`),
+//! `XREADGROUP`, `XACK`, `XPENDING`, `XCLAIM`, `XAUTOCLAIM`, `XINFO`,
+//! `XNACK`), and `XDELEX` / `XACKDEL`,
 //! over `kevy_store::StreamData`. A read with `BLOCK` that finds nothing
 //! new writes no reply at all, so a caller that can park a connection
 //! does so and runs the command again when the stream grows.

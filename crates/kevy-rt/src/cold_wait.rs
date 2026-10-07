@@ -2,7 +2,8 @@
 //! reader threads for epoll / kqueue (see `crate::cold_reader`). When a
 //! connection's next command names a key of this shard whose value is
 //! cold, the command is left unread in the connection's input and the
-//! connection is held; the record's read goes to the ring and the shard
+//! connection is held; the record's read goes to the ring or a reader
+//! thread and the shard
 //! serves everyone else meanwhile. When the read completes, its bytes are
 //! staged in the store and the connection's input is dispatched again, so
 //! the same command runs with its value in hand. No sequence number was

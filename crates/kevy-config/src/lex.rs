@@ -16,8 +16,7 @@ pub(crate) enum Token {
     Equals,
     /// `,` — separates the elements of an array.
     Comma,
-    /// `\n` — statement terminator. Multiple newlines compress here for
-    /// the parser to consume one at a time.
+    /// `\n` — statement terminator, one token per newline.
     Newline,
     /// Bare identifier (`key`, `section`). TOML allows `A-Za-z0-9_-`.
     Ident(String),

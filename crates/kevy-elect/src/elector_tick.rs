@@ -1,7 +1,5 @@
 //! The tick path of [`crate::Elector`] — heartbeat scheduling, DOWN
-//! detection and the candidacy lifecycle — kept apart from `elector.rs`
-//! so that file stays under the project's 500-LOC ceiling. Same
-//! `impl Elector`, called from [`crate::Elector::tick`].
+//! detection and the candidacy lifecycle. Same `impl Elector`, called from [`crate::Elector::tick`].
 
 use std::time::Instant;
 

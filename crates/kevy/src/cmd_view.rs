@@ -18,11 +18,8 @@ use crate::view_runtime;
 
 /// One leaf of a view tree: an index name, a shape, and the literals that
 /// shape needs — `RANGE min max` or `EQ value`, both coerced to the index's
-/// declared type.
-///
-/// Split from `parse_tree` for the 50-line rule, at the boundary the
-/// function already had: above it parses a node and recurses, here it
-/// parses a leaf and does not.
+/// declared type. `parse_tree` parses a node and recurses; this parses a
+/// leaf and does not.
 fn parse_leaf<A: ArgvView + ?Sized>(
     icat: Option<&Catalog>,
     args: &A,
@@ -271,8 +268,8 @@ fn op_hydrate(store: &mut Store, argv: &[Vec<u8>]) -> Vec<u8> {
     let rows = &argv[3 + nf..];
     // No shard-identity check needed: each shard's store holds only
     // its own keys, so "target present here" IS ownership. Missing
-    // targets are nobody's row — the reduce fills them with nils
-    // (RFC: target missing = nil). The existence probe is stage-1
+    // targets are nobody's row — the reduce fills them with nils. The
+    // existence probe is stage-1
     // metadata only — a cold target pays no pread here.
     let present: Vec<(usize, &[u8])> = rows
         .chunks(3)

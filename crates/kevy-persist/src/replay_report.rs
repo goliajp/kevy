@@ -1,14 +1,13 @@
 //! What a replay restored and what it could not, as numbers a host can
-//! alert on. Split from `replay.rs` for the 500-LOC house rule.
+//! alert on.
 
 #[cfg(doc)]
 use crate::{replay_aof, replay_aof_resync};
 
-/// What one [`replay_aof`] pass restored — and, crucially, what it could
-/// NOT: `dropped_bytes` and `corrupt` are the machine-readable form of the
+/// What one [`replay_aof`] pass restored — and what it could not:
+/// `dropped_bytes` and `corrupt` are the machine-readable form of the
 /// WARN line, so a host can turn "the AOF lost bytes at boot" into an
-/// alert instead of a needle in stderr (the 3-day silent-loss incident was
-/// exactly this signal going unwatched).
+/// alert instead of a needle in stderr.
 ///
 /// ```
 /// use kevy_persist::{Aof, Argv, Fsync, replay_aof_quiet};

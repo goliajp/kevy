@@ -1,6 +1,5 @@
-//! The rewrite frame chunker — split from `rewrite_fmt.rs` at the
-//! 500-LOC line. One seam, one job: turn a collection's item stream
-//! into bounded `[verb, key, items…]` frames.
+//! The rewrite frame chunker: turn a collection's item stream into
+//! bounded `[verb, key, items…]` frames.
 
 use std::io::{self, Write};
 
@@ -10,10 +9,9 @@ use crate::rewrite_fmt::emit;
 
 /// Redis's own rewrite batching constant (AOF_REWRITE_ITEMS_PER_CMD):
 /// a collection rewrites as MANY `[verb, key, ≤64 items…]` frames, not
-/// one giant one. The tailgate storm proved why the cap is load-
-/// bearing here: a single multi-GiB value serialized as ONE frame
-/// wraps `Argv`'s u32 offset table (`slice index starts at
-/// 4294966283…`) and takes the persist thread down with it.
+/// one giant one. The cap is load-bearing here: a single multi-GiB
+/// value serialized as one frame would wrap `Argv`'s u32 offset table
+/// and take the persist thread down with it.
 const REWRITE_ITEMS_PER_CMD: usize = 64;
 
 /// A second bound Redis does not need but kevy's `Argv` does: 64 items
@@ -23,7 +21,7 @@ const REWRITE_ITEMS_PER_CMD: usize = 64;
 const REWRITE_BYTES_PER_CMD: usize = 256 << 20;
 
 /// `[verb, key, items…]` multi-bulk frames — the shared body of every
-/// per-type arm above, chunked (see the two constants). `unit` is the
+/// per-type arm in `rewrite_fmt.rs`, chunked (see the two constants). `unit` is the
 /// indivisible item group: 1 for list/set elements, 2 for the
 /// flattened field/value and score/member pairs — a chunk boundary
 /// never splits a pair.

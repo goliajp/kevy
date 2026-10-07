@@ -1,6 +1,6 @@
 //! `WATCH` / `UNWATCH` dispatch and the `EXEC` pre-execution fan-out it
-//! enables. Split out of [`crate::exec`] (which is already at the 500-LOC
-//! house-rule cap) — every method here is on the same `impl Shard`.
+//! enables. Every method here is on the same `impl Shard` as
+//! [`crate::exec`].
 //!
 //! Design:
 //! - `WATCH k1 k2 ...` groups keys by owning shard, fans out

@@ -12,8 +12,8 @@
 //! gets a monotonic seq; replies are emitted only in contiguous seq order, so an
 //! async cross-core reply never overtakes an earlier one.
 //!
-//! The cross-core channel currently uses `std::sync::mpsc` (pure Rust, zero
-//! deps); swapping in a lock-free SPSC/MPSC ring is a perf-polish item.
+//! The cross-core channels are lock-free SPSC rings (`kevy_ring`), one per
+//! shard pair, with an atomic dirty mask per receiver.
 //! Command semantics are injected via the [`Commands`] trait, keeping the
 //! runtime independent of the concrete command set. Part of the [kevy] server.
 //!
@@ -82,18 +82,15 @@
 //! # let _ = std::fs::remove_dir_all(&dir);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
-// Almost entirely safe: the only `unsafe` is in `uring_reactor` (Linux io_uring),
-// which needs raw buffer pointers for zero-allocation completion I/O — on the hot
-// path toward kevy's disk-I/O-ceiling goal, where a buffer-ownership safe wrapper
-// would add per-op cost. Each such block documents its invariant; the
-// epoll/kqueue path and every other module stay safe, and all libc lives in
-// kevy-sys.
+// `unsafe` is confined to the io_uring modules (raw buffer pointers for
+// zero-allocation completion I/O, where a buffer-ownership safe wrapper would
+// add per-op cost) and the cold-read paths that hand buffers to the kernel or
+// a reader thread (`cold_reader`, `cold_wait`). Each block documents its
+// invariant, and all libc lives in kevy-sys.
 
 //! Every public item here is documented, and the lint keeps it that
 //! way: kevy-rt is the reactor, and `warnings = "deny"` turns a new
-//! gap into a compile error rather than a number that drifts. Closed
-//! from 35 sites in v6 — all of them fields inside well-documented
-//! variants, which is where prose review does not look.
+//! gap into a compile error rather than a number that drifts.
 #![warn(missing_docs)]
 // `--cfg loom` is a known custom cfg: it swaps the park/wake fence's atomic
 // for loom's instrumented one and publishes `park_fence` so `tests/loom.rs`

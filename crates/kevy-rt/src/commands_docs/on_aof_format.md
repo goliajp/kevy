@@ -1,5 +1,4 @@
-Per-tick AOF on-disk format gauge (the embedder ask's
-server twin): 0 = AOF off, 1 = a pre-4.0 v1 file still being
+Per-tick AOF on-disk format gauge: 0 = AOF off, 1 = a pre-4.0 v1 file still being
 appended (a 3.x binary swap-back still works), 2 = v2. Follows
 [`Self::on_persist_stats`]'s shard-gauge pattern.
 

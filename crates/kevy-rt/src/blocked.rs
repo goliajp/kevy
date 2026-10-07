@@ -1,11 +1,6 @@
-// The pieces consumed by the follow-up XREAD BLOCK / XREADGROUP BLOCK
-// sprints (`BlockKind::XReadBlock`, `BlockKind::XReadGroupBlock`,
-// `BlockHint::XReadBlock`, …) are marked here; once those sprints connect
-// callers the corresponding warnings re-fire automatically.
-#![expect(dead_code, reason = "stream BlockKind / BlockHint variants land in v2-7d.3 / .4")]
-
-//! Per-shard blocked-client registry, shared by `BLPOP` / `BRPOP` /
-//! `XREAD BLOCK` / `XREADGROUP BLOCK`.
+//! Per-shard blocked-client registry, shared by every blocking command
+//! (`BLPOP` / `BRPOP`, `BZPOP*`, `BLMOVE` / `BRPOPLPUSH` / `BLMOVEM`,
+//! `BLMPOP` / `BZMPOP`, `XREAD BLOCK` / `XREADGROUP BLOCK`).
 //!
 //! Design: when a command blocks, the conn's `argv` + `proto` is stashed
 //! under every key it watches. A subsequent write to any of those keys wakes
@@ -91,7 +86,7 @@ pub enum BlockKind {
     /// `BRPOPLPUSH source destination timeout` — atomic blocking
     /// right-pop from `source` + left-push to `destination`. Parks
     /// on `source` only. Reply: single bulk of the moved element on
-    /// success, nil bulk on timeout. Deprecated since Redis 6.2 in
+    /// success, null array on timeout (as every blocking command). Deprecated since Redis 6.2 in
     /// favour of BLMOVE, but Bee Queue (and many older clients)
     /// still emit it.
     ///
@@ -296,6 +291,7 @@ impl BlockedClients {
     }
 
     #[inline]
+    #[expect(dead_code, reason = "no caller asks whether a key is watched")]
     pub(crate) fn is_watched(&self, key: &[u8]) -> bool {
         self.by_key.contains_key(key)
     }
@@ -431,7 +427,7 @@ impl<C: Commands> Shard<C> {
             // the request dispatched and no response. The wake path
             // (`wake_blocked_on_key`) and both cross-shard paths
             // (`block_xshard::deliver_block` / the xshard timeout sweep)
-            // already do this; this one was the odd sibling out.
+            // retire it the same way.
             conn.next_emit += 1;
             self.dirty.push(w.conn_id);
         }

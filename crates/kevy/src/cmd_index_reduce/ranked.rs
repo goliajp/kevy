@@ -168,11 +168,6 @@ struct Hit {
     dkey: Option<Vec<u8>>,
 }
 
-/// Decode `[n][(key, f64, hydration, highlight?)*]` chunks, sort,
-/// truncate, emit `[key, value, fields…, highlights?]` rows. Shared by
-/// KNN and MATCH pass 2; `highlight` is true only for a MATCH that asked
-/// for it, and then each chunk carries a highlight block per hit and each
-/// row gains a trailing `[[field, start, end, …], …]` element.
 /// How a merged page is shaped: what each hit carries back and how the
 /// union is ordered, cut and collapsed.
 struct Merge<'a> {
@@ -187,10 +182,15 @@ struct Merge<'a> {
     /// Whether the page collapses by a stored value.
     grouped: bool,
     /// The `FACET` field names, in the order they were asked for. Empty
-    /// = no facets, and then the reply keeps its previous shape exactly.
+    /// = no facets, and then the reply carries no facet block.
     facets: &'a [Vec<u8>],
 }
 
+/// Decode `[n][(key, f64, hydration, highlight?)*]` chunks, sort,
+/// truncate, emit `[key, value, fields…, highlights?]` rows. Shared by
+/// KNN and MATCH pass 2; `highlight` is true only for a MATCH that asked
+/// for it, and then each chunk carries a highlight block per hit and each
+/// row gains a trailing `[[field, start, end, …], …]` element.
 fn merge_ranked(chunks: &[Vec<u8>], m: Merge<'_>) -> Vec<u8> {
     let Merge { limit, fields, ascending, highlight, offset, sort_desc, grouped, facets } = m;
     let mut buckets = vec![Vec::new(); facets.len()];

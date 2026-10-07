@@ -1,6 +1,5 @@
 //! `exec_op` — the cross-shard request-side execution dispatcher. Owned by
-//! `Shard` like the rest of `crate::exec`; split into its own file to keep
-//! that one under the 500-LOC house rule.
+//! `Shard` like the rest of `crate::exec`.
 
 use kevy_resp::Argv;
 
@@ -168,8 +167,8 @@ impl<C: Commands> Shard<C> {
                 self.note_key_mutated(&dst);
                 self.wake_after_op(&dst);
                 // Propagate the EFFECT: DEL + plain ZADD (deterministic
-                // on replay/replica regardless of source state — the
-                // campaign's effect-not-condition rule).
+                // on replay/replica regardless of source state: record
+                // the effect, not the condition).
                 let mut c = Argv::with_capacity(2, 0);
                 c.push(b"DEL");
                 c.push(&dst);
@@ -265,9 +264,8 @@ impl<C: Commands> Shard<C> {
             Op::Rename { src, dst, nx } => {
                 // Same-shard atomic rename. The runtime's start_rename
                 // guarantees both keys live on this shard before
-                // emitting the Op (cross-shard goes through the v2-3b
-                // orchestrator instead — until that lands, it errors
-                // out at start_rename).
+                // emitting the Op (cross-shard goes through the rename
+                // orchestrator instead).
                 use kevy_store::RenameOutcome;
                 let outcome = if nx {
                     self.store.rename_nx(&src, &dst)

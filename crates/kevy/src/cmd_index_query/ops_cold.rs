@@ -14,8 +14,8 @@ use super::super::args::MatchArgs;
 use super::match_page::ColdVals;
 
 /// The clauses whose cold path has not landed refuse by name —
-/// silence would drop cold documents. After the b-train the refusals
-/// are down to the dictionary-shaped clauses: a `word*` prefix and
+/// silence would drop cold documents. The refusals are the
+/// dictionary-shaped clauses: a `word*` prefix and
 /// TYPO expand against the hot term dictionary, and `IN` scopes by
 /// the per-field channel — all three collapse at freeze time.
 pub(super) fn cold_refusal(q: &MatchArgs, cold: Option<&TextColdDir>) -> Option<Vec<u8>> {

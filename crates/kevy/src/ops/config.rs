@@ -1,24 +1,21 @@
 //! `CONFIG GET / SET / REWRITE / RESETSTAT` subhandlers and the
-//! `Config` → key-value flattener they need. Split out of
-//! `super::mod` so the parent file stays under the project's 500-LOC cap.
+//! `Config` → key-value flattener they need.
 //!
-//! `CONFIG SET` and `CONFIG REWRITE` are now real:
-//! - SET validates against the **hot-settable matrix** locked in
-//!   `V1.0-BOUNDARY.md`. Hot-settable knobs (`maxmemory`,
+//! - SET accepts the hot-settable keys (`maxmemory`,
 //!   `maxmemory-policy`, `appendfsync`, `auto-aof-rewrite-*`, `hz`,
-//!   `maxmemory-samples`, `loglevel`, `logfile`-stdout/stderr) build
-//!   a fresh `Arc<Config>` and atomically swap the live config via
+//!   `maxmemory-samples`, `loglevel`, `logfile`-stdout/stderr,
+//!   `notify-keyspace-events`, `tiering-budget`, `packed-rows`), builds
+//!   a fresh `Arc<Config>` and atomically swaps the live config via
 //!   `RuntimeState::config_replace`. Per-shard re-application happens
 //!   lazily on the next tick via
 //!   `kevy_rt::Commands::live_runtime_config` (~100 ms upper bound on
 //!   propagation; well under Redis's "best-effort" semantics).
-//! - Non-hot-settable fields (`bind`, `port`, `threads`, `dir`,
-//!   `appendonly`, `logfile`-with-path) return Redis's canonical
-//!   `ERR ... can't be changed at runtime` form.
-//! - REWRITE re-emits the live config via `Config::to_toml_string`
-//!   and rename-overwrites the source file atomically. Per the
-//!   hot-settable matrix, inline comments are NOT preserved; the
-//!   reply notes this.
+//! - Non-hot-settable fields (`bind`, `port`, `io-threads`, `dir`,
+//!   `appendonly`, `tiering-spill-dir`, `logfile`-with-path) return
+//!   Redis's canonical `ERR ... can't be changed at runtime` form.
+//! - REWRITE splices the live values into the source file, keeping its
+//!   comments (falling back to `Config::to_toml_string` when the source
+//!   cannot be read or re-parsed), and rename-overwrites it atomically.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -218,14 +215,9 @@ fn apply_hot_set(cfg: &mut Config, key: &[u8], value: &[u8]) -> Result<(), SetEr
         | "auto-aof-rewrite-interval-secs" => set_persistence(cfg, key_str, value_str),
         "hz" | "maxmemory-samples" => set_expiry(cfg, key_str, value_str),
         "loglevel" | "logfile" => set_log(cfg, key_str, value_str),
-        // Redis spells it with hyphens on the wire and kevy's TOML uses
-        // underscores; the engine supported the feature from the config file
-        // and simply had no wire path to it. Spring Data Redis's key-expiry
-        // listener, the socket.io redis adapter and several job queues send
-        // `CONFIG SET notify-keyspace-events Ex` as their first act on a new
-        // connection, so "unknown parameter" met them in the first second.
+        // keyspace-event listeners in client libraries set this on connect
         "notify-keyspace-events" => set_notification(cfg, key_str, value_str),
-        // Hot-settable ONLY as a budget change: the shard tick
+        // hot-settable only as a budget change: the shard tick
         // re-resolves + re-applies it (the maxmemory precedent).
         // Turning tiering on/off needs the vlog lifecycle — a restart;
         // the spill dir likewise.
@@ -337,7 +329,7 @@ fn set_expiry(cfg: &mut Config, key: &str, value: &str) -> Result<(), SetError> 
 }
 
 /// `notify-keyspace-events` — Redis spells it hyphenated on the wire, kevy's
-/// TOML uses underscores. Spring Data's expiry listener sets this on connect.
+/// TOML uses underscores.
 fn set_notification(cfg: &mut Config, key: &str, value: &str) -> Result<(), SetError> {
     value
         .parse::<kevy_config::NotificationFlags>()
@@ -403,10 +395,8 @@ fn config_pairs(cfg: &Config) -> Vec<(&'static str, String)> {
     v.push(("maxmemory", cfg.memory.maxmemory.to_string()));
     v.push(("maxmemory-policy", eviction_str(cfg.memory.maxmemory_policy).to_string()));
     v.push(("hz", cfg.expiry.hz.to_string()));
-    // A client that CONFIG SETs this then reads it back — Spring Data's
-    // listener does exactly that to confirm the flags took — needs it here
-    // too, or the write appears to have vanished.
-    // Redis reads the letters back in its own order, not as they were set
+    // listeners read this back to confirm a CONFIG SET took; Redis reads
+    // the letters back in its own order, not as they were set
     let flags = &cfg.notification.notify_keyspace_events;
     let text = flags
         .parse::<kevy_config::NotificationFlags>()

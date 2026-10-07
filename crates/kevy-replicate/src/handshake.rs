@@ -24,7 +24,7 @@
 //!
 //! This module owns only the parse + format primitives. Socket I/O,
 //! retry, and "did the primary choose snapshot vs live stream" logic
-//! live in the future replication source/replica modules.
+//! live in [`crate::replica`] and the server's replication wiring.
 //!
 //! ```
 //! use kevy_replicate::feed::FeedPosition;
@@ -236,7 +236,7 @@ impl HandshakeReq {
 }
 
 /// Encode the primary's `+ACK <generation> <current-offset>\r\n`
-/// response. `at.generation` is the primary's CURRENT feed generation —
+/// response. `at.generation` is the primary's current feed generation —
 /// the replica records it as the generation of whatever data this
 /// session delivers (frames or snapshot) — and `at.offset` the granted
 /// resume offset.

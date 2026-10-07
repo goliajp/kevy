@@ -2,13 +2,16 @@
 //! inside MULTI, EXECABORT, and the EXEC dispatch loop with its AOF
 //! marker bracket (the queued commands replay all-or-nothing on the
 //! connection's shard; cross-shard fan-out is per-shard — see
-//! docs/persistence.md). Split from `exec.rs` (500-LOC discipline).
+//! docs/persistence.md).
 
 use crate::shard::Shard;
 use crate::{Commands, TxnKind};
 use kevy_resp::{ArgvView, encode_array_len};
 
 impl<C: Commands> Shard<C> {
+    /// Transaction-state arms of `handle_command` (rare next to the
+    /// dispatch path there); each re-probes internally / via
+    /// `immediate_reply`.
     pub(crate) fn handle_txn_state<A: ArgvView + ?Sized>(
         &mut self,
         conn_id: u64,
@@ -71,10 +74,6 @@ impl<C: Commands> Shard<C> {
         self.immediate_reply(conn_id, b"+QUEUED\r\n".to_vec());
     }
 
-    /// `EXEC` — emit a `*N` array header, then run the queued commands in order.
-    /// The seq-ordered ring concatenates their replies into one valid array.
-    /// If the conn has any `WATCH`-ed keys, delegate to the pre-check fan-out
-    /// path in [`crate::exec_watch`] (aborts if any watched key is dirty).
     /// A command failed to queue (unknown verb / bad arity): abort the
     /// whole transaction, running nothing (Redis EXECABORT). Returns
     /// whether the abort happened.
@@ -94,6 +93,10 @@ impl<C: Commands> Shard<C> {
         dirty
     }
 
+    /// `EXEC` — emit a `*N` array header, then run the queued commands in order.
+    /// The seq-ordered ring concatenates their replies into one valid array.
+    /// If the conn has any `WATCH`-ed keys, delegate to the pre-check fan-out
+    /// path in [`crate::exec_watch`] (aborts if any watched key is dirty).
     fn exec_transaction(&mut self, conn_id: u64) {
         if self.exec_abort_if_dirty(conn_id) {
             return;
@@ -111,9 +114,8 @@ impl<C: Commands> Shard<C> {
         self.immediate_reply(conn_id, header);
         // EXEC is the real atomic unit: bracket the queued commands'
         // local AOF appends with transaction markers so replay applies
-        // them all-or-nothing. (Historically this rode the reactor
-        // batch's markers; that window is fsync-only now.) One queued
-        // command is atomic by itself — no markers.
+        // them all-or-nothing. One queued command is atomic by itself —
+        // no markers.
         let marked = queued.len() > 1;
         if marked {
             self.aof_begin_group();

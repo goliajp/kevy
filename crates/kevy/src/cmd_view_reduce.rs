@@ -196,10 +196,7 @@ fn reduce_stats(catalogs: &CatalogState, argv: &[Vec<u8>], chunks: &[Vec<u8>]) -
     out
 }
 
-/// One row per declared view; stats only for the requested…
-/// LIST takes no name: emit catalog + the queried view's stats
-/// aggregated per-view is a second fanout — v1 reports specs +
-/// this fanout's per-view stats only when a name is passed.
+/// `VIEW.LIST`: one row per declared view, from the catalog.
 fn render_view_list(catalogs: &CatalogState) -> Vec<u8> {
     let mut out = Vec::new();
     let cat = catalogs.view();

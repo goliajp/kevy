@@ -65,9 +65,8 @@ impl Config {
         let _ = writeln!(out, "maxmemory_policy  = \"{}\"", self.memory.maxmemory_policy.as_str(),);
     }
 
-    /// The `[persistence]` section — split from
-    /// [`Self::write_toml_storage_sections`] when the durability arc's
-    /// new rewrite/resync knobs pushed it past the fn-length rule.
+    /// The `[persistence]` section, called from
+    /// [`Self::write_toml_storage_sections`].
     fn write_toml_persistence_section(&self, out: &mut String) {
         use std::fmt::Write;
         let _ = writeln!(out);
@@ -139,7 +138,7 @@ impl Config {
     }
 
     /// `[cluster]` / `[replication]` / `[lua]` / `[metrics]` / `[audit]`
-    /// / `[feed]` — emitted from [`canonical_pairs`] so this list can
+    /// / `[feed]` / `[tiering]` / `[secure]` — emitted from [`canonical_pairs`] so this list can
     /// never drift from the preserving path.
     fn write_toml_service_sections(&self, out: &mut String) {
         use std::fmt::Write;

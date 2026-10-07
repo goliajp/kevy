@@ -296,7 +296,8 @@ impl Config {
 
     /// Apply one env var. Recognised names (others ignored):
     /// `KEVY_BIND`, `KEVY_PORT`, `KEVY_THREADS`, `KEVY_DIR`, `KEVY_AOF`,
-    /// `KEVY_CLUSTER`.
+    /// `KEVY_CLUSTER`, `KEVY_ACCEPT_SHARDS`, `KEVY_PACKED_ROWS`,
+    /// `KEVY_TIER_BUDGET`.
     pub(crate) fn apply_env_var(&mut self, name: &str, value: &str) -> Result<(), ConfigError> {
         match name {
             "KEVY_BIND" => {
@@ -342,7 +343,7 @@ impl Config {
     }
 }
 
-// ───────────── value coercion helpers ─────────────
+// value coercion helpers
 
 /// String coercion for sibling modules ([`crate::tiering`]).
 pub(crate) fn value_as_string(item: &Item) -> Result<String, ConfigError> {
@@ -393,13 +394,8 @@ fn value_as_size(item: &Item) -> Result<u64, ConfigError> {
     }
 }
 
-/// A list field: `["a", "b"]` or the legacy `"a,b"`.
-///
-/// The array is the form TOML has, and the form the documentation told people
-/// to write — until it turned out the parser had no arrays and every such file
-/// died at startup with `expected value, got LBracket`. The comma-separated
-/// string keeps working because deployed configs use it; it is not deprecated,
-/// it is just no longer the only thing that parses.
+/// A list field: `["a", "b"]` or the comma-separated `"a,b"`. Both forms
+/// are accepted and neither is deprecated.
 ///
 /// Empty entries are dropped either way, so a trailing comma in the string form
 /// (`"a,b,"`) means the same as it does in the array form.
@@ -428,7 +424,7 @@ pub(crate) fn schema_err(item: &Item, msg: impl Into<String>) -> ConfigError {
     ConfigError::Schema { line: item.line, field, msg: msg.into() }
 }
 
-// ───────────── small value parsers ─────────────
+// small value parsers
 
 pub(crate) fn parse_ipv4(s: &str) -> Option<[u8; 4]> {
     let mut octets = [0u8; 4];
@@ -442,10 +438,9 @@ pub(crate) fn parse_ipv4(s: &str) -> Option<[u8; 4]> {
     Some(octets)
 }
 
-// Enum (string <-> variant) helpers moved to schema.rs as inherent
-// methods so `CONFIG SET` / `CONFIG REWRITE` share the same canonical
-// names as the TOML parser. These thin wrappers preserve the
-// pre-existing call sites.
+// The enums' string <-> variant helpers are inherent methods in
+// `crate::enums`, so `CONFIG SET` / `CONFIG REWRITE` share the TOML
+// parser's canonical names.
 
 /// An on/off environment variable: `1`/`true`/`yes`/`on` or
 /// `0`/`false`/`no`/`off`, any case; anything else is refused rather than

@@ -1,8 +1,8 @@
 //! `PSUBSCRIBE` / `PUNSUBSCRIBE` + the pattern half of `PUBLISH` delivery.
 //!
-//! Split out of [`crate::exec_pubsub`] so the channel-precise fast path
-//! (15.6 M msg/s, 2.28× valkey) stays uncluttered. Every method here is
-//! still on the same `impl<C: Commands> Shard<C>`.
+//! Kept apart from the channel-precise fast path in
+//! [`crate::exec_pubsub`]; every method here is on the same
+//! `impl<C: Commands> Shard<C>`.
 //!
 //! Design:
 //! - Per conn `psub: HashSet<Vec<u8>>` of subscribed patterns (in
@@ -253,7 +253,7 @@ impl<C: Commands> Shard<C> {
                 // the dominant work is the bytes write into c.output.
                 let frame = pubsub_pmessage(&pat, channel, msg, c.proto);
                 c.output.extend_from_slice(&frame);
-                // H1.C dedup: same flag as the channel-precise path.
+                // dedup: same flag as the channel-precise path
                 if !c.pending_write {
                     c.pending_write = true;
                     self.dirty.push(id);

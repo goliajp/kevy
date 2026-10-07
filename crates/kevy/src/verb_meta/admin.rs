@@ -11,7 +11,7 @@ use super::{VerbMeta, v};
 
 #[rustfmt::skip]
 pub(super) const ROWS: &[VerbMeta] = &[
-    // ---- connection ------------------------------------------------
+    // connection
     v("ECHO",        "connection", 2,  R, "Return the given message.", "1.0.0", "ECHO message",
       "O(1)",
       "full"),
@@ -27,7 +27,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("SELECT",      "connection", 2,  R, "Select the logical database; kevy is single-DB and only accepts index 0.", "1.0.0", "SELECT index",
       "O(1)",
       "differs: kevy has one database, so any index but 0 is out of range, as in Redis with databases 1"),
-    // ---- server ----------------------------------------------------
+    // server
     v("BGREWRITEAOF", "server", 1,  WAD, "Start an append-only-file rewrite in the background.", "1.0.0", "BGREWRITEAOF",
       "O(S) fan-out; each shard freezes a copy-on-write view and hands serialise plus fsync to its own worker, or queues the rewrite behind a running snapshot",
       "differs: rewrites one AOF per shard, and with AOF disabled it answers as Redis does but writes nothing"),
@@ -76,7 +76,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("SLOWLOG",     "server", -2, AD, "Inspect or reset the slow-command log.", "1.0.0", "SLOWLOG GET [count] | LEN | RESET | HELP",
       "GET: O(S) fan-out plus O(L log L) to merge. LEN: O(S). RESET: O(S)",
       "differs: the log is per-shard and GET merges across shards by timestamp, so ids are not globally monotonic; every entry's client-addr and client-name are empty strings"),
-    // ---- replication -----------------------------------------------
+    // replication
     v("FAILOVER",    "replication", -3, WAD, "Planned zero-loss handover: quiesce writes, wait for the target replica to drain, promote it, and follow it.", "3.0.0", "FAILOVER host port [TIMEOUT ms] | ABORT",
       "O(1) at the command — the handover runs in the background, polling the target until it is caught up",
       "differs: Redis's syntax is FAILOVER [TO host port [FORCE]] [ABORT] [TIMEOUT ms] with an optional target; kevy's is FAILOVER host port [TIMEOUT ms] | ABORT — the target is mandatory and positional, and the port given is the target's client port"),
@@ -101,7 +101,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("WAIT",        "replication", 3, RB, "Block until every shard's master_repl_offset is acknowledged by at least numreplicas replicas (or timeout ms pass); returns the minimum acked-replica count across shards. timeout 0 = wait forever, hard-capped at 60 s. NOTE: a replica ACK is not fsync durability.", "1.0.0", "WAIT numreplicas timeout",
       "O(S) — an all-shard barrier returning the MINIMUM acked-replica count; the wall-clock cost is the replication round trip",
       "differs: it is an all-shard barrier returning the minimum across shards (Redis has one offset to wait on); timeout 0 is capped at 60s rather than blocking forever, and an ACK means the frame reached the replica's apply pipeline, not fsync durability"),
-    // ---- tx --------------------------------------------------------
+    // tx
     v("DISCARD",     "tx", 1,  TX, "Abort the open MULTI transaction.", "1.0.0", "DISCARD",
       "O(1) — drops the queued commands and the WATCH set",
       "full"),
@@ -117,7 +117,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("WATCH",       "tx", -2, TX, "Watch keys for optimistic locking of the next EXEC.", "1.0.0", "WATCH key [key ...]",
       "O(W) keys, grouped into O(min(W,S)) cross-shard messages",
       "full"),
-    // ---- pubsub ----------------------------------------------------
+    // pubsub
     v("PSUBSCRIBE",  "pubsub", -2, PS, "Subscribe to channels matching the given glob patterns.", "1.0.0", "PSUBSCRIBE pattern [pattern ...]",
       "O(p * P) — each pattern costs a linear scan of the shared pattern registry",
       "full"),
@@ -136,7 +136,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("UNSUBSCRIBE", "pubsub", -1, PS, "Unsubscribe from channels (all channels when none given).", "1.0.0", "UNSUBSCRIBE [channel [channel ...]]",
       "O(c) channels",
       "full"),
-    // ---- script ----------------------------------------------------
+    // script
     v("EVAL",        "script", -3, W, "Run a Lua script server-side; routed to KEYS[1]'s shard when numkeys >= 1.", "1.0.0", "EVAL script numkeys [key [key ...]] [arg [arg ...]]",
       "O(compile + the script's own work). The whole script is one atomic unit on KEYS[1]'s shard and blocks that shard for its duration. The runaway guard is an INSTRUCTION budget (lua time_limit_ms x 40000 instructions), not a wall clock",
       "differs: there is no -BUSY state and no SCRIPT KILL — an over-budget script is aborted in place and answered with an ordinary error; nested EVAL is rejected, a redis.call touching another shard's key returns CROSSSLOT, and EVAL auto-caches its source by SHA1 so EVALSHA works without SCRIPT LOAD. Scripts replicate by SOURCE, not by effects: a script calling SPOP draws its own random members on a replica or an AOF replay — keep nondeterministic verbs out of scripts you replicate (plain SPOP outside EVAL propagates its effect and is safe)"),

@@ -1,5 +1,4 @@
-//! [`KevyCommands::resolve`]'s body — extracted from [`crate::lib`] to
-//! keep that file under the 500-LOC house rule.
+//! [`KevyCommands::resolve`]'s body.
 //!
 //! The runtime calls `Commands::resolve` once per parsed command and
 //! reads back `txn_kind` / `route` / `is_quit` / `is_write` /
@@ -47,9 +46,8 @@ pub(crate) fn kevy_resolve<A: ArgvView + ?Sized>(repl: &ReplicationState, args: 
 
 /// The general (non-GET/SET) resolution tail: one lookup per
 /// [`ResolvedCmd`] field. Single call site in [`kevy_resolve`];
-/// `inline(always)` keeps the split codegen-identical to the
-/// pre-split fused body (this is still the per-op path for every
-/// verb outside the tier-1 pair).
+/// `inline(always)` because this is the per-op path for every verb
+/// outside the GET/SET pair.
 #[inline(always)]
 fn resolve_general<A: ArgvView + ?Sized>(
     repl: &ReplicationState,
@@ -128,13 +126,9 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
             Route::BgSaveSchedule
         }
         b"BGREWRITEAOF" => Route::RewriteAof,
-        // MEMORY USAGE answers about a KEY, so it has to run on that key's
-        // shard. Without this arm it fell through to the default
-        // `Route::Single(1)` and was routed by hashing args[1] — the
-        // subcommand token — so `MEMORY USAGE k` ran on whichever shard owns
-        // the literal string "USAGE" and returned nil for every key that
-        // lives elsewhere. The other subcommands answer from instance-wide
-        // state and can run anywhere.
+        // MEMORY USAGE answers about a key, so it runs on that key's shard
+        // (args[2], not the subcommand token in args[1]); the other
+        // subcommands answer from instance-wide state and can run anywhere
         b"MEMORY" if args.len() >= 3 && args[1].eq_ignore_ascii_case(b"USAGE") => Route::Single(2),
         b"MEMORY" => Route::Local,
         b"MSET" if args.len() >= 3 && !args.len().is_multiple_of(2) => Route::MSet,
@@ -219,17 +213,12 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         b"FEED.READ" if args.len() >= 4 => Route::FeedRead,
         b"FEED.TAIL" if args.len() == 2 => Route::FeedTail,
         b"FEED.SHARDS" if args.len() == 1 => Route::FeedShards,
-        // RPOPLPUSH / LMOVE move an element BETWEEN two keys, and
-        // the two keys can live on different shards. Without these arms they
-        // fell through to `Route::Single(1)` — hash args[1], the SOURCE — and
-        // the destination push ran on the source's shard, writing the element
-        // into a keyspace no reader would ever look in. The command still
-        // returned the moved value. 11 of 12 moves lost the element on an
-        // 8-shard server. See `kevy_rt::exec_listmove`.
-        //
-        // BRPOPLPUSH is NOT here: it is a blocking verb, so it stays
-        // `Route::Local` and is served through the park/wake path, which has
-        // its own destination-routing fix (see `cmd_block`).
+        // RPOPLPUSH / LMOVE move an element between two keys that can live
+        // on different shards, so the push must run on the destination's
+        // shard (see `kevy_rt::exec_listmove`). BRPOPLPUSH is not here: it is
+        // a blocking verb, stays `Route::Local` and is served through the
+        // park/wake path, which routes the destination itself (see
+        // `cmd_block`).
         b"RPOPLPUSH" if args.len() == 3 => Route::ListMove { from: ListEnd::Right, to: ListEnd::Left },
         b"LMOVEM" => Route::ListMoveMany,
         b"LMOVE" if args.len() == 5 => {
@@ -287,11 +276,8 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         }
         b"SLOWLOG" => Route::Slowlog(SlowlogSub::parse(args)),
         b"DEL" | b"UNLINK" => {
-            // A one-argument call names no key at all. Routing it to the
-            // multi-key path made it an EMPTY delete answering `:0`, where
-            // Redis — and this engine's own dispatch arm — say wrong number
-            // of arguments. Local is where that guard already lives, and is
-            // what the default arm below does with a short call.
+            // a one-argument call names no key; Local is where the
+            // wrong-number-of-arguments guard lives
             if args.len() < 2 {
                 Route::Local
             } else if args.len() == 2 {

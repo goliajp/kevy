@@ -1,7 +1,7 @@
 //! [`Shard::run`] — the epoll/kqueue readiness reactor loop — plus the
 //! small path/routing helpers every reactor variant shares. Same
 //! `impl<C: Commands> Shard<C>` as [`crate::shard`] (which owns the
-//! struct); split out so that file stays under the 500-LOC house rule.
+//! struct).
 
 use crate::Commands;
 use crate::park_fence;
@@ -16,16 +16,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Work iterations between tick-clock checks. Shared by both reactors:
-/// a saturated loop never parks, so the 256-iter counter was its only
-/// tick gate — ~1 s of accumulated busy time between clock reads on the
-/// mixed tailgate cell, which both delayed BLOCK/WAIT timeouts and made
-/// the tick-gap gauge report busy time as a "stall". Batch SIZE was
-/// tried first and refuted (the third-seat finding in bench/: one P16
-/// completion carries 16 commands, so batch count ≠ work). Counting
-/// WORK ITERATIONS is load-proportional: every 4th working iteration
-/// pays one vDSO clock read (~30 ns amortized to <10 ns/iter on the
-/// -c1 path — perfgate-validated), bounding the gauge's slop and the
-/// tick's lateness to 4 iterations. Idle spins keep the 256 counter.
+/// a saturated loop never parks, so an iteration counter is its only
+/// tick gate, and a coarse one would delay BLOCK/WAIT timeouts and make
+/// the tick-gap gauge report busy time as a stall. Counting work
+/// iterations (not batches, whose size varies) is load-proportional:
+/// every 4th working iteration pays one vDSO clock read, bounding the
+/// gauge's slop and the tick's lateness to 4 iterations. Idle spins keep
+/// the `tick_check_every` counter.
 pub(crate) const TICK_CHECK_WORK_ITERS: u32 = 4;
 
 /// Store-only replay of one logged frame — the body shared by both
@@ -151,7 +148,7 @@ impl<C: Commands> Shard<C> {
             -1
         };
         self.poller.add(self.waker.read_fd(), kevy_sys::Interest::READ)?;
-        // S3: queued appends + writer thread (fsync off the reactor);
+        // queued appends + writer thread (fsync off the reactor);
         // no-op when opted out or without an AOF.
         self.epoll_aof_setup();
         // -1 never matches an event fd, so the cluster-off loop below pays
@@ -177,8 +174,8 @@ impl<C: Commands> Shard<C> {
             }
             unix_fd = un.raw();
         }
-        // Same "fd or -1" trick for the replication listener (per Issue
-        // Ledger I2 — per-shard, deterministic ports). Replication-off
+        // Same "fd or -1" trick for the replication listener (per-shard,
+        // deterministic ports). Replication-off
         // pays one dead integer compare per event and nothing more.
         let mut replication_fd = -1;
         if let Some(rl) = &self.replication_listener {
@@ -298,7 +295,7 @@ impl<C: Commands> Shard<C> {
                 // error / peer EOF / `+ACK` drained in this batch's
                 // terminal state). Reaping before the next poll
                 // prevents a closed fd from re-firing on epoll level-
-                // triggered backends. E9: standalone shards skip even
+                // triggered backends. Standalone shards skip even
                 // the gate inside the function.
                 if !self.replicas.is_empty() {
                     self.reap_closed_replicas();
@@ -346,7 +343,7 @@ impl<C: Commands> Shard<C> {
             // length check, sub-ns on iters that did no overwrite.
             self.store.flush_pending_drops();
             slow.mark("drops");
-            // AOF pump: writer-lane reap/submit/fsync (S3), or the
+            // AOF pump: writer-lane reap/submit/fsync, or the
             // classic synchronous EverySec window when the lane is off.
             self.epoll_aof_tick();
             slow.mark("aof");
@@ -427,7 +424,7 @@ impl<C: Commands> Shard<C> {
             // heartbeat (1s) and the ACK drain must run on idle iters
             // too — a parked-and-woken shard with zero events still
             // owes its replicas a pulse. Cost when replication is off
-            // stays one branch (E9 gating preserved).
+            // stays one branch.
             if self.replicate.is_some() || !self.replicas.is_empty() {
                 self.pump_replication()?;
             }
@@ -435,7 +432,7 @@ impl<C: Commands> Shard<C> {
             // thread and apply them. Every iteration, not the interval
             // tick — at tick cadence the 1024-event budget caps apply
             // throughput at ~10k frames/s, far under what an upstream
-            // primary emits (the repligate drain regression). Gated at
+            // primary emits. Gated at
             // the call site like the pump above.
             if self.replica_inbox.is_some() {
                 self.drain_replica_inbox();
@@ -450,9 +447,8 @@ impl<C: Commands> Shard<C> {
             // A non-empty backlog means a peer ring is full: keep spinning so we
             // re-attempt the flush (and keep draining inbound to unblock peers).
             let has_backlog = self.backlog.iter().any(|b| !b.is_empty());
-            // Stay-hot-while-inflight, epoll symmetry — the
-            // uring reactor gained this
-            // first: with forwarded cross-shard requests
+            // Stay-hot-while-inflight, as in the uring reactor: with
+            // forwarded cross-shard requests
             // outstanding, replies land within ~one RTT, so hold the
             // spin rung instead of paying park+wake per reply batch.
             // Bounded: inflight only drains (owner answers) or the
@@ -476,11 +472,9 @@ impl<C: Commands> Shard<C> {
 
     // `apply_live_runtime_config` + `maybe_auto_rewrite_aof` (the
     // per-tick housekeeping) live in [`crate::shard_tick`] — same
-    // `impl<C: Commands> Shard<C>`, split out so this file stays under
-    // the 500-LOC house rule.
+    // `impl<C: Commands> Shard<C>`.
 
     // The outbound transport half (`flush_wakes` / `flush_dirty` /
     // `send_to` / `flush_backlog` / `flush_conn`) lives in
-    // [`crate::shard_flush`] — same `impl<C: Commands> Shard<C>`, split
-    // out so this file stays under the 500-LOC house rule.
+    // [`crate::shard_flush`] — same `impl<C: Commands> Shard<C>`.
 }

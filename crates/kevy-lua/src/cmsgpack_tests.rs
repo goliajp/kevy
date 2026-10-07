@@ -1,15 +1,11 @@
-//! Bounds on counts read out of a msgpack header — split out of
-//! `cmsgpack.rs` to keep it under the 500-line house rule.
+//! Bounds on counts read out of a msgpack header.
 //!
-//! Measured before the bound existed: five bytes declaring an array32 of
-//! 100,000,000 reserved 1,525 MB, and `u32::MAX` reserves about 65 GB for
-//! `Vec<Value>` — twice that for a map's `Vec<(Value, Value)>`. An
-//! allocation refusal calls `handle_alloc_error`, which aborts the process
-//! rather than failing the command. `cmsgpack.unpack` is a global installed
-//! for every script, so the whole input is
-//! `EVAL "return cmsgpack.unpack(ARGV[1])" 0 <five bytes>` from any client:
-//! eighth site of this shape in the release, and the only one reachable
-//! over the wire.
+//! Without a bound, five bytes declaring an array32 of `u32::MAX` would
+//! reserve about 65 GB for `Vec<Value>` (twice that for a map's
+//! `Vec<(Value, Value)>`), and an allocation refusal aborts the process
+//! rather than failing the command. `cmsgpack.unpack` is a global
+//! installed for every script, so the input is
+//! `EVAL "return cmsgpack.unpack(ARGV[1])" 0 <five bytes>` from any client.
 
 use crate::cmsgpack_decode::{Decoder, Fail, elements_fit};
 use luna_core::runtime::value::Value;
@@ -72,9 +68,7 @@ fn a_lying_array_header_is_still_an_error() {
 /// `cmsgpack.unpack` is a global installed for every script, so the tag
 /// byte comes straight off the wire:
 /// `EVAL "return cmsgpack.unpack(ARGV[1])" 0 <bytes>`. The dispatch is
-/// thirty-odd arms and 146 of its regions had never executed — one test
-/// covered `0xdd` with a lying length, and the rest of the wire vocabulary
-/// was reachable only by a client sending it.
+/// thirty-odd arms, each exercised here.
 ///
 /// Scalars are checked by value, because that is where a wrong arm is
 /// silent: `0xd1` read as unsigned instead of `i16` gives 65,535 where
@@ -147,8 +141,7 @@ fn every_scalar_tag_decodes_to_its_value() {
 ///
 /// This is the half a length check exists for, and it is where a missing
 /// bound would read a byte past the input. Every prefix of every case,
-/// which is what the sampled version of this kind of test keeps getting
-/// wrong elsewhere in this repository.
+/// not a sample.
 #[test]
 fn every_scalar_tag_refuses_a_short_read() {
     use luna_core::version::LuaVersion;

@@ -64,8 +64,7 @@ pub struct ReplicaConn {
 ///
 /// `Debug` only — `SnapshotShipping` carries a `mpsc::Receiver`
 /// (background-serializer handle) which has no
-/// `PartialEq`, so the previous `Eq`/`PartialEq` derives are gone.
-/// Tests compare via `matches!` instead.
+/// `PartialEq`. Tests compare via `matches!`.
 #[derive(Debug)]
 pub enum ReplicaState {
     /// Pre-handshake: input accumulates until a full RESP command parses.
@@ -188,8 +187,6 @@ impl ReplicaConn {
         }
     }
 
-    /// Bytes still to reach the socket: plaintext not yet written or sealed,
-    /// plus sealed bytes not yet written.
     /// Everything queued has reached the socket: reset the output buffer,
     /// and a connection that was waiting for its `+ACK` to drain starts
     /// streaming.
@@ -203,6 +200,8 @@ impl ReplicaConn {
         }
     }
 
+    /// Bytes still to reach the socket: plaintext not yet written or sealed,
+    /// plus sealed bytes not yet written.
     pub(crate) fn pending_out(&self) -> usize {
         let sealed = self.noise.as_ref().map_or(0, |n| n.wire().len());
         self.output.len() - self.write_off + sealed

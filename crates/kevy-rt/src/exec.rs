@@ -15,18 +15,17 @@ use kevy_store::ListEnd;
 impl<C: Commands> Shard<C> {
     /// Apply transaction state (queue inside MULTI), else dispatch the command.
     pub(crate) fn handle_command<A: ArgvView + ?Sized>(&mut self, conn_id: u64, args: &A) {
-        // CLIENT SETNAME / CLIENT GETNAME intercept.
-        // These need per-conn state which the
-        // stateless `cmd_client` dispatch can't access; handle in-line
-        // here where we already own `&mut Conn` via `self.conns`. All
-        // other CLIENT subcommands fall through to the standard
+        // CLIENT SETNAME / GETNAME / INFO / SETPEER intercept: these need
+        // per-conn state which the stateless `cmd_client` dispatch can't
+        // access, so they are handled here where `&mut Conn` is in reach.
+        // All other CLIENT subcommands fall through to the standard
         // dispatch unchanged.
         if Self::try_intercept_client(self, conn_id, args) {
             return;
         }
-        // One verb-resolution per cmd (was 4: txn_kind + route + is_quit +
-        // is_write each scanned the verb separately). KevyCommands overrides
-        // resolve() with a single match; non-overriding impls still pay 4×.
+        // one verb resolution per cmd: KevyCommands overrides resolve()
+        // with a single match; the default impl scans the verb once per
+        // field
         let resolved = self.commands.resolve(args);
         // One conns lookup serves the whole pre-dispatch phase — the MULTI
         // check, the per-cmd proto capture, and (for the dispatching hot
@@ -50,13 +49,8 @@ impl<C: Commands> Shard<C> {
         self.handle_txn_state(conn_id, in_multi, &resolved.txn_kind, args);
     }
 
-    /// Transaction-state arms of [`Self::handle_command`] (rare next to
-    /// the dispatch path there); each re-probes internally / via
-    /// immediate_reply. Extracted verbatim (single call site,
-    /// `inline(always)`) purely for the 50-LOC fn rule — codegen is the
-    /// manual-inline equivalent.
-    #[inline(always)]
     /// Push a slot that resolves immediately to `bytes` (preserves seq order).
+    #[inline(always)]
     pub(crate) fn immediate_reply(&mut self, conn_id: u64, bytes: Vec<u8>) {
         let seq = match self.conns.get_mut(&conn_id) {
             Some(c) => {
@@ -213,7 +207,7 @@ impl<C: Commands> Shard<C> {
                 self.hold_if_pending(conn_id, seq);
             }
             // FEED.* — parse + shard-index dispatch live in
-            // [`crate::exec_feed`] (500-LOC house rule).
+            // [`crate::exec_feed`]
             r @ (Route::FeedShards | Route::FeedTail | Route::FeedRead) => {
                 self.start_feed_route(conn_id, seq, args, &r, is_quit);
             }
@@ -296,9 +290,8 @@ impl<C: Commands> Shard<C> {
 
     // `start_single` + `try_inline_local` (and their helpers `park_blocked`
     // / `post_write_housekeeping`) live in [`crate::exec_dispatch`] —
-    // same `impl<C: Commands> Shard<C>`, split out so this file stays
-    // under the 500-LOC house rule. CROSSSLOT helpers live in
-    // [`crate::exec_crossslot`] for the same reason.
+    // same `impl<C: Commands> Shard<C>`. CROSSSLOT helpers live in
+    // [`crate::exec_crossslot`].
 
     /// Multi-target / aggregating command (DEL, MGET, DBSIZE, fan-outs, …).
     /// Builds the per-shard target list, registers a pending slot for the
@@ -398,11 +391,9 @@ impl<C: Commands> Shard<C> {
 
     /// Flush each shard's accumulated single-key dispatch batch as one
     /// cross-core `RequestBatch`. Call once per reactor loop. The bitmap
-    /// short-circuit early-returns when no shard has
-    /// pending requests. An earlier attempt tried splitting the slow body into a
-    /// `#[inline(never)]` helper and reverted — body is small enough
-    /// that LLVM inlines it cleanly; forcing the outline added a fn
-    /// call on the cross-shard hot path with no upside.
+    /// short-circuit early-returns when no shard has pending requests.
+    /// The body is small enough to inline whole; outlining it would add a
+    /// call on the cross-shard hot path.
     #[inline]
     pub(crate) fn flush_requests(&mut self) {
         if self.request_batch_nonempty == 0 {
@@ -423,8 +414,8 @@ impl<C: Commands> Shard<C> {
     }
 
     // `build_multi_targets` / `group_keys` / `build_gather` / `fanout_keys` /
-    // `build_mset_targets` live in [`crate::exec_build`] so this file stays
-    // under the 500-LOC house rule; still on the same `impl Shard`.
+    // `build_mset_targets` live in [`crate::exec_build`], on the same
+    // `impl Shard`.
     //
     // `exec_op` (the cross-shard request dispatcher) lives in
     // [`crate::exec_op`]; do_subscribe / do_publish / deliver_publish /
@@ -451,7 +442,7 @@ impl<C: Commands> Shard<C> {
     /// deadline by a relative amount (`EXPIRE`, `SET … EX`, `HEXPIRE`, …)
     /// is followed by the absolute deadline it set, so a replay lands on
     /// the original wall-clock instant instead of counting the TTL from
-    /// replay time (a production incident root cause). The rule is the
+    /// replay time. The rule is the
     /// one the embedded engine records its writes by.
     pub(crate) fn log_write<A: ArgvView + ?Sized>(&mut self, args: &A) {
         self.log(args);
@@ -462,6 +453,5 @@ impl<C: Commands> Shard<C> {
 
     // `fold` (the seq-ordered result reducer) + `protocol_error` and the
     // `decode_continuation` free fn live in
-    // [`crate::exec_fold`] — same `impl<C: Commands> Shard<C>`, split out
-    // so this file stays under the 500-LOC house rule.
+    // [`crate::exec_fold`] — same `impl<C: Commands> Shard<C>`.
 }

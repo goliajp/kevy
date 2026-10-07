@@ -37,9 +37,7 @@ pub(crate) struct Shard<C: Commands> {
     /// not yet folded replies for. While non-zero, replies are
     /// certainly inbound within ~one cross-shard RTT — the idle
     /// ladder stays in the spin rung instead of paying a kernel
-    /// sleep/wake transition per reply batch (the fix for a measured
-    /// multi-shard owner-starvation regression; see the legacy8sh
-    /// owner-starvation PERF-DECOMP note in bench/).
+    /// sleep/wake transition per reply batch.
     pub(crate) xshard_inflight: u64,
     /// Replies held until their write's hook messages are applied.
     pub(crate) ext_waits: crate::exec_ext::ExtWaits,
@@ -98,9 +96,8 @@ pub(crate) struct Shard<C: Commands> {
     ///   - block / xshard reply paths (same dirty-list reuse)
     ///   - `uring_mark_closing` (closing conn needs visit until reap)
     ///
-    /// Drained by `uring_arm_conns` each iter. Replaces the O(N=conns)
-    /// `active_uring_conns` Vec scan, which at
-    /// c=10k was 50 µs/iter raw — now O(active) per iter.
+    /// Drained by `uring_arm_conns` each iter: O(active) per iter, not
+    /// O(conns).
     /// Dedup via `UringConn::arm_queued`.
     #[allow(dead_code)] // io_uring path only — epoll reactor doesn't use it
     pub(crate) arm_pending: Vec<u64>,
@@ -109,16 +106,8 @@ pub(crate) struct Shard<C: Commands> {
     /// path. Populated by `uring_mark_closing` + QUIT dispatch sites
     /// (`exec_dispatch::try_inline_local` + `start_single_at_seq` —
     /// every place that flips `conn.closing = true`). Drained via
-    /// `mem::take` on each reap pass.
-    ///
-    /// **Why this exists** (perf-record-dwarf, c=10 000 -P 1 SET, 10 s
-    /// sustained): the old `uring_reap_closed` body
-    /// `io.iter().filter(...).map(|(cid,_)| (cid, self.conns.get(cid)))
-    /// .collect::<Vec<u64>>()` was 36.74 % of CPU at c=10 000 — pure
-    /// O(N) scan + per-entry second hash lookup into `self.conns`. An
-    /// earlier change split this for `arm_conns` but left
-    /// `uring_reap_closed` untouched (hence bench-neutral); this field
-    /// finishes the ready-set shape across BOTH callsites.
+    /// `mem::take` on each reap pass, so a reap costs O(closing), not a
+    /// scan of every conn.
     ///
     /// Dedup: a conn pushed twice ends up reaped on the first hit (the
     /// second hit's `self.conns.get(cid)` returns None and the filter
@@ -137,10 +126,8 @@ pub(crate) struct Shard<C: Commands> {
     /// Bitmap of targets that received a message this iteration but
     /// haven't been woken yet. Wakeups are coalesced: each target is woken
     /// at most once per loop, not once per message (one pipe-write
-    /// syscall instead of N). A perf profile showed `flush_wakes`
-    /// at 2.6% of -c1 CPU on its fast-path early-return alone — the
-    /// `Vec<bool>::iter().any(|&w| w)` was N byte loads per iter. The u64
-    /// folds it to a single `!= 0` load. Limit: `nshards ≤ 64`, shared
+    /// syscall instead of N). A u64 makes the fast-path check a single
+    /// `!= 0` load. Limit: `nshards ≤ 64`, shared
     /// with `inbound_dirty`.
     pub(crate) pending_wakes: u64,
     /// Bitmap of `backlog[dst]`'s that are non-empty. Maintained by
@@ -172,13 +159,11 @@ pub(crate) struct Shard<C: Commands> {
     /// Per-shard inbox-dirty bitmaps. `inbound_dirty[me]` is owned by shard
     /// `me`: a sender from shard `src` calls `inbound_dirty[me].fetch_or(1
     /// << src, Release)` after pushing a message into `inboxes[src]`, so
-    /// `drain_inbound_core` can `swap(0, AcqRel)` and short-circuit when no
-    /// peer has written. A perf profile showed
-    /// `uring_drain_inbound` at 17.4% of -c1 CPU even with no cross-shard
-    /// traffic — the per-iteration scan of N empty ring-queue tails was
-    /// the cost; this flag collapses it to one atomic load. Limit:
-    /// `nshards ≤ 64` (one bit per peer in a single `u64`); enforced by
-    /// `debug_assert` in [`Self::run`].
+    /// `drain_inbound_core_slow` can `swap(0, AcqRel)`, and the reactor
+    /// short-circuits on one atomic load when no peer has written, instead
+    /// of scanning N empty ring tails. Limit: `nshards ≤ 64` (one bit per
+    /// peer in a single `u64`); asserted when the runtime builds the mesh
+    /// (`runtime_run.rs`).
     pub(crate) inbound_dirty: Vec<Arc<CachePadded<AtomicU64>>>,
     pub(crate) data_dir: PathBuf,
     /// Held until every shard has restored (see [`crate::restore_gate`]).
@@ -196,11 +181,11 @@ pub(crate) struct Shard<C: Commands> {
     /// the gate's hysteresis (a storm's momentary lull must not admit
     /// a giant postponed attempt).
     pub(crate) rewrite_calm_ticks: u32,
-    /// io_uring AOF offload state (RFC v3-aof-offload S1); dormant
+    /// io_uring AOF offload state; dormant
     /// unless the reactor's setup opts in.
     #[cfg(target_os = "linux")]
     pub(crate) aof_offload: crate::uring_aof::AofOffload,
-    /// S3: the epoll/kqueue reactors' AOF writer lane; dormant unless
+    /// The epoll/kqueue reactors' AOF writer lane; dormant unless
     /// that reactor's setup opts in (uring shards never enable it).
     pub(crate) aof_lane: crate::aof_writer::AofWriterLane,
     /// A live-config fsync-policy switch waiting for the offload
@@ -209,16 +194,11 @@ pub(crate) struct Shard<C: Commands> {
     /// not interleave with writes the driver already holds. Applied
     /// (and cleared) by `try_apply_fsync_policy` on the tick.
     pub(crate) pending_fsync_policy: Option<kevy_persist::Fsync>,
-    /// S2/S3 Always reply gate, cross-shard half: ResponseBatches
+    /// `always`-fsync reply gate, cross-shard half: ResponseBatches
     /// whose forwarded writes are queued but not yet fsync-proven.
     /// Each entry is (record watermark, origin shard, batch); flushed
     /// by `flush_held_responses` once the durable watermark passes.
     pub(crate) held_responses: Vec<(u64, usize, crate::message::Inbound)>,
-    /// Per-shard replication backlog. `None` when `[replication] role`
-    /// is `standalone` (default — zero hot-path cost: every write checks
-    /// `replicate.is_some()` and skips). `Some` when `role = "primary"`
-    /// — every applied mutation is pushed to the backlog for connected
-    /// replicas to consume.
     /// Replication backlog + feed cursor. Populated when
     /// replication is on OR `feed_enabled` (FEED.* consumers need the
     /// backlog even with no replicas); `None` = both features off.
@@ -232,7 +212,7 @@ pub(crate) struct Shard<C: Commands> {
     /// carried prefixes for; a newer one sends them again.
     pub(crate) aof_epoch: u32,
     pub(crate) repl_epoch: u32,
-    /// Per-shard replication listener (per Issue Ledger I2): shard `i`
+    /// Per-shard replication listener: shard `i`
     /// binds at `replication_port_base + i`. `Some` only when the
     /// runtime was built with [`crate::Runtime::with_replication_listener`].
     /// Accepted connections enter the [`crate::replication::ReplicaConn`]
@@ -262,13 +242,13 @@ pub(crate) struct Shard<C: Commands> {
     /// Per-shard replica inbox — `Some` when this server runs as a
     /// replica. The replica runner thread sends decoded
     /// snapshot/frame events into this receiver; the reactor drains
-    /// it once per tick and applies via `kevy::dispatch` (under
+    /// it on every loop iteration and applies via `Commands::dispatch_into` (under
     /// [`crate::ReplicatedApplyGuard`]). `None` when the shard is a
     /// primary or standalone.
     pub(crate) replica_inbox: Option<crate::replica_inbox::ReplicaInboxReceiver>,
     /// Accumulating snapshot bytes for an in-progress
     /// [`crate::ReplicaApply::SnapshotChunk`] sequence. Reset on each
-    /// `SnapshotBegin`; consumed on `SnapshotEnd` (`load_snapshot_from`
+    /// `SnapshotBegin`; consumed on `SnapshotEnd` (`load_snapshot_with_aux`
     /// into `self.store`). Empty when no snapshot is in flight.
     pub(crate) replica_snapshot_buf: Vec<u8>,
     /// This shard's replication-apply position: the offset
@@ -339,15 +319,14 @@ pub(crate) struct Shard<C: Commands> {
     /// fits in a register pair.
     pub(crate) notify_flags: NotificationFlags,
     /// Iterations the reactor busy-polls before parking. Threaded in
-    /// from [`crate::Runtime::with_advanced`]; replaces the old
-    /// `SPIN_LIMIT` const so embedders can tune wake-up vs idle CPU.
+    /// from [`crate::Runtime::with_advanced`], so embedders can tune
+    /// wake-up vs idle CPU.
     pub(crate) spin_limit: u32,
     /// Bounded blocking-wait timeout (ms) when parked. Acts as a
-    /// safety backstop against missed cross-core wakes. Replaces the
-    /// old `PARK_TIMEOUT_MS` const.
+    /// safety backstop against missed cross-core wakes.
     pub(crate) park_timeout_ms: i32,
     /// Reactor loop iterations between wall-clock reads for the tick
-    /// check. Replaces the old `TICK_CHECK_EVERY` const.
+    /// check.
     pub(crate) tick_check_every: u32,
     /// Entries in this shard's io_uring provided-buffer ring.
     pub(crate) recv_buffers: u16,
@@ -403,11 +382,10 @@ pub(crate) struct Shard<C: Commands> {
     /// [`kevy_resp::ArgvPool`] for the ownership cycle.
     pub(crate) argv_pool: kevy_resp::ArgvPool,
     /// Background persister (BGSAVE / BGREWRITEAOF / auto-rewrite); the
-    /// thread spawns lazily on the first job. Declared last on purpose:
-    /// appending here leaves every pre-existing field's offset unchanged
-    /// (adding it mid-struct shifted the forwarded-path hot fields —
-    /// `request_batch` / `argv_pool` / `reply_scratch` — and cost ~4% on
-    /// the 8sh forward-heavy GET angle). See [`crate::persist_worker`].
+    /// thread spawns lazily on the first job. Declared after the hot
+    /// fields so it does not shift the forwarded-path ones
+    /// (`request_batch` / `argv_pool` / `reply_scratch`). See
+    /// [`crate::persist_worker`].
     pub(crate) persist: crate::persist_worker::PersistWorker,
     /// What waits for the persist worker, and the SAVE replies held on it.
     pub(crate) pq: crate::persist_queue::PersistQueue,
@@ -415,13 +393,9 @@ pub(crate) struct Shard<C: Commands> {
     pub(crate) clients: std::sync::Arc<crate::client_dir::ClientDirectory>,
 }
 
-// `SPIN_LIMIT` / `PARK_TIMEOUT_MS` / `TICK_CHECK_EVERY` are per-shard
-// fields (`Shard.spin_limit` / `park_timeout_ms` / `tick_check_every`)
-// — wired through `[advanced]` config + `Runtime::with_advanced`.
 // Defaults (`256` / `50ms` / `256`) match the original hardcoded
 // values, so existing benchmark numbers translate one-to-one.
 
 // The reactor loop ([`Shard::run`]) + the shared path helpers
 // (`shard_of` / `snapshot_path` / `aof_path`) live in
-// [`crate::shard_run`] — same `impl<C: Commands> Shard<C>`, split out
-// so this file stays under the 500-LOC house rule.
+// [`crate::shard_run`] — same `impl<C: Commands> Shard<C>`.

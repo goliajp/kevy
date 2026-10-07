@@ -1,17 +1,17 @@
-//! AOF offload (RFC v3-aof-offload S1): the io_uring reactor's side of
+//! AOF offload: the io_uring reactor's side of
 //! queued-append mode — take chunks off [`kevy_persist::Aof`]'s queue,
 //! submit them as positioned `write` SQEs on the shard's own ring, and
 //! keep every byte alive until its CQE. The reactor never traps into a
-//! synchronous `write(2)` on the hot path, which is exactly the syscall
-//! the Phase A decomposition convicted for the multi-second tail stalls
-//! (dirty-page throttling parks the writer under GB/s ingest).
+//! synchronous `write(2)` on the hot path, where dirty-page throttling
+//! under GB/s ingest would park it for seconds.
 //!
 //! Policies: `everysec` / `no` replies never wait on the AOF. `always`
-//! (S2) holds each write's reply bytes in `conn.output` until a
+//! holds each write's reply bytes in `conn.output` until a
 //! DATASYNC CQE proves its records durable — the reactor never blocks
 //! on an fsync, and concurrent conns' writes share one fsync round
-//! (group commit). The epoll reactor is untouched (S3's writer-thread
-//! lane keeps the synchronous fsync-before-reply path).
+//! (group commit). The epoll/kqueue reactors do the same through their
+//! writer-thread lane (`aof_writer`), whose fsync completions release
+//! held replies by the same watermark.
 //!
 //! Ordering contract (the `queue` field's doc in kevy-persist): chunks
 //! carry explicit non-overlapping offsets, so in-flight writes never
@@ -23,10 +23,10 @@
 // A discarded fsync. A transient failure self-heals — `dirty` stays
 // set and the next tick retries — but a persistent one (full disk,
 // read-only remount, EIO) means `appendfsync everysec` has quietly
-// become "never" with nothing saying so. Open question §2.
+// become "never" with nothing saying so.
 #![expect(
     clippy::let_underscore_must_use,
-    reason = "a persistent fsync failure is invisible; an open question"
+    reason = "a transient fsync failure is retried on the next tick"
 )]
 #![cfg(target_os = "linux")]
 
@@ -63,7 +63,7 @@ pub(crate) struct AofOffload {
     /// A write CQE completed since the last fsync completion.
     dirty_since_sync: bool,
     last_sync: Instant,
-    /// Records ever queued that are fsync-proven durable (S2): the
+    /// Records ever queued that are fsync-proven durable: the
     /// Always reply-gate releases a held conn once this passes the
     /// [`kevy_persist::Aof::queued_watermark`] value stamped on it.
     pub(crate) durable_watermark: u64,
@@ -92,10 +92,9 @@ impl Default for AofOffload {
 
 impl<C: Commands> Shard<C> {
     /// Queued-append mode at reactor setup — DEFAULT ON for the
-    /// io_uring reactor with an AOF (the whole S4/S5 arc: appends,
-    /// fsyncs, tee, folds, swap and frees all off the reactor;
-    /// tailgate green was measured in this mode). Under `always` the
-    /// replies are CQE-gated instead of fsync-blocking (S2): held in
+    /// io_uring reactor with an AOF (appends, fsyncs, tee, folds, swap
+    /// and frees all off the reactor). Under `always` the
+    /// replies are CQE-gated instead of fsync-blocking: held in
     /// `conn.output` until the ring fsync proves their records
     /// durable. `KEVY_AOF_OFFLOAD=0/off/no/false` opts back into the
     /// classic synchronous path (fsync on the reactor before reply).
@@ -171,7 +170,7 @@ impl<C: Commands> Shard<C> {
     /// One DATASYNC SQE at a time, submitted only when no write is in
     /// flight (ordering without a ring-wide drain — the fsync must not
     /// overtake a write it is meant to cover). everysec: one per
-    /// elapsed window. Always (S2): as soon as every queued record's
+    /// elapsed window. Always: as soon as every queued record's
     /// bytes are completed into the file and any of them is not yet
     /// fsync-proven — held replies are waiting on exactly this CQE.
     fn uring_aof_maybe_fsync(&mut self, ring: &mut IoUring) {
@@ -218,12 +217,7 @@ impl<C: Commands> Shard<C> {
     /// the NEXT arming pass, so an iteration that advances the watermark has
     /// a pending consequence and must not be the one that parks. At a single
     /// client nothing else can wake the shard — the only client is waiting
-    /// for exactly that reply — so the park runs to its timeout.
-    ///
-    /// Measured, `appendfsync always`, one connection, `park_timeout_ms` the
-    /// only variable: p99 7,843 µs at 5 ms against 47,748 µs at the default
-    /// 50 ms, with p50 unchanged at 2,685 / 2,903. The tail followed the
-    /// setting; the fsync did not move.
+    /// for exactly that reply — so the park would run to its timeout.
     pub(crate) fn uring_aof_on_cqe(&mut self, user_data: u64, res: i32) -> bool {
         let seq = user_data & !(0xF << OP_SHIFT);
         if seq == 0 {
@@ -282,7 +276,7 @@ impl<C: Commands> Shard<C> {
         self.flush_held_responses();
     }
 
-    /// S2 stamp: if the dispatch bracketed by `w0` (see
+    /// If the dispatch bracketed by `w0` (see
     /// [`Self::always_hold_w0`]) appended queued records, mark the
     /// conn's pending output as held until the fsync CQE covers them.
     /// A conn holding replies for several batches keeps the highest
@@ -329,9 +323,7 @@ impl<C: Commands> Shard<C> {
         // while the ring is busy: the structural gate below stays
         // closed for exactly as long as saturating ingest keeps the
         // queue non-empty — which is exactly when the tee grows
-        // unchecked (measured: a single-key LPUSH storm concentrated
-        // on one shard grew a GB tee with zero defers logged, because
-        // the gated tick never ran the check). The check itself does
+        // unchecked. The check itself does
         // no structural file ops: the abort is memory-only and the
         // unlinks ship to the worker.
         self.check_tee_overrun();

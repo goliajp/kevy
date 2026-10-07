@@ -135,7 +135,7 @@ fn a_lent_context_is_not_lent_twice() {
 mod p7e_tests {
     use super::*;
 
-    /// P7e — set_instr_budget on a busy-ish loop. Default budget is
+    /// set_instr_budget on a busy-ish loop. Default budget is
     /// 200 M (5 s on modern hardware); we shrink to 100 instructions
     /// and confirm a 10 000-iter loop trips the budget. Then we
     /// flush and run the same script under unlimited (0) budget to

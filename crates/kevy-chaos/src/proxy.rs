@@ -6,9 +6,10 @@
 //!
 //! - [`ChaosProxy::cut`] — full bidirectional partition: kills every live
 //!   connection and refuses new ones.
-//! - [`ChaosProxy::cut_dir`] — **asymmetric** partition: bytes flowing in the
+//! - [`ChaosProxy::cut_dir`] — asymmetric partition: bytes flowing in the
 //!   given direction are read and discarded (black-holed) while the opposite
-//!   direction keeps flowing. The classic killer for election protocols.
+//!   direction keeps flowing, the case election protocols most often get
+//!   wrong.
 //! - [`ChaosProxy::delay`] — coarse per-chunk latency injection.
 //! - [`ChaosProxy::heal`] — clears cut/black-hole modes (not delay).
 //!

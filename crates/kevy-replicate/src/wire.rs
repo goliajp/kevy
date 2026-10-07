@@ -1,4 +1,4 @@
-//! Wire format for replicated mutations — see `docs/wire.md` for the
+//! Wire format for replicated mutations — see `crates/kevy-replicate/docs/wire.md` for the
 //! full spec.
 //!
 //! Each frame is `*2\r\n:<offset>\r\n<RESP2 multi-bulk argv>`. The
@@ -26,8 +26,7 @@
 use crate::replica::DecodedFrame;
 use kevy_resp::{Argv, ArgvView, ProtocolError, parse_command_into};
 
-// Snapshot ship helpers live in [`crate::wire_snapshot`] (split out
-// to keep this file under the 500-LOC project ceiling); re-export
+// Snapshot ship helpers live in [`crate::wire_snapshot`], re-exported
 // here so the canonical import path stays `kevy_replicate::wire::*`.
 pub use crate::wire_snapshot::{
     SNAPSHOT_CHUNK_MAX, SNAPSHOT_LINE_MAX, SnapshotMarker, decode_replconf_ack,
@@ -144,7 +143,7 @@ impl std::error::Error for WireError {
 /// Generic over [`ArgvView`] so the hot path can pass a borrowed argv
 /// straight from the dispatcher (no Argv materialisation per write).
 ///
-/// See `docs/wire.md` for the byte layout.
+/// See `crates/kevy-replicate/docs/wire.md` for the byte layout.
 ///
 /// `offset` must fit in [`i64::MAX`] — the wire envelope uses a RESP
 /// integer for the offset, which is signed by spec. `i64::MAX` is 9.2

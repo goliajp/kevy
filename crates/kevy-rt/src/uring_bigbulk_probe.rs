@@ -1,30 +1,20 @@
 //! RESP frame probes for the BigBulk
-//! ingest path. Split out of [`crate::uring_bigbulk`] so each file stays
-//! under the 500-LOC house rule.
+//! ingest path.
 //!
-//! Two probes live here:
-//!
-//! - [`probe_set_bigbulk`] — specialised, recognises only the `*3 $3 SET
-//!   $klen key $N` shape (plain 3-arg SET). Used by the SET-bare fast
-//!   path which **adopts the body Vec directly into the value Arc**
-//!   (zero-copy: the Vec's heap allocation becomes the `Arc<[u8]>` body
-//!   via `Vec::into_boxed_slice() → Arc::from(Box<[u8]>)`). Kept as a
-//!   dedicated probe to preserve the B.4 win for the bare-SET hot path.
-//!
-//! - [`probe_generic_bigbulk`] — generic, recognises ANY RESP `*<argc>`
-//!   frame whose **last** bulk has `N ≥ BIG_ARG_PROMOTE_THRESHOLD` and
-//!   whose body for that last bulk isn't fully present in the slab head.
-//!   Catches `SETEX key ttl <BIG>`, `PSETEX key ms <BIG>`, `APPEND key
-//!   <BIG>`, `GETSET key <BIG>`, and `MSET k1 v1 … kn <BIG>`. Promotes
-//!   into a frame-stitch mode that buffers the FULL RESP frame and
-//!   re-dispatches it through the normal parser at completion — no
-//!   typed-enum option re-parsing required.
+//! [`probe_generic_bigbulk`] recognises any RESP `*<argc>` frame whose
+//! **last** bulk has `N ≥ BIG_ARG_PROMOTE_THRESHOLD` and whose body for
+//! that last bulk isn't fully present in the slab head: `SET key <BIG>`,
+//! `SETEX key ttl <BIG>`, `PSETEX key ms <BIG>`, `APPEND key <BIG>`,
+//! `GETSET key <BIG>`, and `MSET k1 v1 … kn <BIG>`. A plain 3-arg SET is
+//! reported with its key range (`bare_set_key_range`), so the caller can
+//! read a local key's body straight into the value; everything else is
+//! buffered as the full RESP frame and re-dispatched through the normal
+//! parser at completion.
 //!
 //! Restriction: the big bulk must be the **last** bulk
 //! in the frame. This excludes `SET k <BIG> EX 10` (big value is bulk #3
-//! of 5; trailing `EX 10` is two more small bulks) — a possible
-//! follow-up; the existing borrowed-slice path keeps working for that
-//! shape, just without zero-copy ingest.
+//! of 5; trailing `EX 10` is two more small bulks); the borrowed-slice
+//! path serves that shape, without zero-copy ingest.
 
 /// Threshold (in body bytes) at which a `SET key
 /// <value>` (or any other big-value command) command promotes into the

@@ -41,13 +41,12 @@ pub struct SlowlogEntry {
     pub client_name: Vec<u8>,
 }
 
-/// Per-shard slowlog state — bundled into one field on [`Shard`] so the
-/// 4-field add doesn't worsen `shard.rs`'s already-over-cap LOC count.
+/// Per-shard slowlog state, bundled into one field on [`Shard`].
 pub(crate) struct SlowlogState {
     pub(crate) buf: VecDeque<SlowlogEntry>,
-    /// Record any command whose elapsed micros reach this value. `-1` disables (hot-path checks this first → zero clock
-    /// reads); `0` records all (every commands' `Instant::now()`
-    /// difference is > 0).
+    /// Record any command whose elapsed micros reach this value. `-1`
+    /// disables (hot-path checks this first → zero clock reads); `0`
+    /// records all.
     pub(crate) slower_than_micros: i64,
     /// Maximum entries kept; oldest evicted on insert overflow.
     pub(crate) max_len: u32,
@@ -77,7 +76,7 @@ const MAX_ARGV_RECORDED: usize = 32;
 const MAX_ARG_BYTES_RECORDED: usize = 128;
 
 impl<C: Commands> Shard<C> {
-    /// Record a slow-command entry if `elapsed_micros` exceeds the
+    /// Record a slow-command entry if `elapsed_micros` reaches the
     /// current threshold. Hot-path callers must early-out on the
     /// `slower_than_micros < 0` check BEFORE taking the `Instant::now()`
     /// pair; this function repeats the check defensively but does not

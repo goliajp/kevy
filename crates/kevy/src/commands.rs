@@ -1,8 +1,6 @@
-//! [`Commands`] trait impl for [`KevyCommands`]. Split out of `lib.rs`
-//! so that file stays under the 500-LOC project ceiling — `lib.rs` is
-//! the crate entry (re-exports + `serve`/`drain_commands`/`handle_conn`
-//! helpers); the trait impl that wires kevy's verbs into the runtime
-//! lives here.
+//! [`Commands`] trait impl for [`KevyCommands`]: the wiring of kevy's
+//! verbs into the runtime. `lib.rs` is the crate entry (re-exports +
+//! `serve`/`drain_commands`/`handle_conn` helpers).
 
 use kevy_rt::{
     ArgvView, BlockKind, Commands, ExtensionReduced, NotifyKind, ResolvedCmd, RespVersion, Route,
@@ -62,12 +60,8 @@ impl Commands for KevyCommands {
         // `Config::default()` (maxmemory=0), so the call is harmlessly a
         // no-op there.
         let cfg = self.state().config();
-        // maxmemory is an INSTANCE bound; each shard enforces its
-        // share, exactly as the tier budget divides in `tier_tick`.
-        // Handing every shard the whole figure let an N-shard server
-        // hold N x the configured cap (measured: 2 shards, 100 MB cap,
-        // 205 MB steady state; the first soak's "6 GB" cap was
-        // effectively 48 GB).
+        // maxmemory is an instance bound; each shard enforces its
+        // share, exactly as the tier budget divides in `tier_tick`
         let n = self.state().nshards().max(1) as u64;
         store.set_max_memory(cfg.memory.maxmemory / n, cfg.memory.maxmemory_policy);
         crate::defrag_tick::install(store);
@@ -139,7 +133,7 @@ impl Commands for KevyCommands {
         // (the min-replicas health gate reads the answering shard's
         // rows — write gating is per shard-stream by design).
         self.shard_ctx().set_replication_view(ops::replication::ReplicationView { replicas });
-        // v3-cluster Phase 1.5: feed the offset into kevy-elect so
+        // feed the offset into kevy-elect so
         // the next heartbeat carries the up-to-date `repl_offset`.
         // No-op when the elector isn't running.
         self.state().election.set_view_offset(
@@ -167,9 +161,8 @@ impl Commands for KevyCommands {
     }
 
     fn on_write(&self, store: &mut Store, key: &[u8]) {
-        // Zero-tax gate: with no index/view declared, a write costs
-        // one cached-bit branch here instead of the two global flag
-        // loads the runtimes used to pay.
+        // with no index/view declared, a write costs one cached-bit
+        // branch here
         let bits = self.gate_bits();
         if bits & crate::state::IDX_NONEMPTY != 0 {
             crate::index_runtime::on_write(&self.ctx(), store, key);
@@ -287,7 +280,7 @@ impl Commands for KevyCommands {
             commands_tick::sweep_hash_field_ttls(self, store);
         }
         // Tiering upkeep: budget re-resolution + the index/view floor
-        // feed (body in `tier_tick` below — 50-LOC rule), then the
+        // feed (body in `tier_tick` below), then the
         // tick continuation of the budgeted spill (no-op when tiering
         // is off or under the watermark). Replicas tier too — applied
         // frames grow their keyspace like any write.

@@ -90,8 +90,7 @@ fn cmd_memory_usage<A: ArgvView + ?Sized>(store: &Store, args: &A, out: &mut Vec
 /// The figures are INSTANCE-wide, taken from the same aggregated gauges
 /// `INFO memory` reads. Reading them off the answering shard's own `Store`
 /// would report one core's slice of the keyspace as though it were the
-/// server's — which is what this did before, and it is the kind of number
-/// an operator sizes a box from.
+/// server's.
 fn cmd_memory_stats(cfg: &Config, totals: &crate::state::Totals, out: &mut Vec<u8>) {
     let bytes_per_key = totals.used_memory.checked_div(totals.keys).unwrap_or(0) as i64;
     let pairs: [(&[u8], StatValue<'_>); 8] = [

@@ -1,7 +1,8 @@
 //! Forwarded requests on cold keys, on a shard that reads cold values
 //! off-thread. A batch of
 //! single-key requests from another shard that names cold keys of this
-//! shard is held while their records are read on the ring, and every
+//! shard is held while their records are read (on the ring, or on the
+//! reader threads), and every
 //! later message from that shard queues behind it, so each source's
 //! messages still run in the order it sent them (a connection's pipeline,
 //! a transaction's commands). When the batch's reads are in, they are

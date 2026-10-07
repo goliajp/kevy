@@ -15,9 +15,8 @@ mod peer_entry_tests {
 
     #[test]
     fn parse_one_extended_form_sets_client_port() {
-        // `id@host:elect_port:client_port` syntax — added after
-        // finding MISDIRECTED replies used the elect_port instead
-        // of the main client port.
+        // `id@host:elect_port:client_port`: MISDIRECTED replies report
+        // the client port, not the elect port
         let p = PeerEntry::parse_one("node-1@10.0.0.1:6011:6004").unwrap();
         assert_eq!(p.node_id, "node-1");
         assert_eq!(p.host, "10.0.0.1");

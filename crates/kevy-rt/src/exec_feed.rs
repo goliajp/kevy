@@ -225,9 +225,8 @@ impl<C: Commands> Shard<C> {
     }
 }
 
-/// Assemble the `FEED.READ` reply envelope (`*3 :gen :next *kept …`).
-/// Extracted verbatim from [`Shard::exec_feed_read`] (single call site,
-/// `inline(always)`) purely for the 50-LOC fn rule.
+/// Assemble the `FEED.READ` reply envelope (`*3 :gen :next *kept …`)
+/// for [`Shard::exec_feed_read`].
 #[inline(always)]
 fn feed_read_reply(generation: u64, next: u64, kept: usize, body: &[u8]) -> Part {
     let mut out = Vec::with_capacity(body.len() + 48);

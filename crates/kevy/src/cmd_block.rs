@@ -1,13 +1,12 @@
 //! BLOCK reactor helpers: block-hint classification, wake-source verbs,
 //! and route overrides for the stream verbs whose routing key is not
-//! `args[1]`. Lifted out of `cmd.rs` to keep that file under the 500-LOC
-//! house rule.
+//! `args[1]`.
 //!
 //! These all run on the runtime's per-command hot path (one verb-table
 //! lookup each, folded into `KevyCommands::resolve`), so every match
 //! arm uses the caller's already-uppercased `upper` buffer — no per-cmd
 //! allocation. The classifications are deliberately conservative: anything
-//! the dispatcher can't safely park (multi-key BLPOP, malformed BLOCK ms,
+//! the dispatcher can't safely park (a malformed timeout or BLOCK ms,
 //! a missing STREAMS clause) returns `BlockHint::None` so the command's
 //! own `dispatch_into` gets to emit the precise error reply, and the
 //! dispatcher sees output and skips registration.
@@ -22,7 +21,7 @@ use kevy_store::AckMode;
 /// which key(s). `None` is the zero-cost answer for every non-blocking verb.
 ///
 /// Multi-key forms (`BLPOP k1 k2 … timeout`, `XREAD … STREAMS s1 s2 …`) are
-/// supported since v2-7e: the runtime parks the conn on its origin shard and
+/// supported: the runtime parks the conn on its origin shard and
 /// fans watch registrations out to each key's owning shard (see
 /// `kevy_rt::block_xshard`). The keys are returned in request order.
 pub(crate) fn block_hint_for_verb<A: ArgvView + ?Sized>(upper: &[u8], args: &A) -> BlockHint {
@@ -46,9 +45,6 @@ pub(crate) fn block_hint_for_verb<A: ArgvView + ?Sized>(upper: &[u8], args: &A) 
     }
 }
 
-/// `BLPOP key [key …] timeout` — last arg is the timeout, the rest are
-/// watched list keys (≥ 1). Malformed timeout → `None` so `cmd_blpop`
-/// emits the precise error and the dispatcher skips registration.
 /// `BRPOPLPUSH source destination timeout` — argv shape is fixed-3,
 /// park on `source` only (single-key form). The replay reconstructs
 /// destination from the original argv via
@@ -130,6 +126,9 @@ fn timeout_ms(arg: &[u8]) -> Option<u64> {
     (secs.is_finite() && secs >= 0.0).then_some((secs * 1000.0) as u64)
 }
 
+/// `BLPOP key [key …] timeout` — last arg is the timeout, the rest are
+/// watched list keys (≥ 1). Malformed timeout → `None` so `cmd_blpop`
+/// emits the precise error and the dispatcher skips registration.
 fn blpop_hint<A: ArgvView + ?Sized>(kind: BlockKind, args: &A) -> BlockHint {
     if args.len() < 3 {
         return BlockHint::None;
@@ -258,9 +257,9 @@ fn xreadgroup_block_hint<A: ArgvView + ?Sized>(args: &A) -> BlockHint {
 /// Routing for `XREAD`. A `BLOCK` clause forces [`Route::Local`] so the
 /// conn parks on its own shard and the cross-shard arbiter fans watch
 /// registrations out (single- or multi-stream, any shard layout). A
-/// non-blocking `XREAD` still routes by the **first STREAMS key** —
-/// multi-stream non-blocking reads across shards remain a separate gather
-/// (out of v2-7e's blocking scope). Falls back to `Route::Single(1)` on
+/// non-blocking `XREAD` routes by its key when it reads one stream and
+/// becomes a cross-shard gather ([`Route::XReadGather`]) when it reads
+/// several. Falls back to `Route::Single(1)` on
 /// malformed input so `cmd_xread` emits the precise syntax error.
 pub(crate) fn xread_route<A: ArgvView + ?Sized>(args: &A) -> Route {
     let mut count: Option<usize> = None;

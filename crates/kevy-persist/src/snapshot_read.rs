@@ -1,7 +1,6 @@
 //! Snapshot loader: parse the binary snapshot format
 //! (`crate::snapshot_fmt`) back into a [`Store`], from disk or from any
-//! `Read` sink (the replication apply path). Split out of `lib.rs` to
-//! keep it under the 500-LOC house cap.
+//! `Read` sink (the replication apply path).
 
 use crate::snapshot_fmt::{
     MAGIC, OP_ARRAY, OP_EOF, OP_HASH, OP_HFTTL, OP_LIST, OP_SEGSTUB, OP_SET, OP_STR, OP_STREAM,
@@ -69,7 +68,7 @@ pub fn load_snapshot(store: &mut Store, path: &Path) -> io::Result<()> {
 }
 
 /// Load a snapshot from any [`std::io::Read`] sink into `store` —
-/// symmetric to [`crate::write_snapshot_to`]. Used by the v3-cluster
+/// symmetric to [`crate::write_snapshot_to`]. Used by the
 /// replication path (sink = `&[u8]` wrapped in `std::io::Cursor`) to
 /// apply a primary-shipped snapshot to a fresh local store without
 /// touching disk. Entries are inserted, not cleared first — call on

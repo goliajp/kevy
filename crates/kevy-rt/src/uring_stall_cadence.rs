@@ -31,12 +31,8 @@ pub(crate) fn stall_dump_start(every: Option<std::time::Duration>) -> std::time:
 /// be asserted exactly.
 ///
 /// Reading the clock twice cannot express this property: two
-/// `Instant::now()` calls are not guaranteed to be ordered, and the
-/// first version of this test — which measured the gap between the
-/// function's own reading and a later one — failed CI by **40 ns**
-/// against a 250 ms interval. That test was measuring the host's clock,
-/// not this function, and a check that fails on its own noise teaches
-/// people to re-run until green.
+/// `Instant::now()` calls are not guaranteed to be ordered, so a test
+/// that compared them would measure the host's clock, not this function.
 fn stall_dump_start_from(
     now: std::time::Instant,
     every: Option<std::time::Duration>,

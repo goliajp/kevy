@@ -1,6 +1,6 @@
 //! Sorted-set commands on one key: `ZADD` with its Redis 6.2 flags,
-//! point reads, counts and removals. Range reads and pops live in
-//! `zset_range`; the multi-key algebra is not here.
+//! point reads, counts and removals. Range reads live in `zset_range`,
+//! pops and ranks in `zset_pick`; the multi-key algebra is not here.
 
 use kevy_resp::{ArgvView, CmdError, encode_error, encode_null_bulk};
 use kevy_store::{ScoreCompare, SetCondition, Store, ZaddFlags};

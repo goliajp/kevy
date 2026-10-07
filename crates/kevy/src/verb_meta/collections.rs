@@ -11,7 +11,7 @@ use super::{VerbMeta, v};
 
 #[rustfmt::skip]
 pub(super) const ROWS: &[VerbMeta] = &[
-    // ---- hash ------------------------------------------------------
+    // hash
     v("HDEL",        "hash", -3, W, "Delete one or more hash fields.", "1.0.0", "HDEL key field [field ...]",
       "O(M) fields",
       "full"),
@@ -96,7 +96,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("HVALS",       "hash", 2,  R, "Return all values of a hash.", "1.0.0", "HVALS key",
       "O(N) fields",
       "full"),
-    // ---- list ------------------------------------------------------
+    // list
     v("BLMOVE",      "list", 6,  WB, "Blocking LMOVE: move an element between two lists, waiting for the source to have one.", "7.6.0", "BLMOVE source destination LEFT|RIGHT LEFT|RIGHT timeout",
       "O(1) to serve",
       "differs: a cross-shard move is not atomic — see BRPOPLPUSH"),
@@ -169,7 +169,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("RPUSHX",      "list", -3, W,  "Append elements to a list only if it exists.", "7.6.0", "RPUSHX key element [element ...]",
       "O(N) elements pushed",
       "full"),
-    // ---- set -------------------------------------------------------
+    // set
     v("SADD",        "set", -3, W, "Add one or more members to a set.", "1.0.0", "SADD key member [member ...]",
       "O(M) members",
       "full"),
@@ -227,7 +227,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("SUNIONSTORE", "set", -3, W, "Store the union of the given sets into destination.", "1.0.0", "SUNIONSTORE destination key [key ...]",
       "O(sum of the source cardinalities) + O(result)",
       "full"),
-    // ---- zset ------------------------------------------------------
+    // zset
     v("BZMPOP",      "zset", -5, WB, "Blocking ZMPOP: pop from the first non-empty sorted set, waiting for one.", "7.6.0", "BZMPOP timeout numkeys key [key ...] MIN|MAX [COUNT count]",
       "O(K) + O(M log N) — K keys tried, M members popped",
       "differs: same multi-key priority deviation as BLPOP"),

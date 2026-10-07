@@ -3,11 +3,11 @@
 //! DECLARE/DROP are Local catalog mutations (recorded like
 //! IDX.*/VIEW.*): the parse + compile both live in `kevy_index`
 //! ([`kevy_index::parse_table_declare`] / [`kevy_index::TableSpec::compile`])
-//! — ONE implementation the embedded dispatch calls too, so the two
-//! wire faces cannot drift (the IDX.CREATE parity lesson).
+//! — one implementation the embedded dispatch calls too, so the two
+//! wire faces cannot drift.
 //! LIST/VERIFY ride the extension fan-out beside VIEW.*.
 //!
-//! Law 3 holds: a table compiles at DECLARE time into explicitly-named
+//! A table compiles at DECLARE time into explicitly-named
 //! IDX access paths (`<table>.<col>`, `<table>.<orderpath>`); the
 //! engine enforces no schema at query time and chooses no access path.
 
@@ -60,8 +60,8 @@ pub(crate) fn cmd_table_declare<A: ArgvView + ?Sized>(
         Ok(s) => s,
         Err(e) => return encode_error(out, &e.to_wire()),
     };
-    // The tiering floor discipline IDX.CREATE keeps (RFC §4 row 16):
-    // compiled indexes are the fixed layer demotion cannot reclaim.
+    // the tiering floor IDX.CREATE keeps: compiled indexes are the fixed
+    // layer demotion cannot reclaim
     if sampler.tier_blocked() {
         return encode_error(out, crate::cmd_index::TIER_FLOOR_REFUSAL);
     }
@@ -129,7 +129,7 @@ fn change_tables(
     }
 }
 
-/// `TABLE.ENSURE …` — `TABLE.DECLARE`'s boot form (dogfood F8.2): the
+/// `TABLE.ENSURE …` — `TABLE.DECLARE`'s boot form: the
 /// same grammar, but an identical existing declaration is `+UNCHANGED`
 /// instead of an error, and a *different* one is a named refusal
 /// carrying which part differs. Never a silent rebuild — that cost has
@@ -265,7 +265,7 @@ fn op_verify(ctx: &Ctx<'_>, store: &mut Store, argv: &[Vec<u8>]) -> Vec<u8> {
 
 /// Sample up to [`SPOTCHECK_ROWS`] rows on this shard and check that
 /// every PRESENT declared-typed column coerces (absent = NULL, never
-/// an error — Law 3; a non-hash row under the prefix counts as a row
+/// an error, since the engine enforces no schema; a non-hash row under the prefix counts as a row
 /// with no columns). All reads ride the no-promote peek.
 fn spot_check(store: &mut Store, spec: &TableSpec) -> (u64, u64) {
     let mut pat = spec.prefix.clone();

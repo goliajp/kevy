@@ -1,7 +1,6 @@
 //! Cross-shard BLOCK helpers that bridge `kevy_rt`'s arbiter to kevy's
 //! command syntax: build the single-key **replay** command for one watched
-//! key, and the non-destructive **readiness** peek for it. Lifted out of
-//! `cmd_block.rs` to keep both files under the 500-LOC house rule.
+//! key, and the non-destructive **readiness** peek for it.
 //!
 //! The runtime drives these via the [`kevy_rt::Commands`] hooks
 //! `block_serve_argv` (origin, park time) and `block_ready` (target, arm
@@ -235,18 +234,9 @@ pub(crate) fn block_ready<A: ArgvView + ?Sized>(
             serve_argv.get(1).is_some_and(|k| store.zcard(k).map_or(true, |n| n > 0))
         }
         BlockKind::XReadBlock => {
-            // XREAD is read-only, so dispatching the replay is itself a safe
-            // peek. What it is NOT is empty when there is nothing: measured,
-            // `XREAD COUNT 1 STREAMS st 0` against a stream with no new
-            // entries writes `*-1\r\n`, the RESP nil array, five bytes. So
-            // `!tmp.is_empty()` was true for every armed XREAD — the peek
-            // always said ready.
-            //
-            // Nothing user-visible came of it: an end-to-end `XREAD BLOCK
-            // 1000` still blocks its full second, because a waiter woken with
-            // nothing to serve re-arms. The cost was a cross-shard signal and
-            // a re-arm per armed waiter, every time, for a question that was
-            // never actually being asked.
+            // XREAD is read-only, so dispatching the replay is a safe peek;
+            // with no new entries it still writes a nil or empty array, so
+            // readiness means a reply other than those
             let mut tmp = Vec::new();
             crate::dispatch::dispatch_into(ctx, store, serve_argv, &mut tmp);
             !tmp.is_empty() && tmp != b"*-1\r\n" && tmp != b"*0\r\n"

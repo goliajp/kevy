@@ -28,8 +28,7 @@ const CREATE_USAGE: &str = "ERR usage: IDX.CREATE name ON PREFIX p FIELD f | FIE
 /// Parse the field clause and return the fields plus the argv index of
 /// the `TYPE` keyword that follows it.
 ///
-/// `FIELD f` is one field at a fixed offset — byte-identical to before,
-/// because every existing index test depends on it. `FIELDS f…` scans
+/// `FIELD f` is one field at a fixed offset. `FIELDS f…` scans
 /// names until `WEIGHTS` or `TYPE`, then optional matching weights.
 /// Only text serves several fields; the catalog refuses the rest, so
 /// this parses the shape and lets `create` rule on the kind.

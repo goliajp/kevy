@@ -22,10 +22,10 @@
 // A discarded fsync. A transient failure self-heals — `dirty` stays
 // set and the next tick retries — but a persistent one (full disk,
 // read-only remount, EIO) means `appendfsync everysec` has quietly
-// become "never" with nothing saying so. Open question §2.
+// become "never" with nothing saying so.
 #![expect(
     clippy::let_underscore_must_use,
-    reason = "a persistent fsync failure is invisible; an open question"
+    reason = "a transient fsync failure is retried on the next tick"
 )]
 
 use crate::Commands;
@@ -55,16 +55,15 @@ pub(crate) enum PersistJob {
     TeeAppend { tmp: PathBuf, bytes: Vec<u8> },
     /// The off-thread half of the final swap: hardlink the live log to
     /// its graveyard (rename must not free a GB inode inline) and
-    /// rename the finished image over the live path. Journal work —
-    /// measured 400ms x4 shards when it ran on the reactors inside one
-    /// jbd2 commit window. The reactor holds its queue meanwhile and
+    /// rename the finished image over the live path. This is journal
+    /// work that can wait out a filesystem commit window, so it stays
+    /// off the reactors. The reactor holds its queue meanwhile and
     /// reopens on completion.
     /// `tail`: the last (small, ≤SMALL_TEE) tee generation — appended +
     /// fsynced to `tmp` before the rename, so trickle workloads whose
     /// tee never drains empty still get the off-thread swap instead of
-    /// the reactor-side synchronous backstop (whose rename/fsync eats
-    /// a ~300ms jbd2 commit-window stall under load — the finish-tick
-    /// diag finding).
+    /// the reactor-side synchronous backstop (whose rename/fsync can
+    /// stall for a filesystem commit window under load).
     SwapImage { tmp: PathBuf, live: PathBuf, trash: Option<PathBuf>, tail: Vec<u8> },
     /// Rewrite-teardown housekeeping in ONE job (the worker is serial —
     /// a second submit while it holds the first would be dropped, which

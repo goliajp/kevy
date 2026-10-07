@@ -1,7 +1,7 @@
 //! Snapshot writer: serialize a [`SnapshotSource`] into the binary
 //! snapshot format (`crate::snapshot_fmt`), either to a durable temp
 //! file (the SAVE path) or to any `Write` sink (the replication ship
-//! path). Split out of `lib.rs` to keep it under the 500-LOC house cap.
+//! path).
 
 use crate::SnapshotSource;
 use crate::snapshot_fmt::{
@@ -41,7 +41,7 @@ pub fn save_snapshot<S: SnapshotSource>(src: &S, path: &Path) -> io::Result<()> 
 
 /// Serialize a point-in-time snapshot of `src` into any `Write` sink.
 /// Used by both [`write_snapshot_tmp`] (sink = `BufWriter<File>` +
-/// extra fsync after) and the v3-cluster replication path (sink =
+/// extra fsync after) and the replication path (sink =
 /// `&mut Vec<u8>` for in-memory snapshot ship, see
 /// `kevy-replicate/docs/snapshot.md`).
 ///
@@ -226,7 +226,7 @@ fn op_for(value: &Value) -> io::Result<u8> {
             OP_HASH
         }
         Value::List(_) | Value::SegList(_) | Value::SmallListInline(_) => OP_LIST,
-        // A.7 O5: both Set encodings share the OP_SET wire format —
+        // both Set encodings share the OP_SET wire format —
         // payload is `[len: u32 LE][bulk: len-prefixed bytes]*`, agnostic
         // of whether the in-memory representation is `SmallSetInline` or
         // `Arc<KevySet>`.
@@ -280,9 +280,8 @@ fn write_payload<W: Write>(w: &mut W, value: &Value) -> io::Result<()> {
 }
 
 /// v4 consumer-group section: `[n_groups][per group: name, last_delivered,
-/// consumers (name + last_seen_ms), PEL rows]`. Tombstone PEL rows are kept
-/// — the snapshot path is the full-fidelity one (the AOF rewrite can't
-/// re-create them via XCLAIM, see `rewrite_fmt`).
+/// consumers (name + last_seen_ms), PEL rows]`. Tombstone PEL rows are
+/// kept (the AOF rewrite re-creates them with `XINTERNAL.PENDING`).
 pub(crate) fn write_stream_groups<W: Write>(
     w: &mut W,
     groups: &[kevy_store::LoadedGroup],

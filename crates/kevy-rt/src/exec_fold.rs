@@ -1,6 +1,5 @@
 //! `Shard::fold` — the seq-ordered result reducer — plus its small
-//! free-fn helpers. Same `impl<C: Commands> Shard<C>` as [`crate::exec`];
-//! split out so that file stays under the 500-LOC house rule.
+//! free-fn helpers. Same `impl<C: Commands> Shard<C>` as [`crate::exec`].
 
 use crate::Commands;
 use crate::message::{Agg, Part, PendingSlot, SmallReply};

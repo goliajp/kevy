@@ -1,7 +1,7 @@
 //! Turning a MATCH's clauses into what the segment takes: `IN` names
-//! into field positions, `FILTER` predicates into tests. Split from
-//! `ops.rs` for the 500-LOC house rule (a `#[path]` child, so it shares
-//! the op module's imports of the wire statuses).
+//! into field positions, `FILTER` predicates into tests. A `#[path]`
+//! child of `ops`, so it shares the op module's imports of the wire
+//! statuses.
 //!
 //! Both need the index spec, which only the shard holding the segment
 //! has — which is also why the errors are built here, carrying the whole

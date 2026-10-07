@@ -1,5 +1,4 @@
-//! The `INFO` section builders (split from `mod.rs` for the 500-LOC
-//! house rule; behaviour unchanged). Each renders one `# Section`
+//! The `INFO` section builders. Each renders one `# Section`
 //! block in the canonical valkey order `build_info_body` walks.
 
 use std::time::SystemTime;
@@ -27,10 +26,7 @@ pub(super) fn info_clients(cfg: &Config, totals: &crate::state::Totals, b: &mut 
     // Live client conns summed over every shard's per-tick gauge
     // (stale by at most one tick interval).
     b.push_str(&format!("connected_clients:{}\r\n", totals.clients_connected));
-    // Redis reports this in `# Clients` and kevy did not, which also left
-    // a blocking test with no condition to wait on: six of them slept a
-    // fixed 50 ms hoping the client had parked, and under a loaded
-    // machine that is a race rather than a wait.
+    // as in Redis; tests wait on it to know a client has parked
     b.push_str(&format!("blocked_clients:{}\r\n", totals.blocked_clients));
     b.push_str(&format!("maxclients:{}\r\n", cfg.server.max_clients));
     b.push_str("\r\n");
@@ -121,10 +117,6 @@ pub(super) fn info_tiering(
 /// `alloc_mapped` rather than as a difference, because the two agreeing
 /// is the check — a reader compares them instead of trusting a residual
 /// somebody else computed.
-///
-/// This is the instrument the resident-ratio work needed and did not
-/// have: the one workload where this allocator loses to glibc could be
-/// measured, but not attributed to a term.
 pub(super) fn info_allocator(totals: &crate::state::Totals, b: &mut String) {
     // Nothing reported: write nothing. An all-zero `# Allocator` under
     // the system allocator would name an allocator that is not running,
@@ -217,8 +209,7 @@ pub(super) fn info_stats(ctx: &Ctx<'_>, totals: &crate::state::Totals, b: &mut S
         totals.query_buffer_disconnections
     ));
     // kevy extension: the reactor's single-iteration stall upper
-    // bound, as the tick's worst observed lateness (µs). The tailgate
-    // reads this for its "reactor single-loop <= 100ms" line.
+    // bound, as the tick's worst observed lateness (µs)
     b.push_str(&format!("reactor_tick_gap_max_us:{}\r\n", totals.tick_gap_max_us));
     // The gauge above is a high-water mark; this counter is the other
     // half of the pair. One late tick and a chronically starved cadence

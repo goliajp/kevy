@@ -4,8 +4,8 @@
 /// `[replication]` section — primary/replica streaming replication.
 /// When `role = "standalone"` (default) this whole subsystem is
 /// dormant: no listener, no upstream connection, no buffer
-/// allocated. `role = "primary"` brings up a TCP listener on
-/// `listen_port` that streams every applied mutation to connected
+/// allocated. `role = "primary"` brings up one TCP listener per shard,
+/// at `listen_port_base + i`, that streams every applied mutation to connected
 /// replicas. `role = "replica"` connects to `upstream`, full-syncs
 /// from a snapshot, then applies live frames.
 ///
@@ -129,7 +129,7 @@ pub struct ReplicationSection {
     /// # Ok::<(), kevy_config::ConfigError>(())
     /// ```
     pub replica_read_only: bool,
-    /// The upstream is a SINGLE stream on one port (an embedded
+    /// The upstream is a single stream on one port (an embedded
     /// writer's `embed_writer_listen_addr` source) rather than a
     /// per-shard port fleet: one routing runner fans frames into local
     /// shards by key hash. Only meaningful when `role = "replica"`.
@@ -201,7 +201,7 @@ impl Default for ReplicationSection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 #[non_exhaustive]
 pub enum ReplicationRole {
-    /// Default. Replication subsystem dormant; behaves like pre-v3.
+    /// Default. Replication subsystem dormant.
     ///
     /// ```
     /// let cfg = kevy_config::Config::from_toml_str("[replication]\nrole = \"standalone\"\n", None)?;

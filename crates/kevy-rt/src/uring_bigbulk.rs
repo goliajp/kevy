@@ -1,13 +1,10 @@
 //! BigBulk frame-stitch ingest path for the
 //! io_uring reactor.
 //!
-//! The decompositions
-//! (the c50/10 KB and 64 KB axis decompositions) identified the conn.input
-//! realloc storm on multi-CQE big values as a key amplifier on Axis B
-//! (64 KiB SET) and Axis I (10 KiB SET): the multishot recv path splits
-//! the body into ~16 KiB chunks; each chunk gets memcpy'd from the
-//! kernel slab into `conn.input` with `Vec::extend_from_slice`, which on
-//! a cold conn drives 0→16→32→48→64K reallocs as capacity grows.
+//! Without it, the multishot recv path splits a big body into ~16 KiB
+//! chunks, and each chunk is memcpy'd from the kernel slab into
+//! `conn.input` with `Vec::extend_from_slice`, which on a cold conn
+//! drives 0→16→32→48→64K reallocs as capacity grows.
 //!
 //! This module installs a per-conn state machine that, on detecting a
 //! `*<argc> <supported-verb> … $<N>\r\n` header whose **last bulk** has
@@ -20,19 +17,12 @@
 //! APPEND / GETSET / MSET) unchanged — same routing, same AOF, same
 //! reply emission.
 //!
-//! History that shapes this design: the originally-shipped bare-SET
-//! fast path that adopted the body Vec into the value `Arc<[u8]>`
-//! zero-copy was RETIRED. That path bypassed cross-shard routing
-//! (`self.store.set` writes directly to the connection's owning shard
-//! rather than the key's owning shard) — a silent data-loss bug on
-//! multi-shard setups when the key hashed off-shard. Test sweep:
-//! single-shard cluster with multi-CQE values (≥ 16 KiB) confirmed
-//! `STRLEN` returned 0 after `SET`. The frame-stitch path goes through
-//! `dispatch_batch` → `handle_command` → `start_command` which honours
-//! the cluster routing layer, preserving correctness. The Arc adoption
-//! micro-win it gave up (~0.5–1 µs per 64 KiB SET) is a lever
-//! to revisit once the underlying routing is plumbed for owned-Vec
-//! cross-shard hand-off.
+//! A bare `SET key <BIG>` whose key this shard owns takes a faster path
+//! (`uring_bigbulk_b2alt`): the recv multishot is cancelled and the
+//! kernel reads the value body straight into an owned `Vec` with a
+//! single-shot `prep_read`, which becomes the value without a copy. A
+//! bare SET whose key another shard owns takes the frame path, so it is
+//! routed like any other command.
 //!
 //! Variants supported (last bulk must be big):
 //! - `SET key <BIG>` (plain 3-arg)
@@ -40,7 +30,7 @@
 //! - `APPEND key <BIG>` / `GETSET key <BIG>`
 //! - `MSET k1 v1 … kn <BIG>` (last value big)
 //!
-//! Out of scope (possible follow-up): `SET k <BIG> EX 10` (big value at
+//! Not promoted: `SET k <BIG> EX 10` (big value at
 //! position #3 of 5, not last); `MSET k1 <BIG> k2 v2` (big value not
 //! last). These keep the borrowed-slice path — correct but no realloc
 //! savings.
@@ -94,8 +84,8 @@ impl<C: Commands> Shard<C> {
         // Bare-SET local-shard fast path: kernel writes
         // the value body directly into an owned Vec via single-shot
         // `prep_read` (no userspace memcpy through the slab). Gated on
-        // shard-affinity at promote time so the earlier cross-shard
-        // data-loss bug (see module docs) never re-emerges.
+        // shard-affinity at promote time: the write goes to this shard's
+        // store, so only a key this shard owns may take it.
         if let Some((k_start, k_end)) = bare_set_key_range {
             let key = tail[k_start..k_end].to_vec();
             if self.shard_of(&key) == self.id {
@@ -133,15 +123,14 @@ impl<C: Commands> Shard<C> {
                 self.mark_arm_pending(cid, io);
                 return true;
             }
-            // Cross-shard bare-SET: fall through to Frame path (no
-            // regression vs the pre-fast-path behaviour).
+            // cross-shard bare-SET: fall through to the Frame path
         }
         // Frame path — every non-bare-SET promote + cross-shard bare-SET.
         self.install_frame_state(cid, total, bytes_present, tail, io)
     }
 
     /// Frame-variant install + maybe-finalize. Extracted from
-    /// `try_promote_bigbulk` so the B2-alt cross-shard fallback shares it.
+    /// `try_promote_bigbulk` so the cross-shard bare-SET fallback shares it.
     fn install_frame_state(
         &mut self,
         cid: u64,
@@ -195,14 +184,14 @@ impl<C: Commands> Shard<C> {
                 t
             }
             BigArgState::BareSetCancelling { body, body_len, crlf_seen, .. } => {
-                // Phase 1 — fill body up to body_len (preserves the
+                // step 1 — fill body up to body_len (preserves the
                 // `cap == body_len` invariant the zero-copy
                 // adoption requires).
                 let take_body = (*body_len - body.len()).min(slab.len());
                 if take_body > 0 {
                     body.extend_from_slice(&slab[..take_body]);
                 }
-                // Phase 2 — consume up to 2 trailing CRLF bytes.
+                // step 2 — consume up to 2 trailing CRLF bytes.
                 let crlf_pending = 2 - *crlf_seen as usize;
                 let take_crlf = crlf_pending.min(slab.len() - take_body);
                 *crlf_seen += take_crlf as u8;
@@ -239,8 +228,8 @@ impl<C: Commands> Shard<C> {
     }
 
     // The bare-SET cancel/single-shot/re-arm handlers + bareset
-    // dispatch live in `crate::uring_bigbulk_b2alt` so this file stays
-    // under the 500-LOC house rule. Same `impl<C: Commands> Shard<C>`.
+    // dispatch live in `crate::uring_bigbulk_b2alt`, on the same
+    // `impl<C: Commands> Shard<C>`.
 
     /// Route pipelined bytes past the BigBulk frame through the regular
     /// dispatch path — they might be a fresh big-value command that

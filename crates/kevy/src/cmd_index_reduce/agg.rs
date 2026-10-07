@@ -13,9 +13,6 @@ use super::chunk::{read_kbytes, read_u32, value_repr};
 /// a continuation re-runs phase 1 with 4× depth (terminates: depth
 /// reaches every group). Otherwise a targeted AGG.FETCH continuation
 /// collects the survivors' exact partials from every shard.
-///
-/// History (agggate): full-materialization chunks 14-18ms at 8×10k
-/// groups; this path answers from ~4·limit-row chunks.
 pub(super) fn reduce_agg(argv: &[Vec<u8>], chunks: &[Vec<u8>]) -> ExtensionReduced {
     let mut out = Vec::new();
     let single = argv[2].eq_ignore_ascii_case(b"GROUP");
@@ -48,7 +45,7 @@ pub(super) fn reduce_agg(argv: &[Vec<u8>], chunks: &[Vec<u8>]) -> ExtensionReduc
         // One 4× deepening, then jump STRAIGHT to full
         // materialization (DEPTH=0): uniform near-tie data defeats
         // thresholds information-theoretically, and a geometric crawl
-        // just multiplies fan-out rounds (measured 51ms).
+        // just multiplies fan-out rounds
         let mut argv2: Vec<Vec<u8>> = argv.to_vec();
         set_groups_depth(&mut argv2, if depth == 1 { 4 } else { 0 });
         return continuation(argv2);
