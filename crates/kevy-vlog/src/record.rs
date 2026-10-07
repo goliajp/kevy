@@ -148,6 +148,18 @@ impl VlogRef {
 /// assert!(verify_image(r, image).is_err());
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns `InvalidData` when `image` is not `r.disk_len()` bytes long,
+/// its header's body length differs from `r.len` or exceeds 1 GiB, the
+/// CRC does not match the body, or the body is too short for the key
+/// length it records.
+///
+/// # Panics
+///
+/// Panics if the 8-byte header cannot be read after the length check,
+/// which cannot happen: `r.disk_len()` always includes the header.
 pub fn verify_image(r: VlogRef, mut image: Vec<u8>) -> io::Result<(Vec<u8>, Vec<u8>)> {
     if image.len() != r.disk_len() {
         return Err(bad(format!(
@@ -247,6 +259,12 @@ impl VlogFile {
     /// assert_eq!(got, (b"k".to_vec(), b"cold".to_vec()));
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from reading the record, `InvalidData` when the
+    /// image fails [`verify_image`], and `InvalidData` when its frame does not
+    /// decode against this file's dictionary.
     pub fn read(&self, r: VlogRef) -> io::Result<(Vec<u8>, Vec<u8>)> {
         let (key, frame) = verify_image(r, self.read_image(r)?)?;
         Ok((key, self.decompress(&frame)?))
@@ -281,6 +299,11 @@ impl VlogFile {
     /// assert_eq!(file.decompress(&frame)?, [b'x'; 300]);
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidData` when `frame` does not decode against this file's
+    /// dictionary.
     pub fn decompress(&self, frame: &[u8]) -> io::Result<Vec<u8>> {
         self.parsed.decode(frame).map_err(|e| bad(format!("vlog: {e} at file {}", self.id)))
     }
@@ -299,6 +322,11 @@ impl VlogFile {
     /// assert_eq!(image[..4], r.len.to_le_bytes());
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from the read, including `UnexpectedEof` when the
+    /// file ends before `r.offset + r.disk_len()`.
     pub fn read_image(&self, r: VlogRef) -> io::Result<Vec<u8>> {
         let mut image = vec![0u8; r.disk_len()];
         self.file.read_exact_at(&mut image, r.offset)?;
