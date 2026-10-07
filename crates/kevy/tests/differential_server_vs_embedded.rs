@@ -97,6 +97,7 @@ const CORPUS: &[&str] = &[
     // set
     "SADD s a b c",
     "SMEMBERS s",
+    "SSCAN s 0 COUNT 100",
     "SISMEMBER s a",
     "SCARD s",
     "SREM s a",
@@ -550,7 +551,6 @@ const SERVER_ONLY: &[(&str, &str)] = &[
     ("LPOS", "not on the embedded surface"),
     ("PSETEX", "not on the embedded surface; SET … PX is"),
     ("SETEX", "not on the embedded surface; SET … EX is"),
-    ("SSCAN", "not on the embedded surface; the registry ledgers it as a gap"),
 ];
 
 /// The register over the shared command layer, held both ways: every
