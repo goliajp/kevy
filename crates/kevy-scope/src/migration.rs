@@ -149,6 +149,12 @@ impl MigrationTable {
     /// is already in either map. The caller (server cement) is
     /// expected to hold a higher-level lock per `MOVE-SCOPE`
     /// invocation so concurrent operator commands don't race.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MigrationError::AlreadyMigrating`] when `prefix` has a
+    /// migration in flight, and [`MigrationError::AlreadyMigrated`] when one
+    /// for it has already committed.
     pub fn start(&self, prefix: Vec<u8>, from: String, to: String) -> Result<(), MigrationError> {
         let mut mig = self.migrating.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if mig.contains_key(&prefix) {

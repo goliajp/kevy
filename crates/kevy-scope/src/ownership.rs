@@ -155,6 +155,12 @@ impl OwnershipTable {
     /// strict overlap. `O(n²)` over the scope list,
     /// which is tiny (~ N scopes per cluster); no need for a trie at
     /// startup time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OwnershipError::DuplicatePrefix`] when two scopes declare the
+    /// same prefix, and [`OwnershipError::OverlappingPrefix`] when one scope's
+    /// prefix is a strict prefix of another's.
     pub fn new(mut scopes: Vec<Scope>) -> Result<Self, OwnershipError> {
         // Duplicate check first (cheapest signal).
         for i in 0..scopes.len() {
