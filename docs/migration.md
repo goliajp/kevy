@@ -271,7 +271,7 @@ TTLs do not participate in the digest (they decay); values do.
 ## Bulk operations
 
 `copy-prefix` re-keys every row under a new prefix via read + rebuild
-frames (the server intentionally has no COPY verb; TTLs carried as
+frames, so it also works against a server without COPY (TTLs carried as
 absolute deadlines). `delete-prefix` SCANs + UNLINKs. Both take
 `--rate N` (token bucket, strict pacing from the first op) and
 delete supports `--dry-run`.

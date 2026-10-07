@@ -45,7 +45,7 @@ replication and elections, each authenticated by keys
 | Query | SQL as a query language, joins, cost-based planner, ad-hoc predicates in views | line 2 — declare an index or a view; `IDX.QUERY` / `VIEW.QUERY` name the access path explicitly |
 | Query | Write-path callbacks / triggers | your writer already knows what it wrote; a callback hides latency inside the write |
 | Security | AUTH, TLS, ACLs, multi-user for clients | line 4 — terminate them in a proxy; kevy's own encryption, for `kevys://` clients and between nodes, is optional |
-| Cluster | Sharded multi-master, cross-DC active-active, CRDTs | single-DC, single-partition-tolerant by design; conflict-free merge is an application-level model |
+| Cluster | Several writers for the same key (multi-master with overlapping ownership; each prefix has one writer at a time — see [cluster.md](cluster.md)), cross-DC active-active, CRDTs | single-DC, single-partition-tolerant by design; conflict-free merge is an application-level model |
 | Cluster | Raft / strongly-consistent log replication | the quorum lease plus epoch fencing is the consistency this design offers; a full consensus log is a different product |
 | Cluster | Online resharding, gossip discovery, dynamic membership | line 3 — change the config and restart the member |
 | Storage | Cross-store transactions, tenancy semantics | outside the engine's boundary; compose them above it |

@@ -352,31 +352,27 @@ as-is across majors in the upgrade direction.
 
 ## Compatibility
 
-150 commands are reply-checked byte-for-byte against valkey 9.1,
-covering all five Redis data types (String, Hash, List, Set, Sorted
-Set) plus Streams, Pub/Sub (channel + pattern), Transactions (`MULTI` /
-`EXEC` / `WATCH` / `UNWATCH`), Blocking pops, and the standard
-operations and persistence verbs. Each check also asks Redis; where
-valkey and Redis answer differently, kevy must give one of their two
-answers. The full command list is in
-[`MIGRATION-FROM-VALKEY.md`](MIGRATION-FROM-VALKEY.md).
+150 commands are reply-checked byte-for-byte against valkey 9.1.2,
+covering strings, keys, hashes, lists, sets, sorted sets, streams, geo,
+HyperLogLog and the blocking pops; each check also asks Redis 8.10.2,
+and where valkey and Redis answer differently, kevy must give one of
+their two answers. Transactions and pub/sub are covered by kevy's own
+tests rather than this comparison. The full list, and how to run it, is
+in [`MIGRATION-FROM-VALKEY.md`](MIGRATION-FROM-VALKEY.md).
 
-Client libraries verified end-to-end against kevy:
+Client libraries run end to end against a kevy server by
+[`bench/clientgate.sh`](bench/clientgate.sh) — typed commands for each
+data type, a pub/sub round trip, and a kevy-specific verb through the
+library's raw-command call:
 
 | Language | Library | Version |
 |---|---|---|
-| Java | [Jedis](https://github.com/redis/jedis) | 5.x |
-| .NET | [StackExchange.Redis](https://stackexchange.github.io/StackExchange.Redis/) | 2.x |
-| Go | [go-redis](https://github.com/redis/go-redis) | v9 |
-| Python | [redis-py](https://github.com/redis/redis-py) | 5.x |
-| Python | [Celery](https://docs.celeryq.dev/) | 5.6 |
-| Ruby | [Sidekiq](https://sidekiq.org/) | 6.5 |
-| Node.js | [ioredis](https://github.com/redis/ioredis) | 5.7 |
-| Node.js | [BullMQ](https://github.com/taskforcesh/bullmq) | 5.79 |
-| Node.js | [Bee Queue](https://github.com/bee-queue/bee-queue) | 1.7 |
-| Node.js | [node-redlock](https://github.com/mike-marcacci/node-redlock) | 5 |
-
-All run unmodified against a default `kevy --port 6379` instance.
+| Node.js | [node-redis](https://github.com/redis/node-redis) | 6.3.0 |
+| Node.js | [ioredis](https://github.com/redis/ioredis) | latest at test time |
+| Go | [go-redis](https://github.com/redis/go-redis) | 9.22.0 |
+| .NET | [StackExchange.Redis](https://stackexchange.github.io/StackExchange.Redis/) | 3.x (3.2.1 or later) |
+| Python | [redis-py](https://github.com/redis/redis-py) | 8.1.0 |
+| C | [hiredis](https://github.com/redis/hiredis) | the system package |
 
 ## Crates
 

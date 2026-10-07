@@ -258,7 +258,9 @@ default `kevy --port 6379` instance, including the script-heavy paths:
 | Gossip discovery | Topology is declarative. | Operator-managed config. |
 | Online resharding | Resharding is offline. | Plan capacity at the cluster boundary. |
 
-The detailed charter rationale lives in
+The reasons are in
+[`docs/boundaries.md`](https://github.com/goliajp/kevy/blob/develop/docs/boundaries.md);
+moving from valkey or Redis is covered in
 [`MIGRATION-FROM-VALKEY.md`](https://github.com/goliajp/kevy/blob/develop/MIGRATION-FROM-VALKEY.md).
 
 ## Reproducing the benchmarks

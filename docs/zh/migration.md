@@ -140,7 +140,7 @@ TTL 不参与摘要（它们会衰减）；值参与。
 
 ## 批量操作
 
-`copy-prefix` 通过读取 + 重建帧把每行搬到新前缀下（服务器有意不提供 COPY verb；TTL 以绝对期限携带）。`delete-prefix` 走 SCAN + UNLINK。两者都接受 `--rate N`（令牌桶，从第一个操作起严格限速），删除还支持 `--dry-run`。
+`copy-prefix` 通过读取 + 重建帧把每行搬到新前缀下（所以对没有 COPY 的服务器也能用；TTL 以绝对期限携带）。`delete-prefix` 走 SCAN + UNLINK。两者都接受 `--rate N`（令牌桶，从第一个操作起严格限速），删除还支持 `--dry-run`。
 
 ## 载入带索引的 keyspace
 

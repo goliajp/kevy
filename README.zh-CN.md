@@ -318,29 +318,24 @@ recall 对齐（[`PERFORMANCE.md`](PERFORMANCE.md)）：
 
 ## 兼容性
 
-150 条命令的回复对照 valkey 9.1 逐字节校验，覆盖全部五种 Redis 数据
-类型（String、Hash、List、Set、Sorted Set）外加 Streams、Pub/Sub
-（频道 + 模式）、事务（`MULTI` / `EXEC` / `WATCH` / `UNWATCH`）、
-阻塞式 pop，以及标准的运维操作和持久化 verb。每条校验同时问 Redis；
-valkey 和 Redis 回答不同时，kevy 的回答必须是两者之一。完整命令清单见
+150 条命令的回复对照 valkey 9.1.2 逐字节校验，覆盖字符串、键、哈希、列表、
+集合、有序集合、stream、geo、HyperLogLog 和阻塞式 pop；每条校验同时问
+Redis 8.10.2，valkey 和 Redis 回答不同时，kevy 的回答必须是两者之一。
+事务和 pub/sub 由 kevy 自己的测试覆盖，不在这项对照里。完整清单和运行方法见
 [`MIGRATION-FROM-VALKEY.md`](MIGRATION-FROM-VALKEY.md)。
 
-针对 kevy 端到端验证过的客户端库：
+[`bench/clientgate.sh`](bench/clientgate.sh) 用下面这些客户端库连上 kevy
+服务端端到端地跑：每种数据类型的常用命令、一次 pub/sub 往返，以及通过库的
+原始命令接口发一条 kevy 自己的命令：
 
 | 语言 | 库 | 版本 |
 |---|---|---|
-| Java | [Jedis](https://github.com/redis/jedis) | 5.x |
-| .NET | [StackExchange.Redis](https://stackexchange.github.io/StackExchange.Redis/) | 2.x |
-| Go | [go-redis](https://github.com/redis/go-redis) | v9 |
-| Python | [redis-py](https://github.com/redis/redis-py) | 5.x |
-| Python | [Celery](https://docs.celeryq.dev/) | 5.6 |
-| Ruby | [Sidekiq](https://sidekiq.org/) | 6.5 |
-| Node.js | [ioredis](https://github.com/redis/ioredis) | 5.7 |
-| Node.js | [BullMQ](https://github.com/taskforcesh/bullmq) | 5.79 |
-| Node.js | [Bee Queue](https://github.com/bee-queue/bee-queue) | 1.7 |
-| Node.js | [node-redlock](https://github.com/mike-marcacci/node-redlock) | 5 |
-
-全部针对一个默认的 `kevy --port 6379` 实例不加修改地运行通过。
+| Node.js | [node-redis](https://github.com/redis/node-redis) | 6.3.0 |
+| Node.js | [ioredis](https://github.com/redis/ioredis) | 测试时的最新版 |
+| Go | [go-redis](https://github.com/redis/go-redis) | 9.22.0 |
+| .NET | [StackExchange.Redis](https://stackexchange.github.io/StackExchange.Redis/) | 3.x（3.2.1 及以上） |
+| Python | [redis-py](https://github.com/redis/redis-py) | 8.1.0 |
+| C | [hiredis](https://github.com/redis/hiredis) | 系统自带的包 |
 
 ## Crate 一览
 

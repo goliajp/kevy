@@ -350,32 +350,28 @@ AOFはメジャーをまたいでそのまま読み込めます。
 
 ## 互換性
 
-150個のコマンドがvalkey 9.1と返答をバイト単位で照合されており、Redisの
-5つのデータ型（String、Hash、List、Set、Sorted Set）すべてに加えて
-Streams、Pub/Sub（channel + pattern）、トランザクション（`MULTI` /
-`EXEC` / `WATCH` / `UNWATCH`）、ブロッキングpop、および標準的な
-操作・永続化系verbをカバーしています。各照合ではRedisにも同じ
-コマンドを送り、valkeyとRedisの返答が異なる場合は、kevyの返答が
-そのどちらかと一致することを求めます。コマンドの完全な一覧は
+150個の
+コマンドがvalkey 9.1.2と返答をバイト単位で照合されており、文字列、キー、
+ハッシュ、リスト、セット、ソート済みセット、ストリーム、geo、HyperLogLog、
+ブロッキングpopをカバーしています。各照合ではRedis 8.10.2にも同じコマンドを
+送り、valkeyとRedisの返答が異なる場合は、kevyの返答がそのどちらかと一致する
+ことを求めます。トランザクションとpub/subはこの照合ではなく、kevy自身の
+テストでカバーしています。完全な一覧と実行方法は
 [`MIGRATION-FROM-VALKEY.md`](MIGRATION-FROM-VALKEY.md)にあります。
 
-kevyに対してエンドツーエンドで検証済みのクライアントライブラリ：
+[`bench/clientgate.sh`](bench/clientgate.sh)は、次のクライアントライブラリで
+kevyサーバーにつなぎ、エンドツーエンドで動かします：各データ型の型付き
+コマンド、pub/subの往復1回、ライブラリの生コマンド呼び出しで送るkevy独自の
+コマンド1つ。
 
 | 言語 | ライブラリ | バージョン |
 |---|---|---|
-| Java | [Jedis](https://github.com/redis/jedis) | 5.x |
-| .NET | [StackExchange.Redis](https://stackexchange.github.io/StackExchange.Redis/) | 2.x |
-| Go | [go-redis](https://github.com/redis/go-redis) | v9 |
-| Python | [redis-py](https://github.com/redis/redis-py) | 5.x |
-| Python | [Celery](https://docs.celeryq.dev/) | 5.6 |
-| Ruby | [Sidekiq](https://sidekiq.org/) | 6.5 |
-| Node.js | [ioredis](https://github.com/redis/ioredis) | 5.7 |
-| Node.js | [BullMQ](https://github.com/taskforcesh/bullmq) | 5.79 |
-| Node.js | [Bee Queue](https://github.com/bee-queue/bee-queue) | 1.7 |
-| Node.js | [node-redlock](https://github.com/mike-marcacci/node-redlock) | 5 |
-
-いずれもデフォルトの`kevy --port 6379`インスタンスに対して無修正で
-動作します。
+| Node.js | [node-redis](https://github.com/redis/node-redis) | 6.3.0 |
+| Node.js | [ioredis](https://github.com/redis/ioredis) | テスト時点の最新版 |
+| Go | [go-redis](https://github.com/redis/go-redis) | 9.22.0 |
+| .NET | [StackExchange.Redis](https://stackexchange.github.io/StackExchange.Redis/) | 3.x（3.2.1以降） |
+| Python | [redis-py](https://github.com/redis/redis-py) | 8.1.0 |
+| C | [hiredis](https://github.com/redis/hiredis) | システムのパッケージ |
 
 ## クレート
 
