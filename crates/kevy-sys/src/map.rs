@@ -106,6 +106,11 @@ impl Drop for Region {
 impl MapSync {
     /// Write every dirty page of the mapping to the file and wait
     /// (`msync(MS_SYNC)`).
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `msync(2)`, such as `EIO` when the pages
+    /// cannot be written back.
     pub fn sync(&self) -> io::Result<()> {
         self.region.sync()
     }
@@ -114,6 +119,10 @@ impl MapSync {
 impl FileMap {
     /// Map the first `len` bytes of `file`, which must be open for reading
     /// and writing and at least `len` bytes long.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`FileMap::map_at`] with an offset of 0.
     pub fn map(file: &File, len: usize) -> io::Result<FileMap> {
         FileMap::map_at(file, 0, len)
     }
@@ -121,6 +130,13 @@ impl FileMap {
     /// Map `len` bytes of `file` starting at `offset`, which must be a
     /// multiple of the page size (64 KiB is one on every platform kevy
     /// runs on). The file must reach `offset + len`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidInput` when `len` is 0 or `offset` does not fit this
+    /// target's `off_t`, and the OS error from `mmap(2)` otherwise, such as
+    /// `EINVAL` for an offset that is not page-aligned or `EACCES` for a file
+    /// not open for reading and writing.
     pub fn map_at(file: &File, offset: u64, len: usize) -> io::Result<FileMap> {
         if len == 0 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "an empty mapping"));
@@ -166,6 +182,10 @@ impl FileMap {
     ///
     /// Another process mapping the same file can change these bytes at any
     /// time; the file is this process's to write, as with any file it owns.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `off + len` overflows or passes the end of the mapping.
     pub fn bytes(&self, off: usize, len: usize) -> &[u8] {
         assert!(
             off.checked_add(len).is_some_and(|e| e <= self.region.len),
@@ -179,6 +199,10 @@ impl FileMap {
 
     /// `len` writable bytes at `off`. Panics when the range leaves the
     /// mapping.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `off + len` overflows or passes the end of the mapping.
     pub fn bytes_mut(&mut self, off: usize, len: usize) -> &mut [u8] {
         assert!(
             off.checked_add(len).is_some_and(|e| e <= self.region.len),
@@ -192,6 +216,11 @@ impl FileMap {
     /// The 8 bytes at `off` as an atomic. Panics when `off` is not a
     /// multiple of 8 or the cell leaves the mapping. Those bytes should
     /// then be read and written only through the atomic.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `off` is not a multiple of 8, or `off + 8` overflows or
+    /// passes the end of the mapping.
     pub fn atomic_u64(&self, off: usize) -> &AtomicU64 {
         let inside = off.checked_add(8).is_some_and(|end| end <= self.region.len);
         assert!(off.is_multiple_of(8) && inside, "a misplaced atomic cell");
@@ -203,6 +232,11 @@ impl FileMap {
 
     /// Write every dirty page of the mapping to the file and wait
     /// (`msync(MS_SYNC)`).
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `msync(2)`, such as `EIO` when the pages
+    /// cannot be written back.
     pub fn sync(&self) -> io::Result<()> {
         self.region.sync()
     }
@@ -225,6 +259,12 @@ impl FileMap {
 /// # std::fs::remove_file(&path)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns `InvalidInput` when `len` does not fit an `i64`, and the OS
+/// error from `fcntl(F_PREALLOCATE)` otherwise, such as `ENOSPC` when the
+/// disk cannot hold the reservation.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub fn preallocate(file: &File, len: u64) -> io::Result<()> {
     #[repr(C)]
@@ -266,6 +306,10 @@ pub fn preallocate(file: &File, len: u64) -> io::Result<()> {
 /// # std::fs::remove_file(&path)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Never returns an error on this platform.
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn preallocate(_file: &File, _len: u64) -> io::Result<()> {
     Ok(())
