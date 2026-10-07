@@ -208,6 +208,13 @@ impl ClientListFilter {
     /// Read the argv of `CLIENT LIST …`, refusing as Redis refuses: an
     /// unknown type by name, a non-integer id, any other shape as a syntax
     /// error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientListError::UnknownType`] for a `TYPE` other than
+    /// `NORMAL`, `PUBSUB`, `MASTER`, `REPLICA` or `SLAVE`,
+    /// [`ClientListError::InvalidId`] when an `ID` argument is not an integer,
+    /// and [`ClientListError::Syntax`] for any other shape.
     pub fn parse<A: ArgvView + ?Sized>(args: &A) -> Result<Self, ClientListError> {
         let word = |i: usize| args.get(i).map(<[u8]>::to_ascii_uppercase);
         match (args.len(), word(2).as_deref()) {

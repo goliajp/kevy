@@ -99,6 +99,15 @@ impl Shared {
 
 impl<C: Commands> Runtime<C> {
     /// Spawn one thread per shard and run until `stop` is set.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error before any shard starts when the data directory is
+    /// already locked by another server, a cluster or replication port range
+    /// passes 65535 (`InvalidInput`), the shared state or the shard layout on
+    /// disk cannot be set up, the Unix socket or a shard's listener or files
+    /// cannot be opened, or a shard thread cannot be spawned. Once the shards
+    /// run, it returns the first error a shard thread stopped with.
     pub fn run(mut self, stop: Arc<AtomicBool>) -> io::Result<()> {
         let _dir_lock = self.claim_data_dir()?;
         let n = self.nshards;

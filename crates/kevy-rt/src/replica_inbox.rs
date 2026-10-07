@@ -250,6 +250,11 @@ impl ReplicaInboxSender {
     /// may be parked. Fails only when the shard has dropped its
     /// receiver (the runtime stopped or the shard crashed) — the
     /// runner should treat that as "no more apply possible" and exit.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`SendError`] carrying `ev` back when the shard has dropped
+    /// its receiver.
     pub fn send(&self, ev: ReplicaApply) -> Result<(), SendError<ReplicaApply>> {
         self.inner.send(ev)?;
         // One self-pipe write per drain cycle, not per frame: the flag
