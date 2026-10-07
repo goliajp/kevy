@@ -32,6 +32,11 @@ pub use kevy_resp_client::ParsedUrl;
 /// assert_eq!(parse_url("file:///var/kevy").unwrap_err().kind(), ErrorKind::Unsupported);
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns `Unsupported` for `mem://` and `file://`, and the error of
+/// [`ParsedUrl::parse`](kevy_resp_client::ParsedUrl::parse) otherwise.
 pub fn parse_url(url: &str) -> io::Result<ParsedUrl> {
     if let Some((scheme @ ("mem" | "file"), _)) = url.split_once("://") {
         return Err(io::Error::new(

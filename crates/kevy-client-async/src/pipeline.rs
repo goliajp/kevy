@@ -407,6 +407,11 @@ impl Pipeline {
     /// assert!(Pipeline::new().run(&mut c).await?.is_empty());
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`AsyncRespCodec::pipeline`](crate::AsyncRespCodec::pipeline).
+    /// A command the server refuses is a `Reply::Error` in the result.
     pub async fn run<T: crate::AsyncTransport>(
         self,
         conn: &mut AsyncConnection<T>,

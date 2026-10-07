@@ -77,6 +77,7 @@
 #![warn(missing_docs)]
 
 pub mod cluster;
+mod cluster_keyspace;
 mod cluster_topology;
 #[doc(hidden)]
 pub mod cmd_hash;

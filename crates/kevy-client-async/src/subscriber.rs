@@ -82,6 +82,11 @@ impl AsyncSubscriber {
     /// assert_eq!(s.recv().await?, PubsubEvent::Subscribe { channel: b"news".to_vec(), count: 1 });
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`parse_url`] for a URL it
+    /// refuses, and the connect error.
     pub async fn connect(url: &str) -> io::Result<Self> {
         let parsed = parse_url(url)?;
         let transport = connect_default(&parsed.host, parsed.port).await?;
@@ -109,6 +114,11 @@ impl AsyncSubscriber {
     /// assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidInput` when `channels` is empty, and the errors of
+    /// [`Self::connect`] and [`Self::subscribe`].
     pub async fn connect_channels(url: &str, channels: &[&[u8]]) -> io::Result<Self> {
         if channels.is_empty() {
             return Err(io::Error::new(
@@ -143,6 +153,11 @@ impl AsyncSubscriber<crate::AsyncSecure<DefaultTransport>> {
     /// assert_eq!(s.recv_message().await?, (b"news".to_vec(), b"hi".to_vec()));
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of parsing the `kevys://` URL, reading the client
+    /// key file, connecting and the handshake.
     pub async fn connect_secure_url(url: &str) -> io::Result<Self> {
         let (transport, _) = crate::conn::connect_secure(url).await?;
         Ok(Self {
@@ -176,6 +191,12 @@ impl<T: crate::AsyncTransport> AsyncSubscriber<T> {
     /// assert_eq!(s.recv().await?, PubsubEvent::Subscribe { channel: b"news".to_vec(), count: 1 });
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidInput` when `channels` is empty, the connection's I/O
+    /// error, and an error for an error reply or a frame that is not a pubsub
+    /// event.
     pub async fn subscribe(&mut self, channels: &[&[u8]]) -> io::Result<()> {
         if channels.is_empty() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "SUBSCRIBE needs ≥ 1 channel"));
@@ -220,6 +241,12 @@ impl<T: crate::AsyncTransport> AsyncSubscriber<T> {
     /// assert_eq!((&pattern[..], &channel[..], &payload[..]), (&b"news.*"[..], &b"news.eu"[..], &b"hi"[..]));
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidInput` when `patterns` is empty, the connection's I/O
+    /// error, and an error for an error reply or a frame that is not a pubsub
+    /// event.
     pub async fn psubscribe(&mut self, patterns: &[&[u8]]) -> io::Result<()> {
         if patterns.is_empty() {
             return Err(io::Error::new(
@@ -248,6 +275,10 @@ impl<T: crate::AsyncTransport> AsyncSubscriber<T> {
     /// assert_eq!(ack, PubsubEvent::Unsubscribe { channel: Some(b"news".to_vec()), count: 0 });
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the transport's write error.
     pub async fn unsubscribe(&mut self, channels: &[&[u8]]) -> io::Result<()> {
         self.send_with_args(b"UNSUBSCRIBE", channels).await
     }
@@ -269,6 +300,10 @@ impl<T: crate::AsyncTransport> AsyncSubscriber<T> {
     /// assert!(matches!(s.recv().await?, PubsubEvent::Punsubscribe { count: 0, .. }));
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the transport's write error.
     pub async fn punsubscribe(&mut self, patterns: &[&[u8]]) -> io::Result<()> {
         self.send_with_args(b"PUNSUBSCRIBE", patterns).await
     }
@@ -289,6 +324,12 @@ impl<T: crate::AsyncTransport> AsyncSubscriber<T> {
     /// assert_eq!(s.recv().await?, msg);
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of reading a reply (`UnexpectedEof` on close), `Other`
+    /// for an error reply, and `InvalidData` for a frame that is not a pubsub
+    /// event.
     pub async fn recv(&mut self) -> io::Result<PubsubEvent> {
         if let Some(ev) = self.pending.pop_front() {
             return Ok(ev);
@@ -316,6 +357,10 @@ impl<T: crate::AsyncTransport> AsyncSubscriber<T> {
     /// assert_eq!(s.recv_message().await?, (b"news.eu".to_vec(), b"hi".to_vec()));
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::recv`].
     pub async fn recv_message(&mut self) -> io::Result<(Vec<u8>, Vec<u8>)> {
         loop {
             match self.recv().await? {
@@ -345,6 +390,11 @@ impl<T: crate::AsyncTransport> AsyncSubscriber<T> {
     /// s.subscribe(&[b"news"]).await?; // RESP3 push frames from here on
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the connection's I/O error, `Other` for an error reply (a
+    /// server without RESP3), and `InvalidData` for a reply of another shape.
     pub async fn hello3(&mut self) -> io::Result<PubsubEvent> {
         let reply = self.codec.request(&[b"HELLO".to_vec(), b"3".to_vec()]).await?;
         match reply {
