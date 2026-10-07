@@ -121,6 +121,11 @@ impl Initiator {
     /// let sealed = client_t.seal(b"ping").unwrap();
     /// assert_eq!(server_t.open(&sealed).unwrap(), b"ping");
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::LowOrderPoint`] when `remote_static` is a point of
+    /// small order, so a Diffie-Hellman result with it is all zeros.
     pub fn start(
         local: &Keypair,
         remote_static: &[u8; 32],
@@ -151,6 +156,13 @@ impl Initiator {
     ///         .unwrap();
     /// assert_eq!(init.finish(&[0; 10]).err(), Some(Error::Truncated));
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Truncated`] when `reply` is shorter than the
+    /// responder's ephemeral key plus the authentication tag,
+    /// [`Error::LowOrderPoint`] when that ephemeral key is a point of small
+    /// order, and [`Error::Decrypt`] when the reply fails authentication.
     pub fn finish(mut self, reply: &[u8]) -> Result<(Vec<u8>, Transport), Error> {
         let mut rest = reply;
         let re = key32(take(&mut rest, DHLEN)?);
@@ -198,6 +210,15 @@ impl Responder {
     /// let r = Responder::accept(&server, Keypair::from_secret([4; 32]), b"", &[0; 95]);
     /// assert!(matches!(r, Err(Error::Truncated | Error::Decrypt | Error::LowOrderPoint)));
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Truncated`] when `first` is shorter than the
+    /// initiator's ephemeral key, encrypted static key and payload tag,
+    /// [`Error::LowOrderPoint`] when either of the initiator's keys is a
+    /// point of small order, and [`Error::Decrypt`] when the encrypted
+    /// static key or the payload fails authentication, for example because
+    /// the prologue or the responder's key differs from the initiator's.
     pub fn accept(
         local: &Keypair,
         ephemeral: Keypair,
@@ -243,6 +264,12 @@ impl Responder {
     /// let (m2, _) = r.finish(b"welcome").unwrap();
     /// assert_eq!(init.finish(&m2).unwrap().0, b"welcome");
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::LowOrderPoint`] when a Diffie-Hellman result with the
+    /// initiator's keys is all zeros. [`Responder::accept`] has already
+    /// refused such keys, so a responder it returned does not fail here.
     pub fn finish(mut self, payload: &[u8]) -> Result<(Vec<u8>, Transport), Error> {
         let mut msg = self.e.public.to_vec();
         self.ss.mix_hash(&self.e.public);

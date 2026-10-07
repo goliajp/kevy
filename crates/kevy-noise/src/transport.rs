@@ -57,6 +57,12 @@ impl Transport {
     /// assert_eq!(c.seal(b"abc").unwrap().len(), 3 + 16);
     /// assert!(c.seal(&vec![0; kevy_noise::MAX_MESSAGE]).is_err());
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TooLong`] when `plaintext` is longer than
+    /// `MAX_MESSAGE - 16` bytes, and [`Error::NonceExhausted`] after 2^64 - 1
+    /// messages have been sealed with this key.
     pub fn seal(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, Error> {
         seal_with(&mut self.send, plaintext)
     }
@@ -75,6 +81,14 @@ impl Transport {
     /// assert_eq!(s.open(&sealed).unwrap(), b"once");
     /// assert_eq!(s.open(&sealed), Err(Error::Decrypt));
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Truncated`] when `ciphertext` is shorter than the
+    /// 16-byte tag, [`Error::Decrypt`] when it fails authentication (altered,
+    /// replayed, out of order, or sealed under another key), and
+    /// [`Error::NonceExhausted`] after 2^64 - 1 messages have been opened
+    /// with this key. A failed open leaves the receive counter unchanged.
     pub fn open(&mut self, ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
         open_with(&mut self.recv, ciphertext)
     }
@@ -165,6 +179,12 @@ impl Sealer {
     /// let (mut tx, _) = c.split();
     /// assert!(tx.seal(&vec![0; kevy_noise::MAX_MESSAGE]).is_err());
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Transport::seal`]: [`Error::TooLong`] for a plaintext
+    /// over `MAX_MESSAGE - 16` bytes, [`Error::NonceExhausted`] after 2^64 - 1
+    /// messages.
     pub fn seal(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, Error> {
         seal_with(&mut self.send, plaintext)
     }
@@ -207,6 +227,12 @@ impl Opener {
     /// assert!(rx.open(&sealed).is_ok());
     /// assert_eq!(rx.open(&sealed), Err(Error::Decrypt));
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Transport::open`]: [`Error::Truncated`] for a ciphertext
+    /// shorter than its tag, [`Error::Decrypt`] for one that fails
+    /// authentication, [`Error::NonceExhausted`] after 2^64 - 1 messages.
     pub fn open(&mut self, ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
         open_with(&mut self.recv, ciphertext)
     }
@@ -217,6 +243,11 @@ impl Opener {
 /// ```
 /// assert_eq!(kevy_noise::frame(b"ab").unwrap(), [0, 2, b'a', b'b']);
 /// ```
+///
+/// # Errors
+///
+/// Returns [`Error::TooLong`] when `msg` is longer than 65535 bytes, the
+/// most a two-byte length prefix can describe.
 pub fn frame(msg: &[u8]) -> Result<Vec<u8>, Error> {
     let len = u16::try_from(msg.len()).map_err(|_| Error::TooLong)?;
     let mut out = Vec::with_capacity(2 + msg.len());
