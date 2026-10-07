@@ -16,10 +16,8 @@
 //!   eof marker   : u16 = 0
 //! ```
 //!
-//! Backup ordering: typically the operator issues a `BGSAVE` first
-//! against the live kevy via TCP, then runs `kevy-cli backup` once
-//! the snapshot has flushed. (kevy-cli backup can do this in one
-//! call too — see the `--bgsave` flag.)
+//! Backup ordering: against a live kevy, send `SAVE` first (it replies
+//! once the snapshot is on disk), then run `kevy-cli backup`.
 //!
 //! ```
 //! use kevy_cli::backup::{pack, unpack};

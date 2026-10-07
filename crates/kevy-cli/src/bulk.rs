@@ -378,7 +378,7 @@ pub fn run_diff(
     Ok(bad)
 }
 
-/// `inspect <prefix>`: sample keys, type distribution, sizes.
+/// `inspect <prefix>`: how many keys of each type, and the first few names.
 ///
 /// ```
 /// use kevy_cli::bulk::run_inspect;

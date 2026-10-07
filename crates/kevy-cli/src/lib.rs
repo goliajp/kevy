@@ -56,6 +56,9 @@ KEVY TOOLS: kevy-cli [connection options] --kevy <tool> [args]
                                                 query cards (--apply declares)
     sql plan <file.sql>                         what becomes of every query
     sql eval '<SELECT …>' [--at <ts>]           fold a table-free SELECT
+    sql probe <corpus dir>                      fold a corpus of table-free
+                                                SELECTs: PASS, REFUSED or WRONG
+                                                per record
 
   data, one level per pair
     backup --data-dir <d> --to <f>              a data directory, offline
@@ -68,22 +71,25 @@ KEVY TOOLS: kevy-cli [connection options] --kevy <tool> [args]
                                                 doctor
     export-csv (--prefix p --columns a,b | --table t) [--via \"IDX.QUERY …\"] <f|->
     import-csv <f> (--prefix p --pk c | --table t | --key-column c)
-               (--header|--columns a,b)
+               (--header|--columns a,b) [--delimiter c] [--null-marker s]
+               [--resume] [--strict]
     copy-prefix [--rate n] <from> <to>
     delete-prefix [--rate n] [--dry-run] <prefix>
 
   checks
     digest <prefix>                             hash a prefix
     diff <other host:port|redis://…> <prefix>…  compare it with another server
-    inspect <prefix>                            sample keys: types and sizes
+    inspect <prefix>                            keys by type, and a few names
     doctor [--warn-is-failure] [--indexes] [--views]
                                                 VERIFY every table (and bare
                                                 index, view); exit code answers
     lint overlap --prefix <p:>                  a name under more than one owner?
-    lint columns <table>                        column pairs that agree on most rows
+    lint columns <table> [--sample n] [--threshold pct]
+                                                column pairs that agree on most rows
     backfill-keys --from-index <k> --from-prefix <p:> --from-file <f>
-                                                the union of every source
-    shadow --old <cmd> --new <cmd>              old and new read paths, compared
+                  [--keep-prefix]               the union of every source
+    shadow --old <cmd> --new <cmd> [--old-pairs] [--new-flat] [--samples n]
+                                                old and new read paths, compared
                                                 in membership and order
     wait-ready [--index n|--table t|--all] [--timeout s]
     status                                      server, role, keys, catalogs
@@ -95,6 +101,7 @@ KEVY TOOLS: kevy-cli [connection options] --kevy <tool> [args]
     watch <seconds> [count] <command…>
     feed follow [--prefix p]… [--shard n|all] [--from tail|gen:off]
                 [--checkpoint f] [--as json|resp] [--on-resync stop|jump]
+                [--limit n]
 
   Rows: --format table|tsv|csv|json, --no-header, --null s, --expanded,
         --timing (a table on a terminal, tsv when piped).
@@ -176,62 +183,27 @@ pub mod link;
 pub mod lint;
 mod tools;
 
-/// Pretty-print a reply roughly the way `redis-cli` does. Arrays are
-/// numbered + indented; bulk strings are quoted; nil shows as `(nil)`.
+/// Render a reply the way `redis-cli` prints it on a terminal: aggregates
+/// numbered with aligned indexes (`)` for arrays and pushes, `~` for sets,
+/// `#` for maps), bulk strings quoted with non-printable bytes escaped as
+/// `\xHH`, nil as `(nil)`. `indent` is the number of spaces nested lines
+/// start with; the result has no trailing newline.
 ///
 /// ```
 /// use kevy_cli::{Reply, format_reply};
 /// assert_eq!(format_reply(&Reply::Nil, 0), "(nil)");
 /// assert_eq!(format_reply(&Reply::Int(3), 0), "(integer) 3");
+/// assert_eq!(format_reply(&Reply::Bulk(b"a\x01".to_vec()), 0), "\"a\\x01\"");
 /// let nested = Reply::Array(vec![Reply::Bulk(b"a".to_vec()), Reply::Array(vec![Reply::Int(1)])]);
-/// assert_eq!(format_reply(&nested, 0), "1) \"a\"\n2)    1) (integer) 1");
+/// assert_eq!(format_reply(&nested, 0), "1) \"a\"\n2) 1) (integer) 1");
 /// ```
 pub fn format_reply(reply: &Reply, indent: usize) -> String {
-    match reply {
-        Reply::Simple(s) => String::from_utf8_lossy(s).into_owned(),
-        Reply::Error(s) | Reply::BlobError(s) => {
-            format!("(error) {}", String::from_utf8_lossy(s))
-        }
-        Reply::Int(n) => format!("(integer) {n}"),
-        Reply::Bulk(b) => format!("\"{}\"", String::from_utf8_lossy(b)),
-        Reply::Nil | Reply::Null => "(nil)".to_string(),
-        Reply::Array(items) if items.is_empty() => "(empty array)".to_string(),
-        Reply::Array(items) | Reply::Set(items) | Reply::Push(items) => {
-            let pad = "   ".repeat(indent);
-            items
-                .iter()
-                .enumerate()
-                .map(|(i, it)| format!("{pad}{}) {}", i + 1, format_reply(it, indent + 1)))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        // RESP3 additions: format the same way redis-cli does today.
-        Reply::Map(pairs) if pairs.is_empty() => "(empty map)".to_string(),
-        Reply::Map(pairs) => {
-            let pad = "   ".repeat(indent);
-            pairs
-                .iter()
-                .enumerate()
-                .map(|(i, (k, v))| {
-                    format!(
-                        "{pad}{}) {} => {}",
-                        i + 1,
-                        format_reply(k, indent + 1),
-                        format_reply(v, indent + 1)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        Reply::Double(v) => format!("(double) {v}"),
-        Reply::Boolean(b) => format!("(boolean) {}", if *b { "t" } else { "f" }),
-        Reply::Verbatim { fmt, data } => format!(
-            "(verbatim/{}) \"{}\"",
-            String::from_utf8_lossy(fmt),
-            String::from_utf8_lossy(data)
-        ),
-        Reply::BigNumber(s) => format!("(bignum) {}", String::from_utf8_lossy(s)),
+    let mut out = Vec::new();
+    rcli::fmt_tty::tty(reply, &vec![b' '; indent], &mut rcli::format::Doubles::new(&[]), &mut out);
+    if out.last() == Some(&b'\n') {
+        out.pop();
     }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 // Send and Sync are part of the public contract: a change that loses
@@ -268,61 +240,49 @@ mod format_reply_tests {
         format_reply(r, 0)
     }
 
-    /// One case per `Reply` variant. `format_reply` carried 79 never-executed
-    /// regions — the largest single symbol in this crate — while being a pure
-    /// function from a reply to a string, which is as cheap to test as code
-    /// gets. The expectations are redis-cli's rendering, which is what the
-    /// function's own comment says it follows.
+    /// One case per `Reply` variant, as redis-cli prints it on a terminal.
     #[test]
     fn every_reply_variant_renders() {
         assert_eq!(f(&Reply::Simple(b"OK".to_vec())), "OK");
         assert_eq!(f(&Reply::Error(b"ERR nope".to_vec())), "(error) ERR nope");
         assert_eq!(f(&Reply::Int(-7)), "(integer) -7");
-        assert_eq!(f(&Reply::Bulk(b"hi".to_vec())), "\"hi\"");
+        assert_eq!(f(&Reply::Bulk(b"hi\n\xff".to_vec())), "\"hi\\n\\xff\"");
         assert_eq!(f(&Reply::Nil), "(nil)");
         assert_eq!(f(&Reply::Array(vec![])), "(empty array)");
+        assert_eq!(f(&Reply::Set(vec![])), "(empty set)");
+        assert_eq!(f(&Reply::Push(vec![])), "(empty push)");
         assert_eq!(f(&Reply::Double(1.5)), "(double) 1.5");
-        assert_eq!(f(&Reply::Boolean(true)), "(boolean) t");
-        assert_eq!(f(&Reply::Boolean(false)), "(boolean) f");
+        assert_eq!(f(&Reply::Boolean(true)), "(true)");
+        assert_eq!(f(&Reply::Boolean(false)), "(false)");
         assert_eq!(
             f(&Reply::BigNumber(b"123456789012345678901".to_vec())),
             "(bignum) 123456789012345678901"
         );
-
-        // RESP3's second null and second error spelling render as their
-        // RESP2 counterparts — a client must not be able to tell which
-        // wire form it got from the printed line.
         assert_eq!(f(&Reply::Null), "(nil)");
         assert_eq!(f(&Reply::BlobError(b"ERR nope".to_vec())), "(error) ERR nope");
-
-        assert_eq!(
-            f(&Reply::Verbatim { fmt: *b"txt", data: b"hello".to_vec() }),
-            "(verbatim/txt) \"hello\""
-        );
-
-        // Set and Push share the array arm; a set of one is still numbered.
-        assert_eq!(f(&Reply::Set(vec![Reply::Int(4)])), "1) (integer) 4");
+        assert_eq!(f(&Reply::Verbatim { fmt: *b"txt", data: b"hello".to_vec() }), "hello");
+        assert_eq!(f(&Reply::Set(vec![Reply::Int(4)])), "1~ (integer) 4");
         assert_eq!(f(&Reply::Push(vec![Reply::Bulk(b"message".to_vec())])), "1) \"message\"");
     }
 
-    /// Arrays number from one and nest by indent — the recursive arm, which
-    /// a single flat array would leave unexercised.
+    /// Indexes are aligned to the widest one, and nested lines start under
+    /// their parent's element.
     #[test]
-    fn arrays_number_from_one_and_nest() {
-        let flat = Reply::Array(vec![Reply::Int(1), Reply::Bulk(b"x".to_vec())]);
-        assert_eq!(f(&flat), "1) (integer) 1\n2) \"x\"");
-
-        let nested = Reply::Array(vec![Reply::Array(vec![Reply::Int(9)])]);
-        // The inner element is padded by one level; the outer is not.
-        assert_eq!(f(&nested), "1)    1) (integer) 9");
+    fn arrays_align_their_indexes_and_nest() {
+        let ten = Reply::Array((1..=10).map(Reply::Int).collect());
+        let shown = f(&ten);
+        assert!(
+            shown.starts_with(" 1) (integer) 1\n 2) ") && shown.ends_with("\n10) (integer) 10")
+        );
+        let nested = Reply::Array(vec![Reply::Array(vec![Reply::Int(9), Reply::Int(8)])]);
+        assert_eq!(f(&nested), "1) 1) (integer) 9\n   2) (integer) 8");
+        assert_eq!(format_reply(&nested, 2), "1) 1) (integer) 9\n     2) (integer) 8");
     }
 
-    /// An empty map is not an empty array, and a populated one renders
-    /// `key => value` rather than as two flat elements.
     #[test]
     fn maps_render_as_pairs() {
-        assert_eq!(f(&Reply::Map(vec![])), "(empty map)");
+        assert_eq!(f(&Reply::Map(vec![])), "(empty hash)");
         let m = Reply::Map(vec![(Reply::Bulk(b"k".to_vec()), Reply::Int(1))]);
-        assert_eq!(f(&m), "1) \"k\" => (integer) 1");
+        assert_eq!(f(&m), "1# \"k\" => (integer) 1");
     }
 }

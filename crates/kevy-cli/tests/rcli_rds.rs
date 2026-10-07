@@ -238,6 +238,18 @@ fn queries_page_explain_and_advise() {
             .stderr
             .starts_with("kevy-cli: stopped after 4 rows (--max-rows); continue with CURSOR ")
     );
+    let page = cli(
+        &["-p", &p, "--kevy", "query", "IDX.QUERY", "users.age", "RANGE", "0", "100", "LIMIT", "2"],
+        b"",
+        &[],
+    );
+    assert_eq!(page.stdout.lines().count(), 3, "{}", page.stdout);
+    assert!(
+        page.stderr.starts_with("kevy-cli: more rows follow; continue with CURSOR ")
+            && page.stderr.ends_with(", or use --all\n"),
+        "{}",
+        page.stderr
+    );
     let refused =
         cli(&["-p", &p, "--kevy", "query", "IDX.QUERY", "users.name", "EQ", "x"], b"", &[]);
     assert_eq!(refused.code, 1);
