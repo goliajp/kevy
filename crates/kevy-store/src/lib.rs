@@ -182,8 +182,9 @@ mod tier_ticket;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub use {segrows::SealedRows, segrows_error::SegRowsError};
 
+// the cold tier's public signatures name these; a caller can name them too
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-pub use kevy_vlog::CompressionStats;
+pub use kevy_vlog::{CompressionStats, VlogFile, VlogRef};
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub use tier::TierStats;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
