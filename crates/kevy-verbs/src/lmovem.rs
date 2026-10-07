@@ -21,6 +21,13 @@ use crate::reply::{ERR_SYNTAX, store_err, wrong_args};
 /// let (from, to, how) = kevy_verbs::lmovem::parse_lmovem(&argv, 5).unwrap();
 /// assert_eq!((from, to, how.count, how.exact, how.bulk), (kevy_store::ListEnd::Left, kevy_store::ListEnd::Right, 2, true, true));
 /// ```
+///
+/// # Errors
+///
+/// Returns the wrong-number-of-arguments error when there are fewer than
+/// `opts` arguments, a syntax error when an end is not `LEFT` or `RIGHT`
+/// or the options are not `COUNT|EXACTLY <n> BULK|OBO`, and `ERR count
+/// should be greater than 0` for a count that is not a positive integer.
 pub fn parse_lmovem<A: ArgvView + ?Sized>(
     args: &A,
     opts: usize,

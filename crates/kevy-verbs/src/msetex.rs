@@ -72,6 +72,15 @@ pub struct MsetEx {
 /// let argv = kevy_resp::Argv::from(["MSETEX", "2", "k", "v"].map(|w| w.as_bytes().to_vec()).to_vec());
 /// assert_eq!(kevy_verbs::msetex::parse_msetex(&argv).unwrap_err().as_wire(), "ERR wrong number of key-value pairs");
 /// ```
+///
+/// # Errors
+///
+/// Returns the wrong-number-of-arguments error for fewer than four
+/// arguments, `ERR invalid numkeys value` for a key count that is not in
+/// `1..=i32::MAX`, `ERR wrong number of key-value pairs` when the pairs run
+/// past the end, a syntax error for an unknown or repeated option or one
+/// missing its value, and the not-an-integer or invalid-expire-time error
+/// for a bad deadline.
 pub fn parse_msetex<A: ArgvView + ?Sized>(args: &A) -> Result<MsetEx, CmdError> {
     if args.len() < 4 {
         return Err(CmdError::from("ERR wrong number of arguments for 'msetex' command"));

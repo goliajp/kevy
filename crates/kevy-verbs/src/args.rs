@@ -337,6 +337,14 @@ impl std::error::Error for ScanOptsError {}
 /// assert_eq!((o.cursor, o.count), (0, 5));
 /// # Ok::<(), kevy_verbs::args::ScanOptsError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`ScanOptsError::InvalidCursor`] when the cursor is missing or
+/// not an unsigned integer, [`ScanOptsError::NoValues`] for `NOVALUES`,
+/// [`ScanOptsError::NotInteger`] for a `COUNT` that is not an integer, and
+/// [`ScanOptsError::Syntax`] for an unknown option, an option without its
+/// value, or a `COUNT` below 1.
 pub fn scan_opts<A: ArgvView + ?Sized>(args: &A) -> Result<ScanOpts, ScanOptsError> {
     let cursor =
         args.get(1).and_then(crate::collection_scan::cursor).ok_or(ScanOptsError::InvalidCursor)?;

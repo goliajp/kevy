@@ -120,6 +120,12 @@ fn removed(res: Result<usize, kevy_store::StoreError>, out: &mut Vec<u8>) -> Eff
 /// let (flags, incr, first) = kevy_verbs::cmd::parse_zadd_flags(&argv).unwrap();
 /// assert!(flags.condition() == kevy_store::SetCondition::IfAbsent && !incr && first == 3);
 /// ```
+///
+/// # Errors
+///
+/// Returns a syntax error when no score-member pair follows the flags or
+/// one is incomplete, and the error Redis gives for clashing flags: `XX`
+/// with `NX`, `GT` with `LT`, or either of them with `NX`.
 pub fn parse_zadd_flags<A: ArgvView + ?Sized>(
     args: &A,
 ) -> Result<(ZaddFlags, bool, usize), CmdError> {

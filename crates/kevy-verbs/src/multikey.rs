@@ -46,6 +46,14 @@ struct Form {
 /// assert_eq!((z.numkeys, z.weights), (2, Some(vec![1.0, 2.0])));
 /// # Ok::<(), kevy_resp::CmdError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the not-an-integer error or `at least 1 input key is needed`
+/// for a bad key count, a syntax error when the keys run past the end, a
+/// `WEIGHTS` list is short or an option is unknown, `ERR weight value is
+/// not a float` for a bad weight, and a syntax error for an unknown
+/// `AGGREGATE` mode.
 pub fn parse_zstore<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, CmdError> {
     let inter = args[0].eq_ignore_ascii_case(b"ZINTERSTORE");
     let name = if inter { "zinterstore" } else { "zunionstore" };
@@ -62,6 +70,11 @@ pub fn parse_zstore<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, CmdErr
 /// assert!(parse_zdiffstore(&a(&["ZDIFFSTORE", "d", "1", "a", "WEIGHTS", "1"])).is_err());
 /// # Ok::<(), kevy_resp::CmdError>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`parse_zstore`], except that `WEIGHTS` and `AGGREGATE` are
+/// syntax errors here.
 pub fn parse_zdiffstore<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, CmdError> {
     combine(args, Form { name: "zdiffstore", store: true, diff: true })
 }
@@ -76,6 +89,10 @@ pub fn parse_zdiffstore<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, Cm
 /// assert_eq!((z.numkeys, z.withscores), (2, true));
 /// # Ok::<(), kevy_resp::CmdError>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`parse_zstore`], counting the keys from argument 1.
 pub fn parse_zcombine<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, CmdError> {
     let name = if args[0].eq_ignore_ascii_case(b"ZINTER") { "zinter" } else { "zunion" };
     combine(args, Form { name, store: false, diff: false })
@@ -89,6 +106,10 @@ pub fn parse_zcombine<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, CmdE
 /// let a = |v: &[&str]| Argv::from(v.iter().map(|s| s.as_bytes().to_vec()).collect::<Vec<_>>());
 /// assert!(parse_zdiff(&a(&["ZDIFF", "1", "a", "AGGREGATE", "MIN"])).is_err());
 /// ```
+///
+/// # Errors
+///
+/// The same as [`parse_zdiffstore`], counting the keys from argument 1.
 pub fn parse_zdiff<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, CmdError> {
     combine(args, Form { name: "zdiff", store: false, diff: true })
 }
@@ -156,6 +177,14 @@ fn at_least_one(name: &str) -> &'static str {
 /// assert!(parse_zintercard(&a(&["ZINTERCARD", "0", "a"])).is_err());
 /// # Ok::<(), kevy_resp::CmdError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the wrong-number-of-arguments error for fewer than three
+/// arguments, the key-count error of the verb (`SINTERCARD` and
+/// `ZINTERCARD` word it differently), an error when the keys run past the
+/// end, a syntax error for anything but `LIMIT <n>` after them, and `ERR
+/// LIMIT can't be negative` for a limit that is not a non-negative integer.
 pub fn parse_zintercard<A: ArgvView + ?Sized>(args: &A) -> Result<(usize, usize), CmdError> {
     if args.len() < 3 {
         return Err(CmdError::Wire("ERR wrong number of arguments"));
@@ -208,6 +237,13 @@ fn intercard_numkeys<A: ArgvView + ?Sized>(args: &A) -> Result<usize, CmdError> 
 /// assert!(parse_bitop(&a(&["BITOP", "NOT", "d", "a", "b"])).is_err(), "NOT takes one source");
 /// # Ok::<(), kevy_resp::CmdError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the wrong-number-of-arguments error for fewer than four
+/// arguments, a syntax error for an unknown operation, and the error Redis
+/// gives when `NOT` has other than one source or `DIFF`, `DIFF1` or `ANDOR`
+/// has fewer than two.
 pub fn parse_bitop<A: ArgvView + ?Sized>(args: &A) -> Result<BitOp, CmdError> {
     if args.len() < 4 {
         return Err(CmdError::Wire("ERR wrong number of arguments for 'bitop' command"));
@@ -246,6 +282,12 @@ pub fn parse_bitop<A: ArgvView + ?Sized>(args: &A) -> Result<BitOp, CmdError> {
 /// assert!(parse_copy(&a(&["COPY", "a", "a"])).is_err(), "a key onto itself");
 /// # Ok::<(), kevy_resp::CmdError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the wrong-number-of-arguments error for other than three or four
+/// arguments, a syntax error when the fourth is not `REPLACE`, and `ERR
+/// source and destination objects are the same` when the two keys match.
 pub fn parse_copy<A: ArgvView + ?Sized>(args: &A) -> Result<bool, CmdError> {
     let replace = match args.len() {
         3 => false,
