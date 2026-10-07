@@ -1,6 +1,6 @@
 [package]
 name = "kevy-resp-client"
-description = "Blocking RESP2 client over TCP. Pure Rust."
+description = "Blocking RESP client for kevy and Redis: TCP or kevy's encrypted kevys:// port, RESP2 and RESP3 replies. Pure Rust."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

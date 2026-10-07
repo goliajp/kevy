@@ -4,8 +4,8 @@
 //! writes — keyspace-mutating verbs) and a fleet of **replica**
 //! connections (for reads — round-robin across them, fallback to the
 //! primary when no replica is configured). A per-command
-//! [`ReadConsistency`] (`READCONSISTENT` semantics) forces a read to the
-//! primary for callers that need fresh data.
+//! [`ReadConsistency`] sends a read to the primary for callers that need
+//! fresh data.
 //!
 //! Topology model: the operator supplies the primary address + a list of
 //! replica addresses to [`ReadWriteClient::connect`]; the client
@@ -14,10 +14,9 @@
 //! this keeps the client correct under both `[cluster] enabled` and
 //! standalone deployments.
 //!
-//! Per-command read/write classification lives in [`is_write_verb`]
-//! — a small static table mirroring `kevy::cmd`'s server-side rule
-//! (duplicated here on purpose: this crate is downstream of
-//! `kevy-resp-client` only, so it never depends on the server crate).
+//! Per-command read/write classification lives in [`is_write_verb`],
+//! which reads the write column of `kevy_resp::ops_table` — the table
+//! the server's own classification is held to.
 //!
 #![doc = include_str!("rw_docs/crate_example.md")]
 #![forbid(unsafe_code)]
@@ -82,14 +81,11 @@ pub struct ReadWriteClient {
     primary: RespClient,
     replicas: Vec<RespClient>,
     /// Wrap-around counter for read load-balancing across replicas.
-    /// Even distribution under steady-state; the rare write-immediately-
-    /// after-write pattern that pins to a single replica is accepted
-    /// (no fairness guarantee).
     rr_counter: usize,
     /// Some node was reached over `kevys://`: a redirect to a node this
     /// client has no key for is refused rather than followed in plaintext.
     encrypted: bool,
-    /// v3-cluster Phase 3 scope cache: `host:port` → live
+    /// Scope writers: `host:port` → live
     /// `RespClient`. Populated on demand when a write returns
     /// `-MISDIRECTED writer is <host:port>` — the client opens a
     /// new connection, caches it, and retries against the named
@@ -199,9 +195,12 @@ impl ReadWriteClient {
     /// `-MISDIRECTED writer is <host:port>` (scoped
     /// multi-writer), the client transparently opens a connection
     /// to the named writer (caching it), caches the key→writer
-    /// mapping for follow-up writes on the same key, and retries
-    /// **once**. A second `-MISDIRECTED` from the retry surfaces as
-    /// an error.
+    /// mapping for later writes on the same key, and retries
+    /// **once**; a second `-MISDIRECTED` from the retry comes back as
+    /// `Ok(Reply::Error(..))`. On `-QUIESCED migrating to …` (a scope
+    /// moving between writers) the client backs off and retries the
+    /// same writer a bounded number of times, then returns the last
+    /// reply.
     ///
     /// ```
     /// use kevy_cluster_rw::{ReadConsistency, ReadWriteClient};
@@ -401,14 +400,12 @@ impl ReadWriteClient {
     }
 }
 
-/// Detect a Phase 3 `-MISDIRECTED writer is <host:port>` reply and
+/// Detect a `-MISDIRECTED writer is <host:port>` reply and
 /// extract the host-port target. `None` for any other Reply (incl.
 /// non-MISDIRECTED `-ERR ...` strings) — caller propagates those
 /// unchanged.
 fn parse_misdirected(reply: &Reply) -> Option<String> {
     let Reply::Error(bytes) = reply else { return None };
-    // Expect `MISDIRECTED writer is <addr>` — kevy server's
-    // `scope_integration::encode_misdirected` shape.
     const PREFIX: &[u8] = b"MISDIRECTED writer is ";
     if !bytes.starts_with(PREFIX) {
         return None;

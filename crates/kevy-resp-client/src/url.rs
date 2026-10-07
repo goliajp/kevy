@@ -1,4 +1,4 @@
-//! Connection-URL parsing shared by every kevy client crate.
+//! Connection-URL parsing for kevy-resp-client and kevy-client-async.
 //!
 //! Accepts the TCP schemes `kevy://`, `redis://`, and `tcp://` (wire-
 //! protocol identical — RESP over TCP), an optional `/N` db path on

@@ -24,10 +24,11 @@
 //! # Ok::<(), std::io::Error>(())
 //! ```
 //!
-//! Single-threaded; one client per thread. Holds an incremental read buffer
-//! so multi-segment replies reassemble across `read` calls.
+//! A request takes `&mut self`, so one thread at a time uses a client. Holds
+//! an incremental read buffer so multi-segment replies reassemble across
+//! `read` calls.
 //!
-//! Pure Rust, only deps are `std` + [`kevy_resp`].
+//! Pure Rust, with no third-party dependencies.
 //!
 //! # Example
 //!
@@ -184,7 +185,8 @@ impl Write for ClientStream {
 /// A blocking RESP2 connection over `TcpStream`.
 ///
 /// Holds the stream plus an incremental read buffer so multi-segment replies
-/// reassemble across `read` calls. Not `Sync`; one client per thread.
+/// reassemble across `read` calls. `Send` and `Sync`; a request takes
+/// `&mut self`.
 ///
 /// ```
 /// use kevy_resp_client::{Reply, RespClient};
@@ -205,9 +207,7 @@ pub struct RespClient {
     /// Reused per-request encode buffer. Zero-allocation for steady-state
     /// command traffic — the buffer grows once during the first SET, then
     /// the same allocation backs every subsequent encode (truncated to 0
-    /// at the top of each `request*` call). Added after profiling showed
-    /// Rust-client `Vec<Vec<u8>>` argv + per-call `Vec<u8>::new()` was a
-    /// measurable per-op tax even on a single connection.
+    /// at the top of each `request*` call).
     write_buf: Vec<u8>,
     /// Reused read scratch chunk — hoisted out of `read_one_reply` so the
     /// hot path doesn't zero-init an 8 KiB stack array on every call.
@@ -318,7 +318,7 @@ impl RespClient {
     /// Pipelined batch: send every pre-encoded command in
     /// `raw` as one write, then read exactly `n` replies. The caller
     /// encodes with [`encode_command`]/[`encode_command_borrowed`]
-    /// into one buffer (migration import path: 512-deep batches).
+    /// into one buffer.
     ///
     /// ```
     /// use kevy_resp::encode_command_borrowed;
@@ -371,8 +371,9 @@ impl RespClient {
     /// - `tcp://host[:port]` — plain TCP with no leading SELECT round-trip.
     ///
     /// Auth and TLS schemes (`redis://user:pass@…`, `rediss://`) are NOT
-    /// supported — kevy itself ships without AUTH/TLS. Including a userinfo
-    /// component or using `rediss://` returns [`io::ErrorKind::Unsupported`].
+    /// supported: kevy has no AUTH, and its encrypted port speaks Noise, not
+    /// TLS (`kevys://`, below). Including a userinfo component or using
+    /// `rediss://` returns [`io::ErrorKind::Unsupported`].
     ///
     /// If a `/db` path segment is present, an explicit `SELECT <db>` is
     /// issued before returning the client. For non-zero indices kevy will
