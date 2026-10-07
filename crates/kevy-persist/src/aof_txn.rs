@@ -110,6 +110,11 @@ impl Aof {
     /// Close the group-commit window: one `flush()+sync_data()` for the
     /// whole batch (if anything was buffered), then resume per-command
     /// fsync. Must be called before the batch's replies leave the shard.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from writing the commit marker, or from the
+    /// flush and fsync that close the window.
     #[inline]
     pub fn end_group(&mut self) -> io::Result<()> {
         // Commit marker BEFORE the sync: replay treats a transaction as

@@ -38,6 +38,11 @@ impl DirLock {
     /// message naming the dir, instead of letting two writers
     /// interleave appends into one AOF.
     ///
+    /// # Errors
+    ///
+    /// Returns `WouldBlock` when another engine holds the directory, and the
+    /// I/O error from creating the directory or opening its lock file.
+    ///
     /// # Example
     ///
     /// ```

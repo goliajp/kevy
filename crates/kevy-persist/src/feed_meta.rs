@@ -69,6 +69,11 @@ fn meta_path(dir: &Path, shard: usize) -> PathBuf {
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from writing or syncing the temp file, or
+/// renaming it into place.
 pub fn write_feed_gen(dir: &Path, shard: usize, generation: u64) -> io::Result<()> {
     let tmp = dir.join(format!("feed-{shard}.gen.tmp"));
     {
@@ -93,6 +98,11 @@ pub fn write_feed_gen(dir: &Path, shard: usize, generation: u64) -> io::Result<(
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from writing or syncing the temp file, or
+/// renaming it into place.
 pub fn write_feed_meta(dir: &Path, shard: usize, tail: FeedPosition) -> io::Result<()> {
     let tmp = dir.join(format!("feed-{shard}.meta.tmp"));
     {
@@ -125,6 +135,11 @@ fn read_meta(dir: &Path, shard: usize) -> Option<(u64, u64)> {
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from persisting a new generation; a missing or
+/// malformed marker or generation file is not an error.
 pub fn boot_position(dir: &Path, shard: usize) -> io::Result<FeedPosition> {
     let highwater: Option<u64> =
         fs::read_to_string(gen_path(dir, shard)).ok().and_then(|s| s.trim().parse().ok());

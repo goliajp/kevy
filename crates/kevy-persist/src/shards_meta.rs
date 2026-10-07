@@ -160,6 +160,10 @@ impl ShardsMeta {
     /// # std::fs::remove_dir_all(&dir)?;
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from writing `path`.
     pub fn write(&self, path: &Path) -> io::Result<()> {
         std::fs::write(path, format!("{}\n{}\n", self.n, self.routing.tag()))
     }

@@ -29,6 +29,11 @@ use std::path::Path;
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from opening or reading `path`, including
+/// `UnexpectedEof` for a cut header, and `InvalidData` for a bad magic.
 pub fn read_snapshot_cursor(path: &Path) -> io::Result<Option<FeedPosition>> {
     let mut r = BufReader::new(File::open(path)?);
     let mut magic = [0u8; 8];
@@ -62,6 +67,11 @@ pub fn read_snapshot_cursor(path: &Path) -> io::Result<Option<FeedPosition>> {
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from opening `path`, and the errors of
+/// [`load_snapshot_from`].
 pub fn load_snapshot(store: &mut Store, path: &Path) -> io::Result<()> {
     let r = BufReader::new(File::open(path)?);
     load_snapshot_from(store, r)
@@ -86,6 +96,11 @@ pub fn load_snapshot(store: &mut Store, path: &Path) -> io::Result<()> {
 /// assert_eq!(replica.get(b"k").ok().flatten().as_deref(), Some(&b"v"[..]));
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns `InvalidData` for a bad magic, an unknown version or a
+/// malformed record, and `UnexpectedEof` when the stream is cut short.
 pub fn load_snapshot_from<R: Read>(store: &mut Store, r: R) -> io::Result<()> {
     load_snapshot_filtered(store, r, |_| true)
 }
@@ -111,6 +126,10 @@ pub fn load_snapshot_from<R: Read>(store: &mut Store, r: R) -> io::Result<()> {
 /// assert_eq!(shard.dbsize(), 1);
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`load_snapshot_from`].
 pub fn load_snapshot_filtered<R: Read>(
     store: &mut Store,
     r: R,
@@ -131,6 +150,10 @@ pub fn load_snapshot_filtered<R: Read>(
 /// assert!(kevy_persist::load_snapshot_with_aux(&mut back, image.as_slice(), |_| true)?.is_none());
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`load_snapshot_from`].
 pub fn load_snapshot_with_aux<R: Read>(
     store: &mut Store,
     mut r: R,

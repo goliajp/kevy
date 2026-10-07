@@ -43,6 +43,7 @@ mod aof_mapped;
 mod aof_policy;
 mod aof_queue;
 mod aof_rewrite;
+mod aof_rewrite_sync;
 #[cfg(not(target_arch = "wasm32"))]
 mod aof_stage;
 #[cfg(target_arch = "wasm32")]

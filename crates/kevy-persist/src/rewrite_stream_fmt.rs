@@ -27,6 +27,10 @@ use std::io::{self, Write};
 /// assert_eq!(&xadd[0], b"XADD");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from writing to `w`.
 pub fn write_stream_as_commands<W: Write>(
     mut w: W,
     key: &[u8],

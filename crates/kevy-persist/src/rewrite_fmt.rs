@@ -68,6 +68,12 @@ fn noted_seg_stub(value: &kevy_store::Value, cold_seqs: &mut Vec<u32>) -> bool {
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from creating, writing or syncing `path`, and an
+/// error when a value cannot be serialized, such as a cold value the
+/// source did not materialize.
 pub fn dump_aof<S: crate::SnapshotSource>(path: &Path, src: &S) -> io::Result<crate::RewriteStats> {
     // Drop-behind stride — a multi-GB image left dirty floods the page
     // cache into direct reclaim inside the server's own fault paths
@@ -360,6 +366,10 @@ fn decimal_digits(mut x: u64) -> u32 {
 /// assert_eq!(frame, b"*2\r\n$3\r\nGET\r\n$1\r\nk\r\n");
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from writing to `w`.
 pub fn write_multibulk<W: Write, A: ArgvView + ?Sized>(mut w: W, args: &A) -> io::Result<()> {
     write!(w, "*{}\r\n", args.len())?;
     for i in 0..args.len() {

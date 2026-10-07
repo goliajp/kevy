@@ -160,6 +160,12 @@ impl Aof {
     /// write), and finally calls [`Self::finish_concurrent_rewrite`] under the
     /// lock again. Writes that land during the off-lock spill are captured by
     /// the tee and appended after the snapshot, so nothing is lost.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from draining the staging ring into the log, and
+    /// an error when a value cannot be serialized, such as a cold value the
+    /// source did not materialize.
     pub fn begin_concurrent_rewrite<S: crate::SnapshotSource>(
         &mut self,
         store: &S,
@@ -176,6 +182,10 @@ impl Aof {
     /// Append the diff buffer (writes since `begin`), fsync, atomically swap
     /// over the live AOF, and reopen the append handle against it. Call under
     /// the store lock. `keys` is `plan.keys`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::finish_concurrent_rewrite_with`].
     pub fn finish_concurrent_rewrite(&mut self, tmp: &Path, keys: u64) -> io::Result<RewriteStats> {
         let tee = self.rewrite_tee.take().unwrap_or_default();
         // Embedded/synchronous path: the caller's own thread is not a
@@ -250,6 +260,11 @@ impl Aof {
     /// handoff window's writes, not the rewrite window's — `sync_all`
     /// pays for dirty pages, and the worker already flushed the image
     /// and the earlier tee generations.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from appending the diff to `tmp` or syncing it,
+    /// unmapping the old log, renaming `tmp` over it, or reopening the log.
     pub fn finish_concurrent_rewrite_with(
         &mut self,
         tmp: &Path,
@@ -330,6 +345,11 @@ impl Aof {
     /// this thread); reopen the append handle against it, reset every
     /// anchor, release the hold. Opening an EXISTING file writes no
     /// journal metadata — the reactor's synchronous cost is µs.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from reopening the renamed log or re-arming its
+    /// staging or mapping.
     pub fn swap_finalize_reopen(
         &mut self,
         keys: u64,
@@ -409,6 +429,11 @@ impl Aof {
     /// thread). A write squeezing in between would either miss the new AOF
     /// (tee started late) or replay twice (tee started early) — and
     /// commands like LPUSH are not idempotent.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from draining the staging ring or flushing the
+    /// write buffer into the old log.
     pub fn begin_view_rewrite(&mut self) -> io::Result<std::path::PathBuf> {
         // queued bytes stay with the writer: the image holds their records,
         // and the swap drops whatever of them the current log refuses

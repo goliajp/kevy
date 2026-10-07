@@ -95,6 +95,10 @@ impl Aof {
     /// ones may have landed after it, and those bytes go again, in order,
     /// once the file ends where the in-order bytes do. Call it with nothing
     /// in flight.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from truncating the log file.
     pub fn cut_queued_tail(&mut self, len: u64) -> io::Result<()> {
         self.file.get_ref().set_len(len)
     }
@@ -145,6 +149,11 @@ impl Aof {
     /// critical writes durable-on-ack (Postgres
     /// `synchronous_commit`-per-transaction genre) without paying
     /// `Always` on every op. No-op cost when nothing is dirty.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from writing queued or buffered records to the
+    /// file, or from the fsync.
     pub fn sync_now(&mut self) -> io::Result<()> {
         self.flush_queued()?;
         if self.dirty || self.sync_unconfirmed() {

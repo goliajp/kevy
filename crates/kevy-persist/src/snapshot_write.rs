@@ -34,6 +34,11 @@ use std::path::Path;
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// The errors of [`write_snapshot_tmp`], and the I/O error from renaming
+/// the temp file over `path`.
 pub fn save_snapshot<S: SnapshotSource>(src: &S, path: &Path) -> io::Result<()> {
     let tmp = write_snapshot_tmp(src, path)?;
     std::fs::rename(&tmp, path)
@@ -64,6 +69,10 @@ pub fn save_snapshot<S: SnapshotSource>(src: &S, path: &Path) -> io::Result<()> 
 /// assert_eq!(replica.dbsize(), 1);
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`write_snapshot_to_with_cursor`].
 pub fn write_snapshot_to<S: SnapshotSource, W: Write>(src: &S, sink: W) -> io::Result<()> {
     write_snapshot_to_with_cursor(src, sink, None)
 }
@@ -80,6 +89,11 @@ pub fn write_snapshot_to<S: SnapshotSource, W: Write>(src: &S, sink: W) -> io::R
 /// assert!(bytes.starts_with(b"KEVYSNAP"));
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from writing to `sink`, and an error when a
+/// value is a cold stub the source did not materialize.
 pub fn write_snapshot_to_with_cursor<S: SnapshotSource, W: Write>(
     src: &S,
     sink: W,
@@ -172,6 +186,10 @@ fn snapshot_version<S: SnapshotSource>(src: &S, has_fttl: bool, has_cursor: bool
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`write_snapshot_tmp_with_cursor`].
 pub fn write_snapshot_tmp<S: SnapshotSource>(
     src: &S,
     path: &Path,
@@ -193,6 +211,12 @@ pub fn write_snapshot_tmp<S: SnapshotSource>(
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from creating, writing or syncing the temp file,
+/// and an error when a value is a cold stub the source did not
+/// materialize.
 pub fn write_snapshot_tmp_with_cursor<S: SnapshotSource>(
     src: &S,
     path: &Path,

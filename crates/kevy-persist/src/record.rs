@@ -111,6 +111,10 @@ pub(crate) fn write_record<W: Write>(w: &mut W, payload: &[u8]) -> io::Result<()
 /// assert_eq!(consumed, image.len());
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from writing to `w`.
 pub fn write_record_multibulk<W: Write, A: ArgvView + ?Sized>(
     mut w: W,
     args: &A,

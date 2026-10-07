@@ -135,6 +135,10 @@ impl Aof {
     /// # std::fs::remove_file(&path)?;
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Never returns an error: it only records whether later appends map.
     pub fn map_appends(&mut self) -> io::Result<bool> {
         let can = self.format == crate::AofFormat::V2
             && self.queue.is_none()

@@ -62,6 +62,12 @@ pub use crate::replay_report::ReplayReport;
 /// # std::fs::remove_file(&path)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from opening or reading `path`. A missing file
+/// replays as nothing, and a torn tail or corrupt record is reported in
+/// the [`ReplayReport`], not as an error.
 pub fn replay_aof<F: FnMut(Argv)>(path: &Path, mut apply: F) -> io::Result<ReplayReport> {
     replay_with(path, false, false, Sink::Owned(&mut apply))
 }
@@ -91,6 +97,10 @@ pub fn replay_aof<F: FnMut(Argv)>(path: &Path, mut apply: F) -> io::Result<Repla
 /// assert_eq!(verbs, [b"SET".to_vec()]);
 /// # std::fs::remove_dir_all(&dir).unwrap();
 /// ```
+///
+/// # Errors
+///
+/// The same as [`replay_aof`].
 pub fn replay_aof_in_place<F: FnMut(&mut Argv)>(
     path: &Path,
     mode: ReplayMode,
@@ -146,6 +156,10 @@ fn replay_with(
 /// # std::fs::remove_file(&path)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`replay_aof`].
 pub fn replay_aof_quiet<F: FnMut(Argv)>(
     path: &Path,
     mode: ReplayMode,
@@ -245,6 +259,10 @@ fn replay_v1_slice(
 /// # std::fs::remove_file(&path)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`replay_aof`].
 pub fn replay_aof_resync<F: FnMut(Argv)>(path: &Path, mut apply: F) -> io::Result<ReplayReport> {
     replay_with(path, true, false, Sink::Owned(&mut apply))
 }

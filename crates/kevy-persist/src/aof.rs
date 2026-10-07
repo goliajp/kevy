@@ -11,7 +11,6 @@ use kevy_resp::ArgvView;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use crate::aof_mapped::{MapHandle, Mapped, sync_handles};
-use crate::aof_rewrite::RewriteStats;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use crate::aof_stage::Stage;
 #[cfg(target_arch = "wasm32")]
@@ -196,6 +195,10 @@ impl Aof {
     /// [`crate::AOF2_MAGIC`] header so replays can identify the file as
     /// kevy-managed. Pre-existing files (legacy bare-RESP or already-
     /// magic'd) are left untouched.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::open_after_replay`].
     pub fn open(path: &Path, fsync: Fsync) -> io::Result<Self> {
         Self::open_with_repair(path, fsync, ReplayMode::Strict)
     }
@@ -207,6 +210,10 @@ impl Aof {
     /// away) and only the bytes after the LAST recoverable record are
     /// quarantined + truncated — so a mid-file corruption no longer costs
     /// the good tail behind it.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::open_after_replay`].
     pub fn open_with_repair(path: &Path, fsync: Fsync, mode: ReplayMode) -> io::Result<Self> {
         Self::open_after_replay(path, fsync, mode, None)
     }
@@ -216,6 +223,12 @@ impl Aof {
     /// a mapped log's unused zero preallocation. A v2 file is cut back to
     /// that length without the second walk the repair would make — with
     /// the same parser, it would stop at the same byte.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from opening or creating `path`, writing the
+    /// header, reading the file to settle its tail, or quarantining and
+    /// truncating a damaged tail.
     pub fn open_after_replay(
         path: &Path,
         fsync: Fsync,
@@ -307,6 +320,11 @@ impl Aof {
     /// any bytes still in the write buffer so the new "every write is on
     /// disk before reply" contract is honoured starting on the next
     /// append, not after the dirty backlog clears.
+    ///
+    /// # Errors
+    ///
+    /// When tightening to `Always`, returns the I/O error from writing what is
+    /// queued or mapped into the file, or from the fsync.
     pub fn set_fsync(&mut self, fsync: Fsync) -> io::Result<()> {
         let upgrading_to_always =
             matches!(fsync, Fsync::Always) && !matches!(self.fsync, Fsync::Always);
@@ -328,6 +346,17 @@ impl Aof {
     /// Append one command, applying the fsync policy. V2 files get the
     /// checksummed record envelope; a V1 file keeps its bare-RESP form
     /// until a rewrite upgrades it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from writing the record or from the fsync that
+    /// `Always` requires. A record already in the write buffer is counted
+    /// before a refusal by the file is reported.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a record does not fit the staging slot reserved at its exact
+    /// size, which cannot happen.
     pub fn append<A: ArgvView + ?Sized>(&mut self, args: &A) -> io::Result<()> {
         // the frame goes from the caller's slices into each sink directly;
         // the tee is always V2 because the rewrite output it lands in is
@@ -391,6 +420,11 @@ impl Aof {
     /// post-truncate file starts with the [`crate::AOF2_MAGIC`] header
     /// (an empty log restarts in V2), so replays still identify it as
     /// kevy-managed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from flushing, unmapping, truncating, writing the
+    /// header or syncing the file.
     pub fn truncate(&mut self) -> io::Result<()> {
         self.flush_queued()?;
         self.unmap()?;
@@ -442,56 +476,5 @@ impl Aof {
     #[inline]
     pub fn rewrites_total(&self) -> u64 {
         self.rewrites_total
-    }
-
-    /// BGREWRITEAOF: rebuild a compact AOF from `store`'s current state and
-    /// atomically swap it in.
-    ///
-    /// **Synchronous** — the calling shard blocks for the rewrite's
-    /// duration. Each shard owns its own AOF, so the shards' rewrites
-    /// proceed independently. Concurrent
-    /// (rewrite-during-writes) incrementalisation is deliberately not
-    /// attempted here.
-    ///
-    /// Writes to a `<path>.rewrite` temp file with fsync, then `rename(2)`s
-    /// it over the live AOF. The append handle is reopened against the new
-    /// file before this call returns, so subsequent `append` calls land in
-    /// the rewritten log.
-    pub fn rewrite_from<S: crate::SnapshotSource>(
-        &mut self,
-        store: &S,
-    ) -> io::Result<RewriteStats> {
-        // Flush any pending writes to the OLD file first so the snapshot
-        // accounts for everything the caller intended to durabilise.
-        self.flush_queued()?;
-        self.unmap()?;
-        self.file.flush()?;
-
-        let tmp = crate::aof_util::rewrite_tmp_path(&self.path);
-        let RewriteStats { keys, bytes } = crate::dump_aof(&tmp, store)?;
-
-        // Atomic replacement. After this, the OLD file descriptor in
-        // `self.file` is open against an unlinked inode; new writes would
-        // go nowhere visible. Reopen against the new path.
-        std::fs::rename(&tmp, &self.path)?;
-        let f = OpenOptions::new().append(true).open(&self.path)?;
-        self.file = LogWriter::with_capacity(AOF_BUF_CAP, f);
-        self.format = crate::AofFormat::V2; // the rewrite output always is
-        self.size_bytes = bytes;
-        self.queued_offset = bytes;
-        self.size_at_last_rewrite = bytes;
-        self.last_rewrite_at = Instant::now();
-        self.dirty = false;
-        self.rewrites_total = self.rewrites_total.saturating_add(1);
-        self.after_file_change()?;
-        Ok(RewriteStats { keys, bytes })
-    }
-
-    /// Is a non-blocking rewrite mid-flight (between
-    /// [`Self::begin_concurrent_rewrite`] and `finish`/`abort`)? While true,
-    /// don't start another rewrite — `append` is teeing into the diff buffer.
-    #[inline]
-    pub fn is_rewriting(&self) -> bool {
-        self.rewrite_tee.is_some()
     }
 }

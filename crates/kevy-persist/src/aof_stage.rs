@@ -125,6 +125,12 @@ impl Aof {
     /// # std::fs::remove_dir_all(&dir)?;
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from reading or adopting an existing ring at
+    /// `path`, reading the log's identity, or creating and mapping the new
+    /// ring.
     pub fn open_stage(
         &mut self,
         path: &Path,
@@ -161,6 +167,11 @@ impl Aof {
     /// # std::fs::remove_dir_all(&dir)?;
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from reading or adopting the ring at `path`, or
+    /// from removing it; a ring that is already gone is not an error.
     pub fn settle_stage(
         &mut self,
         path: &Path,
