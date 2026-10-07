@@ -432,6 +432,10 @@ pub fn drain_commands(
 /// assert_eq!(replies, b"+PONG\r\n+OK\r\n");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from reading the socket or writing a reply.
 pub fn handle_conn(kevy: &KevyCommands, conn: &Socket, store: &mut Store) -> io::Result<()> {
     let mut input: Vec<u8> = Vec::with_capacity(4096);
     let mut output: Vec<u8> = Vec::new();

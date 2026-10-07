@@ -122,6 +122,11 @@ impl RuntimeState {
     /// # let _ = kevy;
     /// # Ok::<(), kevy::OwnershipError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`OwnershipError`] when the config's scope list declares a
+    /// prefix twice or one prefix inside another.
     pub fn new(
         cfg: Arc<Config>,
         data_dir: impl Into<PathBuf>,
@@ -171,6 +176,11 @@ impl RuntimeState {
     /// Register the runtime stop flag so the `SHUTDOWN` command can
     /// trip it. Called once by [`crate::serve`] before entering the
     /// reactors.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the stop-flag lock is poisoned, which happens only after
+    /// another thread panicked while holding it.
     pub fn register_stop_flag(&self, stop: Arc<AtomicBool>) {
         *self.shutdown_stop.lock().expect("shutdown_stop poisoned") = Some(stop);
     }
@@ -196,12 +206,22 @@ impl RuntimeState {
     }
 
     /// Snapshot the current config.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the config lock is poisoned, which happens only after
+    /// another thread panicked while holding it.
     pub fn config(&self) -> Arc<Config> {
         self.config.read().expect("config poisoned").clone()
     }
 
     /// Atomically swap in a new live config (the `CONFIG SET` path,
     /// also available to embedders for hot reload).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the config lock is poisoned, which happens only after
+    /// another thread panicked while holding it.
     pub fn config_replace(&self, cfg: Arc<Config>) {
         *self.config.write().expect("config poisoned") = cfg;
         self.config_explicit.store(true, Ordering::Release);
@@ -335,6 +355,12 @@ impl KevyCommands {
     /// [`kevy_rt::Runtime`]. The default config's `server.threads` is
     /// set to `nshards` so shard-count-aware handlers (CLUSTER, the
     /// Lua cross-shard check) agree with the runtime.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: the config lock it touches is freshly built and owned
+    /// here, so it cannot be poisoned, and the default config declares no
+    /// scopes for the state to refuse.
     pub fn sharded(nshards: usize) -> Self {
         let mut state = RuntimeState::embedded(nshards);
         if nshards > 1 {

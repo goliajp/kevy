@@ -12,7 +12,25 @@ use std::time::{Duration, Instant};
 const FSIZE_LIMIT: u64 = 128 * 1024;
 const MISCONF: &str = "-MISCONF Errors writing to the AOF file: File too large\r\n";
 
-fn spawn(dir: &std::path::Path, port: u16, fsize: Option<u64>, env: &[(&str, &str)]) -> Child {
+/// A server this test started; killed if the test ends before `stop`.
+struct Server(Child);
+
+impl Server {
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+fn spawn(dir: &std::path::Path, port: u16, fsize: Option<u64>, env: &[(&str, &str)]) -> Server {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_kevy"));
     cmd.envs(env.iter().copied());
     cmd.args(["--port", &port.to_string(), "--threads", "1", "--dir"])
@@ -24,9 +42,9 @@ fn spawn(dir: &std::path::Path, port: u16, fsize: Option<u64>, env: &[(&str, &st
         // makes the setrlimit(2) call, which is async-signal-safe.
         unsafe { cmd.pre_exec(move || limit_file_size(limit)) };
     }
-    let child = cmd.spawn().expect("spawn kevy");
+    let server = Server(cmd.spawn().expect("spawn kevy"));
     kevy_testnet::assert_listening(port, "kevy");
-    child
+    server
 }
 
 fn limit_file_size(limit: u64) -> std::io::Result<()> {
@@ -88,13 +106,13 @@ impl Conn {
     }
 }
 
-fn stop(mut child: Child) {
+fn stop(mut server: Server) {
     // SAFETY: kill(2) on the child this test started and still owns.
-    let rc = unsafe { kevy_sys::os::kill(child.id() as i32, 15) };
+    let rc = unsafe { kevy_sys::os::kill(server.id() as i32, 15) };
     assert_eq!(rc, 0);
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        if let Some(status) = child.try_wait().unwrap() {
+        if let Some(status) = server.0.try_wait().unwrap() {
             assert!(status.success(), "{status}");
             return;
         }
