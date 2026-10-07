@@ -1,4 +1,4 @@
-//! Async RESP3 codec — state machine mirroring the blocking
+//! Async RESP codec (parses RESP2 and RESP3) — a state machine mirroring the blocking
 //! [`kevy_resp_client::RespClient`] but with async IO.
 //!
 //! Reuses `kevy_resp::{encode_command, parse_reply}` for the pure parse
@@ -11,7 +11,8 @@
 //!
 //! 1. `encode_command(args)` → `write_all` over the transport.
 //! 2. Loop: `parse_reply(&buf)`; on `None` await one `read` chunk and
-//!    extend `buf`; on `Some((reply, used))` drain `used` and return.
+//!    extend `buf`; on `Some(reply)` advance the buffer's cursor past it
+//!    and return.
 //!
 //! No buffered allocations beyond what blocking does (one growable
 //! `buf` for partial replies + one boxed chunk for reads). Pipelining

@@ -34,15 +34,30 @@ internal static class Env
                 return d.FullName;
             d = d.Parent;
         }
-        return "/Users/doracawl/workspace/goliajp/kevy";
+        throw new InvalidOperationException(
+            $"no kevy checkout (a directory with crates/ and Cargo.toml) above {AppContext.BaseDirectory}");
     }
 
-    // A git worktree has its own tree but shares the main repo's target/
-    // build output, so probe both roots (the worktree first).
+    // A git worktree has its own tree but may share the main checkout's
+    // target/ build output, so probe both roots (the worktree first).
     private static IEnumerable<string> Roots()
     {
-        yield return RepoRoot();
-        yield return "/Users/doracawl/workspace/goliajp/kevy";
+        var root = RepoRoot();
+        yield return root;
+        if (MainCheckout(root) is { } main) yield return main;
+    }
+
+    // In a worktree, `.git` is a file: `gitdir: <main>/.git/worktrees/<name>`.
+    private static string? MainCheckout(string root)
+    {
+        var dotGit = Path.Combine(root, ".git");
+        if (!File.Exists(dotGit)) return null;
+        var line = File.ReadAllText(dotGit).Trim();
+        const string prefix = "gitdir: ";
+        var at = line.IndexOf("/.git/worktrees/", StringComparison.Ordinal);
+        return line.StartsWith(prefix, StringComparison.Ordinal) && at > prefix.Length
+            ? line[prefix.Length..at]
+            : null;
     }
 
     private static string? Locate(params string[] rels)

@@ -10,8 +10,8 @@
 //!   `SO_RCVTIMEO` makes no sense when the read itself is non-blocking.
 //!   Wrap a `recv()` future with your runtime's timeout primitive.
 //! - `events()` / `messages()` blocking iterators: the async-native
-//!   shape is a `Stream`, deferred to a future iteration. For now
-//!   loop `recv().await` / `recv_message().await` directly.
+//!   shape would be a `Stream`, which is not provided; loop
+//!   `recv().await` / `recv_message().await`.
 //! - `mem://` / `file://` embed schemes: already rejected by the URL
 //!   parser; embedded pub/sub is in-process synchronous, blocking
 //!   client is strictly faster.
@@ -327,7 +327,8 @@ impl<T: crate::AsyncTransport> AsyncSubscriber<T> {
     }
 
     /// Negotiate RESP3 on this connection (`HELLO 3`). Must run BEFORE
-    /// any subscribe — Redis spec requires HELLO be the first command.
+    /// any subscribe: once subscribed, a RESP2 connection accepts only
+    /// (P)(UN)SUBSCRIBE, PING, QUIT and RESET.
     /// Returns a synthetic [`PubsubEvent::Subscribe`] marker (matching
     /// the blocking client) so callers can pattern-match a uniform
     /// type.

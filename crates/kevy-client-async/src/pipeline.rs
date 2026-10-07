@@ -139,6 +139,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().push_raw(vec![b"OBJECT".to_vec(), b"ENCODING".to_vec(), b"k".to_vec()]).into_cmds();
     /// assert_eq!(cmds, [[&b"OBJECT"[..], b"ENCODING", b"k"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn push_raw(mut self, argv: Vec<Vec<u8>>) -> Self {
         self.cmds.push(argv);
         self
@@ -154,6 +155,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().get(b"k").into_cmds();
     /// assert_eq!(cmds, [[&b"GET"[..], b"k"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn get(mut self, key: &[u8]) -> Self {
         self.cmds.push(vec2(b"GET", key));
         self
@@ -167,6 +169,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().set(b"k", b"v").into_cmds();
     /// assert_eq!(cmds, [[&b"SET"[..], b"k", b"v"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn set(mut self, key: &[u8], value: &[u8]) -> Self {
         self.cmds.push(vec3(b"SET", key, value));
         self
@@ -183,6 +186,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().set_with_ttl(b"k", b"v", Duration::from_secs(2)).into_cmds();
     /// assert_eq!(cmds, [[&b"SET"[..], b"k", b"v", b"PX", b"2000"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn set_with_ttl(mut self, key: &[u8], value: &[u8], ttl: Duration) -> Self {
         let ms = ttl.as_millis().min(i64::MAX as u128) as i64;
         self.cmds.push(vec![
@@ -203,6 +207,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().del(&[b"a", b"b"]).into_cmds();
     /// assert_eq!(cmds, [[&b"DEL"[..], b"a", b"b"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn del(mut self, keys: &[&[u8]]) -> Self {
         let mut argv = Vec::with_capacity(keys.len() + 1);
         argv.push(b"DEL".to_vec());
@@ -219,6 +224,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().exists(&[b"a", b"b"]).into_cmds();
     /// assert_eq!(cmds, [[&b"EXISTS"[..], b"a", b"b"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn exists(mut self, keys: &[&[u8]]) -> Self {
         let mut argv = Vec::with_capacity(keys.len() + 1);
         argv.push(b"EXISTS".to_vec());
@@ -235,6 +241,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().incr(b"hits").into_cmds();
     /// assert_eq!(cmds, [[&b"INCR"[..], b"hits"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn incr(mut self, key: &[u8]) -> Self {
         self.cmds.push(vec2(b"INCR", key));
         self
@@ -248,6 +255,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().incr_by(b"stock", -3).into_cmds();
     /// assert_eq!(cmds, [[&b"INCRBY"[..], b"stock", b"-3"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn incr_by(mut self, key: &[u8], delta: i64) -> Self {
         self.cmds.push(vec![b"INCRBY".to_vec(), key.to_vec(), delta.to_string().into_bytes()]);
         self
@@ -264,6 +272,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().expire(b"k", Duration::from_millis(1500)).into_cmds();
     /// assert_eq!(cmds, [[&b"PEXPIRE"[..], b"k", b"1500"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn expire(mut self, key: &[u8], ttl: Duration) -> Self {
         let ms = ttl.as_millis().min(i64::MAX as u128) as i64;
         self.cmds.push(vec![b"PEXPIRE".to_vec(), key.to_vec(), ms.to_string().into_bytes()]);
@@ -278,6 +287,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().publish(b"news", b"hi").into_cmds();
     /// assert_eq!(cmds, [[&b"PUBLISH"[..], b"news", b"hi"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn publish(mut self, channel: &[u8], message: &[u8]) -> Self {
         self.cmds.push(vec3(b"PUBLISH", channel, message));
         self
@@ -291,6 +301,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().hget(b"user:1", b"name").into_cmds();
     /// assert_eq!(cmds, [[&b"HGET"[..], b"user:1", b"name"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn hget(mut self, key: &[u8], field: &[u8]) -> Self {
         self.cmds.push(vec3(b"HGET", key, field));
         self
@@ -304,6 +315,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().hset(b"user:1", &[(b"name", b"ada")]).into_cmds();
     /// assert_eq!(cmds, [[&b"HSET"[..], b"user:1", b"name", b"ada"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn hset(mut self, key: &[u8], pairs: &[(&[u8], &[u8])]) -> Self {
         let mut argv = Vec::with_capacity(2 + pairs.len() * 2);
         argv.push(b"HSET".to_vec());
@@ -324,6 +336,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().lpush(b"l", &[b"x", b"y"]).into_cmds();
     /// assert_eq!(cmds, [[&b"LPUSH"[..], b"l", b"x", b"y"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn lpush(mut self, key: &[u8], values: &[&[u8]]) -> Self {
         let mut argv = Vec::with_capacity(values.len() + 2);
         argv.push(b"LPUSH".to_vec());
@@ -341,6 +354,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().rpush(b"l", &[b"x", b"y"]).into_cmds();
     /// assert_eq!(cmds, [[&b"RPUSH"[..], b"l", b"x", b"y"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn rpush(mut self, key: &[u8], values: &[&[u8]]) -> Self {
         let mut argv = Vec::with_capacity(values.len() + 2);
         argv.push(b"RPUSH".to_vec());
@@ -358,6 +372,7 @@ impl Pipeline {
     /// let cmds = Pipeline::new().sadd(b"s", &[b"x"]).into_cmds();
     /// assert_eq!(cmds, [[&b"SADD"[..], b"s", b"x"]]);
     /// ```
+    #[must_use = "a pipeline does nothing until it is run"]
     pub fn sadd(mut self, key: &[u8], members: &[&[u8]]) -> Self {
         let mut argv = Vec::with_capacity(members.len() + 2);
         argv.push(b"SADD".to_vec());
@@ -420,9 +435,8 @@ impl Pipeline {
 // ── AsyncConnection entry point ───────────────────────────────────
 
 impl<T: crate::AsyncTransport> AsyncConnection<T> {
-    /// Open a [`Pipeline`] builder bound to this connection. Chain
-    /// command-queue methods on the returned [`Pipeline`] then call
-    /// `.run(&mut conn).await`.
+    /// Start an empty [`Pipeline`]. Chain command-queue methods on it,
+    /// then call `.run(&mut conn).await`.
     ///
     /// ```
     /// # include!("doc_serve.rs");

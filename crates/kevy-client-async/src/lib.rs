@@ -24,21 +24,18 @@
 //! the wrong one is never silently inherited. Enabling zero or more
 //! than one triggers a `compile_error!` from this crate.
 //!
-//! # Dep-rule exemption
+//! # Dependencies
 //!
-//! This crate is the sole carved exemption from the project's
-//! 0-crates.io-dep rule. Rationale: the Rust async ecosystem has no
-//! std-only viable substrate. The exemption is per-crate and per-dep:
-//! `kevy-client-async` may dep tokio / smol / async-std (and only those
-//! three) with `default-features = false` + minimum-surface features
-//! and an inline `# EXEMPTION` Cargo.toml comment.
+//! The async runtimes are this crate's only third-party dependencies:
+//! the Rust async ecosystem has no std-only substrate to build on. Each
+//! is behind its own feature; tokio and smol come with their default
+//! features off, async-std with its defaults on, because it exposes its
+//! TCP stream only there.
 //!
 //! # Error compatibility
 //!
-//! Every async method returns `std::io::Result<T>` with the same
-//! `ErrorKind` variants the blocking [`kevy_client`](https://docs.rs/kevy-client)
-//! surface produces. This is contract, not coincidence — it lets
-//! caller code carry over without changing match arms.
+//! Every async method returns `std::io::Result<T>`, with these
+//! `ErrorKind`s:
 //!
 //! | source                                | `ErrorKind`        |
 //! |---------------------------------------|--------------------|
@@ -81,10 +78,15 @@
 
 pub mod cluster;
 mod cluster_topology;
+#[doc(hidden)]
 pub mod cmd_hash;
+#[doc(hidden)]
 pub mod cmd_list;
+#[doc(hidden)]
 pub mod cmd_set;
+#[doc(hidden)]
 pub mod cmd_string;
+#[doc(hidden)]
 pub mod cmd_zset;
 pub mod codec;
 pub mod conn;

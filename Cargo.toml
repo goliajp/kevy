@@ -1,41 +1,18 @@
-# kevy — pure-Rust, 0-dependency, Redis-compatible KV server.
+# kevy — a pure-Rust, Redis-compatible KV server.
 #
 # Principle (locked at L2): the ONLY C we touch is the unavoidable OS-boundary
 # libc (sockets / pollers / mmap / time), bound by hand with `unsafe extern "C"`.
 # Every algorithm and data structure is written in Rust — no third-party crate,
 # no C library for logic. See crates/kevy-sys for the sole libc boundary.
 #
-# Carved exemptions (per-crate, NOT workspace-wide):
-# 1. `crates/kevy-client-async` may depend on tokio / smol / async-std behind
-#    feature gates — the Rust async ecosystem has no std-only viable
-#    substrate. Rules + audit recorded in memory
-#    `feedback-pure-rust-no-c-principle.md` + RFC
-#    `2026-06-18-v3-cluster.md` F5.
-# 2. `crates/kevy-lua` (v1.27) depends on `luna-core` — GOLIA's own pure-Rust
-#    Lua runtime, itself 0-dep (CI-enforced via cargo-deny on luna's side).
-#    Adding luna-core to kevy adds **0 new transitive third-party crates**.
-#    Verify (filter workspace path-deps + (*) repeats):
-#      cargo tree -p kevy-lua --prefix none \
-#        | grep -E " v[0-9]" | grep -v "(\*)" \
-#        | grep -v "(/Users/doracawl/workspace/goliajp/kevy/" | wc -l
-#    must equal 1 (just luna-core). Rules + decision history in memory
-#    `project-lua-runtime-direction.md`.
-# 3. `crates/kevy-lua-host` (v1.27 P7) is the kevy-side glue that lets
-#    kevy-lua's `Bridge` reach `&mut Store` via a tiny scoped-pointer
-#    indirection. Pulls one (1) crates.io dep transitively: same
-#    `luna-core` as exemption #2 (via path-dep on kevy-lua). Same
-#    verification: `cargo tree -p kevy-lua-host` must show luna-core
-#    as the only third-party crate.
-# 4. `crates/kevy-ring` + `crates/kevy-rt` may depend on `loom` under
-#    `[target.'cfg(loom)'.dependencies]` — a concurrency-model checker
-#    pulled in ONLY under `RUSTFLAGS="--cfg loom"` for the loom test
-#    suites. A normal build / test / publish never sees it (same
-#    posture as the `fuzz/` dirs' libfuzzer-sys). Verify it stays out
-#    of the default graph: `cargo tree -p kevy-rt | grep loom` is empty
-#    without the cfg.
-#
-# These exemptions are per-crate. The default server, blocking-client,
-# embedded, and persistence stacks remain 0 third-party deps.
+# The few dependencies outside the kevy-* family are each declared, with
+# the reason, in suite/dependencies.toml and checked by
+# tools/check_dependencies.py: the async runtimes behind
+# kevy-client-async's feature gates, luna-core (our own Lua VM, itself
+# dependency-free) for kevy-lua and kevy-lua-host, and loom under
+# `cfg(loom)` for kevy-ring and kevy-rt. The default server,
+# blocking-client, embedded and persistence stacks have no third-party
+# dependencies.
 [workspace]
 resolver = "3"
 members = [

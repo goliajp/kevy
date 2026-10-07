@@ -1,5 +1,6 @@
 //! Async cluster-aware client: one connection per shard, CRC16
-//! routing per key. Mirror of `kevy_client::ClusterClient`.
+//! routing per key. The string and key subset of `kevy_client::ClusterClient`;
+//! no hash, list, set or sorted-set methods.
 //!
 //! Topology discovered once at connect via `CLUSTER SLOTS`; subsequent
 //! key-routed commands go straight to the owner shard — `-MOVED` never

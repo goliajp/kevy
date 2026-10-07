@@ -1,12 +1,14 @@
 //! Async equivalent of [`kevy_client::Connection`](https://docs.rs/kevy-client/latest/kevy_client/enum.Connection.html) — TCP-only.
 //!
-//! Drop-in mirror: the migration path from blocking is grep-replace
-//! `Connection` → `AsyncConnection` plus `.await` on each call.
+//! It covers the blocking client's string, key, hash, list, set, sorted
+//! set, pub/sub and pipeline commands; the feed, index, transaction, scan
+//! and blocking-pop methods are not here (send those verbs with
+//! `Pipeline::push_raw`, or `codec_mut().request`). Errors are `io::Error`, not `KevyError`.
 //!
 //! The active transport type is picked at compile-time from whichever
 //! runtime feature is enabled (the crate-level feature gate enforces
 //! exactly one via `compile_error!`). The codec
-//! is generic over `AsyncTransport` so this just type-alises the
+//! is generic over `AsyncTransport` so this just type-aliases the
 //! runtime-specific TcpStream.
 //!
 //! ```
@@ -232,9 +234,6 @@ fn expect_pong(reply: Reply) -> io::Result<()> {
         Reply::Error(msg) => {
             Err(io::Error::other(format!("PING failed: {}", String::from_utf8_lossy(&msg))))
         }
-        other => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("PING returned unexpected reply: {other:?}"),
-        )),
+        other => Err(crate::reply::unexpected(other)),
     }
 }

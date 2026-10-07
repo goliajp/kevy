@@ -39,7 +39,7 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 use std::io;
 
-/// Async equivalent of [`std::io::Read`] — poll-based, owned-buffer.
+/// Async equivalent of [`std::io::Read`] — poll-based, into a borrowed buffer.
 ///
 /// Implement it (with [`AsyncWrite`]) to run the client over a transport
 /// of your own — a Unix socket, an in-memory pipe, another runtime's
@@ -105,7 +105,7 @@ pub trait AsyncRead {
     ) -> Poll<io::Result<usize>>;
 }
 
-/// Async equivalent of [`std::io::Write`] — poll-based, owned-buffer.
+/// Async equivalent of [`std::io::Write`] — poll-based, from a borrowed buffer.
 ///
 /// The write half of a custom transport; see [`AsyncRead`].
 ///
@@ -258,6 +258,7 @@ impl<T> AsyncTransport for T where T: AsyncRead + AsyncWrite + Send + Unpin + ?S
 /// # Ok(()) }
 /// ```
 #[derive(Debug)]
+#[must_use = "futures do nothing unless awaited"]
 pub struct Read<'a, T: ?Sized> {
     transport: &'a mut T,
     buf: &'a mut [u8],
@@ -282,6 +283,7 @@ pub struct Read<'a, T: ?Sized> {
 /// # Ok(()) }
 /// ```
 #[derive(Debug)]
+#[must_use = "futures do nothing unless awaited"]
 pub struct WriteAll<'a, T: ?Sized> {
     transport: &'a mut T,
     buf: &'a [u8],

@@ -16,11 +16,7 @@ categories = ["database-implementations"]
 [lints]
 workspace = true
 
-# Carved exemption matches kevy-lua's: transitively pulls luna-core (0 dep)
-# and nothing else third-party. Verify:
-#   cargo tree -p kevy-lua-host --prefix none \
-#     | grep -E " v[0-9]" | grep -v "(\*)" \
-#     | grep -v "(/Users/doracawl/workspace/goliajp/kevy/" | wc -l
-# must equal 1 (luna-core).
+# luna-core comes in through kevy-lua (see suite/dependencies.toml) and
+# is the only crate outside the kevy-* family.
 [dependencies]
 kevy-lua = { path = "../kevy-lua", version = "=7.0.0" }

@@ -19,72 +19,41 @@ categories = ["database", "caching", "api-bindings", "asynchronous"]
 [lints]
 workspace = true
 
-# ─── Dep-rule exemption ────────────────────────────────────────────────
-# This is the ONLY crate in the kevy workspace allowed to depend on a
-# third-party async runtime crate (tokio / smol / async-std). The Rust
-# async ecosystem has no std-only viable substrate; full rationale in
-# RFC 2026-06-18-v3-cluster.md (F5) + memory
-# feedback-pure-rust-no-c-principle.md. Each runtime is feature-gated;
-# default = no transport, so an explicit feature pick is required.
-# ───────────────────────────────────────────────────────────────────────
+# The async runtimes are the one third-party dependency of this crate,
+# declared with their reason in suite/dependencies.toml: the Rust async
+# ecosystem has no std-only substrate to build on. Each runtime is
+# behind its own feature.
 [dependencies]
-# Pure kevy-* deps. `version` is required for crates.io publish even
-# when `path` is set — cargo strips the path on publish and the
-# version is what crates.io uses to resolve.
+# `version` is required for crates.io publish even when `path` is set
 kevy-resp = { path = "../kevy-resp", version = "7.0.0" }
 kevy-hash = { path = "../kevy-hash", version = "7.0.0" }
-# URL parsing + the pubsub frame vocabulary live in kevy-resp-client
-# (the canonical client-shared pieces); only those pure modules are
-# used — the blocking TCP client itself is not touched here.
+# URL parsing and the secure transport come from kevy-resp-client
 kevy-resp-client = { path = "../kevy-resp-client", version = "7.0.0" }
 kevy-noise = { path = "../kevy-noise", version = "7.0.0" }
 kevy-sys = { path = "../kevy-sys", version = "7.0.0" }
 
-# Phase 4 tasks T4.5/T4.6/T4.7 add the runtime deps with their inline
-# `# EXEMPTION — see feedback-pure-rust-no-c-principle.md` comments.
-
-# EXEMPTION — see feedback-pure-rust-no-c-principle.md (T4.5)
-# minimum-surface features: net (TcpStream), io-util (AsyncRead/Write
-# helpers), rt (runtime APIs surfaced to user code in examples/tests).
+# net (TcpStream), io-util (AsyncRead/Write helpers), rt (runtime APIs
+# used by examples and tests)
 tokio = { version = "1", optional = true, default-features = false, features = ["net", "rt", "io-util"] }
-
-# EXEMPTION — see feedback-pure-rust-no-c-principle.md (T4.6)
-# default-features = false: smol's defaults are already minimal but
-# we pin the floor explicitly so future smol releases can't widen the
-# attack surface silently.
+# smol's defaults are already minimal; pinned off so a future release
+# cannot widen them
 smol = { version = "2", optional = true, default-features = false }
-
-# EXEMPTION — see feedback-pure-rust-no-c-principle.md (T4.7)
-# async-std 1.x exposes `net` (TcpStream) only behind its `default`
-# feature — there is no narrower way to get just the networking
-# types. So we keep default-features and live with that floor; the
-# rest of async-std's surface is unused by this crate.
+# async-std 1.x exposes `net` (TcpStream) only behind its default
+# feature, so its defaults stay on
 async-std = { version = "1", optional = true }
 
-# Test-only deps: each runtime crate at the extra features the test
-# macros + executors need. Not exposed to lib consumers. The exemption
-# rationale still applies — these are kevy-client-async-local.
+# test-only: the extra runtime features the test macros and executors need
 [dev-dependencies]
-# EXEMPTION — see feedback-pure-rust-no-c-principle.md (tests)
 tokio = { version = "1", features = ["net", "io-util", "macros", "rt", "rt-multi-thread", "time"] }
-# EXEMPTION — see feedback-pure-rust-no-c-principle.md (tests)
 smol = { version = "2" }
-# EXEMPTION — see feedback-pure-rust-no-c-principle.md (tests)
 async-std = { version = "1", features = ["attributes"] }
-# T4.23 benchmark vs the blocking client. Workspace path, no
-# crates.io dep — blocking client is itself a 0-dep crate.
+# for the benchmark against the blocking client
 kevy-client = { path = "../kevy-client", version = "7.0.0" }
 
 [features]
-# `default = ["tokio"]` is a dev convenience so `cargo test --workspace`
-# (and other zero-arg builds) compile without extra flags — tokio is
-# the most common runtime users land on. **Lib consumers are expected
-# to set `default-features = false` and pick their runtime
-# explicitly**: the compile_error! gate in lib.rs (T4.8) enforces
-# exactly-one selection, so silently inheriting a default would mask
-# accidentally-pulling-tokio. Plan T4.8 only required "≥1 enabled",
-# not "no default" — the lib_user_should_pick contract still holds
-# via the dep-rule exemption comment + docs/async.md.
+# tokio is on by default so a workspace build needs no flags; a library
+# that depends on this crate should set `default-features = false` and
+# pick its runtime, and lib.rs refuses to compile with none or with two
 default = ["tokio"]
 tokio = ["dep:tokio"]
 smol = ["dep:smol"]
