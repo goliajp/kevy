@@ -1,11 +1,7 @@
-//! `Store` list ops needed for BullMQ end-to-end:
-//! `RPOPLPUSH`, `LMOVE`, `LPOS`. Kept in a sibling module to keep
-//! `list.rs` under the 500-LOC house rule.
+//! `Store` list ops `RPOPLPUSH`, `LMOVE` and `LPOS`.
 //!
-//! All three are local-shard-only — the cross-shard
-//! Take→Put orchestrator (mirroring `RENAME`'s `exec_rename`) is a
-//! later runtime concern; the dispatch layer routes by source key and
-//! these helpers operate on whatever the local `Store` holds for `dst`.
+//! All three work on this `Store` alone: the source and destination must
+//! both live here. Moving an element between shards is the runtime's job.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;

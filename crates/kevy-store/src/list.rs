@@ -17,7 +17,7 @@ use alloc::sync::Arc;
 /// does not fit. Returns whether the promotion happened, which is the only
 /// thing the caller does differently.
 ///
-/// Split from `list_push_at` for the 50-line rule. `slot` must be a
+/// `slot` must be a
 /// `Value::SmallListInline`; the caller checks, and the `else` here pushes
 /// nothing rather than asserting, because a wrong caller should not be a
 /// panic in the write path.
@@ -40,8 +40,6 @@ fn push_inline(slot: &mut Value, v: &[u8], front: bool) -> bool {
 }
 
 impl Store {
-    // ---- lists ---------------------------------------------------------
-
     /// Borrow the key's flat list mutably; promote inline → heap if
     /// needed. `create == true` materialises a fresh empty heap list
     /// when the key is missing (the `lset/lpop/rpop/lrem/ltrim` legacy
@@ -61,8 +59,8 @@ impl Store {
                 Entry::new(Value::List(Arc::default()), None),
             );
         }
-        // A.8: see hash.rs::hash_mut — promote out-of-scope, then
-        // re-borrow as the heap variant.
+        // promote out of the borrow's scope, then re-borrow as the heap
+        // variant (the borrow checker rejects the in-place match)
         let is_inline =
             matches!(self.map.get(key).map(|e| &e.value), Some(Value::SmallListInline(_)));
         if is_inline {
@@ -249,7 +247,6 @@ impl Store {
         self.insert_entry_at(SmallBytes::from_slice(key), Entry::new(value, None)).0
     }
 
-    /// `LPOP`/`RPOP` shared body — pop up to `count` from one end.
     /// Force-promote an inline list at `key` to its heap variant
     /// (no-op if already heap or absent). Used by mutating paths that
     /// only support the heap representations (pop/lrem/lset/ltrim).
@@ -407,8 +404,6 @@ fn promote_flat_to_seg(slot: &mut Value, v: &[u8], front: bool) {
     *slot = Value::SegList(Arc::new(seg));
 }
 
-/// The flat-list LREM walk (unchanged semantics; hoisted out of the
-/// method so the seg/flat dispatch stays within the fn-LOC cap).
 /// A flat list's weight change: `bytes` of items in or out, plus its
 /// deque's slots, which follow its capacity (they stay allocated as items
 /// leave, and grow in steps as items arrive).
@@ -416,6 +411,10 @@ pub(crate) fn flat_delta(l: &ListData, cap_before: usize, bytes: i64) -> i64 {
     (l.capacity() as i64 - cap_before as i64) * crate::value::LIST_SLOT_BYTES as i64 + bytes
 }
 
+/// LREM on a flat list: remove up to `|count|` items equal to `val`, from
+/// the head when `count > 0`, from the tail when `count < 0`, every one
+/// when `count == 0`. Returns the number removed and the weight change of
+/// the removed items' bytes.
 fn flat_lrem(l: &mut ListData, count: i64, val: &[u8]) -> (usize, i64) {
     let mut r = 0usize;
     let mut d: i64 = 0;

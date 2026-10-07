@@ -1,5 +1,4 @@
-//! [`TierStats`], the tiering gauges. Split from `tier.rs` for the
-//! 500-LOC house rule.
+//! [`TierStats`], the tiering gauges.
 
 /// Tiering gauges — the `INFO # Tiering` feeders.
 ///
@@ -33,11 +32,13 @@ pub struct TierStats {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub budget: u64,
-    /// The unified demote target `used_memory` is held to: `budget·19/20
-    /// − reserved_bytes`, saturating. Cold stubs are inside `used_memory`
-    /// already, so they do not lower it. **0 = the index floor alone
-    /// exceeds the budget** — the tier can demote nothing; visible here,
-    /// never silent.
+    /// The unified demote target `used_memory` is held to: `budget·19/20`
+    /// minus the index floor ([`crate::Store::set_tier_reserved`]), the measured
+    /// overhead ([`crate::Store::set_tier_overhead`]) and the keyspace table's
+    /// coming growth ([`crate::Store::tier_reserve_growth`]), saturating. Cold
+    /// stubs are inside `used_memory` already, so they do not lower it.
+    /// 0 means those deductions alone reach the budget and the tier can
+    /// demote nothing; visible here, never silent.
     ///
     /// ```
     /// use kevy_store::Store;

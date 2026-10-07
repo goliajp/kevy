@@ -32,8 +32,6 @@ impl HashRefMut<'_> {
 }
 
 impl Store {
-    // ---- hashes --------------------------------------------------------
-
     /// Borrow the key's hash mutably, optionally creating it. `Ok(None)`
     /// means the key is absent and `create` was false. Promotes inline →
     /// flat, and flat → sharded at the threshold, so HINCRBY-only
@@ -54,7 +52,7 @@ impl Store {
                 Entry::new(Value::Hash(Arc::default()), None),
             );
         }
-        // A.8: detect encoding first (independent borrow), upgrade
+        // detect encoding first (independent borrow), upgrade
         // out-of-scope of the &mut, then re-borrow — the borrow checker
         // rejects the in-place match.
         let needs = match self.map.get(key).map(|e| &e.value) {
@@ -90,7 +88,7 @@ impl Store {
         self.reweigh_entry(key);
     }
 
-    /// A.8: read the key's hash slot for HSET. `WrongType` if the entry
+    /// Read the key's hash slot for HSET. `WrongType` if the entry
     /// is not a hash. Returns `None` when the key is absent.
     fn hash_value_for_set(&mut self, key: &[u8]) -> Result<Option<&mut Value>, StoreError> {
         self.tier_resolve(key, crate::value::COLD_TAG_HASH)?;
@@ -160,12 +158,10 @@ impl Store {
     /// every other value, including a hash that is already general.
     ///
     /// Every mutation that is not the packed form's own fast path goes
-    /// through here first. The alternative — teaching each mutating verb to
-    /// edit the packed buffer — is how the form came to answer WRONGTYPE
-    /// from `HDEL` and `HINCRBYFLOAT`: those verbs never named the packed
-    /// form, so a catch-all answered for them. One conversion in front of
-    /// the mutation makes the general arms right for all of them, and the
-    /// table's write hook packs the row again afterwards.
+    /// through here first, so a mutating verb never has to know the packed
+    /// form: a verb that did not name it would fall into a catch-all arm
+    /// and answer WRONGTYPE. The table's write hook packs the row again
+    /// afterwards.
     pub(crate) fn unpack_row(&mut self, key: &[u8]) {
         let Some(e) = self.map.get_mut_quiet(key) else { return };
         let Value::PackedRow(r) = &e.value else { return };
@@ -280,8 +276,7 @@ impl Store {
         let (removed, delta, drop_key) = {
             let h_entry = self.map.get_mut(key).expect("live");
             match &mut h_entry.value {
-                // G-A3: hoist Arc::make_mut OUT of the loop — done once
-                // per command instead of per-field.
+                // Arc::make_mut once per command, not per field
                 Value::Hash(h) => heap_hash_del(HashRefMut::Flat(Arc::make_mut(h)), fields),
                 Value::SegHash(h) => heap_hash_del(HashRefMut::Seg(Arc::make_mut(h)), fields),
                 Value::SmallHashInline(h) => {
@@ -324,7 +319,7 @@ impl Store {
         Ok(next)
     }
 
-    /// A.8 core: set one `(field, value)` pair, applying the
+    /// Set one `(field, value)` pair, applying the
     /// encoding-switch.
     fn hset_at(
         &mut self,

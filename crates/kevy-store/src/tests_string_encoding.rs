@@ -1,11 +1,8 @@
 //! String ops × value encodings (`Value::Str` / `Value::Int` /
 //! `Value::ArcBulk`): every string op must accept all three.
 //!
-//! Guards a compat divergence found in CI:
-//! `SET x 5` stores `Value::Int` (integer encoding), but
-//! GETDEL / GETSET / INCRBYFLOAT / APPEND still had
-//! `Value::Str`-only arms and replied WRONGTYPE where Redis/valkey
-//! succeed.
+//! `SET x 5` stores `Value::Int` (integer encoding), so an op with only a
+//! `Value::Str` arm would reply WRONGTYPE where Redis/valkey succeed.
 
 use crate::Store;
 

@@ -1,11 +1,9 @@
-//! Bitmap ops on string-typed values — `SETBIT` / `GETBIT` /
-//! `BITCOUNT`. Redis treats strings as byte arrays addressed at the
-//! bit level; this module exposes those reads / writes against the
+//! Bit and byte-range ops on string-typed values — `SETBIT` / `GETBIT` /
+//! `BITCOUNT` / `BITPOS` / `GETRANGE` / `SETRANGE`, and the [`BitOp`]
+//! operator behind `BITOP`. Redis treats strings as byte arrays addressed
+//! at the bit level; this module exposes those reads / writes against the
 //! existing string value encodings (`Value::Str` / `Value::ArcBulk` /
 //! `Value::Int`).
-//!
-//! Split out from `string.rs` to keep that file under the 500-LOC
-//! house rule.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -73,8 +71,6 @@ impl Store {
         Ok(prev)
     }
 
-    /// Store `owned` as `key`'s string, in the byte-array encoding (never
-    /// int), keeping any TTL the key had.
     /// The string at `key` writable in place, when it is a bulk value
     /// nothing else holds (no snapshot, no reply still being sent) and at
     /// least `len` bytes long: a write inside it then copies nothing.
@@ -87,6 +83,8 @@ impl Store {
         }
     }
 
+    /// Store `owned` as `key`'s string, in the byte-array encoding (never
+    /// int), keeping any TTL the key had.
     pub(crate) fn set_bytes_keep_ttl(&mut self, key: &[u8], owned: Vec<u8>) {
         let new_val = if owned.is_empty() {
             Value::Str(SmallBytes::from_slice(&[]))
@@ -193,11 +191,9 @@ impl Store {
     /// [`Self::getrange`] borrowed from the stored value where it can be
     /// (an integer-encoded value is printed first, so its range is owned).
     ///
-    /// `range_bounds`, not a clamp of its own. This function had one,
-    /// and it capped START at len-1 as well as END — so `GETRANGE k 99
-    /// 200` on a 24-byte value answered the last byte where Redis
-    /// answers nothing. Redis floors a negative start at zero and caps
-    /// only the end; a start past the last index makes the range empty.
+    /// The bounds go through `range_bounds`, as Redis's do: a negative
+    /// start floors at zero, only the end is capped at the last index,
+    /// and a start past the last index makes the range empty.
     ///
     /// ```
     /// let mut s = kevy_store::Store::new();
@@ -297,14 +293,9 @@ fn span_mask(i: usize, from: i64, to: i64) -> u8 {
     (0xffu16 >> lo) as u8 & (0xffu16 << hi) as u8
 }
 
-// ── BITOP: the operator, and the byte arithmetic ───────────────────
-//
-// Both live here rather than in a facade because neither knows what a
-// key is. `kevy-embedded` computed them for its own BITOP and
-// `kevy-rt` could not reach that code at all — sibling crates — so
-// wiring BITOP to the server wire would have meant a second copy of
-// the padding rules, the 0xff tail of NOT among them. Two
-// implementations of one operator are how two surfaces drift.
+// the BITOP operator and its byte arithmetic live here, below both the
+// server and the embedded surface, so the padding rules (the 0xff tail
+// of NOT among them) have a single implementation
 
 /// Operator for the BITOP family.
 ///

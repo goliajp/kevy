@@ -7,7 +7,7 @@ use alloc::sync::Arc;
 
 /// A stored value. One variant per Redis type.
 ///
-/// The collection variants live behind a **shared pointer** (`Arc`) so the
+/// The collection variants live behind a shared pointer (`Arc`) so the
 /// enum is only as big as `Str` (24 B) + tag = 32 B, not the 56 B `ZSetData`
 /// — every `Entry` (incl. the common string case) is then 40 B, so the
 /// bucket array stays dense (fewer cache misses on a large keyspace, less
@@ -23,7 +23,7 @@ use alloc::sync::Arc;
 /// snapshot still holds the payload.
 ///
 /// `Str` holds a [`SmallBytes`] (24 B, same size as `Vec<u8>`) so byte strings
-/// up to 23 bytes live **inline inside the bucket**, with no second cache
+/// up to 23 bytes live inline inside the bucket, with no second cache
 /// miss for a pointer to chase on a large-keyspace GET.
 /// `Clone` is the snapshot-collect primitive: `Str` copies its bytes
 /// (inline = 24 B memcpy; heap = one allocation), collections bump a
@@ -57,7 +57,7 @@ pub enum Value {
     Str(SmallBytes),
     /// Following valkey's OBJ_ENCODING_INT: when a SET
     /// stores a clean canonical i64 ASCII string (parses round-trip), we
-    /// keep the integer **as i64** rather than as up to 23 B of inline bytes.
+    /// keep the integer as an i64 rather than as up to 23 B of inline bytes.
     /// Wins on INCR (in-place `+= delta`, no parse / no format / no
     /// SmallBytes wrap) and on memory (8 B vs 24 B). GET formats it into
     /// a stack buffer when it replies.
@@ -82,11 +82,11 @@ pub enum Value {
     /// zero-copy bulk reply path, which skips the per-GET memcpy from
     /// value storage into the per-conn output buffer.
     ///
-    /// **Why `Arc<Box<[u8]>>` and not `Arc<[u8]>`**: `Arc<[u8]>` is a
+    /// `Arc<Box<[u8]>>` rather than `Arc<[u8]>`: `Arc<[u8]>` is a
     /// DST-backed `ArcInner<[u8]> = { strong, weak, [u8; N] }` whose
     /// data slot sits past the refcount words. `Arc::from(Vec<u8>)`
     /// allocates a fresh `ArcInner` and `copy_from_slice`s the bytes
-    /// — a hard mandatory 64 KiB memcpy on every big SET. With
+    /// — a full copy of the value on every big SET. With
     /// `Arc<Box<[u8]>>`, the `Box<[u8]>` wrapper occupies the Arc's
     /// data slot (16 B), pointing AT an unchanged heap buffer; so
     /// `Arc::new(vec.into_boxed_slice())` copies nothing (the boxed
@@ -418,7 +418,7 @@ pub const HEAP_HEAVY_BYTES: usize = 4 * 1024;
 
 /// Sender half of the runtime's bio-drop channel. Wired from
 /// `kevy-rt`'s `bio.rs` via [`crate::Store::set_bio_drop_sender`]; the
-/// concrete payload is `Vec<Value>` — a **batch** of values
+/// concrete payload is `Vec<Value>`, a batch of values
 /// produced by one shard since its last flush.
 /// The bio thread (`kevy-rt::bio::spawn`) iterates the batch and
 /// drops each item. One mpsc message per shard-flush amortises the
@@ -456,7 +456,7 @@ impl Value {
             Value::ZSet(_) | Value::SegZSet(_) | Value::SmallZSetInline(_) => "zset",
             Value::Stream(_) => "stream",
             Value::Array(_) => "array",
-            // Stage-1 funnel: TYPE (and SCAN's TYPE filter) answer from
+            // TYPE (and SCAN's TYPE filter) answer from
             // the tag — a cold key never pays a pread for its type.
             Value::Cold(c) => c.type_name(),
         }

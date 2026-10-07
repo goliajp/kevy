@@ -1,10 +1,7 @@
-//! `used_memory` accounting + eviction tests. Split from `tests.rs`
-//! to keep both under the 500-LOC house rule.
+//! `used_memory` accounting + eviction tests.
 
 use super::*;
 use crate::tests::s;
-
-// ───────────── used_memory + eviction (Wave 2 task #1) ─────────────
 
 /// The bytes of a keyspace table that has held `keys` keys at once.
 fn table_for(keys: usize) -> u64 {
@@ -32,8 +29,8 @@ fn used_memory_grows_on_insert_shrinks_on_delete() {
 
 #[test]
 fn used_memory_tracks_collection_growth() {
-    // A.8: use field+value sizes that exceed the SmallHashInline budget
-    // (22 B packed) so the encoding promotes to the heap-backed Hash
+    // use field+value sizes that exceed the SmallHashInline budget
+    // (a 22-byte buffer) so the encoding promotes to the heap-backed Hash
     // path; otherwise the inline encoding (zero heap) makes the
     // accounting deltas zero, which is correct but defeats this test's
     // invariant ("growth should bump used_memory").

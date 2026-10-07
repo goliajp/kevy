@@ -13,9 +13,10 @@
 //! the AOF's `SEGMENTED` frame re-establishes each row's stub at
 //! replay (demote-or-insert), and segments nothing references after
 //! replay are swept as orphans (a crash between sealing and the frame
-//! leaves exactly that). The stub snapshot record and the rewrite
-//! frame — the parts that stop snapshots/rewrites carrying cold row
-//! data — are the next train; until then both still materialize.
+//! leaves exactly that). A snapshot carries a cold row as a stub record
+//! ([`Store::load_row_stub`] restores it) and an AOF rewrite ends with a
+//! `SEGMENTED` frame per live segment ([`Store::row_seg_files`]), so
+//! neither copies the cold row data.
 
 // Removing a segment that is already gone is the outcome asked for.
 // These run on the reclaim path, after the manifest no longer names the
@@ -226,8 +227,8 @@ impl Store {
     /// The two-phase producer face: seal the batch (durable half) and
     /// return `(seq, file)` for the caller to log a SEGMENTED frame
     /// BEFORE [`Store::commit_row_eviction`] phase-changes the rows —
-    /// the R2c ordering (frame after the durable copy, before the hot
-    /// deletion) that makes every crash gap recoverable.
+    /// the frame lands after the durable copy and before the hot
+    /// deletion, which makes every crash gap recoverable.
     pub fn seal_rows_to_seg(
         &mut self,
         table: &[u8],

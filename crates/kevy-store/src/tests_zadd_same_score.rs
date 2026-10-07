@@ -11,11 +11,9 @@
 //! by writing each wrong version and watching the right tests go red:
 //!
 //! - returning `true` instead of `false`: the two "invisible" tests fail;
-//! - guard removed entirely: **all pass**, correctly — the unconditional
+//! - guard removed entirely: all pass, correctly — the unconditional
 //!   remove-and-insert it replaces is semantically a no-op, only slow, so
 //!   no behavioural test can tell them apart. That is what makes it safe.
-//!
-//! See the ZADD decomposition under bench/.
 
 use crate::Store;
 use crate::value::Value;
@@ -23,11 +21,8 @@ use crate::zset_seg::Z_PROMOTE;
 
 /// Which of the three sorted-set encodings a key is on, or `"absent"`.
 ///
-/// One function with every arm rather than two `matches!` predicates,
-/// because coverage charges a never-executed region to the symbol owning it, and a
-/// two-arm `matches!` that is only ever called where it is true owns one.
-/// The test below walks all four arms, which is both what keeps this out of
-/// the never-executed set and a statement of the encoding ladder these tests rely on.
+/// The test below walks all four arms, which states the encoding ladder
+/// these tests rely on.
 fn encoding(st: &Store, key: &[u8]) -> &'static str {
     match st.map.get(key).map(|e| &e.value) {
         None => "absent",
@@ -116,10 +111,9 @@ fn same_score_readd_is_invisible_seg() {
 }
 
 /// `-0` and `0` are one score, as they are in Redis, because `zadd_at`
-/// folds the sign at the door. Before that fold this ordering was `zlo`
-/// first — `total_cmp` separates the zeros and orders the negative before
-/// the positive — while a real `redis:8` answered `zhi` first, on the
-/// member tie-break. See the finding under bench/.
+/// folds the sign at the door. Without the fold `total_cmp` would order
+/// `zlo` (score `-0`) first, while Redis answers `zhi` first, on the
+/// member tie-break.
 #[test]
 fn the_two_zeros_are_one_score() {
     let mut st = Store::new();

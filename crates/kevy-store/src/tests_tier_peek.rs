@@ -1,5 +1,5 @@
-//! T6 peek suite: the no-promote row/page peeks and the bulk-read
-//! scope. Asserts the D1/D3 counter contract — preads == cold ROWS
+//! Peek suite: the no-promote row/page peeks and the bulk-read
+//! scope. Asserts the counter contract — preads == cold ROWS
 //! (never rows × fields), one batch submission per page — and that no
 //! peek ever promotes or advances the 2nd-touch gate.
 
@@ -36,8 +36,6 @@ fn put_row(s: &mut Store, key: &[u8]) {
     )
     .unwrap();
 }
-
-// ---- peek_hash_fields ------------------------------------------------
 
 #[test]
 fn peek_fields_hot_cold_missing_wrongtype() {
@@ -88,8 +86,6 @@ fn peek_never_promotes_and_never_advances_the_gate() {
     assert!(!is_cold(&s, b"k"), "second client read promotes");
     assert_eq!(s.tier_stats().promotions_total, 1);
 }
-
-// ---- peek_hash_rows (the batched page) -------------------------------
 
 #[test]
 fn page_peek_mixed_rows_in_order_one_batch() {
@@ -172,8 +168,6 @@ fn page_peek_plan_is_sorted_by_file_and_offset() {
     assert_eq!(rec.0, sorted, "cold batch must be (file_id, offset)-sorted");
     assert_eq!(rec.0.len(), 5);
 }
-
-// ---- peek_scope (whole-value bulk reads) -----------------------------
 
 #[test]
 fn peek_scope_reads_cold_without_promoting_or_marking() {

@@ -1,5 +1,4 @@
-//! `Store` list read commands (LLEN / LINDEX / LRANGE) — split from
-//! `list.rs` when the SegList arms pushed it against the 500-LOC cap.
+//! `Store` list read commands (LLEN / LINDEX / LRANGE).
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -40,7 +39,7 @@ impl Store {
         }
     }
 
-    /// A half-open-looking but INCLUSIVE range, as LRANGE defines it:
+    /// An inclusive range, as LRANGE defines it:
     /// negative bounds count from the back, a start past the end is empty,
     /// and an end past the last element is clamped rather than refused.
     pub fn lrange(

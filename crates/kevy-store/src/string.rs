@@ -1,5 +1,5 @@
 //! `Store` string read commands (GET family) + INCRBY. The SET-family
-//! write path lives in `string_set.rs` (500-LOC house cap).
+//! write path lives in `string_set.rs`.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -9,7 +9,7 @@ use crate::{Entry, Store, StoreError};
 use alloc::borrow::Cow;
 use alloc::sync::Arc;
 
-/// L1 return shape for [`Store::get_for_reply`] — lets the reactor's reply
+/// Return shape for [`Store::get_for_reply`] — lets the reactor's reply
 /// path choose between memcpy (`Bytes`) and writev zero-copy (`ArcBulk`)
 /// off one keyspace lookup.
 ///
@@ -94,7 +94,6 @@ pub enum GetShared {
 }
 
 impl Store {
-    // ---- strings -------------------------------------------------------
     /// GET variant that exposes the underlying encoding
     /// so the reactor's reply path can choose zero-copy
     /// (`Value::ArcBulk` → push the Arc to the conn's `output_arcs` for a
@@ -118,12 +117,10 @@ impl Store {
     }
 
     /// Owned GET for the FFI scalar *shared* lane (`kevy_get_shared`). Bulk
-    /// values (`Value::ArcBulk`) return an `Arc::clone` — **no byte copy**; the
-    /// FFI holds the Arc alive and hands JS a buffer that views it directly
-    /// (mirrors MMKV's zero-copy mmap-page view, the thing that made kevy lose
-    /// large GET). Small values (`Str`/`Int`) allocate a fresh `Arc<Box<[u8]>>`
-    /// — the same one copy the Vec lane already pays — so the caller's free path
-    /// is uniform. Read-only (`&self`, like [`Self::get_shared`]) so the FFI
+    /// values (`Value::ArcBulk`) return an `Arc::clone` with no byte copy; the
+    /// FFI holds the Arc alive and hands JS a buffer that views it directly.
+    /// Small values (`Str`/`Int`) return a fresh `Vec` — the same one copy
+    /// the Vec lane already pays. Read-only (`&self`, like [`Self::get_shared`]) so the FFI
     /// can take it under a SHARED shard lock — no LRU stamp, matching the
     /// `maxmemory == 0` fast path the mobile door runs on. Wrong type errors
     /// like [`Self::get_for_reply`].
@@ -250,7 +247,7 @@ impl Store {
             None => Ok(None),
             Some(e) => match &e.value {
                 Value::Str(v) => Ok(Some(Cow::Borrowed(v.as_slice()))),
-                // L1: Arc-backed bulk — return borrow into the Arc's
+                // Arc-backed bulk — return borrow into the Arc's
                 // bytes. Caller can either memcpy via Cow::Borrowed
                 // (default `encode_bulk` path) OR look up the
                 // underlying `Value::ArcBulk(arc)` separately for the
@@ -331,7 +328,7 @@ impl Store {
                     IncrOutcome::Reweigh(next)
                 }
                 Value::ArcBulk(a) => {
-                    // L1: large value claimed to be numeric — parse and
+                    // large value claimed to be numeric — parse and
                     // promote to Int. Subsequent INCRs hit the fast path.
                     let next = crate::util::parse_canonical_i64(a.as_ref())
                         .ok_or(StoreError::NotInteger)?

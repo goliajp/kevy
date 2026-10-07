@@ -12,7 +12,7 @@ use crate::Store;
 use crate::value::Value;
 
 impl Store {
-    /// Apply one `SEGMENTED <file>` frame against this self. The manifest in
+    /// Apply one `SEGMENTED <file>` frame against this store. The manifest in
     /// `segs_dir` is the segment set's truth, fsynced before the frame was
     /// logged — a frame naming a segment it does not hold means the truth
     /// set was damaged afterwards, and the error is a startup refusal (the

@@ -1,8 +1,7 @@
-//! Read-modify-write string ops split out of `string.rs` (500-LOC
-//! rule): `APPEND` / `GETSET` / `GETDEL` (INCRBYFLOAT is in `float_incr.rs`). All are
-//! encoding-aware across `Value::Str` / `Value::Int` / `Value::ArcBulk`
-//! — earlier `Str`-only arms replied WRONGTYPE where Redis succeeds;
-//! guard: `tests_string_encoding.rs`.
+//! Read-modify-write string ops: `APPEND` / `GETSET` / `GETDEL`
+//! (INCRBYFLOAT is in `float_incr.rs`). Each handles every string
+//! encoding — `Value::Str`, `Value::Int` and `Value::ArcBulk` — since a
+//! string is a string to the client whichever encoding holds it.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -27,7 +26,7 @@ impl Store {
                     *v = SmallBytes::from_vec(owned);
                     AppendOutcome::Reweigh(new_len, before)
                 }
-                // L2: Int — materialise digits, append, re-pick the
+                // Int — materialise digits, append, re-pick the
                 // encoding (canonical results go straight back to Int).
                 (before, Value::Int(n)) => {
                     let mut buf = itoa_i64_stack();
@@ -37,7 +36,7 @@ impl Store {
                     e.value = pick_value_for_set_owned(owned);
                     AppendOutcome::Reweigh(new_len, before)
                 }
-                // L1: APPEND on Arc-backed bulk → materialise to a fresh
+                // APPEND on Arc-backed bulk → materialise to a fresh
                 // Vec (no other reader has refs to the old Arc post-replace),
                 // append, then pick the new encoding via SET routing rules.
                 (before, Value::ArcBulk(a)) => {

@@ -17,7 +17,7 @@
 //!   batch (io_uring: one submit-and-wait for N READ SQEs; poller /
 //!   embedded: an ordered `read_at` loop).
 //!
-//! Counter contract (asserted by the D1/D3 gates): `peek_preads_total`
+//! Counter contract: `peek_preads_total`
 //! += 1 per cold ROW peeked; `batch_submissions_total` += the reader's
 //! kernel submission count per page with ≥1 cold row.
 

@@ -1,5 +1,4 @@
-//! The cold-batch read types behind [`Store::peek_hash_rows`]. Split
-//! from `tier_serve.rs` for the 500-LOC house rule.
+//! The cold-batch read types behind [`Store::peek_hash_rows`].
 
 use std::sync::Arc;
 

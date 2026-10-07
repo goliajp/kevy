@@ -5,13 +5,13 @@ use kevy_vlog::Vlog;
 use crate::{EvictionPolicy, SmallBytes};
 
 /// Per-shard tiering state — present only when tiering is enabled
-/// (`tier: Option<TierState>`; `None` = today's paths, the A1 gate's
-/// precondition).
+/// (`tier: Option<TierState>`; `None` leaves every path as it is without
+/// tiering).
 #[derive(Debug)]
 pub(crate) struct TierState {
     pub(crate) vlog: Vlog,
     pub(crate) budget: u64,
-    /// Demotion victim scoring (RFC §7: tiered-lru default).
+    /// Demotion victim scoring (tiered LRU by default).
     pub(crate) policy: EvictionPolicy,
     pub(crate) demotions_total: u64,
     /// Demote-sampler backoff: ticks left to skip before
@@ -53,8 +53,8 @@ pub(crate) struct TierState {
     pub(crate) cold_bytes: u64,
     /// Largest value weight demotion may spill (bytes; 0 =
     /// unlimited). Bounds the pread-under-shard-lock hold time on
-    /// the embedded RwLock shape (RFC §7: embedded default 256 KiB,
-    /// server unlimited) — an over-cap value simply stays hot.
+    /// the embedded RwLock shape (embedded default 256 KiB, server
+    /// unlimited) — an over-cap value simply stays hot.
     pub(crate) max_spill: u64,
     /// Index/view memory floor (Σ segment `approx_bytes` on this
     /// shard), fed per shard tick by [`Store::set_tier_reserved`].

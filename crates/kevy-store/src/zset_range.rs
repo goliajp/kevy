@@ -1,7 +1,7 @@
 //! `Store` sorted-set range / pop / range-removal commands
-//! (`ZRANGE` / `ZRANGEBYSCORE` / `ZCOUNT` / `ZPOPMIN` / `ZREMRANGEBY*`).
-//! Split out of `zset.rs` to keep it under the 500-LOC house cap; the
-//! write-path core (`ZADD` / `ZREM` / `ZINCRBY`) stays there.
+//! (`ZRANGE` / `ZREVRANGE` / `ZRANGEBYSCORE` / `ZREVRANGEBYSCORE` /
+//! `ZCOUNT` / `ZPOPMIN` / `ZREMRANGEBY*`). `ZPOPMAX` is in `zset_pick.rs`;
+//! the writes (`ZADD` / `ZREM` / `ZINCRBY`) are in `zset.rs`.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;

@@ -123,11 +123,8 @@ pub(crate) fn decode_as(
 ///
 /// Each field costs two length-prefixed chunks, so at least eight bytes, and
 /// a payload of `len` bytes cannot honour a claim past `len / 8`. Without
-/// this a `u32::MAX` field count reserves about 206 GB before the first
-/// chunk is read. `kevy-resp` bounds its array header the same way and says
-/// why ("each item costs >= 1 byte"); kevy-compress and kevy-seg were
-/// brought into line this release, and this was the site those two searches
-/// were looking for and had not reached.
+/// this a `u32::MAX` field count reserves about 137 GB of 32-byte pairs
+/// before the first chunk is read.
 pub(crate) fn pairs_fit(n: usize, payload_len: usize) -> usize {
     n.min(payload_len / 8 + 1)
 }

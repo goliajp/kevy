@@ -7,18 +7,18 @@
 //! `is_empty()` branch per hash access and nothing else.
 //!
 //! Enforcement follows the key-TTL discipline exactly:
-//! - **lazy on access**: every hash op calls [`Store::purge_hash_ttl`]
+//! - lazy on access: every hash op calls [`Store::purge_hash_ttl`]
 //!   first, which removes expired fields from the hash (and the
 //!   sidecar) — mutating-on-read like `live_entry`. No AOF frames are
 //!   written for lazy purges: the `HPEXPIREAT` frame that created the
 //!   deadline is already in the log, so a replay reconstructs the
 //!   sidecar and purges identically (deterministic).
-//! - **actively by the reaper**: [`Store::tick_hash_ttl`] sweeps due
+//! - actively by the reaper: [`Store::tick_hash_ttl`] sweeps due
 //!   fields and reports what it removed so the caller can log the
 //!   `HDEL` effect (server tick / embedded reaper).
-//! - **cleared on overwrite**: `HSET`/`HINCRBY*` on a field discards
-//!   that field's TTL (Redis 7.4 behavior) via
-//!   [`Store::clear_hash_field_ttls`]; whole-key removal drops the
+//! - cleared on overwrite: `HSET` on a field discards that field's TTL
+//!   (Redis 7.4 behavior) via [`Store::clear_hash_field_ttls`], and so
+//!   does `HDEL`; `HINCRBY` and `HINCRBYFLOAT` keep it. Whole-key removal drops the
 //!   sidecar entry in `remove_entry`.
 
 // The discarded value is the operation's own count — how many fields
@@ -334,7 +334,7 @@ impl Store {
         let _ = self.hdel(key, &due_refs);
     }
 
-    /// Overwrite hook — `HSET`/`HINCRBY*` on a field discards its TTL.
+    /// Overwrite hook: `HSET` and `HDEL` on a field discard its TTL.
     pub(crate) fn clear_hash_field_ttls(&mut self, key: &[u8], fields: &[&[u8]]) {
         if self.hfttl.is_empty() {
             return;
@@ -361,8 +361,9 @@ impl Store {
         }
     }
 
-    /// Reaper sweep: remove every due field store-wide; returns
-    /// `(key, removed fields)` pairs so the caller logs `HDEL` effects.
+    /// Reaper sweep: remove the due fields of at most `max_keys` keys that
+    /// have any; returns `(key, removed fields)` pairs so the caller logs
+    /// `HDEL` effects. Keys past the cap wait for the next tick.
     pub fn tick_hash_ttl(&mut self, max_keys: usize) -> Vec<(Vec<u8>, Vec<Vec<u8>>)> {
         if self.hfttl.is_empty() {
             return Vec::new();

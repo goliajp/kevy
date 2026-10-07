@@ -7,16 +7,14 @@
 //! bucket); the first write during that window clones the outer shell
 //! (index + pointer arrays) plus ONLY the bucket it routes to —
 //! bounding the COW stall to one bucket (≤ [`BUCKET_SPLIT`] entries)
-//! instead of the whole value. The list twin is `list_seg.rs`; the
-//! design rationale lives in the element-COW RFC.
+//! instead of the whole value. The list twin is `list_seg.rs`.
 //!
 //! Layout note: the directory holds bucket INDICES (`Vec<u32>`), and
 //! buckets live once each in a side vector — so an `Arc<Bucket>` is
 //! shared only with snapshot views, never with sibling directory
 //! slots. `Arc::make_mut` therefore means exactly "unshare from
-//! views"; the first cut of this file shared one `Arc` across the
-//! slots of an unsplit range, and a write through a non-canonical slot
-//! silently forked the bucket.
+//! views". Sharing one `Arc` across the slots of an unsplit range would
+//! let a write through a non-canonical slot silently fork the bucket.
 //!
 //! Routing uses the TOP bits of the same [`kevy_hash::KevyHash`] the
 //! buckets use internally (which mask with LOW bits) — the two index
@@ -50,11 +48,10 @@ use kevy_map::KevyMap;
 /// pinned view first-touches many buckets in one reactor tick, it is
 /// also the granularity the per-TICK aggregate spreads over (the total
 /// bytes ≈ the value, whatever the granularity — same as fork-based
-/// page COW; finer buckets amortize the spikes). 2K entries ≈ ~130 KB
-/// per clone at 2K. The closing soak sized it empirically: 16K buckets
-/// aggregated a scattered burst to ~1.9 s ticks, 2K to a 188 ms
-/// worst tick, 512 (~33 KB per clone) holds the window-opening burst
-/// under the 100 ms tick bar with the control run's ~50 ms noise floor.
+/// page COW; finer buckets amortize the spikes). 512 entries is about
+/// 33 KB per clone, small enough that the burst of first touches when a
+/// view opens stays under a 100 ms tick; 2K-entry buckets measured a
+/// 188 ms worst tick, 16K-entry ones about 1.9 s.
 ///
 /// ```
 /// use kevy_store::SmallBytes;

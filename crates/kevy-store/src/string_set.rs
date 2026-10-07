@@ -1,8 +1,7 @@
 //! `Store` SET-family write path: encoding pick (`Int` / `ArcBulk` /
 //! inline `Str`), NX/XX guards, the single-probe `maxmemory == 0`
-//! fast path, and the bio-drop hand-off of displaced values.
-//! Split out of `string.rs` (GET family + INCR) to keep both under the
-//! 500-LOC house cap.
+//! fast path, and the bio-drop hand-off of displaced values. The GET
+//! family and INCR are in `string.rs`.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -12,9 +11,9 @@ use crate::{Entry, SetCondition, Store, deadline_at, now_ns};
 use alloc::sync::Arc;
 use core::time::Duration;
 
-/// L2 + L1: pick the optimal encoding for `bytes` at SET time:
+/// Pick the optimal encoding for `bytes` at SET time:
 /// 1. Canonical i64 ASCII → `Value::Int(n)` (smallest + INCR fast path)
-/// 2. > [`BULK_THRESHOLD`] bytes → `Value::ArcBulk(Arc<[u8]>)` (lets the
+/// 2. > [`BULK_THRESHOLD`] bytes → `Value::ArcBulk(Arc<Box<[u8]>>)` (lets the
 ///    > reactor reply path borrow the bytes for `writev` zero-copy GET)
 /// 3. Else → `Value::Str(SmallBytes::from_slice(bytes))` (inline-cache-
 ///    line storage, beats Arc indirection for small values)

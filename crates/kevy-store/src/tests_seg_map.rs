@@ -60,8 +60,7 @@ fn set_promotes_and_membership_holds() {
     assert_eq!(st.smembers(b"s").unwrap().len(), n);
 }
 
-/// The arc's headline claim, hash door: a write under a pinned view
-/// clones the routed bucket only.
+/// A hash write under a pinned view clones the routed bucket only.
 #[test]
 fn cow_write_under_pinned_view_clones_one_bucket() {
     let mut st = Store::new();
@@ -121,7 +120,7 @@ fn sharded_hash_ops_match_semantics() {
 }
 
 /// An HINCRBY-only workload crosses the promotion boundary too (the
-/// hash_mut path promotes, not just hset_one).
+/// hash_mut path promotes, not just HSET).
 #[test]
 fn hincr_only_workload_promotes() {
     let mut st = Store::new();

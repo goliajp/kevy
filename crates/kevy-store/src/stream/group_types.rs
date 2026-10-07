@@ -1,6 +1,5 @@
 //! The value types of a consumer group: pending entries, per-consumer
 //! counters, and the ID arguments of `XGROUP CREATE` / `XREADGROUP`.
-//! Split from `group.rs` to keep it under the 500-LOC cap.
 
 use super::StreamId;
 #[cfg(not(feature = "std"))]

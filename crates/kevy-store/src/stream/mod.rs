@@ -4,9 +4,7 @@
 //! range queries are O(log n + k) and the iterator natural order is the
 //! ID order (ascending).
 //!
-//! Sprint A scope: bare stream (no consumer groups). The `StreamData`
-//! type carries a `groups` slot reserved for sprint B; this file only
-//! implements the entry-side ops.
+//! This file holds the entry-side ops; consumer groups live in `group.rs`.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -29,12 +27,10 @@ pub use id::{
     parse_xadd_id,
 };
 
-// ───────────── StreamData ─────────────
-
 /// One stream's storage: every entry in `entries` plus the per-stream
 /// scalar state Redis exposes via `XINFO STREAM`, plus the consumer
-/// groups map (sprint B). An empty `groups` map costs ~8 bytes and
-/// makes the no-group fast path (sprint A XADD/XREAD) zero-overhead.
+/// groups map. An empty `groups` map costs ~8 bytes and adds nothing to
+/// XADD / XREAD on a stream with no groups.
 ///
 /// ```
 /// use kevy_store::{MissingStream, Store, StreamId, XAddIdSpec};
@@ -58,7 +54,7 @@ pub struct StreamData {
     /// Cumulative number of entries ever added — never decreases. Used
     /// by XINFO STREAM's `entries-added`.
     pub(super) entries_added: u64,
-    /// Consumer groups keyed by name (sprint B). Boxed so the
+    /// Consumer groups keyed by name. Boxed so the
     /// `StreamData` struct stays compact when no groups are attached.
     pub(super) groups: KevyMap<SmallBytes, Box<group::ConsumerGroup>>,
     /// Where the entries would sit in a Redis server's nodes, for the
@@ -78,7 +74,9 @@ impl StreamData {
         self.last_id
     }
 
-    /// XINFO STREAM helpers.
+    /// How many entries were ever added to the stream, deleted or trimmed
+    /// ones included; it never decreases. XINFO STREAM reports it as
+    /// `entries-added`.
     pub fn entries_added(&self) -> u64 {
         self.entries_added
     }
@@ -296,13 +294,12 @@ pub use trim_refs::{TrimRefs, Trimmed};
 /// ```
 pub type LoadedStreamEntry = (u64, u64, Vec<(Vec<u8>, Vec<u8>)>);
 
-// ───────────── small helpers (shared with `store.rs`) ─────────────
-
 /// Wall-clock millis. Shared with dispatchers so every XADD on a shard uses
 /// the same clock source. On native targets reads `SystemTime::now()` (falls
 /// back to 0 on a pre-UNIX-EPOCH clock — impossible on supported platforms);
-/// on `wasm32-unknown-unknown`, where `SystemTime::now()` traps, reads the
-/// host-fed wall clock (see `crate::set_wall_clock_ms`, wasm-only).
+/// on `wasm32-unknown-unknown`, where `SystemTime::now()` traps, and with
+/// the `external-clock` feature, reads the host-fed wall clock (see
+/// `crate::set_wall_clock_ms`).
 ///
 /// ```
 /// let now = kevy_store::now_unix_ms();

@@ -1,5 +1,4 @@
-//! `XPENDING`: the pending-list summary and its per-entry form. Split
-//! from `group.rs` to keep it under the 500-LOC cap.
+//! `XPENDING`: the pending-list summary and its per-entry form.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;

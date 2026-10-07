@@ -61,7 +61,7 @@ fn load_list_applies_the_encoding_switch() {
     assert_eq!(st.llen(b"small").unwrap(), 100);
 }
 
-/// The arc's headline claim: a write to a view-pinned segmented list
+/// A write to a view-pinned segmented list
 /// clones the touched segment, not the value. Untouched segments stay
 /// shared with the view.
 #[test]

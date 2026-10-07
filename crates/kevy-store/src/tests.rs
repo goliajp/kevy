@@ -355,8 +355,6 @@ fn hdel_removes_empty_hash() {
     assert_eq!(st.dbsize(), 0);
 }
 
-// ───────────── WATCH version tracking ─────────────
-
 #[test]
 fn record_watch_starts_at_zero_and_is_idempotent() {
     let mut s = Store::new();
@@ -395,8 +393,6 @@ fn bump_all_watched_invalidates_every_tracked_entry() {
     // Untracked key still 0.
     assert_eq!(s.key_version(b"untouched"), 0);
 }
-
-// ───────────── stream groups across load_value / XSETID ─────────────
 
 /// Build the canonical grouped-stream fixture: entries 1-1/2-1/3-1, group
 /// `g`, consumer `c1` holding 1-1+2-1 (delivered at t=1000), `c2` holding
@@ -550,10 +546,6 @@ fn expires_counter_tracks_ground_truth() {
 }
 
 /// `HRANDFIELD`'s three shapes, over every hash storage form.
-///
-/// It reached kevy through bench/resp3gate.sh: the gate asks the pinned redis
-/// which verbs change reply shape under HELLO 3, and this one answered with an
-/// error because it was not implemented at all.
 #[test]
 fn hrandfield_distinct_repeating_and_bounded() {
     let mut s = Store::new();

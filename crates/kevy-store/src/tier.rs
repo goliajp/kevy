@@ -4,13 +4,13 @@
 //! 24-byte [`ColdRef`] stub *in the map* (`Value::Cold`), so every raw
 //! probe (SET fast path, DEL, RENAME, FLUSHALL, SCAN's single-table
 //! sweep, the reaper) works unchanged by construction. The two-stage
-//! funnel keeps the ~196 downstream `Value` matches Cold-free:
+//! funnel keeps the downstream `Value` matches Cold-free:
 //!
-//! - **Stage 1 (zero IO)**: existence / NX / XX / EXPIRE-family answer
+//! - Stage 1 (zero IO): existence / NX / XX / EXPIRE-family answer
 //!   from the `Entry`; `TYPE` from the stub's tag; a WRONGTYPE refusal
 //!   never pays a pread ([`Store::tier_resolve`] / [`Store::tier_serve`]
 //!   check the tag before touching disk).
-//! - **Stage 2 (materialize)**: write paths promote in place; read
+//! - Stage 2 (materialize): write paths promote in place; read
 //!   paths run the promotion gate — the FIRST materializing access
 //!   serves decoded bytes without installing (probation `touched`
 //!   mark), the SECOND promotes. Bulk/`&self` shared-lane reads never
@@ -19,8 +19,9 @@
 //! Demotion/promotion are dedicated in-place primitives — NOT
 //! `insert_entry`/`remove_entry`, which would clear hash field-TTLs,
 //! capture `new` events and drift the `expires` counter. They emit
-//! zero keyspace notifications, never bump WATCH versions, and
-//! preserve `lru_clock` (LFU history survives a round trip).
+//! zero keyspace notifications, never bump WATCH versions, and keep the
+//! access clock in the entry's side word (LFU history survives a round
+//! trip).
 //!
 //! This module is compiled only with `std` off-wasm (the vlog needs a
 //! real filesystem); a sibling `cfg(not(...))` block provides funnel

@@ -11,19 +11,19 @@ use kevy_vlog::{CompactOwner, VlogRef};
 use crate::value::{ColdRef, Value};
 use crate::{Entry, SmallBytes, Store, key_heap_bytes_for, tier_codec};
 
-/// RFC §7: 32 records per demotion call, continuation on the shard tick.
+/// 32 records per demotion call, continuation on the shard tick.
 const SPILL_BATCH: usize = 32;
-/// Time one shard tick may spend demoting while over target. One batch a
-/// tick moved about 300 rows a second a shard, slower than a backfill
-/// grows an index, so the floor rose past the budget; a tick now repeats
-/// batches until it is under target, dry, or this much time is gone.
+/// Time one shard tick may spend demoting while over target. A tick
+/// repeats batches until it is under target, dry, or this much time is
+/// gone: one batch a tick (about 300 rows a second a shard) is slower than
+/// a backfill grows an index, and the floor would rise past the budget.
 const TICK_DEMOTE_BUDGET: std::time::Duration = std::time::Duration::from_micros(500);
 /// Backoff ceiling: a dry sampler doubles its skip up to this
 /// many ticks (~6.4 s at the default 10 Hz tick) — the idle cost of
 /// "over target with nothing left to spill" converges to one bounded
 /// sample walk every few seconds instead of one per tick.
 pub(crate) const BACKOFF_CEILING_TICKS: u32 = 64;
-/// RFC §7: values at or below inline size never spill.
+/// Values at or below inline size never spill.
 const MIN_SPILL_BYTES: u64 = 64;
 /// Demote watermark headroom (same 19/20 shape as eviction).
 const WATERMARK_NUM: u64 = 19;
@@ -104,9 +104,9 @@ impl Store {
     /// exceeds the budget so `effective_target == 0`) doubles the
     /// tick's skip up to a fixed ceiling; any demotion — here
     /// or on the write path — resets it. During a backoff window this
-    /// is one decrement: the sampler does not run. "Idempotent is not
-    /// convergent": before this, an over-target store with nothing left
-    /// to spill re-walked the sample window every tick forever.
+    /// is one decrement: the sampler does not run, so an over-target
+    /// store with nothing left to spill does not re-walk the sample
+    /// window every tick.
     #[inline]
     pub fn demote_step(&mut self) -> usize {
         let Some(t) = self.tier.as_mut() else { return 0 };
@@ -156,7 +156,7 @@ impl Store {
         }
         // Drain compaction fully: this path is single-threaded (no reactor
         // to stall), and leaving a backlog would inflate vlog space
-        // amplification (B5) during a bulk ingest.
+        // amplification during a bulk ingest.
         while self.tier_compact_step(usize::MAX) > 0 {}
         total
     }
@@ -238,9 +238,10 @@ impl Store {
     }
 
     /// Swap `key`'s live value for a [`ColdRef`] stub, appending the
-    /// codec bytes to the vlog. Re-stamps `Entry::weight` to the stub's
-    /// actual footprint, applies the `used_memory` delta, preserves
-    /// `lru_clock`/TTL, touches nothing else — zero events, zero WATCH
+    /// codec bytes to the vlog. Re-stamps the weight in the entry's side
+    /// word to the stub's actual footprint, applies the `used_memory`
+    /// delta, keeps the side word's access clock and the TTL, touches
+    /// nothing else — zero events, zero WATCH
     /// bumps, no hfttl clear (field TTLs stay RAM-resident while cold).
     /// `false` when the key is absent/expired/non-spillable or the
     /// append failed (value stays hot).
@@ -335,10 +336,9 @@ impl Store {
         true
     }
 
-    /// The deterministic demotion seam for the B9 transparency suite
-    /// (`KEVY_TEST_FORCE_DEMOTE` genre): demote `key` NOW, ignoring the
-    /// watermark and the min-spill threshold (so inline hashes force
-    /// too) — the suite drives cold state per-key, never by eviction
+    /// Deterministic demotion for tests: demote `key` now, ignoring the
+    /// watermark and the min-spill threshold (so inline hashes demote
+    /// too), so a test drives cold state per key rather than by eviction
     /// timing. Returns whether a demotion happened.
     #[doc(hidden)]
     pub fn debug_force_demote(&mut self, key: &[u8]) -> bool {
@@ -396,7 +396,7 @@ pub(crate) fn watermark(budget: u64) -> u64 {
 /// (their keyspace slots and key bytes are charged from the moment the
 /// key is inserted), so they do not — subtracting them here as well
 /// would count every cold key twice and shrink the hot set by that much.
-/// **Saturated to 0** = the index floor alone exceeds the budget
+/// Saturated to 0 = the deductions alone reach the budget
 /// (`TierStats::effective_target` makes the state visible in INFO).
 #[inline]
 pub(crate) fn effective_target(t: &crate::tier::TierState) -> u64 {

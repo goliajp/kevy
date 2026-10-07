@@ -5,17 +5,15 @@
 //! Each tuple is `[score: f64 (8 B)][len: u8][member]` — 9 bytes of
 //! overhead before any member bytes.
 //!
-//! The 22-byte budget thus fits at most 1 (9 + len ≤ 22 → len ≤ 13)
-//! member if it's short, or up to 2 members for very short ones.
-//! For the `redis-benchmark -t zadd` default literal-member shape
-//! (`element:__rand_int__`, 20 bytes), only the **single-element**
-//! ZADD pattern fits inline (9 + 1 + 12 = 22 — exact fit). The first
-//! ZADD on a fresh key wins, second triggers promotion to KevyMap +
-//! BTreeSet.
+//! The 22-byte budget thus fits one member of up to 13 bytes
+//! (9 + len ≤ 22), or two whose lengths sum to at most 4. The
+//! `redis-benchmark -t zadd` default member `element:__rand_int__`
+//! (20 bytes) never fits inline; a member that does not fit promotes
+//! the set to `Value::ZSet` (a `KevyMap` plus a `RankTree`).
 //!
 //! Members are NOT sorted in the inline buffer; we only have at most
 //! a few entries, and `iter()`/`zrange()` simply scans them. When
-//! promotion happens, the BTreeSet path takes over and applies the
+//! promotion happens, the `RankTree` takes over and applies the
 //! correct ordering.
 //!
 //! ## Layout — 24 bytes packed

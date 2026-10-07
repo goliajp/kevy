@@ -2,7 +2,7 @@
 //!
 //! A zset past [`Z_PROMOTE`] members stops being one `Arc<ZSetData>`
 //! and becomes `Value::SegZSet`: the member→score side is a
-//! [`SegMap`] (the Stage-HS bucket-sharded stone), and the
+//! bucket-sharded [`SegMap`], and the
 //! score-ordered side is one B+tree counted for rank whose nodes are
 //! `Arc`-shared. A snapshot view pins everything with one outer Arc
 //! clone; the first write during that window clones one member bucket
@@ -78,7 +78,7 @@ impl SegZSetData {
     }
 
     #[inline]
-    /// Members across every segment, as a running count.
+    /// The member count, kept as a running count.
     ///
     /// ```
     /// use kevy_store::zset_seg::SegZSetData;
@@ -134,7 +134,7 @@ impl SegZSetData {
     }
 
     /// Insert or update; returns whether the member was new. COW cost:
-    /// one member bucket + one segment tree.
+    /// one member bucket plus the order-tree nodes on the changed path.
     ///
     /// ```
     /// use kevy_store::zset_seg::SegZSetData;

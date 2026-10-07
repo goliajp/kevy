@@ -1,6 +1,6 @@
-//! `Store` sorted-set write-path commands (`ZADD` / `ZREM` / `ZINCRBY` /
-//! `ZSCORE` / `ZCARD` / `ZRANK`). The range / pop / range-removal family
-//! lives in `zset_range.rs` (500-LOC house cap).
+//! `Store` sorted-set writes (`ZADD` / `ZREM` / `ZINCRBY`) and point
+//! reads (`ZSCORE` / `ZCARD` / `ZRANK`). The range / pop / range-removal
+//! family lives in `zset_range.rs`.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -21,17 +21,14 @@ use alloc::sync::Arc;
 /// are equal and the member breaks the tie. This rank tree is a B-tree,
 /// whose key needs a total order that `f64: PartialOrd` is not, and `Score`
 /// orders by `total_cmp` — which is total precisely because it separates
-/// them. Measured against a real `redis:8` on one host,
-/// `ZADD z 0 a; ZADD z -0 b; ZRANGE z 0 -1` answered `a b` there and `b a`
-/// here. See the finding under bench/.
+/// them. Without the fold, `ZADD z 0 a; ZADD z -0 b; ZRANGE z 0 -1` would
+/// answer `b a` where Redis answers `a b`.
 #[inline]
 fn fold_zero_sign(score: f64) -> f64 {
     if score == 0.0 { 0.0 } else { score }
 }
 
 impl Store {
-    // ---- sorted sets ---------------------------------------------------
-
     /// Borrow the key's zset mutably; promotes inline → flat, and flat →
     /// segmented at the threshold (so ZINCRBY-only workloads cross the
     /// boundary too).
@@ -46,7 +43,7 @@ impl Store {
                 Entry::new(Value::ZSet(Arc::default()), None),
             );
         }
-        // A.8: see hash.rs::hash_mut — promote out-of-scope.
+        // promote out of the borrow's scope, then re-borrow
         let needs = match self.map.get(key).map(|e| &e.value) {
             Some(Value::SmallZSetInline(_)) => true,
             Some(Value::ZSet(z)) => z.len() >= Z_PROMOTE,
@@ -158,7 +155,7 @@ impl Store {
                     // the member table does not shrink: a member takes its
                     // rank-tree slot and its heap
                     Value::ZSet(z) => {
-                        // G-A3: hoist Arc::make_mut OUT of loop.
+                        // Arc::make_mut once, outside the loop
                         let z = Arc::make_mut(z);
                         for m in members {
                             if z.remove(m) {
@@ -231,7 +228,7 @@ impl Store {
         Ok(next)
     }
 
-    /// A.8 core: set one `(member, score)` pair via encoding-switch.
+    /// Set one `(member, score)` pair, applying the encoding switch.
     fn zadd_at(
         &mut self,
         key: &[u8],

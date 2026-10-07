@@ -69,8 +69,8 @@ impl StreamId {
     }
 }
 
-/// XADD's ID argument: either an explicit `<ms>-<seq>` (both parts may
-/// be `*` to auto-fill `seq` only) or fully auto-generate via `*`.
+/// XADD's ID argument: an explicit `<ms>-<seq>`, `<ms>-*` to auto-fill
+/// only `seq`, or `*` to auto-generate both parts.
 ///
 /// ```
 /// use kevy_store::{StreamId, XAddIdSpec, parse_xadd_id};
@@ -155,8 +155,9 @@ fn id_part(s: &[u8]) -> Result<u64, StreamIdError> {
         .ok_or(StreamIdError::Invalid)
 }
 
-/// Parse an XRANGE `start` ID. Accepts `-` (= [`StreamId::MIN`]), bare
-/// `ms` (seq=0), and full `ms-seq`.
+/// Parse an XRANGE `start` ID. Accepts `-` (= [`StreamId::MIN`]), `+`
+/// (= [`StreamId::MAX`], an empty range), bare `ms` (seq=0), and full
+/// `ms-seq`.
 ///
 /// ```
 /// use kevy_store::{StreamId, parse_range_start};
@@ -172,8 +173,9 @@ pub fn parse_range_start(s: &[u8]) -> Result<StreamId, StreamIdError> {
     }
 }
 
-/// Parse an XRANGE `end` ID. Accepts `+` (= [`StreamId::MAX`]), bare `ms`
-/// (seq=u64::MAX so the entire ms is included), and full `ms-seq`.
+/// Parse an XRANGE `end` ID. Accepts `+` (= [`StreamId::MAX`]), `-`
+/// (= [`StreamId::MIN`]), bare `ms` (seq=u64::MAX so the entire ms is
+/// included), and full `ms-seq`.
 ///
 /// ```
 /// use kevy_store::{StreamId, parse_range_end};

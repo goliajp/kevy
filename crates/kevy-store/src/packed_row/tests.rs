@@ -26,7 +26,6 @@ fn round_trips_every_column_including_absent_and_empty() {
 
 #[test]
 fn the_cost_scales_with_the_row_rather_than_sitting_on_a_floor() {
-    // The defect being removed: a fixed cost independent of shape.
     let three = PackedRow::build(&names(3), &[Some(&b"x"[..]); 3]).expect("fits");
     let twelve = PackedRow::build(&names(12), &[Some(&b"x"[..]); 12]).expect("fits");
     assert!(
@@ -138,7 +137,7 @@ fn a_packed_row_costs_less_than_the_table_it_replaces() {
     }
 }
 
-/// And — the point of the finding — the cost must MOVE with the shape.
+/// Each added column costs exactly its payload, its end offset and its share of the bitmap.
 #[test]
 fn the_cost_is_not_flat_in_the_column_count() {
     let v = [b'x'; 32];

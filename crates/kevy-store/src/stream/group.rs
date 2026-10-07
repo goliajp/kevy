@@ -1,4 +1,4 @@
-//! Consumer groups for v2-7 streams (sprint B). The group state lives
+//! Consumer groups for streams. The group state lives
 //! inside its parent [`crate::stream::StreamData`] so XADD / XDEL can
 //! see the group map without an extra lookup. This file owns the
 //! types + the in-stream operations; the `Store`-side wrappers live in
@@ -326,8 +326,6 @@ impl StreamData {
     }
 }
 
-/// Idempotent insert: ensure the named consumer exists in this group's
-/// roster so subsequent `pel_count`/`last_seen_ms` updates have a slot.
 /// The `XREADGROUP … <id>` replay arm: the pending entries `consumer`
 /// holds after `after`, at most `count`. Each one the stream still holds
 /// is delivered again, its delivery count raised and its delivery time
@@ -371,6 +369,8 @@ fn seen_consumer(g: &mut ConsumerGroup, name: &SmallBytes, now_ms: u64) {
     }
 }
 
+/// Idempotent insert: ensure the named consumer exists in this group's
+/// roster so subsequent `pel_count`/`last_seen_ms` updates have a slot.
 pub(super) fn ensure_consumer(g: &mut ConsumerGroup, name: &SmallBytes, now_ms: u64) {
     if g.consumers.get(name.as_slice()).is_none() {
         g.consumers.insert(name.clone(), ConsumerState::new(name.as_slice(), now_ms));

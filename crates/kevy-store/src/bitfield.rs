@@ -93,7 +93,7 @@ impl BitType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Overflow {
-    /// Keep the low bits (the default).
+    /// Keep the low bits. BITFIELD uses this when no `OVERFLOW` is given.
     ///
     /// ```
     /// let (s, u8_) = (&mut kevy_store::Store::new(), kevy_store::BitType::unsigned(8));

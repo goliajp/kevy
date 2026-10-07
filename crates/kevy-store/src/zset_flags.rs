@@ -1,6 +1,6 @@
 //! `ZADD` condition flags (Redis 6.2): `NX` / `XX` / `GT` / `LT` /
-//! `CH` / `INCR`. Split from `zset.rs` (500-LOC rule). The no-flags
-//! hot path stays `zadd` / `zadd` — nothing here taxes it.
+//! `CH` / `INCR`. The no-flags hot path stays [`Store::zadd`]; nothing
+//! here taxes it.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;

@@ -1,7 +1,7 @@
 //! Consumer-group exchange types + the `XSETID` scalar setter — the
 //! pieces persistence (snapshot v4, AOF rewrite, reshard's `load_value`
 //! redistribution) needs to carry group/PEL state across a dump/load
-//! boundary. Split from `stream/mod.rs` to stay under the 500-LOC cap.
+//! boundary.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;

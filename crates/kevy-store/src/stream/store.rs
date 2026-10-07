@@ -1,8 +1,7 @@
-//! `Store::xadd` / `xlen` / `xrange` / `xrevrange` / `xread` / `xdel` /
-//! `xtrim_*` — the per-keyspace surface for sprint A of v2-7 Streams.
-//! Kept separate from `stream/mod.rs` (which owns the `StreamData` /
-//! `StreamId` types + entry-side ops) so each file stays under the
-//! project's ≤500-LOC rule.
+//! `Store::xlen` / `xrange` / `xrevrange` / `xread` / `xdel` / `xtrim_*`
+//! / `xsetid` and the consumer-group wrappers — the per-keyspace stream
+//! surface. `stream/mod.rs` owns the `StreamData` / `StreamId` types and
+//! the entry-side ops; `xadd` is in `store_add.rs`.
 
 use super::group::ReadGroupId;
 use super::{
@@ -216,8 +215,6 @@ impl Store {
         Ok(())
     }
 
-    // ─────── consumer-group surface (sprint B) ───────
-
     /// `XGROUP CREATE key group <id|$> [MKSTREAM]`. Returns `Ok(true)`
     /// when a fresh group was added; `Ok(false)` if the group already
     /// existed (caller emits `-BUSYGROUP`). A missing key is created
@@ -257,7 +254,8 @@ impl Store {
         Ok(dropped)
     }
 
-    /// `XGROUP SETID key group <id|$>`.
+    /// `XGROUP SETID key group <id|$>`. `Ok(true)` when the group's
+    /// position was set; `Ok(false)` when the key or the group is missing.
     pub fn xgroup_setid(
         &mut self,
         key: &[u8],
@@ -277,7 +275,9 @@ impl Store {
         Ok(touched)
     }
 
-    /// `XGROUP CREATECONSUMER key group consumer`.
+    /// `XGROUP CREATECONSUMER key group consumer`. `Ok(true)` when a new
+    /// consumer was added; `Ok(false)` when it already existed or the key
+    /// or the group is missing.
     pub fn xgroup_create_consumer(
         &mut self,
         key: &[u8],

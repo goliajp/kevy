@@ -1,8 +1,9 @@
-//! Tiering unit suite (capacity arc T3): codec round trips, the
-//! demote/promote in-place contract (value + TTL + lru_clock + hfttl +
-//! WATCH + events), WRONGTYPE-with-zero-preads, exact accounting, the
-//! sampler's cold/non-spillable skips, the spill-batch bound (B3),
-//! rename-then-compact survival, and the FLUSHALL wipe.
+//! Tiering unit suite: codec round trips, the demote/promote in-place
+//! contract (value + TTL + access clock + hash field TTLs + WATCH +
+//! events), WRONGTYPE-with-zero-preads, exact accounting, the sampler's
+//! cold/non-spillable skips, the spill-batch bound, rename-then-compact
+//! survival, view pinning, the budget arithmetic, the max-spill cap,
+//! packed rows, and the FLUSHALL wipe.
 
 #![allow(clippy::unwrap_used, clippy::panic)]
 
@@ -35,8 +36,6 @@ fn tiered(name: &str, budget: u64) -> (Store, kevy_tmpdir::TmpDir) {
 pub(crate) fn is_cold(s: &Store, key: &[u8]) -> bool {
     matches!(s.map.get(key).map(|e| &e.value), Some(Value::Cold(_)))
 }
-
-// ---- codec ----------------------------------------------------------
 
 #[test]
 fn codec_bulk_round_trip_incl_empty() {
@@ -98,8 +97,6 @@ fn codec_hash_round_trip_heap_inline_and_empty() {
     assert_eq!(h.len(), 0);
 }
 
-// ---- demote/promote round trip --------------------------------------
-
 #[test]
 fn demote_promote_preserves_value_ttl_lru_watch_and_fires_no_events() {
     let (mut s, _d) = tiered("tier-roundtrip", u64::MAX);
@@ -117,7 +114,7 @@ fn demote_promote_preserves_value_ttl_lru_watch_and_fires_no_events() {
 
     assert!(s.debug_force_demote(b"k"));
     assert!(is_cold(&s, b"k"));
-    assert_eq!(s.clock_of(b"k").unwrap(), lru_before, "demote must preserve lru_clock");
+    assert_eq!(s.clock_of(b"k").unwrap(), lru_before, "demote must preserve the access clock");
     assert_eq!(s.key_version(b"k"), watch_v, "demote must not bump WATCH");
     assert!(!s.has_notify_events(), "demote emits zero events");
     let ttl_cold = s.pttl(b"k");
@@ -160,8 +157,6 @@ fn hash_field_ttls_stay_in_ram_and_purge_on_promote() {
     assert!(ttls[0] > 0, "surviving field TTL intact: {ttls:?}");
 }
 
-// ---- WRONGTYPE with zero preads -------------------------------------
-
 #[test]
 fn wrongtype_on_cold_never_reads_the_vlog() {
     let (mut s, _d) = tiered("tier-wrongtype", u64::MAX);
@@ -193,8 +188,6 @@ fn wrongtype_on_cold_never_reads_the_vlog() {
     assert!(is_cold(&s, b"str") && is_cold(&s, b"h"), "refusals must not materialize");
     assert_eq!(s.tier_stats().promotions_total, 0);
 }
-
-// ---- promotion gate --------------------------------------------------
 
 #[test]
 fn first_read_serves_without_installing_second_read_promotes() {
@@ -232,8 +225,6 @@ fn shared_lane_reads_never_promote_and_never_mark() {
     assert!(is_cold(&s, b"k"), "shared reads must not have set the mark");
 }
 
-// ---- accounting ------------------------------------------------------
-
 #[test]
 fn demote_and_promote_accounting_is_exact() {
     let (mut s, _d) = tiered("tier-account", u64::MAX);
@@ -256,8 +247,6 @@ fn demote_and_promote_accounting_is_exact() {
     assert_eq!(s.weight_of(b"k").unwrap(), w_hot);
     assert_eq!(s.tier_stats().cold_bytes, 0);
 }
-
-// ---- sampler ---------------------------------------------------------
 
 #[test]
 fn demotion_sampler_skips_cold_and_non_spillable() {
@@ -295,8 +284,6 @@ fn a_single_write_spills_at_most_one_batch() {
     assert!(demoted <= 32, "B3: one call spills at most one batch, got {demoted}");
     assert_eq!(s.tier_stats().demotions_total, already + demoted as u64);
 }
-
-// ---- rename + compaction --------------------------------------------
 
 #[test]
 fn renamed_cold_key_survives_compaction() {
@@ -341,8 +328,6 @@ fn flushall_clears_the_cold_tier() {
     assert_eq!(s.get(b"k").unwrap(), None);
 }
 
-// ---- T4: view pinning + serialization-side materialization ----------
-
 #[test]
 fn materialize_cold_returns_hot_twin_without_promotion() {
     let (mut s, _d) = tiered("tier-materialize", u64::MAX);
@@ -368,7 +353,7 @@ fn materialize_cold_returns_hot_twin_without_promotion() {
     assert!(is_cold(&s, b"bulk") && is_cold(&s, b"row"));
 }
 
-/// The T4 pin proof: a snapshot view captured from a tiered store keeps
+/// Pin proof: a snapshot view captured from a tiered store keeps
 /// every vlog file alive across compaction — a file retired (and
 /// scheduled for unlink) after the freeze still serves the view's
 /// stubs, and only the view's last pin dropping deletes it.
@@ -432,8 +417,6 @@ fn del_and_overwrite_credit_dead_bytes() {
     assert_eq!(st.cold_keys, 0);
     assert_eq!(st.cold_bytes, 0);
 }
-
-// ---- T5: unified budget arithmetic + stub accounting ----------------
 
 const OVERHEAD: u64 = crate::value::ENTRY_OVERHEAD;
 
@@ -553,8 +536,6 @@ fn t5_stats_carry_vlog_gauges() {
     assert_eq!(st.vlog_epoch, 0);
 }
 
-// ---- max_spill cap (RFC §7: embedded bounds cold-read lock hold) ----
-
 #[test]
 fn max_spill_caps_the_largest_demotable_value() {
     let (mut s, _d) = tiered("tier-maxspill", 1 << 30);
@@ -571,10 +552,9 @@ fn max_spill_caps_the_largest_demotable_value() {
     assert!(is_cold(&s, b"big"));
 }
 
-/// v4.1-V5: a tick whose batch moves nothing while over target backs
-/// off exponentially — "idempotent is not convergent"; the old
-/// behavior re-walked the sample window every tick forever (mailrs
-/// measured it as 300-500× idle CPU with tiering on).
+/// A tick whose batch moves nothing while over target backs off
+/// exponentially, so a store with nothing left to spill does not re-walk
+/// the sample window every tick.
 #[test]
 fn a_dry_tick_backs_off_exponentially_to_the_ceiling() {
     let (mut s, _d) = tiered("tier-backoff", 1); // budget 1 ⇒ always over
@@ -616,9 +596,7 @@ fn a_write_path_demotion_wakes_the_backed_off_tick() {
 }
 
 /// `effective_target == 0` (the index floor alone exceeds the budget)
-/// enters the same idle path: the tick can never make progress there,
-/// and before v4.1-V5 it was guaranteed one full sample walk per tick
-/// forever.
+/// enters the same idle path: the tick can never make progress there.
 #[test]
 fn a_zero_effective_target_backs_off_like_any_dry_tick() {
     let (mut s, _d) = tiered("tier-backoff-floor", 1 << 20);
@@ -670,8 +648,6 @@ fn entry_overhead_stands_for_a_slot_in_a_growing_table() {
     );
 }
 
-// ---- packed rows through the tier ------------------------------------
-//
 // A packed row is a hash in a different storage form, and every one of
 // these paths decided what to do by matching on the form. Each test
 // below covers one place where a catch-all arm would have answered
@@ -853,13 +829,6 @@ fn the_packed_payload_carries_its_form_without_a_second_tag() {
 }
 
 /// A field count out of a cold payload cannot size an allocation.
-///
-/// Third site of the same shape this release: `kevy-compress` had two in
-/// `decode.rs` and a third in `huff.rs` that CI found after the first two
-/// were fixed, and `kevy-seg` had two. The lesson each time was that fixing
-/// where the fuzzer pointed is not the same as bounding every place a length
-/// out of the bytes reaches an allocation — so this one came from listing
-/// them rather than from a crash.
 #[test]
 fn a_field_count_from_a_payload_cannot_size_an_allocation() {
     use crate::tier_codec::pairs_fit;

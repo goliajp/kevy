@@ -1,6 +1,6 @@
-//! SegZSet (segmented sorted set COW) tests: promotion, ordered-segment
-//! invariants at scale, per-segment COW behavior under a pinned view,
-//! semantics vs a model, and accounting round-trips.
+//! SegZSet (segmented sorted set COW) tests: promotion, order invariants
+//! at scale, COW behavior under a pinned view (one member bucket plus a
+//! tree path), semantics vs a model, and accounting round-trips.
 
 use crate::Store;
 use crate::value::Value;
@@ -47,7 +47,7 @@ fn zadd_promotes_and_order_holds_across_segments() {
     for (g, w) in got.iter().zip(want.iter()) {
         assert_eq!((&g.0, g.1), (&w.0, w.1));
     }
-    // A window deep in the middle (ordered_from seek across segments).
+    // A window deep in the middle (ordered_from seeks by rank).
     let mid = st.zrange(b"z", (n / 2) as i64, (n / 2 + 5) as i64).unwrap();
     assert_eq!(mid.len(), 6);
     assert_eq!(mid[0].0, want[n / 2].0);
@@ -77,8 +77,8 @@ fn zincr_only_workload_promotes() {
     assert_eq!(st.zincrby(b"z", 2.0, b"m00000000").unwrap(), 3.5);
 }
 
-/// The arc's headline claim, zset door: a write under a pinned view
-/// clones one member bucket + one segment tree.
+/// A write under a pinned view clones one member bucket and the order-tree
+/// path it changes; the view keeps the order it pinned.
 #[test]
 #[cfg_attr(
     miri,
@@ -145,7 +145,7 @@ fn segmented_ops_match_semantics() {
     assert_eq!(counted, ranged.len());
     assert!(ranged.iter().all(|(_, sc)| (100.0..=105.0).contains(sc)));
 
-    // ZPOPMIN pops ascending; ZREM removes across segments.
+    // ZPOPMIN pops ascending; ZREM removes from anywhere in the order.
     let popped = st.zpopmin(b"z", 3).unwrap();
     assert_eq!(popped.len(), 3);
     assert!(popped.windows(2).all(|w| w[0].1 <= w[1].1));
