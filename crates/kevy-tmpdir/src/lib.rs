@@ -124,6 +124,11 @@ impl TmpDir {
     /// cannot report a failure, and removing a large tree blocks for as
     /// long as it takes.
     ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from removing the directory tree, for example
+    /// when an entry in it cannot be deleted for lack of permission.
+    ///
     /// # Examples
     ///
     /// ```
