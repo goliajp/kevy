@@ -275,7 +275,7 @@ fn tier1_set<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8
 /// The refusal a growing write gets: the memory guard's when it is the one
 /// refusing, Redis's maxmemory reply otherwise.
 #[cold]
-fn oom_reply(store: &Store) -> &'static str {
+pub(crate) fn oom_reply(store: &Store) -> &'static str {
     if store.memory_refused() { crate::mem_guard::OVER_BUDGET_ERR } else { OOM_ERR }
 }
 

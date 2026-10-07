@@ -5,7 +5,7 @@
 //! docs/persistence.md).
 
 use crate::shard::Shard;
-use crate::{Commands, TxnKind};
+use crate::{Commands, Route, TxnKind};
 use kevy_resp::{Argv, ArgvView, encode_array_len};
 use std::collections::VecDeque;
 
@@ -62,7 +62,16 @@ impl<C: Commands> Shard<C> {
     /// answered with the error (not `+QUEUED`) and poisons the
     /// transaction so `EXEC` returns `-EXECABORT`.
     fn queue_in_multi<A: ArgvView + ?Sized>(&mut self, conn_id: u64, args: &A) {
-        if let Some(err) = self.commands.queue_error(args) {
+        let refused = self.commands.queue_error(args).or_else(|| {
+            // the store's own gates (maxmemory) weigh only a command that
+            // runs here; the shard a command goes to answers it at EXEC
+            if self.runs_here(args) {
+                self.commands.queue_refusal(&mut self.store, args)
+            } else {
+                None
+            }
+        });
+        if let Some(err) = refused {
             if let Some(c) = self.conns.get_mut(&conn_id) {
                 c.multi_dirty = true;
             }
@@ -73,6 +82,14 @@ impl<C: Commands> Shard<C> {
             q.push(args.to_argv());
         }
         self.immediate_reply(conn_id, b"+QUEUED\r\n".to_vec());
+    }
+
+    fn runs_here<A: ArgvView + ?Sized>(&self, args: &A) -> bool {
+        match self.commands.route(args) {
+            Route::Local => true,
+            Route::Single(i) => args.get(i).is_some_and(|k| self.shard_of(k) == self.id),
+            _ => self.nshards == 1,
+        }
     }
 
     /// A command failed to queue (unknown verb / bad arity): abort the

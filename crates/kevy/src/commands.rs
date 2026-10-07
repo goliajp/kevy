@@ -398,6 +398,16 @@ impl Commands for KevyCommands {
     /// variadic command that would in fact execute. Those still surface
     /// their own arity error at `EXEC` time — an error inside the
     /// transaction, not a false abort of it.
+    fn queue_refusal<A: ArgvView + ?Sized>(&self, store: &mut Store, args: &A) -> Option<Vec<u8>> {
+        // Redis refuses a growing write over maxmemory before it queues it
+        let mut buf = [0u8; 32];
+        let upper = upper_verb(args.first()?, &mut buf);
+        (store.precheck_needed()
+            && crate::cmd::is_growing_write_verb(upper)
+            && store.precheck_for_write().is_err())
+        .then(|| format!("-{}\r\n", crate::dispatch::oom_reply(store)).into_bytes())
+    }
+
     fn queue_error<A: ArgvView + ?Sized>(&self, args: &A) -> Option<Vec<u8>> {
         let name = args.first()?;
         let mut buf = [0u8; 32];

@@ -549,3 +549,32 @@ fn pipelined_command_after_exec_is_unaffected() {
     read_reply(&mut c, b"*-1\r\n"); // EXEC aborted
     read_reply(&mut c, b"$5\r\nstomp\r\n"); // pipelined GET still works
 }
+
+#[test]
+fn a_growing_write_over_maxmemory_aborts_the_transaction_when_queued() {
+    let srv = Server::start(1);
+    let mut c = srv.connect();
+    for (k, v) in [(&b"maxmemory-policy"[..], &b"noeviction"[..]), (b"maxmemory", b"2mb")] {
+        c.write_all(&req(&[b"CONFIG", b"SET", k, v])).unwrap();
+        read_reply(&mut c, b"+OK\r\n");
+    }
+    let value = vec![b'x'; 20_000];
+    let mut buf = [0u8; 128];
+    let full = (0..1000u32).any(|i| {
+        c.write_all(&req(&[b"SET", format!("k{i}").as_bytes(), &value])).unwrap();
+        let n = c.read(&mut buf).unwrap();
+        buf[..n].starts_with(b"-OOM")
+    });
+    assert!(full, "the server never reached maxmemory");
+    c.write_all(&req(&[b"MULTI"])).unwrap();
+    read_reply(&mut c, b"+OK\r\n");
+    c.write_all(&req(&[b"SET", b"a", b"b"])).unwrap();
+    read_reply(&mut c, b"-OOM command not allowed when used memory > 'maxmemory'.\r\n");
+    // a write that frees memory still queues
+    c.write_all(&req(&[b"DEL", b"k0"])).unwrap();
+    read_reply(&mut c, b"+QUEUED\r\n");
+    c.write_all(&req(&[b"EXEC"])).unwrap();
+    read_reply(&mut c, b"-EXECABORT Transaction discarded because of previous errors.\r\n");
+    c.write_all(&req(&[b"EXISTS", b"k0"])).unwrap();
+    read_reply(&mut c, b":1\r\n");
+}

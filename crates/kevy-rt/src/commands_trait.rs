@@ -331,6 +331,15 @@ pub trait Commands: Clone + Send + 'static {
         false
     }
 
+    #[doc = include_str!("commands_docs/queue_refusal.md")]
+    fn queue_refusal<A: ArgvView + ?Sized>(
+        &self,
+        _store: &mut Store,
+        _args: &A,
+    ) -> Option<Vec<u8>> {
+        None
+    }
+
     #[doc = include_str!("commands_docs/queue_error.md")]
     fn queue_error<A: ArgvView + ?Sized>(&self, _args: &A) -> Option<Vec<u8>> {
         None
