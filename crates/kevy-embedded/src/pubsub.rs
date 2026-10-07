@@ -228,6 +228,11 @@ impl Subscription {
     /// `recv`/`recv_timeout` callers serialise behind this one. Concurrent
     /// `try_recv` calls return `Ok(None)` while a `recv` is blocked (no
     /// wait on the lock); see the type-level doc for the trade-off.
+    ///
+    /// # Errors
+    ///
+    /// Never returns an error in practice: the subscription keeps its own
+    /// sender alive, so the channel cannot disconnect.
     pub fn recv(&self) -> KevyResult<PubsubEvent> {
         let g = self.receiver.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.recv().map_err(|_| KevyError::Closed)
@@ -235,6 +240,10 @@ impl Subscription {
 
     /// Bounded blocking recv. `Err(KevyError::TimedOut)` when `dur`
     /// elapses, also after every `Store` is dropped (see [`Self::recv`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::TimedOut` when `dur` passes with nothing queued.
     pub fn recv_timeout(&self, dur: Duration) -> KevyResult<PubsubEvent> {
         let g = self.receiver.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.recv_timeout(dur).map_err(|e| match e {
@@ -250,6 +259,11 @@ impl Subscription {
     /// `try_recv` itself block — lock contention is reported as `Ok(None)`
     /// (semantically: "no frame available right now"). Same shape callers
     /// already handle for an empty queue.
+    ///
+    /// # Errors
+    ///
+    /// Never returns an error in practice: the subscription keeps its own
+    /// sender alive, so the channel cannot disconnect.
     pub fn try_recv(&self) -> KevyResult<Option<PubsubEvent>> {
         let Ok(g) = self.receiver.try_lock() else {
             return Ok(None);

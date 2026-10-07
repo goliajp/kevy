@@ -100,6 +100,15 @@ impl Store {
     ///   background thread that streams replication frames from the
     ///   named primary and applies them to this store; local writes are
     ///   rejected with `READONLY` (see [`Self::open_replica`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Io` when the data directory cannot be claimed
+    /// (`WouldBlock` when another process holds it; `Unsupported` on a target
+    /// without a filesystem), a snapshot or AOF cannot be read or replayed,
+    /// or the listener or replication endpoints cannot be set up;
+    /// `KevyError::InvalidInput` for a `replica_security` with no trusted
+    /// key.
     pub fn open(config: Config) -> KevyResult<Self> {
         Self::open_inner(config)
     }
@@ -210,6 +219,10 @@ impl Store {
     /// snapshot dir, etc.) use [`Self::open`] with
     /// [`Config::with_replica_upstream`] + the related setters
     /// instead.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::open`].
     #[cfg(all(feature = "replicate", not(target_arch = "wasm32")))]
     pub fn open_replica(upstream: impl Into<String>) -> KevyResult<Self> {
         let cfg = Config::default()
@@ -234,6 +247,11 @@ impl Store {
     /// `store.shutdown()?; std::process::exit(0)` — instead of praying
     /// every task's `Arc<Store>` drops in time. Writes racing the call
     /// may land after the fsync; writes issued after it returns cannot.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from writing out a shard's AOF buffer or its
+    /// `fdatasync`. Writes are refused from the start of the call either way.
     pub fn shutdown(&self) -> std::io::Result<()> {
         use std::sync::atomic::Ordering;
         self.guard.shutdown.store(true, Ordering::Release);
@@ -263,6 +281,11 @@ impl Store {
     /// see [`docs/cluster.md`](https://github.com/goliajp/kevy/blob/develop/docs/cluster.md).
     /// `kevy-embedded` itself stays elect-protocol-agnostic; the
     /// integration glue lives in the application.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::InvalidInput` when this store was not opened as a
+    /// replica or its replication runner is not running.
     #[cfg(all(feature = "replicate", not(target_arch = "wasm32")))]
     pub fn set_replica_upstream(&self, new_upstream: impl Into<String>) -> KevyResult<()> {
         if !self.is_replica() {
@@ -346,6 +369,10 @@ impl Store {
 
     /// Append a raw RESP-frame argument list to the shard owning its key's
     /// AOF. No-op when persistence is disabled.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Io` when the AOF append fails.
     #[cfg(feature = "persist")]
     pub fn log(&self, parts: &[&[u8]]) -> KevyResult<()> {
         let mut g = match parts.get(1) {

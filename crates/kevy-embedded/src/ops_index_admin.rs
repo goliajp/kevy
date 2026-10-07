@@ -10,6 +10,11 @@ use crate::store::Store;
 impl Store {
     /// Summed segment stats (entries / bytes / coerce failures /
     /// unique-fence duplicates).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when no shard has a range or unique
+    /// index named `name`.
     pub fn idx_stats(&self, name: &[u8]) -> KevyResult<SegmentStats> {
         let mut sum = SegmentStats::default();
         self.for_each_segment(name, |seg| {

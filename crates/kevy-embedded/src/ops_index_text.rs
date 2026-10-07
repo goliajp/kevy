@@ -22,6 +22,18 @@ impl Store {
     /// `values` names hash fields stored per document with the type their
     /// bytes compare as — what `FILTER` reads. An index that never
     /// filters declares none.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::InvalidInput` for an empty `prefix` or no
+    /// `fields`;
+    /// `KevyError::Io` of kind `InvalidInput` when the declaration is refused
+    /// or an index with that name exists or the catalog is full;
+    /// `KevyError::InvalidInput` when the index memory floor would exceed the
+    /// tiering budget;
+    /// `KevyError::Closed` after `Store::shutdown`, `KevyError::ReadOnly` on
+    /// a replica, and `KevyError::Io` when recording the catalog change in
+    /// the AOF fails.
     pub fn idx_create_text(
         &self,
         name: &[u8],

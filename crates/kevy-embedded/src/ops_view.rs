@@ -101,6 +101,15 @@ pub type ViewPage = (Vec<(Vec<u8>, IndexValue)>, Option<(IndexValue, Vec<u8>)>);
 impl Store {
     /// Declare a view (typed tree; `via` is not supported embedded —
     /// read fields in-process). Builds synchronously.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when recording the changed catalog in the
+    /// AOF fails; `KevyError::InvalidInput` when the tree or `order_by` names
+    /// an index that is not declared; and `KevyError::Io` of kind
+    /// `InvalidInput` when the view catalog refuses the spec (a taken name, a
+    /// full catalog, or a tree too deep or too wide).
     pub fn view_create(
         &self,
         name: &[u8],
@@ -154,6 +163,12 @@ impl Store {
 
     /// Drop a view; `false` if absent. Refused on a replica and after
     /// [`Store::shutdown`], like every write.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when recording the changed catalog in the
+    /// AOF fails.
     pub fn view_drop(&self, name: &[u8]) -> KevyResult<bool> {
         self.catalog_change(|| {
             let mut g =
@@ -169,6 +184,10 @@ impl Store {
 
     /// Ordered page across shards (`after` resumes exclusively; DESC
     /// views page from the large end).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when no view named `name` is declared.
     pub fn view_query(
         &self,
         name: &[u8],
@@ -224,6 +243,10 @@ impl Store {
     }
 
     /// Summed member count across shards.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when no view named `name` is declared.
     pub fn view_count(&self, name: &[u8]) -> KevyResult<u64> {
         Ok(self.view_query(name, None, 100_000)?.0.len() as u64)
     }

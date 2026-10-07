@@ -192,6 +192,19 @@ impl ShardSegs {
 impl Store {
     /// `IDX.CREATE` equivalent. Builds synchronously; errors on
     /// duplicate name / cap / bad spec.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::InvalidInput` for an empty `prefix`;
+    /// `KevyError::Unsupported` for a text or vector kind in a build without
+    /// that feature;
+    /// `KevyError::Io` of kind `InvalidInput` when the declaration is refused
+    /// or an index with that name exists or the catalog is full;
+    /// `KevyError::InvalidInput` when the index memory floor would exceed the
+    /// tiering budget;
+    /// `KevyError::Closed` after `Store::shutdown`, `KevyError::ReadOnly` on
+    /// a replica, and `KevyError::Io` when recording the catalog change in
+    /// the AOF fails.
     pub fn idx_create(
         &self,
         name: &[u8],
@@ -241,6 +254,18 @@ impl Store {
 
     /// Declare an ANN index (KIND ann, TYPE vector). `params.m`
     /// / `params.ef` of 0 select the defaults (16 / 200).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::InvalidInput` when `params` has a zero dimension,
+    /// a distance above 2, or `m` of 1;
+    /// `KevyError::Io` of kind `InvalidInput` when the declaration is refused
+    /// or an index with that name exists or the catalog is full;
+    /// `KevyError::InvalidInput` when the index memory floor would exceed the
+    /// tiering budget;
+    /// `KevyError::Closed` after `Store::shutdown`, `KevyError::ReadOnly` on
+    /// a replica, and `KevyError::Io` when recording the catalog change in
+    /// the AOF fails.
     #[cfg(feature = "vector")]
     pub fn idx_create_ann(
         &self,
@@ -265,6 +290,12 @@ impl Store {
 
     /// `IDX.DROP` equivalent; `false` if absent. Refused on a replica
     /// and after [`Store::shutdown`], like every write.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after `Store::shutdown`, `KevyError::ReadOnly` on
+    /// a replica, and `KevyError::Io` when recording the catalog change in
+    /// the AOF fails.
     pub fn idx_drop(&self, name: &[u8]) -> KevyResult<bool> {
         self.catalog_change(|| Ok(self.drop_index(name)))
     }
@@ -297,6 +328,12 @@ impl Store {
     /// `total_len` and per-query-token `df` into one [`kevy_text::CorpusStats`]; the
     /// second scores every shard against it. Only the query's tokens'
     /// df is aggregated, not a whole-corpus table — the query narrows it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when there is no text index `name`,
+    /// `KevyError::InvalidInput` for a prefix query against a windowed index
+    /// with cold buckets, and `KevyError::Io` when a cold bucket is damaged.
     #[cfg(feature = "text")]
     pub fn idx_match(
         &self,
@@ -313,6 +350,18 @@ impl Store {
 
     /// Declare an aggregate index (KIND agg — write-time GROUP
     /// BY). `ty` must be numeric.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::InvalidInput` when `ty` is not numeric or
+    /// `group_by` is empty;
+    /// `KevyError::Io` of kind `InvalidInput` when the declaration is refused
+    /// or an index with that name exists or the catalog is full;
+    /// `KevyError::InvalidInput` when the index memory floor would exceed the
+    /// tiering budget;
+    /// `KevyError::Closed` after `Store::shutdown`, `KevyError::ReadOnly` on
+    /// a replica, and `KevyError::Io` when recording the catalog change in
+    /// the AOF fails.
     pub fn idx_create_agg(
         &self,
         name: &[u8],
@@ -332,6 +381,11 @@ impl Store {
     }
 
     /// One group's merged stats across shards.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when there is no aggregate index
+    /// `name`.
     pub fn idx_group(&self, name: &[u8], group: &[u8]) -> KevyResult<kevy_index::GroupStats> {
         let mut merged = kevy_index::GroupStats::default();
         let mut found = false;
@@ -351,6 +405,11 @@ impl Store {
     }
 
     /// Top groups merged + ranked across shards.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when there is no aggregate index
+    /// `name`.
     pub fn idx_groups(
         &self,
         name: &[u8],
@@ -390,6 +449,10 @@ impl Store {
 
     /// `KNN` — nearest neighbors merged ascending across shards.
     /// `ef` = query beam width (0 = engine default; recall knob).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when there is no vector index `name`.
     #[cfg(feature = "vector")]
     pub fn idx_knn(
         &self,

@@ -99,6 +99,14 @@ impl Store {
     /// `BLPOP` — block until one of `keys` has a head element (checked
     /// in argument order each round) or `timeout` passes (`None` =
     /// wait forever). Returns `(key, value)`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when a key in `keys` holds
+    /// something other than a list; also `KevyError::Closed` after
+    /// `Store::shutdown`, `KevyError::ReadOnly` on a replica, and
+    /// `KevyError::Io` when the AOF append of the pop fails. A timeout
+    /// is `Ok(None)`, not an error.
     pub fn blpop(
         &self,
         keys: &[&[u8]],
@@ -110,6 +118,14 @@ impl Store {
     }
 
     /// `BRPOP` — tail-end counterpart of [`Self::blpop`].
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when a key in `keys` holds
+    /// something other than a list; also `KevyError::Closed` after
+    /// `Store::shutdown`, `KevyError::ReadOnly` on a replica, and
+    /// `KevyError::Io` when the AOF append of the pop fails. A timeout
+    /// is `Ok(None)`, not an error.
     pub fn brpop(
         &self,
         keys: &[&[u8]],
@@ -122,6 +138,14 @@ impl Store {
 
     /// `BZPOPMIN` — block until one of `keys` has a zset member;
     /// returns `(key, member, score)`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when a key in `keys` holds
+    /// something other than a sorted set; also `KevyError::Closed` after
+    /// `Store::shutdown`, `KevyError::ReadOnly` on a replica, and
+    /// `KevyError::Io` when the AOF append of the pop fails. A timeout
+    /// is `Ok(None)`, not an error.
     pub fn bzpopmin(
         &self,
         keys: &[&[u8]],
@@ -143,6 +167,14 @@ impl Store {
     /// assert_eq!(hit, Some((b"z".to_vec(), b"hi".to_vec(), 2.0)));
     /// # Ok::<(), kevy_embedded::KevyError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when a key in `keys` holds
+    /// something other than a sorted set; also `KevyError::Closed` after
+    /// `Store::shutdown`, `KevyError::ReadOnly` on a replica, and
+    /// `KevyError::Io` when the AOF append of the pop fails. A timeout
+    /// is `Ok(None)`, not an error.
     pub fn bzpopmax(
         &self,
         keys: &[&[u8]],

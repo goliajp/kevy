@@ -29,6 +29,11 @@ impl AtomicAllShards<'_> {
     /// shard in `(value, key)` order.
     ///
     /// Sees the transaction's own writes; see the module note.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when no shard has a range or unique
+    /// index named `name`.
     pub fn idx_query(
         &mut self,
         name: &[u8],
@@ -48,6 +53,11 @@ impl AtomicAllShards<'_> {
 
     /// `IDX.COUNT name min max` without materialising keys — the cheap
     /// form of an existence check.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when no shard has a range or unique
+    /// index named `name`.
     pub fn idx_count(
         &mut self,
         name: &[u8],

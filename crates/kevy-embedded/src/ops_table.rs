@@ -38,6 +38,15 @@ impl Store {
     /// every compiled index synchronously. Atomic against catalog
     /// errors: names are dry-run against a catalog clone first, so a
     /// collision installs nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when recording the changed catalog in the
+    /// AOF fails; `KevyError::InvalidInput` when `spec` does not compile, a
+    /// table of that name exists, a compiled index name is taken, or the
+    /// index memory floor exceeds the tiering budget. A refused declaration
+    /// installs nothing.
     pub fn table_declare(&self, spec: TableSpec) -> KevyResult<()> {
         self.catalog_change(|| self.declare_table(spec))
     }
@@ -86,6 +95,12 @@ impl Store {
     /// no-op success and a changed spec is a named refusal carrying what
     /// changed — never a silent rebuild, because a rebuild is a full
     /// backfill and must be asked for by name ([`Self::table_replace`]).
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::table_declare`] when no table of that name
+    /// exists, and `KevyError::InvalidInput` naming what differs when one
+    /// with another declaration does.
     pub fn table_ensure(&self, spec: TableSpec) -> KevyResult<TableEnsure> {
         let existing = {
             let g = self.tables.catalog.read().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -109,6 +124,12 @@ impl Store {
     /// spec is compiled (and therefore validated) *before* the old
     /// table is dropped, so a bad replacement leaves the old one
     /// standing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::InvalidInput` when `spec` does not compile, which
+    /// leaves the old table standing; otherwise the errors of
+    /// [`Self::table_declare`].
     pub fn table_replace(&self, spec: TableSpec) -> KevyResult<()> {
         spec.compile().map_err(|e| KevyError::InvalidInput(e.to_string()))?;
         self.catalog_change(|| {
@@ -120,6 +141,12 @@ impl Store {
     /// `TABLE.DROP` equivalent — drops the table AND its compiled
     /// indexes; `false` if absent. Refused on a replica and after
     /// [`Store::shutdown`], like every write.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when recording the changed catalog in the
+    /// AOF fails.
     pub fn table_drop(&self, name: &[u8]) -> KevyResult<bool> {
         self.catalog_change(|| Ok(self.drop_table(name)))
     }
@@ -159,6 +186,10 @@ impl Store {
     /// recheck (the IDX.VERIFY discipline — composites re-derive their
     /// byte encoding) plus a bounded column-type spot check, both
     /// through the no-promote peek.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::table_verify_report`].
     #[deprecated(since = "4.1.0", note = "use `table_verify_report`, whose fields are named")]
     #[allow(deprecated)]
     pub fn table_verify(&self, name: &[u8]) -> KevyResult<TableVerifyReport> {
@@ -186,6 +217,10 @@ impl Store {
 
     /// `TABLE.VERIFY`, with every counter named and its time semantics
     /// documented on the field (see [`IndexVerify`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when no table named `name` is declared.
     pub fn table_verify_report(&self, name: &[u8]) -> KevyResult<TableVerify> {
         let spec = {
             let g = self.tables.catalog.read().unwrap_or_else(std::sync::PoisonError::into_inner);

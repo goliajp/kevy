@@ -133,6 +133,7 @@ mod ops_atomic_txn;
 mod ops_bitmap;
 mod ops_blocking;
 mod ops_bonus;
+mod ops_coll;
 #[cfg(all(feature = "replicate", not(target_arch = "wasm32")))]
 mod ops_feed;
 mod ops_hash_ttl;

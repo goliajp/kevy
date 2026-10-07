@@ -208,6 +208,17 @@ impl Store {
     /// [`Store::idx_create`] with declared stored `VALUES` columns, for
     /// the scalar kinds (the catalog refuses the declaration on kinds
     /// that carry no stored-value column).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::InvalidInput` for an empty `prefix`;
+    /// `KevyError::Io` of kind `InvalidInput` when the declaration is refused
+    /// or an index with that name exists or the catalog is full;
+    /// `KevyError::InvalidInput` when the index memory floor would exceed the
+    /// tiering budget;
+    /// `KevyError::Closed` after `Store::shutdown`, `KevyError::ReadOnly` on
+    /// a replica, and `KevyError::Io` when recording the catalog change in
+    /// the AOF fails.
     pub fn idx_create_with_values(
         &self,
         name: &[u8],
@@ -233,6 +244,14 @@ impl Store {
     /// union merges in the page's own order, `DISTINCT` re-collapses,
     /// `OFFSET` drains after the merge, facet counts sum by coerced
     /// identity. Only `FILTER` (with no other clause) is cursor-paged.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when there is no range or unique index
+    /// `name`; `KevyError::InvalidInput` when a clause names a field the
+    /// index does not store or a `FILTER` bound does not parse as its
+    /// field's type; and `KevyError::Io` when a cold segment of a windowed
+    /// index is damaged.
     pub fn idx_query_claused(
         &self,
         name: &[u8],
@@ -268,6 +287,14 @@ impl Store {
 
     /// [`Store::idx_count`] with `FILTER` applied — the total a
     /// claused query's pages would reach, materializing nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when there is no range or unique index
+    /// `name`; `KevyError::InvalidInput` when a clause names a field the
+    /// index does not store or a `FILTER` bound does not parse as its
+    /// field's type; and `KevyError::Io` when a cold segment of a windowed
+    /// index is damaged.
     pub fn idx_count_claused(
         &self,
         name: &[u8],

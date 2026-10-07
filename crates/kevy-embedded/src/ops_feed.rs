@@ -331,6 +331,11 @@ impl Store {
     /// assert_eq!(store.changes_tail()?.offset, 0);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `FeedError::Disabled` when the store was opened without a
+    /// change feed.
     pub fn changes_tail(&self) -> Result<FeedPosition, FeedError> {
         let feed = self.feed_handle().ok_or(FeedError::Disabled)?;
         let g = feed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

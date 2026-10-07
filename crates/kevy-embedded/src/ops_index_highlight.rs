@@ -18,6 +18,10 @@ impl Store {
     /// document frequency all come from the named fields alone — so
     /// naming a field the index does not declare is an error rather than
     /// an empty result that would look like a working query.
+    ///
+    /// # Errors
+    ///
+    /// The errors of `Store::idx_match_faceted`.
     pub fn idx_match_with(
         &self,
         name: &[u8],

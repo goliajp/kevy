@@ -41,46 +41,89 @@ impl AtomicCtx<'_> {
     }
 
     /// `GET key`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn get(&mut self, key: &[u8]) -> KevyResult<Option<Vec<u8>>> {
         self.all.get(key)
     }
 
     /// `INCR key` — by 1.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type,
+    /// `NotInteger` when its value is not a base-10 integer, and `Overflow`
+    /// when the result leaves the `i64` range.
     pub fn incr(&mut self, key: &[u8]) -> KevyResult<i64> {
         self.all.incr(key)
     }
 
     /// `INCRBY key delta`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type,
+    /// `NotInteger` when its value is not a base-10 integer, and `Overflow`
+    /// when the result leaves the `i64` range.
     pub fn incr_by(&mut self, key: &[u8], delta: i64) -> KevyResult<i64> {
         self.all.incr_by(key, delta)
     }
 
     /// `HSET key field value`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn hset(&mut self, key: &[u8], pairs: &[(&[u8], &[u8])]) -> KevyResult<usize> {
         self.all.hset(key, pairs)
     }
 
     /// `HGET key field`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn hget(&mut self, key: &[u8], field: &[u8]) -> KevyResult<Option<Vec<u8>>> {
         self.all.hget(key, field)
     }
 
     /// `HINCRBY key field delta`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type,
+    /// `NotInteger` when the field's value is not a base-10 integer, and
+    /// `Overflow` when the result leaves the `i64` range.
     pub fn hincrby(&mut self, key: &[u8], field: &[u8], delta: i64) -> KevyResult<i64> {
         self.all.hincrby(key, field, delta)
     }
 
     /// `ZADD key score member`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn zadd(&mut self, key: &[u8], pairs: &[(f64, &[u8])]) -> KevyResult<usize> {
         self.all.zadd(key, pairs)
     }
 
     /// `ZINCRBY key delta member`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type,
+    /// and `ScoreIsNan` when the new score would not be a number.
     pub fn zincrby(&mut self, key: &[u8], delta: f64, member: &[u8]) -> KevyResult<f64> {
         self.all.zincrby(key, delta, member)
     }
 
     /// `ZSCORE key member`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn zscore(&mut self, key: &[u8], member: &[u8]) -> KevyResult<Option<f64>> {
         self.all.zscore(key, member)
     }
@@ -96,58 +139,104 @@ impl AtomicCtx<'_> {
     }
 
     /// `HDEL key field [field ...]`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn hdel(&mut self, key: &[u8], fields: &[&[u8]]) -> KevyResult<usize> {
         self.all.hdel(key, fields)
     }
 
     /// `HGETALL key` — `(field, value)` pairs; reads see the
     /// closure's own prior writes.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn hgetall(&mut self, key: &[u8]) -> KevyResult<Vec<(Vec<u8>, Vec<u8>)>> {
         self.all.hgetall(key)
     }
 
     /// `HMGET key field [field ...]` — `None` per absent field.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn hmget(&mut self, key: &[u8], fields: &[&[u8]]) -> KevyResult<Vec<Option<Vec<u8>>>> {
         self.all.hmget(key, fields)
     }
 
     /// `HEXISTS key field`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn hexists(&mut self, key: &[u8], field: &[u8]) -> KevyResult<bool> {
         self.all.hexists(key, field)
     }
 
     /// `SADD key member [member ...]`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn sadd(&mut self, key: &[u8], members: &[&[u8]]) -> KevyResult<usize> {
         self.all.sadd(key, members)
     }
 
     /// `SREM key member [member ...]`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn srem(&mut self, key: &[u8], members: &[&[u8]]) -> KevyResult<usize> {
         self.all.srem(key, members)
     }
 
     /// `LPUSH key value [value ...]` — returns the new list length.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn lpush(&mut self, key: &[u8], values: &[&[u8]]) -> KevyResult<usize> {
         self.all.lpush(key, values)
     }
 
     /// `RPUSH key value [value ...]` — returns the new list length.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn rpush(&mut self, key: &[u8], values: &[&[u8]]) -> KevyResult<usize> {
         self.all.rpush(key, values)
     }
 
     /// `ZREM key member [member ...]`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn zrem(&mut self, key: &[u8], members: &[&[u8]]) -> KevyResult<usize> {
         self.all.zrem(key, members)
     }
 
     /// `ZCARD key` — member count; 0 when absent.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn zcard(&mut self, key: &[u8]) -> KevyResult<usize> {
         self.all.zcard(key)
     }
 
     /// Flags-aware `ZADD`. AOF logs the applied pairs as plain
     /// `ZADD` — the effect, never the condition (deterministic replay).
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type,
+    /// and `ScoreIsNan` when an `INCR` would leave a score that is not a
+    /// number.
     pub fn zadd_flags(
         &mut self,
         key: &[u8],
@@ -158,31 +247,55 @@ impl AtomicCtx<'_> {
     }
 
     /// `SMEMBERS key`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn smembers(&mut self, key: &[u8]) -> KevyResult<Vec<Vec<u8>>> {
         self.all.smembers(key)
     }
 
     /// `SISMEMBER key member`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn sismember(&mut self, key: &[u8], member: &[u8]) -> KevyResult<bool> {
         self.all.sismember(key, member)
     }
 
     /// `LRANGE key start stop` (inclusive, negatives count from the end).
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn lrange(&mut self, key: &[u8], start: i64, stop: i64) -> KevyResult<Vec<Vec<u8>>> {
         self.all.lrange(key, start, stop)
     }
 
     /// `LLEN key`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn llen(&mut self, key: &[u8]) -> KevyResult<usize> {
         self.all.llen(key)
     }
 
     /// `SCARD key`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn scard(&mut self, key: &[u8]) -> KevyResult<usize> {
         self.all.scard(key)
     }
 
     /// `ZRANGEBYSCORE key min max` — `(member, score)` in score order.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn zrangebyscore(
         &mut self,
         key: &[u8],

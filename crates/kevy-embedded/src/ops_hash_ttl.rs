@@ -15,6 +15,13 @@ use crate::store::{Store, commit_write, store_err};
 impl Store {
     /// `HEXPIRE` — set a relative per-field TTL. One Redis code per
     /// field (`-2` missing, `0` condition failed, `1` set, `2` deleted).
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type;
+    /// also
+    /// `KevyError::Closed` after `Store::shutdown`, `KevyError::ReadOnly` on
+    /// a replica, and `KevyError::Io` when the AOF append fails.
     pub fn hexpire(
         &self,
         key: &[u8],
@@ -31,6 +38,13 @@ impl Store {
 
     /// `HPEXPIREAT` — absolute unix-ms per-field deadline (the
     /// canonical form; also what the AOF carries).
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type;
+    /// also
+    /// `KevyError::Closed` after `Store::shutdown`, `KevyError::ReadOnly` on
+    /// a replica, and `KevyError::Io` when the AOF append fails.
     pub fn hpexpire_at(
         &self,
         key: &[u8],
@@ -81,6 +95,10 @@ impl Store {
     ///
     /// Rounded to the nearest second, as the wire verb and Redis both do. For
     /// the unrounded value use [`Self::hpttl`].
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn httl(&self, key: &[u8], fields: &[&[u8]]) -> KevyResult<Vec<i64>> {
         Ok(self
             .hpttl(key, fields)?
@@ -91,6 +109,10 @@ impl Store {
 
     /// `HPTTL` — remaining **milliseconds** per field (`-2` missing, `-1` no
     /// TTL).
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn hpttl(&self, key: &[u8], fields: &[&[u8]]) -> KevyResult<Vec<i64>> {
         let mut g = self.wshard(key);
         g.store.hpttl(key, fields).map_err(store_err)
@@ -98,6 +120,13 @@ impl Store {
 
     /// `HPERSIST` — clear per-field TTLs (`-2` missing, `-1` had no
     /// TTL, `1` cleared).
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type;
+    /// also
+    /// `KevyError::Closed` after `Store::shutdown`, `KevyError::ReadOnly` on
+    /// a replica, and `KevyError::Io` when the AOF append fails.
     pub fn hpersist(&self, key: &[u8], fields: &[&[u8]]) -> KevyResult<Vec<HExpireCode>> {
         ensure_writable(self)?;
         let mut g = self.wshard(key);

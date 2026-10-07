@@ -91,6 +91,10 @@ impl<'a> AtomicAllShards<'a> {
     }
 
     /// `GET key`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn get(&mut self, key: &[u8]) -> KevyResult<Option<Vec<u8>>> {
         let i = self.idx(key);
         self.guards[i]
@@ -101,6 +105,12 @@ impl<'a> AtomicAllShards<'a> {
     }
 
     /// `INCR key`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type,
+    /// `NotInteger` when its value is not a base-10 integer, and `Overflow`
+    /// when the result leaves the `i64` range.
     pub fn incr(&mut self, key: &[u8]) -> KevyResult<i64> {
         self.snap(key);
         let i = self.idx(key);
@@ -110,6 +120,12 @@ impl<'a> AtomicAllShards<'a> {
     }
 
     /// `INCRBY key delta`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type,
+    /// `NotInteger` when its value is not a base-10 integer, and `Overflow`
+    /// when the result leaves the `i64` range.
     pub fn incr_by(&mut self, key: &[u8], delta: i64) -> KevyResult<i64> {
         self.snap(key);
         let i = self.idx(key);
@@ -123,6 +139,10 @@ impl<'a> AtomicAllShards<'a> {
 
     /// `HSET key field value [field value ...]`. Returns count newly
     /// added (existing fields are overwritten but not counted).
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn hset(&mut self, key: &[u8], pairs: &[(&[u8], &[u8])]) -> KevyResult<usize> {
         self.snap(key);
         let i = self.idx(key);
@@ -138,13 +158,13 @@ impl<'a> AtomicAllShards<'a> {
         Ok(n)
     }
 
-    /// `HGET key field` — `None` when the key or field is absent.
-    pub fn hget(&mut self, key: &[u8], field: &[u8]) -> KevyResult<Option<Vec<u8>>> {
-        let i = self.idx(key);
-        Ok(self.guards[i].store.hget(key, field).map_err(store_err)?.map(<[u8]>::to_vec))
-    }
-
     /// `HINCRBY key field delta` — returns the field's new value.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type,
+    /// `NotInteger` when the field's value is not a base-10 integer, and
+    /// `Overflow` when the result leaves the `i64` range.
     pub fn hincrby(&mut self, key: &[u8], field: &[u8], delta: i64) -> KevyResult<i64> {
         self.snap(key);
         let i = self.idx(key);
@@ -158,6 +178,10 @@ impl<'a> AtomicAllShards<'a> {
 
     /// `ZADD key score member [score member ...]`. Returns count newly
     /// added (score updates of existing members are not counted).
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn zadd(&mut self, key: &[u8], pairs: &[(f64, &[u8])]) -> KevyResult<usize> {
         self.snap(key);
         let i = self.idx(key);
@@ -176,6 +200,11 @@ impl<'a> AtomicAllShards<'a> {
     }
 
     /// `ZINCRBY key delta member` — returns the member's new score.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type,
+    /// and `ScoreIsNan` when the new score would not be a number.
     pub fn zincrby(&mut self, key: &[u8], delta: f64, member: &[u8]) -> KevyResult<f64> {
         self.snap(key);
         let i = self.idx(key);
@@ -183,12 +212,6 @@ impl<'a> AtomicAllShards<'a> {
         let s = format!("{delta}");
         self.log_arg(i, &[b"ZINCRBY", key, s.as_bytes(), member]);
         Ok(n)
-    }
-
-    /// `ZSCORE key member` (parity with [`super::ops_atomic::AtomicCtx`]).
-    pub fn zscore(&mut self, key: &[u8], member: &[u8]) -> KevyResult<Option<f64>> {
-        let i = self.idx(key);
-        self.guards[i].store.zscore(key, member).map_err(store_err)
     }
 
     // ---- keyspace ops (Pipeline write parity) ----------------------
@@ -223,6 +246,10 @@ impl<'a> AtomicAllShards<'a> {
     // ---- hash ops --------------------------------------------------
 
     /// `HDEL key field [field ...]`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn hdel(&mut self, key: &[u8], fields: &[&[u8]]) -> KevyResult<usize> {
         self.snap(key);
         let i = self.idx(key);
@@ -237,33 +264,13 @@ impl<'a> AtomicAllShards<'a> {
         Ok(removed)
     }
 
-    /// `HGETALL key` — `(field, value)` pairs.
-    pub fn hgetall(&mut self, key: &[u8]) -> KevyResult<Vec<(Vec<u8>, Vec<u8>)>> {
-        let i = self.idx(key);
-        let flat = self.guards[i].store.hgetall(key).map_err(store_err)?;
-        let mut out = Vec::with_capacity(flat.len() / 2);
-        let mut it = flat.into_iter();
-        while let (Some(f), Some(v)) = (it.next(), it.next()) {
-            out.push((f, v));
-        }
-        Ok(out)
-    }
-
-    /// `HMGET key field [field ...]` — `None` per absent field.
-    pub fn hmget(&mut self, key: &[u8], fields: &[&[u8]]) -> KevyResult<Vec<Option<Vec<u8>>>> {
-        let i = self.idx(key);
-        self.guards[i].store.hmget(key, fields).map_err(store_err)
-    }
-
-    /// `HEXISTS key field`.
-    pub fn hexists(&mut self, key: &[u8], field: &[u8]) -> KevyResult<bool> {
-        let i = self.idx(key);
-        self.guards[i].store.hexists(key, field).map_err(store_err)
-    }
-
     // ---- set ops ---------------------------------------------------
 
     /// `SADD key member [member ...]`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn sadd(&mut self, key: &[u8], members: &[&[u8]]) -> KevyResult<usize> {
         self.snap(key);
         let i = self.idx(key);
@@ -279,6 +286,10 @@ impl<'a> AtomicAllShards<'a> {
     }
 
     /// `SREM key member [member ...]`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn srem(&mut self, key: &[u8], members: &[&[u8]]) -> KevyResult<usize> {
         self.snap(key);
         let i = self.idx(key);
@@ -296,6 +307,10 @@ impl<'a> AtomicAllShards<'a> {
     // ---- list ops --------------------------------------------------
 
     /// `LPUSH key value [value ...]` — returns the new list length.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn lpush(&mut self, key: &[u8], values: &[&[u8]]) -> KevyResult<usize> {
         self.snap(key);
         let i = self.idx(key);
@@ -309,6 +324,10 @@ impl<'a> AtomicAllShards<'a> {
     }
 
     /// `RPUSH key value [value ...]` — returns the new list length.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn rpush(&mut self, key: &[u8], values: &[&[u8]]) -> KevyResult<usize> {
         self.snap(key);
         let i = self.idx(key);
@@ -324,6 +343,10 @@ impl<'a> AtomicAllShards<'a> {
     // ---- zset ops --------------------------------------------------
 
     /// `ZREM key member [member ...]`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type.
     pub fn zrem(&mut self, key: &[u8], members: &[&[u8]]) -> KevyResult<usize> {
         self.snap(key);
         let i = self.idx(key);
@@ -338,14 +361,14 @@ impl<'a> AtomicAllShards<'a> {
         Ok(removed)
     }
 
-    /// `ZCARD key` — member count; 0 when absent.
-    pub fn zcard(&mut self, key: &[u8]) -> KevyResult<usize> {
-        let i = self.idx(key);
-        self.guards[i].store.zcard(key).map_err(store_err)
-    }
-
     /// Flags-aware `ZADD`. AOF logs the applied pairs as plain
     /// `ZADD` — the effect, never the condition (deterministic replay).
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when `key` holds another type,
+    /// and `ScoreIsNan` when an `INCR` would leave a score that is not a
+    /// number.
     pub fn zadd_flags(
         &mut self,
         key: &[u8],
@@ -384,6 +407,13 @@ impl Store {
     /// Cost: blocks every other writer + reader on this Store for
     /// the closure body. Use it for invariants that span shards or
     /// need an index read.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after `Store::shutdown` and
+    /// `KevyError::ReadOnly` on a replica, before `body` runs; the error
+    /// `body` returns, after its writes are rolled back; and `KevyError::Io`
+    /// when the AOF append at commit fails.
     pub fn atomic_all_shards<R>(
         &self,
         body: impl FnOnce(&mut AtomicAllShards<'_>) -> KevyResult<R>,

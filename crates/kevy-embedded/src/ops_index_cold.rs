@@ -13,6 +13,12 @@ impl Store {
     /// in `(value, key)` order — including any cold segments a
     /// windowed index has slid out. `cursor = None` starts; the
     /// returned cursor resumes exclusively.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when no shard has a range or unique
+    /// index named `name`, and `KevyError::Io` when a cold segment of a
+    /// windowed index is damaged.
     pub fn idx_query(
         &self,
         name: &[u8],
@@ -68,6 +74,12 @@ impl Store {
     }
 
     /// Count without materializing keys — hot tree plus cold segments.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when no shard has a range or unique
+    /// index named `name`, and `KevyError::Io` when a cold segment of a
+    /// windowed index is damaged.
     pub fn idx_count(&self, name: &[u8], min: &IndexValue, max: &IndexValue) -> KevyResult<u64> {
         let r = self.idx_count_gather(name, min, max);
         self.observe_noindex(name, kevy_index::AdviseShape::Range, &r);

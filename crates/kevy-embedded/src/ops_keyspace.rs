@@ -37,6 +37,11 @@ impl Store {
     /// assert_eq!(s.hget(b"b", b"f")?.as_deref(), Some(&b"v"[..]));
     /// # Ok::<(), kevy_embedded::KevyError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when the AOF append fails.
     pub fn copy(&self, src: &[u8], dst: &[u8], mode: CopyMode) -> KevyResult<bool> {
         ensure_writable(self)?;
         // the source's lock is released before the destination's is
@@ -99,6 +104,10 @@ impl Store {
     /// this is the async (non-blocking) variant; kevy is in-process
     /// so the sync `del` IS the unblocking semantic. Returns count
     /// actually removed.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::del`].
     pub fn unlink(&self, keys: &[&[u8]]) -> KevyResult<usize> {
         self.del(keys)
     }
@@ -106,6 +115,10 @@ impl Store {
     /// `TOUCH key [key ...]` — count keys that exist. Side effect:
     /// the existence check refreshes LRU/LFU bookkeeping on the
     /// touched shards, matching Redis semantics.
+    ///
+    /// # Errors
+    ///
+    /// Never returns an error.
     pub fn touch(&self, keys: &[&[u8]]) -> KevyResult<usize> {
         self.exists(keys)
     }

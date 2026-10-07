@@ -46,6 +46,10 @@ impl Store {
     /// assert_eq!((f.rows, f.not_written_since, f.unstamped), (1, 0, 0));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when no table named `name` is declared.
     pub fn table_freshness(&self, name: &[u8], since_ms: u64) -> KevyResult<RowFreshness> {
         let prefix = {
             let g = self.tables.catalog.read().unwrap_or_else(std::sync::PoisonError::into_inner);

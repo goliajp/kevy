@@ -63,6 +63,11 @@ impl Store {
     ///
     /// Cost: one `fdatasync` per dirty shard; a no-op on clean shards.
     /// Under `appendfsync = always` it is a no-op (already durable).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Io` when writing out a shard's buffer or its
+    /// `fdatasync` fails; shards synced before it stay synced.
     pub fn fsync_aof(&self) -> KevyResult<()> {
         for shard in self.shards.iter() {
             let mut g = lock_write(shard);
@@ -77,6 +82,12 @@ impl Store {
     /// Synchronous (despite the RESP name). Returns the summed stats
     /// (`None` if persistence is off / no shard rewrote). Shards mid
     /// rewrite are skipped. Emits [`KevyMetric::Rewrite`] per shard.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Io` when a shard's rewrite fails to start, write
+    /// and sync its new log, or swap it in; that shard keeps its old log, and
+    /// shards rewritten before it keep their new ones.
     pub fn rewrite_aof(&self) -> KevyResult<Option<RewriteStats>> {
         let mut agg: Option<RewriteStats> = None;
         for shard in self.shards.iter() {
@@ -218,6 +229,11 @@ impl Store {
 
     /// Snapshot every shard to its `dump-{i}.rdb`, atomically. `Ok(false)`
     /// when persistence is disabled.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Io` when writing a shard's snapshot or resetting
+    /// its log fails; shards saved before it keep their new snapshots.
     pub fn save_snapshot(&self) -> KevyResult<bool> {
         let Some(dir) = self.config.data_dir.as_ref() else {
             return Ok(false);

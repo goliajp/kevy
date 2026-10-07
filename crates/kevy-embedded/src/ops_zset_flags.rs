@@ -31,6 +31,12 @@ impl Store {
     /// assert_eq!(s.zscore(b"z", b"m")?, Some(5.0), "GT keeps the larger score");
     /// # Ok::<(), kevy_embedded::KevyError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, `KevyError::Store(WrongType)` when `key` holds another type,
+    /// and `KevyError::Io` when the AOF append fails.
     pub fn zadd_flags(
         &self,
         key: &[u8],
@@ -57,6 +63,14 @@ impl Store {
 
     /// `ZADD … INCR` — a conditional `ZINCRBY`; `None` when the flags
     /// veto the operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, `KevyError::Store(WrongType)` when `key` holds another type,
+    /// and `KevyError::Io` when the AOF append fails;
+    /// `KevyError::Store(ScoreIsNan)` when the new score would not be a
+    /// number, with nothing written.
     pub fn zadd_incr(
         &self,
         key: &[u8],

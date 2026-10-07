@@ -197,6 +197,12 @@ impl<'a> Pipeline<'a> {
     /// per-shard write lock — other writers see intermediate states
     /// between ops; for transactional semantics use [`Store::atomic`]
     /// instead. AOF appends batch into one fsync per shard.
+    ///
+    /// # Errors
+    ///
+    /// Stops at the first queued op that fails and returns its error, the
+    /// error the matching [`Store`] method returns for it. The ops before it
+    /// stay applied; the ops after it are not run.
     pub fn commit(mut self) -> KevyResult<()> {
         let ops = std::mem::take(&mut self.ops);
         for op in ops {
