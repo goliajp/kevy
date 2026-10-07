@@ -70,6 +70,13 @@ impl SecureUrl {
     /// assert!(SecureUrl::parse("kevys://h:1?server_key=abc").is_err()); // short key
     /// assert!(SecureUrl::parse(&format!("kevys://h:1?server_key={}&x=1", "ab".repeat(32))).is_err());
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidInput` when `url` does not start with `kevys://`, its
+    /// host, port or `/db` path is invalid, a parameter is unknown,
+    /// `server_key` is missing or is not 64 hex characters; and `Unsupported`
+    /// for a `user:pass@` part.
     pub fn parse(url: &str) -> io::Result<SecureUrl> {
         let invalid = |m: String| io::Error::new(io::ErrorKind::InvalidInput, m);
         let rest = url
@@ -112,6 +119,11 @@ impl SecureUrl {
 /// # std::fs::remove_file(&path)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from reading `path`, and `InvalidInput` when its
+/// trimmed content is not 64 hex characters.
 pub fn load_client_key(path: &Path) -> io::Result<Keypair> {
     let text = std::fs::read_to_string(path)?;
     Ok(Keypair::from_secret(key_from_hex(&text)?))
