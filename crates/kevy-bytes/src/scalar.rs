@@ -103,6 +103,12 @@ impl Scalar {
     /// assert_eq!(kevy_bytes::Scalar::bytes(&[b'x'; 15]).heap_bytes(), 0);
     /// assert_eq!(kevy_bytes::Scalar::bytes(&[b'x'; 16]).heap_bytes(), 16);
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if `b` is 2^56 bytes or longer, which does not fit the length
+    /// field. No allocation that large can exist, so a slice passed in never
+    /// reaches it in practice.
     pub fn bytes(b: &[u8]) -> Scalar {
         if b.len() <= INLINE_MAX {
             let mut data = [0u8; INLINE_MAX];
