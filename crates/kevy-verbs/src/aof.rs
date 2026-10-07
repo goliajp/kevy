@@ -62,6 +62,46 @@ pub fn deadline_frame(store: &Store, key: &[u8]) -> Option<Argv> {
     Some(f)
 }
 
+/// A string write recorded in forms every kevy release reads: `SET key
+/// value`, then `PEXPIREAT key <unix-ms>` when the key holds a deadline
+/// after the write; `DEL key` when the write left no key. Run it right
+/// after the write. Newer `SET` options (`KEEPTTL`, `GET`, the value
+/// conditions, the absolute deadlines), `INCREX` and `MSETEX` record
+/// through it, so an older release replaying the log, or replicating
+/// from this one, applies them.
+pub(crate) fn string_written(store: &Store, key: &[u8], value: &[u8]) -> Vec<Vec<Vec<u8>>> {
+    let set = vec![b"SET".to_vec(), key.to_vec(), value.to_vec()];
+    match store.deadline_unix_ms(key) {
+        Some(at) => vec![set, deadline_words(key, at)],
+        None if store.is_live(key) => vec![set],
+        None => vec![vec![b"DEL".to_vec(), key.to_vec()]],
+    }
+}
+
+/// A deadline change recorded in forms every kevy release reads:
+/// `PEXPIREAT key <unix-ms>`, `PERSIST key` when the key has none, or
+/// `DEL key` when the change left no key.
+pub(crate) fn deadline_written(store: &Store, key: &[u8]) -> Vec<Vec<u8>> {
+    match store.deadline_unix_ms(key) {
+        Some(at) => deadline_words(key, at),
+        None if store.is_live(key) => vec![b"PERSIST".to_vec(), key.to_vec()],
+        None => vec![b"DEL".to_vec(), key.to_vec()],
+    }
+}
+
+fn deadline_words(key: &[u8], at: u64) -> Vec<Vec<u8>> {
+    vec![b"PEXPIREAT".to_vec(), key.to_vec(), at.to_string().into_bytes()]
+}
+
+/// The effect a list of records makes: one record, or several applied
+/// together.
+pub(crate) fn records(mut frames: Vec<Vec<Vec<u8>>>) -> crate::Effect {
+    match frames.len() {
+        1 => crate::Effect::Record(frames.remove(0)),
+        _ => crate::Effect::Records(frames),
+    }
+}
+
 /// The frames that must follow the record of `args`, run against
 /// `store` just now: the absolute deadlines a relative-TTL write set.
 /// Empty for every other write.

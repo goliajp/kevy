@@ -77,7 +77,7 @@ pub(crate) fn increx<A: ArgvView + ?Sized>(
         }),
     };
     match done {
-        Ok((value, write)) => record(key, value, write),
+        Ok((value, write)) => record(store, key, &value, write),
         Err(e) => {
             store_err(out, e);
             Effect::Unchanged
@@ -190,17 +190,11 @@ fn ttl(o: &Opts<'_>) -> Result<IncrexTtl, String> {
 }
 
 /// What the call is recorded as.
-fn record(key: &[u8], value: Vec<u8>, write: IncrexWrite) -> Effect {
-    let set = |tail: &[&[u8]]| {
-        let mut r = vec![b"SET".to_vec(), key.to_vec(), value.clone()];
-        r.extend(tail.iter().map(|t| t.to_vec()));
-        Effect::Record(r)
-    };
+fn record(store: &Store, key: &[u8], value: &[u8], write: IncrexWrite) -> Effect {
     match write {
-        IncrexWrite::Refused => Effect::Unchanged,
-        IncrexWrite::Kept => set(&[b"KEEPTTL"]),
-        IncrexWrite::Cleared => set(&[]),
-        IncrexWrite::Set(at) => set(&[b"PXAT", at.to_string().as_bytes()]),
+        IncrexWrite::Kept | IncrexWrite::Cleared | IncrexWrite::Set(_) => {
+            crate::aof::records(crate::aof::string_written(store, key, value))
+        }
         IncrexWrite::Deleted => Effect::Record(vec![b"DEL".to_vec(), key.to_vec()]),
         _ => Effect::Unchanged,
     }

@@ -255,7 +255,7 @@ fn tier1_set<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8
         if store.precheck_for_write().is_err() && !crate::cmd_lua_call::script_allows_oom(store) {
             encode_error(out, oom_reply(store));
             if kevy_rt::propagation::notify_wanted() {
-                crate::notify_policy::note(b"SET", args, &Effect::Unchanged, b"-", store);
+                crate::notify_policy::note(b"SET", args, &Effect::Unchanged, b"-", store, None);
             }
             return;
         }
@@ -266,7 +266,7 @@ fn tier1_set<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8
         kevy_verbs::cmd::set(store, args, out)
     };
     if kevy_rt::propagation::notify_wanted() {
-        crate::notify_policy::note(b"SET", args, &effect, &out[start..], store);
+        crate::notify_policy::note(b"SET", args, &effect, &out[start..], store, None);
     }
     // Tiering's demotion twin: internally gated on `tier.is_some()`.
     store.try_demote_after_write();
@@ -290,11 +290,16 @@ fn exec_shared<A: ArgvView + ?Sized>(
     out: &mut Vec<u8>,
 ) -> bool {
     let start = out.len();
+    // INCREX's events turn on the deadline the key had before it
+    let deadline_before = match (kevy_rt::propagation::notify_wanted(), cmd) {
+        (true, b"INCREX") => args.get(1).and_then(|k| store.deadline_unix_ms(k)),
+        _ => None,
+    };
     let effect = kevy_verbs::exec(store, cmd, args, out);
     if kevy_rt::propagation::notify_wanted()
         && let Some(e) = &effect
     {
-        crate::notify_policy::note(cmd, args, e, &out[start..], store);
+        crate::notify_policy::note(cmd, args, e, &out[start..], store, deadline_before);
     }
     match effect {
         None => false,

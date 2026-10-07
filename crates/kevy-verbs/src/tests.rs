@@ -253,16 +253,20 @@ fn zadd_and_set_options_match_in_any_case() {
     assert!(run(&mut s, "SET k v bogus").1.starts_with(b"-ERR syntax"));
 }
 
-/// `INCREX` is recorded as a `SET` (or `DEL`) that, replayed on the state
-/// it started from, leaves the same value and deadline.
+/// `INCREX` is recorded as a `SET` and the `PEXPIREAT` of the deadline the
+/// key holds (or a `DEL`), forms every release reads, that, replayed on the
+/// state it started from, leave the same value and deadline.
 #[test]
 fn increx_is_recorded_as_the_set_it_amounts_to() {
-    let cases: &[(&str, Option<&str>)] = &[
-        ("INCREX k BYINT 2", Some("SET k 7 KEEPTTL")),
-        ("INCREX k BYINT 2 EX 50 ENX", Some("SET k 7 KEEPTTL")),
-        ("INCREX k BYINT 2 PERSIST", Some("SET k 7")),
-        ("INCREX k BYFLOAT 0.5 PXAT 99999999999999", Some("SET k 5.5 PXAT 99999999999999")),
-        ("INCREX k BYINT 2 PXAT 1", Some("DEL k")),
+    let cases: &[(&str, Option<&[&str]>)] = &[
+        ("INCREX k BYINT 2", Some(&["SET k 7", "PEXPIREAT k 99999999999000"])),
+        ("INCREX k BYINT 2 EX 50 ENX", Some(&["SET k 7", "PEXPIREAT k 99999999999000"])),
+        ("INCREX k BYINT 2 PERSIST", Some(&["SET k 7"])),
+        (
+            "INCREX k BYFLOAT 0.5 PXAT 99999999999999",
+            Some(&["SET k 5.5", "PEXPIREAT k 99999999999999"]),
+        ),
+        ("INCREX k BYINT 2 PXAT 1", Some(&["DEL k"])),
         ("INCREX k BYINT 2 UBOUND 6 EX 50", None),
     ];
     for &(cmd, want) in cases {
@@ -273,15 +277,20 @@ fn increx_is_recorded_as_the_set_it_amounts_to() {
         };
         let (mut live, mut replayed) = (start(), start());
         let (effect, _) = run(&mut live, cmd);
-        match (effect, want) {
-            (Some(Effect::Record(r)), Some(w)) => {
-                let w: Vec<Vec<u8>> = w.split(' ').map(|a| a.as_bytes().to_vec()).collect();
-                assert_eq!(r, w, "{cmd}");
-                let line = String::from_utf8(r.join(&b' ')).unwrap();
-                run(&mut replayed, &line);
+        let frames = match (effect, want) {
+            (Some(Effect::Record(r)), Some(_)) => vec![r],
+            (Some(Effect::Records(f)), Some(_)) => f,
+            (effect, None) => {
+                assert_eq!(effect, Some(Effect::Unchanged), "{cmd}");
+                Vec::new()
             }
-            (effect, None) => assert_eq!(effect, Some(Effect::Unchanged), "{cmd}"),
             (effect, _) => panic!("{cmd}: {effect:?}"),
+        };
+        let lines: Vec<String> =
+            frames.iter().map(|f| String::from_utf8(f.join(&b' ')).unwrap()).collect();
+        assert_eq!(lines, want.unwrap_or(&[]), "{cmd}");
+        for line in &lines {
+            run(&mut replayed, line);
         }
         assert_eq!(live.get(b"k").unwrap(), replayed.get(b"k").unwrap(), "{cmd}");
         // each store reads the clock to turn its deadline back into unix time
@@ -501,4 +510,43 @@ fn offsets_past_a_strings_limit_are_refused_as_redis_refuses_them() {
     assert_eq!(run(&mut s, "SETRANGE k 536870912 x").1, big);
     assert_eq!(run(&mut s, "SETRANGE k 536870912 ").1, b":0\r\n".to_vec());
     assert_eq!(run(&mut s, "EXISTS k").1, b":0\r\n".to_vec());
+}
+
+/// Write forms that came after 7.0 are recorded only as a bare `SET`,
+/// `PEXPIREAT`, `PERSIST`, `DEL` or `MSET`, which every older release
+/// replays: one replaying this log, or replicating from it, keeps them.
+#[test]
+fn newer_write_forms_are_recorded_in_forms_older_releases_read() {
+    let older = |f: &Vec<Vec<u8>>| match f[0].as_slice() {
+        b"SET" | b"PEXPIREAT" => f.len() == 3,
+        b"PERSIST" | b"DEL" => f.len() == 2,
+        b"MSET" => f.len() % 2 == 1,
+        _ => false,
+    };
+    let mut s = Store::new();
+    run(&mut s, "SET a v EX 1000");
+    for cmd in [
+        "SET a v KEEPTTL",
+        "SET a w IFEQ v",
+        "SET a x IFNE q",
+        "SET a y GET",
+        "SET a z EXAT 4102444800",
+        "SET a z PXAT 4102444800000",
+        "GETEX a PERSIST",
+        "GETEX a EXAT 4102444800",
+        "GETEX a PX 100000",
+        "INCREX n BYINT 1",
+        "INCREX n BYINT 1 EX 100",
+        "INCREX n BYFLOAT 1.5 PERSIST",
+        "MSETEX 2 m1 v m2 w EX 100",
+        "MSETEX 1 m1 x KEEPTTL",
+        "MSETEX 1 m3 x",
+    ] {
+        let frames = match run(&mut s, cmd).0 {
+            Some(Effect::Record(f)) => vec![f],
+            Some(Effect::Records(f)) => f,
+            other => panic!("{cmd}: {other:?}"),
+        };
+        assert!(frames.iter().all(older), "{cmd}: {frames:?}");
+    }
 }

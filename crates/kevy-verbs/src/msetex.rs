@@ -1,8 +1,8 @@
 //! `MSETEX numkeys key value [key value …] [NX | XX] [EX s | PX ms |
 //! EXAT ts | PXAT ms-ts | KEEPTTL]`: several string keys written with one
 //! deadline, all of them or — when `NX` / `XX` does not hold for every
-//! key — none. Recorded as the `MSET`, or one `SET … PXAT` / `SET …
-//! KEEPTTL` per key, that every reader of the log already takes; a
+//! key — none. Recorded as the `MSET`, or per key a `SET` followed by the
+//! `PEXPIREAT` of the deadline it holds, forms every kevy release reads; a
 //! relative deadline is made absolute once, so every key gets the same.
 
 use core::ops::Range;
@@ -155,25 +155,22 @@ fn options<A: ArgvView + ?Sized>(args: &A, from: usize) -> Result<(MsetCond, Ttl
 }
 
 /// Write `pairs` as `ttl` says, and the frames that record it: one `MSET`
-/// for keys that lose their deadlines, else one `SET` per key. The caller
-/// has judged the condition.
+/// for keys that lose their deadlines, else per key a `SET` and the
+/// `PEXPIREAT` of its deadline (a `DEL` for a key a past deadline took).
+/// The caller has judged the condition.
 ///
 /// ```
 /// use kevy_verbs::msetex::{MsetTtl, write_msetex};
 /// let mut store = kevy_store::Store::new();
 /// let frames = write_msetex(&mut store, &[(b"k", b"v")], MsetTtl::At(99_999_999_999_999));
-/// assert_eq!(frames, [["SET", "k", "v", "PXAT", "99999999999999"].map(|w| w.as_bytes().to_vec()).to_vec()]);
+/// let words = |f: &[&str]| f.iter().map(|w| w.as_bytes().to_vec()).collect::<Vec<_>>();
+/// assert_eq!(frames, [words(&["SET", "k", "v"]), words(&["PEXPIREAT", "k", "99999999999999"])]);
 /// ```
 pub fn write_msetex(
     store: &mut Store,
     pairs: &[(&[u8], &[u8])],
     ttl: MsetTtl,
 ) -> Vec<Vec<Vec<u8>>> {
-    let set = |k: &[u8], v: &[u8], tail: &[&[u8]]| {
-        let mut f = vec![b"SET".to_vec(), k.to_vec(), v.to_vec()];
-        f.extend(tail.iter().map(|t| t.to_vec()));
-        f
-    };
     match ttl {
         MsetTtl::Clear => {
             let mut f = vec![b"MSET".to_vec()];
@@ -183,24 +180,22 @@ pub fn write_msetex(
             }
             vec![f]
         }
+        // each key as SET and its deadline, which older releases read
         MsetTtl::Keep => pairs
             .iter()
-            .map(|(k, v)| {
+            .flat_map(|(k, v)| {
                 store.set_slice_keep_ttl(k, v);
-                set(k, v, &[b"KEEPTTL"])
+                crate::aof::string_written(store, k, v)
             })
             .collect(),
-        MsetTtl::At(at) => {
-            let at_text = at.to_string();
-            pairs
-                .iter()
-                .map(|(k, v)| {
-                    store.set_slice(k, v, None, SetCondition::Always);
-                    store.expire_at_unix_ms(k, at);
-                    set(k, v, &[b"PXAT", at_text.as_bytes()])
-                })
-                .collect()
-        }
+        MsetTtl::At(at) => pairs
+            .iter()
+            .flat_map(|(k, v)| {
+                store.set_slice(k, v, None, SetCondition::Always);
+                store.expire_at_unix_ms(k, at);
+                crate::aof::string_written(store, k, v)
+            })
+            .collect(),
     }
 }
 

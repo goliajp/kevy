@@ -19,8 +19,9 @@ pub(crate) fn note<A: ArgvView + ?Sized>(
     effect: &Effect,
     reply: &[u8],
     store: &Store,
+    deadline_before: Option<u64>,
 ) {
-    if let Some(n) = events(cmd, args, effect, reply, store) {
+    if let Some(n) = events(cmd, args, effect, reply, store, deadline_before) {
         set_notify(n);
     }
 }
@@ -31,6 +32,7 @@ fn events<A: ArgvView + ?Sized>(
     effect: &Effect,
     reply: &[u8],
     store: &Store,
+    deadline_before: Option<u64>,
 ) -> Option<Notify> {
     // a read is never announced, and no post-write step would take its ask
     if matches!(effect, Effect::Read) {
@@ -40,11 +42,11 @@ fn events<A: ArgvView + ?Sized>(
         return Some(Notify::Suppress);
     }
     popped(cmd, args, effect)
-        .or_else(|| increx(cmd, args, effect))
+        .or_else(|| increx(cmd, args, effect, deadline_before))
         .or_else(|| hash_fields(cmd, args, effect))
         .or_else(|| stream_deletes(cmd, args, effect))
         .or_else(|| stream_groups(cmd, args, effect, reply))
-        .or_else(|| msetex(cmd, effect, store))
+        .or_else(|| msetex(cmd, args, effect, store))
         .or_else(|| deadlines(cmd, args, store))
         .or_else(|| written(cmd, args, reply))
 }
@@ -53,26 +55,38 @@ fn one(class: NotifyKind, event: &'static str, key: &[u8]) -> Option<Notify> {
     Some(Notify::Events(vec![(class, event, key.to_vec())]))
 }
 
-/// `INCREX`, read off the `SET` or `DEL` it is recorded as: the increment,
-/// then `expire` for a deadline it set or `persist` for one it removed;
-/// only `del` when its deadline had passed.
-fn increx<A: ArgvView + ?Sized>(cmd: &[u8], args: &A, effect: &Effect) -> Option<Notify> {
-    let Effect::Record(r) = effect else { return None };
+/// `INCREX`: the increment, then `expire` for a deadline it set or
+/// `persist` for one it removed; only `del` when its deadline had passed.
+/// `deadline_before` is the key's deadline before the call, which tells a
+/// deadline `ENX` kept from one it set.
+fn increx<A: ArgvView + ?Sized>(
+    cmd: &[u8],
+    args: &A,
+    effect: &Effect,
+    deadline_before: Option<u64>,
+) -> Option<Notify> {
     if cmd != b"INCREX" {
         return None;
     }
+    let first = match effect {
+        Effect::Record(r) => r,
+        Effect::Records(f) => f.first()?,
+        _ => return None,
+    };
     let key = &args[1];
-    if r[0] == b"DEL" {
+    if first[0] == b"DEL" {
         return one(NotifyKind::Generic, "del", key);
     }
-    // an option value equal to `BYFLOAT` would have failed to parse
-    let float = (2..args.len()).any(|i| args[i].eq_ignore_ascii_case(b"BYFLOAT"));
+    // an option value equal to one of these words would have failed to parse
+    let has = |w: &[u8]| (2..args.len()).any(|i| args[i].eq_ignore_ascii_case(w));
+    let float = has(b"BYFLOAT");
     let mut ev =
         vec![(NotifyKind::String, if float { "incrbyfloat" } else { "incrby" }, key.to_vec())];
-    match r.get(3).map(Vec::as_slice) {
-        Some(b"PXAT") => ev.push((NotifyKind::Generic, "expire", key.to_vec())),
-        None => ev.push((NotifyKind::Generic, "persist", key.to_vec())),
-        _ => {}
+    let dated = has(b"EX") || has(b"PX") || has(b"EXAT") || has(b"PXAT");
+    if dated && !(has(b"ENX") && deadline_before.is_some()) {
+        ev.push((NotifyKind::Generic, "expire", key.to_vec()));
+    } else if has(b"PERSIST") && deadline_before.is_some() {
+        ev.push((NotifyKind::Generic, "persist", key.to_vec()));
     }
     Some(Notify::Events(ev))
 }
@@ -167,13 +181,22 @@ fn stream_groups<A: ArgvView + ?Sized>(
     Some(if events.is_empty() { Notify::Suppress } else { Notify::Events(events) })
 }
 
-/// `MSETEX`, read off the `MSET` or the `SET`s it is recorded as: per key
-/// an `expire` then a `set` when it gave a deadline, else a `set`; then an
-/// `expired` for each key a deadline already past took.
-fn msetex(cmd: &[u8], effect: &Effect, store: &Store) -> Option<Notify> {
+/// `MSETEX`, read off the `MSET`, or the `SET` (or `DEL`, for a key a
+/// past deadline took) each key is recorded as: per key an `expire` then a
+/// `set` when the call gave a deadline, else a `set`; then an `expired`
+/// for each key a deadline already past took.
+fn msetex<A: ArgvView + ?Sized>(
+    cmd: &[u8],
+    args: &A,
+    effect: &Effect,
+    store: &Store,
+) -> Option<Notify> {
     if cmd != b"MSETEX" {
         return None;
     }
+    // the call's own deadline, not one a key kept
+    let dated = kevy_verbs::msetex::parse_msetex(args)
+        .is_ok_and(|m| matches!(m.ttl, kevy_verbs::msetex::MsetTtl::At(_)));
     let frames = match effect {
         Effect::Record(f) => core::slice::from_ref(f),
         Effect::Records(f) => f.as_slice(),
@@ -186,8 +209,11 @@ fn msetex(cmd: &[u8], effect: &Effect, store: &Store) -> Option<Notify> {
             ev.extend(f[1..].iter().step_by(2).map(|k| (NotifyKind::String, "set", k.clone())));
             continue;
         }
+        if f[0] == b"PEXPIREAT" {
+            continue; // the deadline of the SET before it
+        }
         let key = f[1].clone();
-        if f.get(3).is_some_and(|w| w == b"PXAT") {
+        if dated {
             ev.push((NotifyKind::Generic, "expire", key.clone()));
             // a key named twice expires once
             if !store.is_live(&key) && !gone.iter().any(|g| g.2 == key) {

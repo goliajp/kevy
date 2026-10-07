@@ -242,7 +242,11 @@ fn set_reading<A: ArgvView + ?Sized>(
     if !o.get {
         encode_simple_string(out, "OK");
     }
-    changed(wrote)
+    if !wrote {
+        return Effect::Unchanged;
+    }
+    // older releases know none of these options: record what was written
+    crate::aof::records(crate::aof::string_written(store, key, &args[2]))
 }
 
 /// `(present, met)` from the old value, judged — and with GET sent —
@@ -362,10 +366,12 @@ pub(crate) fn getex<A: ArgvView + ?Sized>(
         (Ok(Some(v)), Ok(_)) => encode_bulk(out, &v),
     }
     let Ok(dl) = dl else { return Effect::Unchanged };
-    match dl {
-        Some(Deadline::At(at)) => changed(store.expire_at_unix_ms(key, at)),
-        Some(Deadline::In(ms)) => changed(store.expire(key, Duration::from_millis(ms))),
-        None if matches!(o.ttl, Ttl::Persist) => changed(store.persist(key)),
-        None => Effect::Read,
-    }
+    let moved = match dl {
+        Some(Deadline::At(at)) => store.expire_at_unix_ms(key, at),
+        Some(Deadline::In(ms)) => store.expire(key, Duration::from_millis(ms)),
+        None if matches!(o.ttl, Ttl::Persist) => store.persist(key),
+        None => return Effect::Read,
+    };
+    // recorded as the deadline it left, which every release reads
+    if moved { Effect::Record(crate::aof::deadline_written(store, key)) } else { Effect::Unchanged }
 }
