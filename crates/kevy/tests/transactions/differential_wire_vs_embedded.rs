@@ -416,6 +416,7 @@ const CORPUS: &[&str] = &[
     "SISMEMBER wset a",
     "SISMEMBER wset nope",
     "SMEMBERS wset",
+    "SSCAN wset 0",
     // SRANDMEMBER draws from each surface's own generator, so what it
     // returns is defined as a SET and only once the count reaches the
     // cardinality — `set_read.rs` shuffles even then. Compared as a

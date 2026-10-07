@@ -2,8 +2,8 @@
 
 use super::{FuzzOutcome, Lcg, Strategy, Summary, run_one};
 
-/// Run N campaigns across all strategies. Returns counts + any
-/// timeouts found.
+/// Run one campaign of `n` calls across all strategies. Returns counts +
+/// any timeouts found.
 ///
 /// ```
 /// use kevy_resp::fuzz::run_n;

@@ -1,4 +1,4 @@
-//! kevy-resp — a zero-dependency [RESP] (REdis Serialization Protocol) codec.
+//! kevy-resp — a [RESP] (REdis Serialization Protocol) codec.
 //!
 //! It covers what a client sends to drive commands — the RESP2 multi-bulk
 //! request (`*N\r\n$len\r\n…`) and the inline form (a bare `PING\r\n` typed over
@@ -6,7 +6,8 @@
 //! is incremental and allocation-light: [`parse_command`] returns `Ok(None)`
 //! when more bytes are needed, so it composes with a streaming read loop.
 //!
-//! Pure Rust, no dependencies. Part of the [kevy] key–value server.
+//! Pure Rust, with no third-party dependencies. Part of the [kevy]
+//! key–value server.
 //!
 //! [RESP]: https://redis.io/docs/latest/develop/reference/protocol-spec/
 //! [kevy]: https://crates.io/crates/kevy

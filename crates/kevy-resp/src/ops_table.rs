@@ -10,10 +10,9 @@
 //! `notify_class_for_verb` / wake list / Lua wake list) are grounded
 //! by runtime tests iterating these rows.
 //!
-//! Empirical justification: an op-surface audit once found 10 facade
-//! verbs missing from embedded replay — silent data loss on reopen
-//! that shipped across many releases before being caught. This table
-//! makes that drift class a CI failure.
+//! A verb a surface should have and does not — say a facade write the
+//! embedded replay cannot apply, which loses data on reopen — is a test
+//! failure here instead of a silent gap.
 //!
 //! ```
 //! use kevy_resp::ops_table::{NotifyKind, spec, surface};
@@ -128,8 +127,7 @@ const NG: bool = false; // non-growing
 mod internal;
 pub use internal::{CATALOG, CLOCK, CONSUMER_SEEN, PENDING, STAMPS};
 
-/// The registry. One row per command. Kept grouped by type family and
-/// alphabetical inside each group so a missing row is easy to spot.
+/// The registry. One row per command, grouped by type family.
 ///
 /// ```
 /// use kevy_resp::ops_table::OP_TABLE;
@@ -250,7 +248,7 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("SRANDMEMBER",  RD, NG,   None,            None,    SERVER | ESTORE),
     op("SREM",         WR, NG,   Some(N::Set),    None,    SERVER | ESTORE | PIPE | ATOMIC | REPLAY),
     op("SMOVE",        WR, GROW, Some(N::Set),    None,    SERVER | ESTORE | REPLAY),
-    op("SSCAN",        RD, NG,   None,            None,    SERVER),
+    op("SSCAN",        RD, NG,   None,            None,    SERVER | ESTORE),
     op("SUNION",       RD, NG,   None,            None,    SERVER | ESTORE),
     op("SUNIONSTORE",  WR, GROW, Some(N::Set),    None,    SERVER | ESTORE),
     op("SDIFFSTORE",   WR, GROW, Some(N::Set),    None,    SERVER | ESTORE),
@@ -359,9 +357,6 @@ pub const OP_TABLE: &[OpSpec] = &[
     // ---- keyspace -------------------------------------------------------
     op("COPY",         WR, GROW, None,            Some(2),    SERVER | ESTORE),
     op("DBSIZE",       RD, NG,   None,            None,    SERVER | ESTORE),
-    // CDC surface: FEED.* / PREFIX.STATS are namespaced commands;
-    // embedded parity = changes_since / changes_tail / feed_shards /
-    // info_prefix.
     // Index engine (IDX.* namespace). CREATE/DROP/REBUILD change the
     // catalog and are recorded as the whole catalog (an XINTERNAL.CATALOG
     // frame); reads ride the extension fan-out.
@@ -375,9 +370,6 @@ pub const OP_TABLE: &[OpSpec] = &[
     // IDX.VERIFY: server-only (embedded exposes idx_stats instead).
     op("IDX.VERIFY",   RD, NG,   None,            None,    SERVER),
     op("IDX.EXPLAIN",  RD, NG,   None,            None,    SERVER),
-    // Views (VIEW.* namespace; catalog ops are recorded like IDX.*).
-    // VERIFY/REBUILD/EXPLAIN are server-only (embedded rebuilds inline
-    // and exposes view_count instead).
     op("IDX.REBUILD",  WR, NG,   None,            None,    SERVER),
     op("PREFIX.DIGEST", RD, NG,  None,            None,    SERVER | ESTORE),
     // Tables (the TABLE.* namespace). DECLARE compiles
@@ -389,6 +381,9 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("TABLE.LIST",   RD, NG,   None,            None,    SERVER | ESTORE),
     op("TABLE.VERIFY", RD, NG,   None,            None,    SERVER | ESTORE),
     op("TABLE.DESCRIBE", RD, NG, None,            None,    SERVER | ESTORE),
+    // Views (VIEW.* namespace; catalog ops are recorded like IDX.*).
+    // VERIFY/REBUILD/EXPLAIN are server-only (embedded rebuilds inline
+    // and exposes view_count instead).
     op("VIEW.CREATE",  WR, NG,   None,            None,    SERVER | ESTORE),
     op("VIEW.DROP",    WR, NG,   None,            None,    SERVER | ESTORE),
     op("VIEW.LIST",    RD, NG,   None,            None,    SERVER | ESTORE),
@@ -397,6 +392,9 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("VIEW.VERIFY",  RD, NG,   None,            None,    SERVER),
     op("VIEW.REBUILD", WR, NG,   None,            None,    SERVER),
     op("VIEW.EXPLAIN", RD, NG,   None,            None,    SERVER),
+    // CDC surface: FEED.* / PREFIX.STATS are namespaced commands;
+    // embedded parity = changes_since / changes_tail / feed_shards /
+    // info_prefix.
     op("FEED.READ",    RD, NG,   None,            None,    SERVER | ESTORE),
     op("FEED.TAIL",    RD, NG,   None,            None,    SERVER | ESTORE),
     op("FEED.SHARDS",  RD, NG,   None,            None,    SERVER | ESTORE),
@@ -430,8 +428,7 @@ pub const OP_TABLE: &[OpSpec] = &[
 /// A confirmed should-exist-but-doesn't hole: `(op, surface, reason)`.
 /// Parity tests assert this ledger is EXACT — closing a gap without
 /// removing its entry is a CI failure, so the ledger can only shrink
-/// truthfully. Categories: F2 = replica-apply holes (replay verbs
-/// missing), F3 = RESP-dispatch holes (facade exists, wire doesn't).
+/// truthfully.
 ///
 /// ```
 /// use kevy_resp::ops_table::{KNOWN_GAPS, spec};
@@ -440,14 +437,7 @@ pub const OP_TABLE: &[OpSpec] = &[
 ///     assert_eq!(spec(name).unwrap().surfaces & flag, 0);
 /// }
 /// ```
-pub const KNOWN_GAPS: &[(&str, u16, &str)] = &[
-    // F3 — exists in kevy-store + embedded but not on the server wire.
-    (
-        "SSCAN",
-        surface::ESTORE,
-        "manifest sweep 2026-07-03: scan/hscan/zscan facades exist, sscan missing",
-    ),
-];
+pub const KNOWN_GAPS: &[(&str, u16, &str)] = &[];
 
 /// Every op name carrying `flag` in its surface bitset.
 ///

@@ -182,11 +182,42 @@ impl Store {
         Ok(self.hgetall(key)?.into_iter())
     }
 
-    // ---- zset scan --------------------------------------------------
+    /// `SSCAN key cursor [COUNT n]` — about `count` members of the set at
+    /// `key`, plus the next cursor. `cursor = 0` starts; `next_cursor = 0`
+    /// means complete. Every member present for the whole walk comes back
+    /// at least once, however the set grows meanwhile.
+    ///
+    /// ```
+    /// use kevy_embedded::{Config, Store};
+    /// let s = Store::open(Config::default())?;
+    /// s.sadd(b"s", &[b"a", b"b", b"c"])?;
+    /// let (mut cursor, mut seen) = (0, Vec::new());
+    /// loop {
+    ///     let (next, page) = s.sscan(b"s", cursor, 2)?;
+    ///     seen.extend(page);
+    ///     if next == 0 {
+    ///         break;
+    ///     }
+    ///     cursor = next;
+    /// }
+    /// seen.sort();
+    /// assert_eq!(seen, [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]);
+    /// # Ok::<(), kevy_embedded::KevyError>(())
+    /// ```
+    pub fn sscan(&self, key: &[u8], cursor: u64, count: usize) -> KevyResult<(u64, Vec<Vec<u8>>)> {
+        let mut members = Vec::new();
+        let next = self
+            .wshard(key)
+            .store
+            .sscan(key, cursor, count, |m| members.push(m.to_vec()))
+            .map_err(store_err)?;
+        Ok((next, members))
+    }
 
     /// `ZSCAN key cursor [COUNT n]` — return up to `count` `(member,
     /// score)` pairs from the sorted set at `key`, in ascending score
-    /// order, plus the next cursor.
+    /// order, plus the next cursor. Each call reads the whole set to keep
+    /// that order, so a walk over N members costs O(N) per page.
     pub fn zscan(&self, key: &[u8], cursor: u64, count: usize) -> KevyResult<ScorePage> {
         let pairs = self.wshard(key).store.zrange(key, 0, -1).map_err(store_err)?;
         Ok(page_into(pairs, cursor, count))

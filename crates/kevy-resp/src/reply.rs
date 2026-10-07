@@ -152,7 +152,7 @@ pub enum Reply {
     },
     /// **Resp3:** `(170141183460469231731687303715884105727\r\n` — arbitrary-
     /// precision integer; carried as the raw digit bytes since we don't
-    /// pull in a bignum crate (charter: zero deps).
+    /// pull in a bignum crate (it takes no third-party crates).
     ///
     /// ```
     /// use kevy_resp::{Reply, parse_reply};

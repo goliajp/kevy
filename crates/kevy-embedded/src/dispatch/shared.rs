@@ -40,7 +40,6 @@ pub(super) const SERVER_ONLY: &[&[u8]] = &[
     b"PSETEX",
     b"RPOPLPUSH",
     b"SETEX",
-    b"SSCAN",
 ];
 
 /// One single-key command; `false` = the verb is not served here.

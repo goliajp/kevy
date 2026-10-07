@@ -291,6 +291,7 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "SISMEMBER",
     "SMEMBERS",
     "SPOP",
+    "SSCAN",
     "SRANDMEMBER",
     "SREM",
     "SUBSTR",

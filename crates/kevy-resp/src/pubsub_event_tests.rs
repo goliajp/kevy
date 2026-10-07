@@ -11,9 +11,8 @@ use super::*;
 /// reader to the wrong arm, and nothing else in the type system or the
 /// tests would notice.
 ///
-/// Table-driven over every arm and every truncation point, which is also
-/// what covers the eighteen never-executed regions the coverage atlas
-/// reports here: they are all the refusal side of `it.next()`.
+/// Table-driven over every arm and every truncation point: the refusal
+/// side of every `it.next()`.
 #[test]
 fn every_missing_field_names_its_own_verb_and_field() {
     // (verb, the fields it consumes in order)

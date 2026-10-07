@@ -2,16 +2,10 @@
 //! can read.
 //!
 //! `kevy::verb_meta` is the documentation registry: syntax, complexity,
-//! the Redis comparison, and arity. It lives in `kevy`, which is cement,
-//! so `kevy-embedded` — steel — may not depend on it, and until now the
-//! facade restated the arity numbers it needed as literals in its own
-//! entry checks. Two of them, `argv.len() < 4` for IDX.QUERY and
-//! IDX.COUNT, each beside a comment saying the server's arity is -4.
-//!
-//! That is a drift waiting to happen: the wire differential harness had
-//! already caught the two surfaces answering the same typo in two
-//! different sentences once. A literal next to a comment naming its
-//! source is the same shape, one step earlier.
+//! the Redis comparison, and arity. It lives in the server crate, which
+//! `kevy-embedded` may not depend on, so the arities the embedded facade
+//! checks come from this copy rather than from literals restated at each
+//! entry point.
 //!
 //! So the arity column lives here too, where both surfaces can read it,
 //! and `kevy`'s parity tests hold the two tables in exact bijection —
@@ -354,9 +348,8 @@ pub fn arity_of(name: &str) -> Option<i8> {
 /// declared arity. `None` when the verb has no row, so a caller cannot
 /// read "no such verb" as "the count is fine".
 ///
-/// This is what a dispatch entry wants. It keeps the sign convention in
-/// one place instead of at every guard, which is how `< 4` came to be
-/// written out beside a comment explaining that -4 means four.
+/// This is what a dispatch entry wants. It keeps the sign convention
+/// (a negative arity is a minimum) in one place instead of at every guard.
 ///
 /// ```
 /// use kevy_resp::verb_arity::arity_ok;

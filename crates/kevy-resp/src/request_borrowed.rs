@@ -39,7 +39,7 @@ pub fn parse_command_borrowed(
     // SILENTLY and parsing continues — Redis semantics. redis-cli
     // --pipe ends every stream with "\r\nECHO <magic>": answering the
     // bare CRLF with an error makes every pipe import report
-    // "errors: 1" (the migrationgate discovery).
+    // "errors: 1".
     let mut base = 0usize;
     loop {
         let rest = &buf[base..];
@@ -89,10 +89,8 @@ fn parse_inline_borrowed(buf: &[u8]) -> Result<Option<(ArgvBorrowed<'_>, usize)>
 }
 
 /// Single-pass multibulk parse: each arg's header is validated and its
-/// `(start, end)` range recorded in the same walk. The old two-pass shape
-/// (`validate_multibulk_frame`, then re-scan every header to record the
-/// ranges) re-paid `find_crlf` + `parse_int` per arg — measurably ~half
-/// the whole parse cost at the 8-shard bench corner. On `Ok(None)` /
+/// `(start, end)` range recorded in the same walk, so `find_crlf` and
+/// `parse_int` run once per arg. On `Ok(None)` /
 /// `Err` the partially-built argv is simply dropped (a range vec; no
 /// bytes were copied).
 #[inline]

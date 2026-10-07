@@ -177,7 +177,7 @@ pub fn docs_json(reply: &Reply) -> Result<Value, String> {
 ///
 /// Unknown keys are skipped rather than rejected: the field map is
 /// extensible by contract, so a newer server adding a field must not stop
-/// an older client from reading the four it does know.
+/// an older client from reading the five it does know.
 fn parse_fields(name: String, fields: &Reply) -> Result<VerbDoc, String> {
     let Reply::Array(kv) = fields else {
         return Err(format!("COMMAND DOCS '{name}': fields are not an array"));

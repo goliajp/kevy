@@ -1,9 +1,10 @@
 //! Reply encoders: append RESP2-shaped bytes to a caller-owned `Vec<u8>`. The
 //! caller (typically the reactor's per-cmd reply buffer) keeps amortised
-//! capacity across commands, so these functions never allocate beyond the
-//! initial reserve.
+//! capacity across commands, so in steady state the buffer has already
+//! grown to fit and these functions do not allocate.
 
-/// `+<s>\r\n`
+/// `+<s>\r\n`. `s` must not contain CR or LF: they would end the line
+/// early and break the frame.
 ///
 /// ```
 /// let mut out = Vec::new();
@@ -16,7 +17,8 @@ pub fn encode_simple_string(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(b"\r\n");
 }
 
-/// `-<s>\r\n`
+/// `-<s>\r\n`. `s` must not contain CR or LF: they would end the line
+/// early and break the frame.
 ///
 /// ```
 /// let mut out = Vec::new();
@@ -53,8 +55,8 @@ pub fn encode_integer(out: &mut Vec<u8>, n: i64) {
 pub fn encode_bulk(out: &mut Vec<u8>, data: &[u8]) {
     // Reserve the whole frame up front so a fresh reply buffer (the common case:
     // dispatch hands each command an empty `Vec`) fills without repeated reallocs
-    // as it grows — the bulk reply is the hot GET path. 16 covers '$', the length
-    // digits, and both CRLFs.
+    // as it grows — the bulk reply is the hot GET path. 25 covers '$', up to
+    // 20 length digits, and both CRLFs.
     out.reserve(data.len() + 25);
     bulk_header(out, data.len());
     out.extend_from_slice(data);

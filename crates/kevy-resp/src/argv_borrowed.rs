@@ -22,9 +22,7 @@ use crate::inline_ranges::InlineRanges;
 /// The range table is a `(u32, u32) × 4` inline + heap-spill
 /// `InlineRanges`. Commands with ≤4 args (PING/GET/SET/INCR/MGET ≤4 keys —
 /// the vast majority of the single-connection hot mix) pay zero
-/// `malloc`/`free` for the ranges. `perf c2c` profiling confirmed libc
-/// cfree on the per-request `Vec` allocation showed up in cross-thread
-/// contention; the inline tier removes that source.
+/// `malloc`/`free` for the ranges.
 ///
 /// ```
 /// use kevy_resp::{ArgvView, parse_command_borrowed};

@@ -279,8 +279,7 @@ pub(crate) fn parse_bulk_len(
 ///
 /// Delegates to `kevy_bytes::find_crlf`, which picks
 /// AVX2 (x86_64 runtime-detected) / NEON (aarch64 baseline) / u64 SWAR
-/// fallback. An earlier in-crate SWAR loop is now the fallback tier
-/// of that dispatch. Pulling the SIMD path into kevy-bytes keeps this
+/// fallback. Keeping the SIMD path in kevy-bytes keeps this
 /// crate under #![forbid(unsafe_code)] — kevy-bytes already wraps
 /// SmallBytes' unsafe union work so it's the right home for arch
 /// intrinsics.

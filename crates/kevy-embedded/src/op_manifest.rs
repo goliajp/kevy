@@ -122,6 +122,7 @@ pub(crate) const ESTORE_OPS: &[&str] = &[
     "SINTERSTORE",
     "SISMEMBER",
     "SMEMBERS",
+    "SSCAN",
     "SPOP",
     "SRANDMEMBER",
     "SREM",

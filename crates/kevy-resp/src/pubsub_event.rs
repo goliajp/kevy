@@ -249,20 +249,6 @@ pub enum PubsubEvent {
     },
 }
 
-/// Turn a RESP reply into a [`PubsubEvent`]. Handles both RESP2
-/// (`*N\r\n…` arrays) and RESP3 (`>N\r\n…` push frames).
-///
-/// ```
-/// use kevy_resp::{PubsubEvent, Reply};
-///
-/// let r = Reply::Array(vec![
-///     Reply::Bulk(b"message".to_vec()),
-///     Reply::Bulk(b"news".to_vec()),
-///     Reply::Bulk(b"hi".to_vec()),
-/// ]);
-/// assert!(matches!(PubsubEvent::try_from(r)?, PubsubEvent::Message { .. }));
-/// # Ok::<(), std::io::Error>(())
-/// ```
 impl PubsubEvent {
     /// The raw message payload, moved out of the event.
     ///
@@ -294,6 +280,20 @@ impl PubsubEvent {
     }
 }
 
+/// Turn a RESP reply into a [`PubsubEvent`]. Handles both RESP2
+/// (`*N\r\n…` arrays) and RESP3 (`>N\r\n…` push frames).
+///
+/// ```
+/// use kevy_resp::{PubsubEvent, Reply};
+///
+/// let r = Reply::Array(vec![
+///     Reply::Bulk(b"message".to_vec()),
+///     Reply::Bulk(b"news".to_vec()),
+///     Reply::Bulk(b"hi".to_vec()),
+/// ]);
+/// assert!(matches!(PubsubEvent::try_from(r)?, PubsubEvent::Message { .. }));
+/// # Ok::<(), std::io::Error>(())
+/// ```
 impl TryFrom<Reply> for PubsubEvent {
     type Error = io::Error;
 

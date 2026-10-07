@@ -21,8 +21,7 @@ use crate::request::{find_crlf, parse_int};
 /// Attributes (`|N\r\n…<reply>`) are transparently consumed and
 /// discarded — they decorate the *next* reply but the parser surfaces
 /// only the underlying reply, matching what every RESP3 client library
-/// does today. Exposing them is a future addition once a real consumer
-/// (e.g. CLIENT TRACE) ships.
+/// does today.
 ///
 /// ```
 /// use kevy_resp::{Reply, parse_reply};
@@ -189,8 +188,7 @@ fn parse_array_reply(
     // `*999999999999\r\n` header would otherwise panic via `Vec::with_capacity`'s
     // capacity overflow. Each item costs ≥ 1 byte (a CRLF for Nil/Int/Simple),
     // so a real array of N items needs ≥ N bytes left. Push will grow the vec
-    // amortized if the genuine count is higher but bytes are present. Found by
-    // cargo-fuzz (crash-4c4ee6777903d009f93289eb428b3b371d027137).
+    // amortized if the genuine count is higher but bytes are present.
     let cap = (count as usize).min(buf.len().saturating_sub(pos));
     let mut items = Vec::with_capacity(cap);
     dt.descend()?;
@@ -325,7 +323,7 @@ fn parse_verbatim_reply(buf: &[u8]) -> Result<Option<(Reply, usize)>, ProtocolEr
     Ok(Some((Reply::Verbatim { fmt, data }, data_end + 2)))
 }
 
-/// `_\r\n` — RESP3 true null (5 bytes counting the `_` and CRLF).
+/// `_\r\n` — RESP3 true null (3 bytes counting the `_` and CRLF).
 fn parse_null_reply(buf: &[u8]) -> Result<Option<(Reply, usize)>, ProtocolError> {
     if buf.len() < 3 {
         return Ok(None);
