@@ -57,6 +57,7 @@ pub mod message;
 pub mod persist;
 #[cfg(test)]
 pub mod sim;
+mod snapshot;
 pub mod transport;
 mod transport_loops;
 pub mod wire;

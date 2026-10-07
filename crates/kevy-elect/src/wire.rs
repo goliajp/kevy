@@ -166,6 +166,14 @@ impl Message {
     /// let bytes = Message::Accept { epoch: 1, accepter_id: "x".to_string() }.encode();
     /// assert_eq!(Message::decode(&bytes[..4]), Err(DecodeError::Truncated));
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DecodeError::Truncated`] when `buf` holds only part of a
+    /// frame, [`DecodeError::Bad`] when it is not a RESP multi-bulk,
+    /// [`DecodeError::WrongShape`] for an unknown verb or a wrong argument
+    /// count, [`DecodeError::BadNumeric`] for a number field that is not a
+    /// `u64`, and [`DecodeError::BadRole`] for an unknown role.
     pub fn decode(buf: &[u8]) -> Result<(Message, usize), DecodeError> {
         let (argv, used) = match parse_command_borrowed(buf) {
             Ok(Some(pair)) => pair,
