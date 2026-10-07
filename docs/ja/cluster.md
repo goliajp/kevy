@@ -6,7 +6,7 @@ kevyのクラスタ機能には独立した2つのレイヤがあります。**�
 
 **シングルノードクラスタモード。** 1つのkevyプロセスがキー空間をNシャードに分割し、各シャードを決定論的なシャード別ポート上の仮想クラスタノードとして公開します。`CLUSTER SLOTS / SHARDS / NODES`は本物のCRC16パーティションを報告します。キーを意識するクライアント（`redis-cli -c`、`redis-benchmark --cluster`、市販のクラスタ対応ライブラリ、同梱の[`ClusterClient`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-client/examples/cluster.rs)）は、各キーをハッシュして所有シャードに直接接続します。利得は機械的です。サーバー側のクロスシャードホップが消えれば、それがそのままスループットの向上とテール遅延の低下になります。
 
-**マルチノードクラスタ。** kevyサーバーは**プライマリ**として、1つ以上の**レプリカ**（kevyサーバー、またはプロセス内の[`kevy-embedded`](https://github.com/goliajp/kevy/tree/develop/crates/kevy-embedded)ストア）へ書き込みログをストリーミングできます。プライマリはさらに、**スコープ付き書き込み**をプレフィックス単位で委譲できます。`[cluster] scopes`が、`app:billing:*`の書き込みはどのノード、`app:auth:*`はどのノード、と宣言します。違うノードに着地した書き込みは`-MISDIRECTED writer is <host:port>`を受け取り、クライアントがそれに追従します。[`kevy-elect`](https://github.com/goliajp/kevy/tree/develop/crates/kevy-elect)はクォーラムのコントロールプレーンを提供します。死んだノードにDOWNのフラグを立て、レプリケーショントポロジのために交代プライマリを選出し（v3.15）、スコープの宣言済みフォールバックを昇格させます。オペレータが発行する`MOVE-SCOPE`は、quiesce窓のもとでプレフィックスを移行します。
+**マルチノードクラスタ。** kevyサーバーは**プライマリ**として、1つ以上の**レプリカ**（kevyサーバー、またはプロセス内の[`kevy-embedded`](https://github.com/goliajp/kevy/tree/develop/crates/kevy-embedded)ストア）へ書き込みログをストリーミングできます。プライマリはさらに、**スコープ付き書き込み**をプレフィックス単位で委譲できます。`[cluster] scopes`が、`app:billing:*`の書き込みはどのノード、`app:auth:*`はどのノード、と宣言します。違うノードに着地した書き込みは`-MISDIRECTED writer is <host:port>`を受け取り、クライアントがそれに追従します。[`kevy-elect`](https://github.com/goliajp/kevy/tree/develop/crates/kevy-elect)はクォーラムのコントロールプレーンを提供します。死んだノードにDOWNのフラグを立て、レプリケーショントポロジのために交代プライマリを選出し、スコープの宣言済みフォールバックを昇格させます。オペレータが発行する`MOVE-SCOPE`は、quiesce窓のもとでプレフィックスを移行します。
 
 ## このドキュメントが必要になるとき
 
@@ -118,7 +118,8 @@ let removed = cc.del(&[b"a", b"b", b"c"])?;
 | `CLUSTER COUNTKEYSINSLOT <slot>` | 所有シャードのインデックスを歩いた生のカウント。 |
 | `CLUSTER COUNT-FAILURE-REPORTS <id>` | 常に0。このレイヤに故障検出器はない。 |
 | `CLUSTER INFO` | `cluster_enabled:1`、`cluster_state:ok`、スロットカバレッジを返す。 |
-| `CLUSTER RESET`、`CLUSTER FORGET`、`CLUSTER MEET`、`CLUSTER FAILOVER`、`MIGRATE`、`ASK` | 未実装。*設計上のスコープ外*節を参照。 |
+| `CLUSTER RESET`、`CLUSTER FORGET`、`CLUSTER MEET`、`CLUSTER FAILOVER` | 受け付けて`+OK`を返すが、何も起きない。 |
+| `MIGRATE`、`ASK` | 未実装。*設計上のスコープ外*節を参照。 |
 
 ### 生のルーティングヘルパーへのフォールバック
 
@@ -201,7 +202,7 @@ let replica = Store::open(cfg)?;
 # 同じ config ブロックを全メンバに置く。
 [cluster]
 node_id = "embed-billing-1"
-peers   = "embed-billing-1@10.0.0.1:6004,server-eu-1@10.0.0.2:6004,reader-1@10.0.0.3:6004"
+peers   = "embed-billing-1@10.0.0.1:16100:6004,server-eu-1@10.0.0.2:16100:6004,reader-1@10.0.0.3:16100:6004"
 
 # prefix=writer[|fallback]、カンマ区切り。
 # 最初の `=` がプレフィックスと所有者指定を分けるので、`app:billing:`(`:` 含む)でも OK。
@@ -210,7 +211,7 @@ scopes  = "app:billing:=embed-billing-1|server-eu-1, app:auth:=embed-auth-1"
 elect_port_base = 16100    # kevy-elect がここで listen
 ```
 
-`peers`は`<node_id>@<host>:<port>`エントリのフラットな文字列です。ネスト構造がないので、テンプレート化が容易です。`scopes`は`prefix=writer[|fallback]`のカンマ区切りとしてパースされます。スコープを所有しないノードは単に書き込みを転送し、スコープを所有するノードは自分のスコープの書き込みを受け、それ以外を拒否します。
+`peers`は`<node_id>@<host>:<elect_port>:<client_port>`エントリのフラットな文字列です。ネスト構造がないので、テンプレート化が容易です。`scopes`は`prefix=writer[|fallback]`のカンマ区切りとしてパースされます。スコープを所有しないノードは単に書き込みを転送し、スコープを所有するノードは自分のスコープの書き込みを受け、それ以外を拒否します。
 
 読み出しはスコープの所有とは独立です。データを持つどのノード（典型的には読み取りレプリカ）でも返せます。スコープの仕組みは、書き込みの帰属だけのためにあります。
 
@@ -237,7 +238,7 @@ writer.set(b"app:billing:invoice:42", b"...")?;
 
 これが2つのフェイルオーバー面を駆動します。
 
-**レプリケーションプライマリの選挙（v3.15）。** 現プライマリがDOWNのとき、資格のあるレプリカ（生存ピアの中で適用済みレプリケーションオフセットが最大のもの。同点は最小の`node_id`が破る）が立候補し、`election_timeout`以内にクォーラム（`N/2 + 1`）のACCEPTを集める必要があります。エポックと投票は、どの応答もノードを出る*前に*`<data_dir>/elect.meta`へ永続化されるため、クラッシュ再起動しても二重投票はあり得ません。勝者は書き込みを開き、敗者は自動でレプリケーションのupstreamを再ターゲットします。これを3つのクランプが支えます。既知のプライマリがない**コールドスタート**は、`down_after`の猶予窓を1回待ってから選挙します。**再起動**したクォーラムメンバーは、選挙が落ち着くまで書き込みを保留します（configの`role = "primary"`は希望にすぎません）。厳密な過半数が見えないプライマリは、1リースウィンドウ以内に**自分の書き込みをフェンス**します（`-NOREPLICAS primary lost quorum; writes fenced`）。運用のウォークスルーは[`docs/availability.md`](availability.md)にあります。
+**レプリケーションプライマリの選挙。** 現プライマリがDOWNのとき、資格のあるレプリカ（生存ピアの中で適用済みレプリケーションオフセットが最大のもの。同点は最小の`node_id`が破る）が立候補し、`election_timeout`以内にクォーラム（`N/2 + 1`）のACCEPTを集める必要があります。エポックと投票は、どの応答もノードを出る*前に*`<data_dir>/elect.meta`へ永続化されるため、クラッシュ再起動しても二重投票はあり得ません。勝者は書き込みを開き、敗者は自動でレプリケーションのupstreamを再ターゲットします。これを3つのクランプが支えます。既知のプライマリがない**コールドスタート**は、`down_after`の猶予窓を1回待ってから選挙します。**再起動**したクォーラムメンバーは、選挙が落ち着くまで書き込みを保留します（configの`role = "primary"`は希望にすぎません）。厳密な過半数が見えないプライマリは、1リースウィンドウ以内に**自分の書き込みをフェンス**します（`-NOREPLICAS primary lost quorum; writes fenced`）。運用のウォークスルーは[`docs/availability.md`](availability.md)にあります。
 
 **スコープフォールバック。** スコープの宣言済みフォールバックは、書き込みを受けるたびにDOWN集合を参照します。ライターがDOWNなら、フォールバックは自分をアクティブな所有者として扱って書き込みを受領し、以降ほかのノードへの書き込みはフォールバックへMISDIRECTされます。元ライターのハートビートが戻るとDOWN集合を抜け、次回の判断でフォールバックは暗黙に退きます。
 
@@ -290,7 +291,7 @@ MOVE-SCOPE <prefix> from <from-node-id> to <to-node-id>
 | TOML | CLI | 環境変数 | デフォルト | 意味 |
 |------|-----|-----|---------|---------|
 | `[cluster] enabled` | `--cluster` | `KEVY_CLUSTER=1` | `false` | 各シャードをシャード別ポートで公開する。 |
-| `[cluster] port_base` | — | — | `port`の値 | シャード`i`は`port_base + 1 + i`をbindする。TOMLのみ。 |
+| `[cluster] port_base` | — | — | `port` + 1 | シャード`i`は`port_base + i`をbindする。TOMLのみ。 |
 
 ## レプリケーション
 
@@ -299,7 +300,7 @@ TOMLのみです。レプリケーションのCLIフラグや環境変数はあ�
 | TOML | デフォルト | 意味 |
 |------|---------|---------|
 | `[replication] role` | `"standalone"` | `"primary"`はレプリカへストリーミング。`"replica"`は`upstream`から引く。`"standalone"`=サブシステム休眠。 |
-| `[replication] listen_port_base` | `0`（= `port` + 10000） | シャード`i`はbase + `i`でレプリケーションをbindする。レプリカもbindする（v3.15の昇格対称性）。 |
+| `[replication] listen_port_base` | `0`（= `port` + 10000） | シャード`i`はbase + `i`でレプリケーションをbindする。レプリカもbindする。 |
 | `[replication] upstream` | 未設定 | レプリカ専用。プライマリのレプリケーションポートベースの`host:port`。 |
 
 完全なキー一覧（バックログのサイジング、`replica_read_only`、`replica_max_staleness_ms`、`min_replicas_to_write`、`single_source`）は[`docs/replication.md`](replication.md)にあります。
@@ -323,7 +324,7 @@ TOMLのみです。レプリケーションのCLIフラグや環境変数はあ�
 
 - **シングルノードクラスタモードは1プロセスです。** 買えるのはクライアント側のキー・ルーティングであって、ホストレベルの耐障害性ではありません。そちらが必要ならレプリカを追加してください。
 - **プロキシポートは生き続けます。** クラスタを話さないクライアントは引き続き正しく動作します。ただしクロスシャードホップ付きです。
-- **メンバーシップは静的、ロールは動的です。** `peers`と`scopes`は起動時にconfigから読まれます。メンバーシップの変更は「新しいconfigをpushして再起動」であり、設計上ゴシップはありません。その静的テーブルの内側で、選挙が実行中にプライマリロールを動かします（v3.15）。故障ノードが自動で置き換えられることはありません。
+- **メンバーシップは静的、ロールは動的です。** `peers`と`scopes`は起動時にconfigから読まれます。メンバーシップの変更は「新しいconfigをpushして再起動」であり、設計上ゴシップはありません。その静的テーブルの内側で、選挙が実行中にプライマリロールを動かします。故障ノードが自動で置き換えられることはありません。
 - **`MOVE-SCOPE`はプレフィックスの書き込みをquiesceします。** 窓はスライス送出時間で有界です。LAN経由のGBクラスのスコープなら1桁秒です。それより大幅に大きいプレフィックスは、メンテナンス窓に合わせて実施してください。
 - **スコープライターとしての組み込みはサービス形状のワークロード**（請求サービス、認証サービスなど）を想定しており、マルチTBのデータセットは想定していません。
 - **フォールバック受領後は手動のrejoinリカバリが必要です。** 再有効化の前にフォールバックのデータディレクトリをライターへコピーしてください。自動のコンセンサスキャッチアップはありません。

@@ -18,7 +18,7 @@ kevy 如何让数据扛过重启——AOF、快照、fsync 策略、重写/压�
 
 每个 shard 在持久化目录下各有两个文件：一份记录全部写命令的追加式日志（`aof-<id>.aof`），和一份可选的二进制快照（`dump-<id>.rdb`）。单凭 AOF 就是一份完整的耐久记录；快照的唯一作用是给重放时间设上限。启动时 kevy 先加载快照（如有），再回放 AOF；快照成功后 AOF 会重置，两个文件合起来恰好覆盖完整历史一次。
 
-启动时目录不存在就自动创建（v3.17）；路径创建失败会报成一条明确的启动错误，而不是让先碰到它的某个子系统抛一个裸 ENOENT。
+启动时目录不存在就自动创建；路径创建失败会报成一条明确的启动错误，而不是让先碰到它的某个子系统抛一个裸 ENOENT。
 
 ## 实战示例
 
@@ -51,10 +51,13 @@ $ redis-cli -p 6379 BGREWRITEAOF
 Background append only file rewriting started
 
 $ redis-cli -p 6379 INFO persistence
+# Persistence
+loading:0
 aof_enabled:1
 appendfsync:everysec
 aof_rewrite_in_progress:0
 aof_rewrites_total:3
+…
 ```
 
 `CONFIG SET appendfsync always` 可以在线改策略，不用重启。
@@ -126,11 +129,9 @@ fn main() -> kevy_embedded::KevyResult<()> {
 
 `appendfsync` 管的是另一件事：已经写下的数据的掉电窗口。它与「事务是否全有全无」正交。
 
-两者自 4.0 起都为真。更早的版本把组提交写进了文档却从未启用，于是事务里的每一次变更都是单独 sync、并且单独重放的。
-
 v1 格式的日志没有记录信封，表达不了事务边界；在首次重写把它们升格为 v2 之前，它们保持旧行为。
 
-**标记属于事务，不属于别的任何东西。** 一个流水线化的读批次不是事务——Redis 的流水线明确是非原子的——所以反应器的批次不带标记（它们只是在 `always` 下共享一次 fsync；4.x 线上曾有一小段时间，连单命令批次都要付那对约 65 B 的标记，被一道磁盘门抓到了）。在服务器一侧，`MULTI`/`EXEC` 把排好队的命令夹在该连接所属的 shard 上；扇出到别的 shard 的命令，各自落进那些 shard 自己的日志里。所以崩溃下的跨 shard `EXEC` 原子性是**逐 shard 的，不是全局的**——与 Redis 自己那条「`EXEC` 内的运行时错误不会撤销其它命令」的规则同一个精神。上面那条全有全无的保证，属于写入在构造上就是单 shard 的嵌入式 `atomic()` 系列。
+**标记属于事务，不属于别的任何东西。** 一个流水线化的读批次不是事务——Redis 的流水线明确是非原子的——所以反应器的批次不带标记（它们只是在 `always` 下共享一次 fsync）。在服务器一侧，`MULTI`/`EXEC` 把排好队的命令夹在该连接所属的 shard 上；扇出到别的 shard 的命令，各自落进那些 shard 自己的日志里。所以崩溃下的跨 shard `EXEC` 原子性是**逐 shard 的，不是全局的**——与 Redis 自己那条「`EXEC` 内的运行时错误不会撤销其它命令」的规则同一个精神。上面那条全有全无的保证，属于嵌入式的 `atomic()` 系列：它在整个闭包期间持有所写各 shard 的锁。
 
 | 旋钮 | 服务器（TOML / `CONFIG SET`）| 嵌入式（`Config::…`）| 默认值 | 备注 |
 |---|---|---|---|---|
@@ -141,7 +142,7 @@ v1 格式的日志没有记录信封，表达不了事务边界；在首次重�
 | 自动重写绝对上限 | `auto_aof_rewrite_bytes` | `with_auto_rewrite_bytes(n)` | `0`（关）| 独立触发器：AOF 超过 `n` 字节即重写，与增长比例无关。可在线调整（`CONFIG SET auto-aof-rewrite-bytes`）。 |
 | 自动重写陈旧度 | `auto_aof_rewrite_interval_secs` | `with_auto_rewrite_interval(d)` | `0`（关）| 独立触发器：距上次重写超过该时长且日志有增长即重写。可在线调整。 |
 | resync 回放 | `replay_resync`（`[persistence]`）| `with_replay_mode(ReplayMode::Resync)` | `false`（strict）| 仅启动时生效。文件中部损坏时恢复其后的完好尾巴，而不是停在损坏处——见 resync 一节。 |
-| 持久化目录 | `data_dir` / 环境变量 `KEVY_DIR` | `with_persist(path)` | 服务器 `./data`；嵌入式无 | 每个 kevy 实例一个目录。 |
+| 持久化目录 | `data_dir` / 环境变量 `KEVY_DIR` | `with_persist(path)` | 服务器为 `.`，即工作目录；嵌入式无 | 每个 kevy 实例一个目录。 |
 | reactor / reaper 节拍 | reactor tick，约 100 ms | 后台 reaper，或自行调用 `Store::tick` | 约 100 ms | 驱动 `EverySec` 的 fsync、`No` 的缓冲写入、自动重写检查、TTL 清理。 |
 
 ### 触发面
@@ -150,7 +151,7 @@ v1 格式的日志没有记录信封，表达不了事务边界；在首次重�
 |---|---|---|---|
 | 同步快照 | `SAVE` | `Store::save_snapshot()` | 文件落盘后返回；锁只在冻结 + rename 期间持有。 |
 | 后台快照 | `BGSAVE` | 在工作线程里调用 `save_snapshot` | 立即返回；磁盘写完后一个 reactor tick 内提交落地。 |
-| AOF 重写 | `BGREWRITEAOF` | `Store::rewrite_aof()` | 原子 rename 后返回；序列化期间键空间照常在线。 |
+| AOF 重写 | `BGREWRITEAOF` | `Store::rewrite_aof()` | `BGREWRITEAOF` 立刻返回；`rewrite_aof` 在原子 rename 后返回。两种方式序列化期间键空间都照常在线。 |
 | 在线调整 fsync | `CONFIG SET appendfsync everysec` | 重建 `Config` | 无 |
 | 有序停机 | `SHUTDOWN [SAVE\|NOSAVE]`（或 SIGTERM） | drop 最后一个 `Store` clone | 逐 shard 排空：在途持久化任务落地、AOF 尾巴强制 fsync，然后进程退出。`SAVE` 额外为每个 shard 拍一张最终快照。不发送回复——客户端观察到连接关闭（Redis 行为）。 |
 
@@ -164,9 +165,9 @@ v1 格式的日志没有记录信封，表达不了事务边界；在首次重�
 
 ## 取舍与限制
 
-**各策略的吞吐与数据丢失。**`Always` 让每条回复都等 `fsync` 完成，是唯一能在 `kill -9` 下做到零命令丢失的策略，代价是在典型 NVMe 上把 SET 密集的吞吐砍掉约一半。`EverySec` 由后台大约每秒 fsync 一次，不挡写入，所以断电可能丢掉这一秒，外加 fsync 进行期间到达的写入——之所以选它当默认，正因为它与 Redis 的取舍一致，且丢失窗口通常可以接受。`No` 何时落盘交给内核：吞吐最高，但断电可能丢掉内核还没写回的一切，时间跨度可能达数秒。两种策略下，进程被杀丢多少取决于写入路径，而不是策略（见下一段和[耐久性契约](#耐久性契约v21)）。
+**各策略的吞吐与数据丢失。**`Always` 让每条回复都等 `fsync` 完成，是唯一能在 `kill -9` 下做到零命令丢失的策略，代价是在典型 NVMe 上把 SET 密集的吞吐砍掉约一半。`EverySec` 由后台大约每秒 fsync 一次，不挡写入，所以断电可能丢掉这一秒，外加 fsync 进行期间到达的写入——之所以选它当默认，正因为它与 Redis 的取舍一致，且丢失窗口通常可以接受。`No` 何时落盘交给内核：吞吐最高，但断电可能丢掉内核还没写回的一切，时间跨度可能达数秒。两种策略下，进程被杀丢多少取决于写入路径，而不是策略（见下一段和[耐久性契约](#耐久性契约)）。
 
-**`AppendFsync` 管什么、不管什么。** 它设定的是单条命令的掉电窗口。它从来与「一个 `atomic` 块是否全有全无」无关——那是日志里事务标记的事（见[崩溃一致性](#崩溃一致性契约v4)），而且自 4.0 起在任何 fsync 策略下都成立。
+**`AppendFsync` 管什么、不管什么。** 它设定的是单条命令的掉电窗口。它从来与「一个 `atomic` 块是否全有全无」无关——那是日志里事务标记的事（见[崩溃一致性](#崩溃一致性契约)），而且自 4.0 起在任何 fsync 策略下都成立。
 
 这件事值得直说，因为这些名字诱人往反方向读。一位存放金融数据的用户在初次接触时选了 `Always`，理由是「已确认的写入不能丢」；他拿到的是代价最高的设置，而且在 4.0 之前，对他真正需要的那个块原子性，一分钱也没买到。当你连一条已确认的命令都不能丢时，选 `Always`；当约一秒的窗口可以接受时，选 `EverySec`。这两个选择都不影响事务。
 
@@ -184,7 +185,7 @@ v1 格式的日志没有记录信封，表达不了事务边界；在首次重�
 
 **shard 布局变更崩溃幂等。**修改 `--threads` / `shards` 时，新快照先写到 `.reshard` 临时名下，经由一份耐久的 `reshard.journal` 提交；迁移若中断，下次启动会向前滚完。源文件保留为 `.premigration.<unix_ts>` 备份；journal 是提交点，绝不能手工删除。
 
-**巨型单集合与 rewrite 窗口。**list、hash、set、sorted-set 超过约 1.6 万元素后采用元素粒度（分段）写时复制：rewrite 或快照 view 钉住值期间的写入只克隆命中的 ~1.6 万元素段，代价约 1 毫秒且与集合总尺寸无关（盒上实测：2000 万元素下首写 0.4-2.1 毫秒；此前的整值克隆要付 0.35-9.5 秒并短暂让该集合常驻内存翻倍）。Stream 是仅剩的例外：view 钉住期间对 stream 的写仍克隆整值，GB 级无界单键 stream 会在其 shard 上出现 rewrite 窗口延迟尖峰——如有此类键请用 `XTRIM` 修剪。
+**巨型单集合与 rewrite 窗口。**大的 list、hash、set、sorted-set 采用分段写时复制：rewrite 或快照 view 钉住值期间的写入只克隆写到的那一部分（list 的一段 1.6 万个元素，hash 和 set 的一个约 512 项的桶，sorted-set 的一段 512 个成员），代价约 1 毫秒且与集合总尺寸无关（盒上实测：2000 万元素下首写 0.4-2.1 毫秒；此前的整值克隆要付 0.35-9.5 秒并短暂让该集合常驻内存翻倍）。Stream 是仅剩的例外：view 钉住期间对 stream 的写仍克隆整值，GB 级无界单键 stream 会在其 shard 上出现 rewrite 窗口延迟尖峰——如有此类键请用 `XTRIM` 修剪。
 
 **哪些东西不持久化。**Pub/sub 频道、订阅和未投递的消息只活在内存里。`BLPOP` 之类阻塞命令的等待者和阻塞式 `XREAD` 属于连接状态，不是数据。这两类都不写 AOF、不进快照，也不参与回放。
 
@@ -202,8 +203,8 @@ v1 格式的日志没有记录信封，表达不了事务边界；在首次重�
 
 可以，两条路：
 
-- **服务器：**在 `kevy.toml` 里设 `appendonly = false`（或省略 `--dir`）。服务器就是一个纯内存缓存；不会创建任何 `aof-*` 或 `dump-*` 文件。
-- **嵌入式：**构造 `Config` 时不调用 `with_persist(...)`。`Store::open` 把整个键空间放在内存里；`save_snapshot` 和 `rewrite_aof` 在 API 层面变成无操作（或返回一个提示未配置持久化目录的错误）。
+- **服务器：**在 `kevy.toml` 的 `[persistence]` 里设 `aof = false`，或者启动时加 `--no-aof`。不写 AOF；除非收到 `SAVE`、`BGSAVE` 或 `SHUTDOWN SAVE`，也不会出现 `dump-*` 文件。
+- **嵌入式：**构造 `Config` 时不调用 `with_persist(...)`。`Store::open` 把整个键空间放在内存里；`save_snapshot` 返回 `Ok(false)`，`rewrite_aof` 返回 `Ok(None)`。
 
 如果想要持久化、又希望两次快照之间 AOF 完全不增长，这种组合不支持——kevy 的耐久模型是 AOF 优先，快照只为限定 AOF 重放，不是 AOF 的替代品。
 
@@ -211,7 +212,7 @@ v1 格式的日志没有记录信封，表达不了事务边界；在首次重�
 
 阻塞部分很小。每个 shard 的键空间冻结是 O(keys) 而非 O(bytes)——集合值有引用计数，和在线 store 共享——百万键的 shard 冻结只要个位数毫秒。序列化本身在键空间在线时进行，写入不会暂停。
 
-真正的临时开销在内存。快照写出期间被改动的集合只克隆写触碰到的部分，在线 store 不打扰冻结视图、继续前进。普通字符串键与 list/hash/set/sorted-set（按 ~1.6 万元素段克隆）最坏也只多占几 MB；只有 view 钉住期间被写的 stream 仍克隆整值，其常驻内存可能短暂翻倍。
+真正的临时开销在内存。快照写出期间被改动的集合只克隆写触碰到的部分，在线 store 不打扰冻结视图、继续前进。普通字符串键与 list、hash、set、sorted-set（每次只克隆一段或一个桶）最坏也只多占几 MB；只有 view 钉住期间被写的 stream 仍克隆整值，其常驻内存可能短暂翻倍。
 
 快照成功后还会重置 AOF——日志原先承载的内容如今全在快照里，日志只从冻结之后落地的写入重新记起。之后重启加载快照 + 日志，不会把历史应用两遍。
 
@@ -265,9 +266,9 @@ store.evictions_total();        // total evicted by maxmemory
 | `dump-<id>.rdb.reshard` + `reshard.journal` | 进行中的 shard 布局迁移。下次启动向前滚完；journal 绝不能手工删除。 |
 | `*.premigration.<unix_ts>` | 迁移前的源文件备份，留作回滚。 |
 | `aof-<id>.aof.corrupt-quarantine.<unix_ts>` | 恢复时隔离出来的不可回放区域（撕裂尾巴，或文件中部损坏记录之后的一切）。想抢救内容就手工检查；kevy 不会重新应用它。 |
-| `elect.meta`（+ 瞬态的 `elect.meta.tmp`）| 选举耐久性（v3.15）：选举器的 `(epoch, votedFor)` 二元组，在任何投票应答离开节点*之前*先持久化，崩溃重启因此绝不会重复投票。写法是 tmp + fsync + rename——保存中途崩溃只会留下旧值或新值，绝无撕裂的文件。仅在配置了 `[cluster]` 多数派时出现。 |
+| `elect.meta`（+ 瞬态的 `elect.meta.tmp`）| 选举耐久性：选举器的 `(epoch, votedFor)` 二元组，在任何投票应答离开节点*之前*先持久化，崩溃重启因此绝不会重复投票。写法是 tmp + fsync + rename——保存中途崩溃只会留下旧值或新值，绝无撕裂的文件。仅在配置了 `[cluster]` 多数派时出现。 |
 
-## 耐久性契约（v2.1）
+## 耐久性契约
 
 按 `appendfsync` × 写入路径，说明“调用返回 OK”各自保证了什么。“durable”= 已落到稳定存储（`fdatasync` 已完成）；“windowed”= 还没 fsync，窗口内断电或 OS 崩溃可能丢。*进程*被杀丢得更少，见表格下方。
 
@@ -294,9 +295,9 @@ store.evictions_total();        // total evicted by maxmemory
 
 **有序停机**（`SHUTDOWN` 或 SIGTERM）在任何策略下都零丢失：排空过程会在退出前强制 fsync AOF 尾巴，所以崩溃可能丢掉的 `everysec` 窗口对干净停机不适用。
 
-## 崩溃一致性契约（v4）
+## 崩溃一致性契约
 
-打开路径是每个 shard 一台固定状态机——**open → verify → replay → verdict → repair → append**——每种 verdict 都带一条硬丢失上界。`crashgate`（`bench/crashgate.sh`）逐格执行这张表：SIGKILL 矩阵（追加中 / 重写中 / 快照中 / feed 发射中 × fsync 策略 × shard 数）加上注入的撕尾 / 文件中部 / payload 损伤。
+打开路径是每个 shard 一台固定状态机——**open → verify → replay → verdict → repair → append**——每种 verdict 都带一条硬丢失上界。`bench/crashgate.sh` 逐格执行这张表：SIGKILL 矩阵（追加中 / 重写中 / 快照中 / feed 发射中 × fsync 策略 × shard 数）加上注入的撕尾 / 文件中部 / payload 损伤。
 
 | 崩溃留下什么 | verdict | 回放恢复什么 | 硬丢失上界 |
 |---|---|---|---|
@@ -307,15 +308,13 @@ store.evictions_total();        // total evicted by maxmemory
 | 文件中部一个文件兑现不了的长度头 | `LengthOutranFile`——一处坐在记录该在的位置上、而文件短得无法满足的截断 | 它之前的前缀；开启 `replay_resync` 后连同其后的完好尾巴 | 它之后的区域——**或**开启 `replay_resync` 后仅被跳过的那一段 |
 | 记录 payload 内位翻转 | CRC 不匹配 → 损坏记录（v2 文件）| 不应用任何被污染的值——记录被拒绝 | 同上行；v1 时代的文件不带校验和，位翻转会静默重放，直到首次重写升格为 v2 |
 
-**无黑洞不变量**（3.18 事故的修复，由 crashgate 把守）：打开时的截断发生在**首次追加之前**，回放停止点绝不跨重启回退——崩溃后重启写下的数据，一定能活过下一次重启。
+**无黑洞不变量**：打开时的截断发生在**首次追加之前**，回放停止点绝不跨重启回退——崩溃后重启写下的数据，一定能活过下一次重启。
 
 **多 shard 偏斜。** 每个 shard 独立拥有 `aof-<id>.aof`、独立修复，崩溃后不同 shard 可能各自恢复到略有差异的时刻（各在各的丢失上界内）。kevy 不为独立写入承诺跨 shard 原子性——`atomic`/`atomic_all_shards` 块在提交时按触及的 shard fsync，是一组写入必须一起落地时该用的工具。
 
-**事务标记只属于事务。**流水线批不是事务（Redis 的 pipelining 明确非原子），所以 reactor 批不带标记（`always` 下只共享一次 fsync；4.x 线上曾有一段时间每个单命令批都要付约 65 B 的标记对，被磁盘门禁抓出后修正）。服务器侧的 `MULTI`/`EXEC` 在连接所属 shard 上为排队命令成组打标；扇出到其它 shard 的命令落进各自的日志、逐条独立。因此跨 shard `EXEC` 的崩溃原子性是按 shard 的，不是全局的——与 Redis 自己「EXEC 内运行时错误不回滚其它命令」的精神一致。上文的全有或全无保证属于嵌入式 `atomic()` 家族，它的写入按构造就是单 shard 的。
-
 **feed（CDC）只在内存中，且跑在磁盘前面。** feed backlog 不会在打开时从 AOF 重建；重启后只有 `(generation, offset)` 游标存活。帧在 apply 时刻发射，**早于**记录同一笔写入的 AOF 字节被 fsync——`everysec` 下消费者可能观测到约 1 秒（再加一次 fsync）后被崩溃回滚的写入（`always`：零；`no`：断电时无上界）。崩溃会 bump feed generation，所以所有崩溃前游标都会收到 `-FEEDRESYNC` / `FeedError::Resync`，消费者必须从恢复后的 store 重新扫描重建。只有覆盖某帧的 fsync 窗口关闭后，才能把它当成 durable 事实——对未 durable 帧采取的副作用，resync 无法召回。
 
-**副本对未 fsync 的帧不持有耐久性主张。** 主节点 unclean 重启后会按未 fsync 后缀回滚并 bump feed generation；应用过被回滚写入的副本处于领先位，重连时其分叉历史经全量快照重同步丢弃。重连握手携带副本的 generation（v4），generation 不匹配时主节点拒绝按 offset 续传——无论副本隔多久重连，都不可能被静默喂入新历史的同号 offset（见 [replication.md](replication.md)）。
+**副本对未 fsync 的帧不持有耐久性主张。** 主节点 unclean 重启后会按未 fsync 后缀回滚并 bump feed generation；应用过被回滚写入的副本处于领先位，重连时其分叉历史经全量快照重同步丢弃。重连握手携带副本的 generation，generation 不匹配时主节点拒绝按 offset 续传——无论副本隔多久重连，都不可能被静默喂入新历史的同号 offset（见 [replication.md](replication.md)）。
 
 ## AOF 记录格式（v2，`KEVYAOF2`）
 
@@ -337,7 +336,7 @@ store.evictions_total();        // total evicted by maxmemory
 - 单个文件内绝不混格式：向既有 v1 文件的追加保持 v1。
 - 新文件、截断、所有重写输出都是 v2。首次重写（自动或 `BGREWRITEAOF`）因此把 v1 文件升格为 v2——此后 3.x 二进制无法再读它。降级窗口与运维顺序见 [UPGRADING.md](UPGRADING.md)。
 
-每条记录的开销是 8 字节；对 mailrs 形状的负载（混合小命令），磁盘成本实测在低个位数百分比，CRC 在两种服务器架构上都走硬件指令。
+每条记录的开销是 8 字节；对混合小命令的负载，磁盘成本实测在低个位数百分比，CRC 在两种服务器架构上都走硬件指令。
 
 ### 内部帧——以及「真相集合」是什么
 
@@ -365,28 +364,28 @@ replay_resync = true
 
 resync 模式下，回放跳过损坏区：向前扫描，直到长度前缀、CRC **和**恰好一条良构命令的解析三者同时吻合的位置（伪接受需要同时骗过三者——每个候选偏移约 2⁻³²），然后从那里继续应用。每段被跳过的区间都会上报——persist 层的 `ReplayReport::resynced_ranges`、`Store::open_report()` 上的 `OpenReport::resynced_bytes`——且 `corrupt` 标志保持竖起：resync 恢复数据，但不宣布文件健康。
 
-修复语义与 strict 不同：磁盘文件只在**最后一条**可恢复记录之后截断（尾巴隔离保存）；内部损坏区留在原位——每次启动都再跳一遍——直到下一次重写把文件压实。“恢复完好尾巴”的保证是可执行的：`crashgate` 的文件中部 splice 格（mailrs 损伤形状，231 MB 级日志中间剪掉 8 字节）必须报告损伤之后的每条记录都被恢复。
+修复语义与 strict 不同：磁盘文件只在**最后一条**可恢复记录之后截断（尾巴隔离保存）；内部损坏区留在原位——每次启动都再跳一遍——直到下一次重写把文件压实。“恢复完好尾巴”的保证有测试：在一个 231 MB 日志的中间剪掉 8 字节，损伤之后的每条记录都必须恢复。
 
-什么时候保持关闭：如果宿主把*任何*损坏都当成切换副本或从备份恢复的理由，strict 给你最响、最早的停止。什么时候打开：单节点部署、AOF 是唯一副本——mailrs 的姿态——而“8 字节 splice 吞掉三天写入”是更糟的结局时。
+什么时候保持关闭：如果宿主把*任何*损坏都当成切换副本或从备份恢复的理由，strict 给你最响、最早的停止。什么时候打开：单节点部署、AOF 是唯一副本，而“8 字节 splice 吞掉三天写入”是更糟的结局时。
 
-## 原子性章程（嵌入式 serving-store，v2.1）
+## 原子性章程（嵌入式 serving store）
 
-- **`Store::atomic(body)`**——单 shard 事务：闭包期间持有该 shard 的写锁，闭包内的读能看到自己刚写的内容，AOF 追加先攒着、**提交时一次 fsync** 落盘（`always` 下）。事务触及的所有键必须哈希到同一个 shard——所以写模式跨任意键时，serving-store 的钦定配置就是 **1 shard**：原子性完整保留，又不付跨 shard 协调的成本。1 shard 配置的天花板是单核写吞吐；实测数字见 [PERFORMANCE.md](https://github.com/goliajp/kevy/blob/develop/PERFORMANCE.md)。
-- **`Store::atomic_all_shards(body)`**——多 shard 事务：按 shard 索引顺序拿下**所有** shard 的写锁（顺序确定 = 不会死锁），返回时按 shard 提交 AOF 批次。代价：闭包期间阻塞其他所有读写——用于维护跨 shard 不变量，别当默认写路径。
+- **`Store::atomic(body)`**——键可以在任意 shard 上的事务：闭包内的读能看到自己刚写的内容，AOF 追加先攒着、**提交时每个 shard 一次 fsync**（`always` 下）。只有一个 shard（默认）时拿那一个 shard 的写锁；有多个时，闭包期间持有所有 shard 的写锁，和 `atomic_all_shards` 一样。所以 1 shard 不付跨 shard 协调的成本，天花板是单核写吞吐；实测数字见 [PERFORMANCE.md](https://github.com/goliajp/kevy/blob/develop/PERFORMANCE.md)。
+- **`Store::atomic_all_shards(body)`**——拿同样的锁，按 shard 索引顺序拿（顺序固定，所以不会死锁），上下文还能读索引（`idx_count` 等索引读取）。代价：闭包期间阻塞其他所有读写——用于维护跨 shard 不变量，别当默认写路径。
 - **`Store::pipeline()`**——**不**原子：每个操作各自拿锁，其他写者会穿插进来。它只负责合批 fsync（N 个操作 → 至多 shard 数次 fsync），仅此而已。
 - 两种原子形式都把条件操作（`ZADD GT`、`SPOP`）的**效果**记成无条件 verb，重放和副本应用因此在构造上就是确定性的。
 
-## 恢复点（v2.3）
+## 恢复点
 
 启用变更 feed（`[feed] enabled = true`，见 [cdc.md](cdc.md)）后，每份快照都记下采集那一刻的 feed 游标——与快照数据本身在同一个禁追加窗口里冻结。由此得到恢复点契约：
 
 > **快照 S + 从 S 所记游标起的 feed 帧 = 之后任意游标处的精确状态。**
 
-`kevy_persist::read_snapshot_cursor(path)` 能把游标读回来（v2.3 之前的快照返回 `None`——格式 v4 及更早不携带游标，但仍可完整加载）。这份契约的可执行形式是 `bench/restore-drill.sh`，作为一条 `diskgate` 项运行：写入 → SAVE → 再写入 → kill → 只用 dump 恢复 → 回放捕获的 feed 帧 → 逐键逐字节校验。
+`kevy_persist::read_snapshot_cursor(path)` 能把游标读回来（v2.3 之前的快照返回 `None`——格式 v4 及更早不携带游标，但仍可完整加载）。这份契约的可执行形式是 `bench/restore-drill.sh`：写入 → SAVE → 再写入 → kill → 只用 dump 恢复 → 回放捕获的 feed 帧 → 逐键逐字节校验。
 
 范围说明：feed 窗口就是内存中的 backlog。老过窗口的帧已经不在了——快照若老过窗口所及，就只是一次普通的快照恢复（S 时刻的状态），当不了 PITR 基点。依赖精确时间点恢复的话，打快照的频率至少要跟上窗口的翻转速度。
 
-## 复制链路上的快照（v3.15）
+## 复制链路上的快照
 
 副本掉出 backlog 窗口时，主节点内联推送给它的就是同一种快照格式（见 [replication.md](replication.md)）。有一个语义值得记住：推送过来的快照会**替换**副本的本地状态，而不是合并——副本加载前先清空自己的键空间。这是刻意设计：重新加入的前主节点若带着分叉后缀（从未复制出去的写入），重同步就必须真正丢掉这条分叉，而不是在只做 upsert 的加载下把它留成残渣。
 
@@ -394,14 +393,14 @@ resync 模式下，回放跳过损坏区：向前扫描，直到长度前缀、C
 
 ## 运维手册
 
-按事故形状整理的清单。这里每一行背后都有一道门（`crashgate`、`repligate`、`diskgate`）或本文点名的测试。
+进程停下或磁盘出问题时该做什么、该看什么。这里每一行背后都有测试。
 
-**停 kevy。** 优先有序停机——服务器用 `SHUTDOWN` / SIGTERM，嵌入式 drop 最后一个 `Store` 克隆或调 `Store::shutdown()`。排空会强制 fsync 每个 AOF 尾巴，所以有序停机在任何 fsync 策略下都零丢失；feed 也会写下干净停机标记，消费者与副本续接时不 bump generation。`kill -9` 是*可存活的*（crashgate 的整个矩阵就是它），但会付出 fsync 窗口，并打断 feed/副本连续性（generation bump → 消费者重建、副本快照重同步）。
+**停 kevy。** 优先有序停机——服务器用 `SHUTDOWN` / SIGTERM，嵌入式 drop 最后一个 `Store` 克隆或调 `Store::shutdown()`。排空会强制 fsync 每个 AOF 尾巴，所以有序停机在任何 fsync 策略下都零丢失；feed 也会写下干净停机标记，消费者与副本续接时不 bump generation。`kill -9` 是*可存活的*（上面的 SIGKILL 矩阵测的就是它），但会付出 fsync 窗口，并打断 feed/副本连续性（generation bump → 消费者重建、副本快照重同步）。
 
 **每次（重）启动后，读 verdict。** 三个等价面，至少接一个进健康检查：
 
 - 每 shard 的启动日志行——`kevy: AOF … replayed N commands from M bytes in T ms (clean)`。凡不是 `(clean)`，都伴随一条 WARN，点名丢弃字节数与隔离文件路径。
-- 服务器 `INFO persistence`：`aof_last_open_dropped_bytes` 与 `aof_last_open_corrupt`——非零表示本次启动恢复的比文件里有的少。对它设告警；那场三天静默丢失的事故，正是这个信号只活在 stderr 里。
+- 服务器 `INFO persistence`：`aof_last_open_dropped_bytes` 与 `aof_last_open_corrupt`——非零表示本次启动恢复的比文件里有的少。对它设告警：否则唯一的痕迹只是 stderr 上的一行。
 - 嵌入式 `Store::open_report()`（C ABI 走 `kevy_open_report`）：`dropped_bytes`、`corrupt`、`quarantine_paths`、`resynced_bytes` 全是数据——把一次坏启动变成一次被拒绝的部署，而不是一行没人读的日志。
 
 **若启动报告了丢弃。** 丢弃区在 `aof-<id>.aof.corrupt-quarantine.<unix_ts>` 里，逐字节原样。按此顺序决策：（1）副本或备份里有这些写入，从那边恢复；（2）没有，考虑带 `replay_resync = true` 启动一次——文件中部损坏时它恢复完好尾巴并上报跳过区间；（3）手工打捞隔离文件（内容大多是良构记录 / RESP）。事故关闭前保留隔离文件；kevy 绝不会删它。

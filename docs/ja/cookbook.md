@@ -4,7 +4,7 @@
 
 すべてのレシピに共通する設計姿勢は、**スキーマではなくアクセスパスをモデリングする**ことです。RDSではその決定をクエリプランナーに先送りできますが、kevyはあなた自身に宣言させます——その見返りが、サービング時のマイクロ秒単位のページ応答です（実測値は[PERFORMANCE.md](https://github.com/goliajp/kevy/blob/develop/PERFORMANCE.md)にあります）。
 
-各コマンドブロックは、まっさらなローカルkevy（`kevy --port 6004`。レシピ11〜14、16、20はさらに`kevy.toml`に`[feed] enabled = true`が必要です——docs/cdc.md参照）に対してそのまま実行できます。`bench/cookbook_smoke.sh`が下記のすべての`kevy-cli`行を使い捨てサーバーに対して実行するので、ブロックの内容は常に正直に保たれます。
+各コマンドブロックは、まっさらなローカルkevy（`kevy --port 6004`。レシピ11〜14、16、20はさらに`kevy.toml`に`[feed] enabled = true`が必要です——docs/cdc.md参照）に対してそのまま実行できます。
 
 ## 1. テーブルと行
 
@@ -83,14 +83,19 @@ TXN
 
 RDSは`CHECK (balance >= 0)`をエンジン内で実行します。kevyでの置き換えは**アトミックブロック内の読み取り**です。不変条件の評価はアプリが行い、その判断と書き込みコミットが一体であることをエンジンが保証します。
 
-具体的には、クロージャから`Err`を返すと、それが行ったすべての書き込みが——メモリ上でもAOF上でも——巻き戻されます。拒否されたトランザクションは痕跡を残さないので、検証がすべての書き込みより先に来るようにクロージャを組み立てる必要はありません。（この保証が本物になったのは4.0からです。それ以前のバージョンは、拒否されたクロージャの書き込みをメモリ上には生かしたままAOFフレームだけを捨てていたため、再起動が動作中のプロセスと食い違いました。）
+具体的には、クロージャから`Err`を返すと、それが行ったすべての書き込みが——メモリ上でもAOF上でも——巻き戻されます。拒否されたトランザクションは痕跡を残さないので、検証がすべての書き込みより先に来るようにクロージャを組み立てる必要はありません。
 
 ```rust
 // embedded — debit that must not overdraw, plus an audit row:
-store.atomic(b"acct:7", |ctx| {
-    let bal: i64 = parse(ctx.hget(b"acct:7", b"balance")?);
-    if bal < amount { return Err(Overdraw); }
-    ctx.hset(b"acct:7", &[(b"balance", &(bal - amount))])?;
+store.atomic(|ctx| {
+    let bal: i64 = ctx
+        .hget(b"acct:7", b"balance")?
+        .and_then(|b| std::str::from_utf8(&b).ok()?.parse().ok())
+        .unwrap_or(0);
+    if bal < amount {
+        return Err(KevyError::InvalidInput("would overdraw".into()));
+    }
+    ctx.hset(b"acct:7", &[(b"balance", (bal - amount).to_string().as_bytes())])?;
     ctx.rpush(b"acct:7:ledger", &[entry])?;
     Ok(())
 })
@@ -151,7 +156,7 @@ kevy-cli -p 6004 IDX.QUERY evt_ord RANGE '2026-07-04|000000' '2026-07-04|999999'
 
 **SQL相当：**生成カラムインデックス付きのJSON/JSONBカラム——[マトリクス：型システム](../rds-workloads.md#type-system)。
 
-ハッシュフィールドへ平坦化します。`profile.city`→フィールド`profile.city`。フィールド単位の読み書き、フィールドTTL（HEXPIRE）、インデックス可能性はそのまま残ります——JSONBが与えてくれたもののうちJSONパスクエリだけが**恒久的に対象外**です（クエリエンジンへの坂道。docs/designing-on-kevy.mdのREFUSEDテーブル参照）。
+ハッシュフィールドへ平坦化します。`profile.city`→フィールド`profile.city`。フィールド単位の読み書き、フィールドTTL（HEXPIRE）、インデックス可能性はそのまま残ります——JSONBが与えてくれたもののうちJSONパスクエリだけが**恒久的に対象外**です（クエリエンジンへの坂道。[検討して見送ったもの](designing-on-kevy.md#検討したうえで断ったもの)参照）。
 
 ```console
 kevy-cli -p 6004 HSET user:7 profile.city tokyo profile.plan pro
@@ -289,7 +294,7 @@ kevy-cli -p 6004 IDX.QUERY mem_ann KNN csv:0.85,0.2,0,0,0,0,0,0 LIMIT 2 FIELDS w
 kevy-cli -p 6004 IDX.QUERY COMPOSE AND mem_ts RANGE 1783203000 1783210000 mem_kind EQ reflection LIMIT 10 FIELDS what
 ```
 
-`COMPOSE AND`はスカラーの脚（`RANGE`/`EQ`）を連言します——ここでは「この時間窓の中で、かつreflectionであるもの」。*窓の中で似ているもの*については、意図的にKNNの脚がありません（グラフ探索の内側でのフィルタリングはクエリエンジンへの坂道であり、REFUSEDです）。`LIMIT`に余裕を持たせてKNNを実行し、上のように`FIELDS`で`ts`をハイドレートして、窓の外のヒットをクライアント側で捨ててください。
+`COMPOSE AND`はスカラーの脚（`RANGE`/`EQ`）を連言します——ここでは「この時間窓の中で、かつreflectionであるもの」。*窓の中で似ているもの*については、意図的にKNNの脚がありません（グラフ探索の内側でのフィルタリングはクエリエンジンへの坂道であり、[見送り](designing-on-kevy.md#検討したうえで断ったもの)です）。`LIMIT`に余裕を持たせてKNNを実行し、上のように`FIELDS`で`ts`をハイドレートして、窓の外のヒットをクライアント側で捨ててください。
 
 ## 18. ハイブリッド検索のRAGチャンク
 
@@ -311,7 +316,7 @@ kevy-cli -p 6004 IDX.QUERY HYBRID chunk_text MATCH 'change frame' chunk_ann KNN 
 
 ---
 
-最後の2つのレシピは、ラックの外へ出ます。エッジノードの上のkevy——同じサーバーバイナリ、あるいは`core`ティアまで絞り込んで655 KBにした`kevy-embedded`（[docs/iot.md](iot.md)）——は同じverbを話すので、パターンはデータセンターからセンサーゲートウェイまでそのまま持ち運べます。
+最後の2つのレシピは、ラックの外へ出ます。エッジノードの上のkevy——同じサーバーバイナリ、あるいは`core`ティアまで絞り込んでターゲットにより383〜454 KBにした`kevy-embedded`（[docs/iot.md](iot.md)）——は同じverbを話すので、パターンはデータセンターからセンサーゲートウェイまでそのまま持ち運べます。
 
 ## 19. センサーキャッシュ（最新値＋生存リース）
 
@@ -338,7 +343,7 @@ kevy-cli -p 6004 XLEN sensor:t1:log
 kevy-cli -p 6004 XRANGE sensor:t1:log - + COUNT 10
 ```
 
-組み込み形：ゲートウェイプロセスの中から型付きAPIで同じverbを使います——`store.hset(…)`／`store.expire(…)`／`store.xadd(…)`——ソケットは一切ありません。このレシピが使うものはすべて`core`フィーチャーティアに収まっています（docs/iot.md）。
+組み込み形：ゲートウェイプロセスの中から型付きAPIで同じverbを使います——`store.hset(…)`と`store.expire(…)`、`XADD`は`store.dispatch_argv(…)`経由——ソケットは一切ありません。streamには`core`ティアに加えて`streams-geo`フィーチャーが必要です（docs/iot.md）。
 
 ## 20. エッジ集計（書き込み時GROUP BY＋アップリンク）
 
@@ -369,7 +374,7 @@ kevy-cli -p 6004 FEED.READ 0 $(kevy-cli -p 6004 FEED.TAIL 0 | head -1) 0 COUNT 1
 
 **SQL 対応：**トリガ層まるごと——`ON DELETE CASCADE`、`UNIQUE` 制約、そしてそれらを信じなくなったあとに書く突合ジョブ——[マトリクス：制約とトリガ](rds-workloads.md#制約とトリガー)。
 
-これは上のレシピ群がずっと周回していたパターンです：§2 のリンクキー、§5 の不変条件、§10 のカスケード、§12 の監査行は、同じ考えを四度当てはめたものです。**一度きちんと述べれば、カスケードも一意性もドリフト検出も同時に片づきます。** これは本番の移行から来ていて、そこへ辿り着くのに一日かかりました——節約する価値のある一日です。
+これは上のレシピ群がずっと周回していたパターンです：§2 のリンクキー、§5 の不変条件、§10 のカスケード、§12 の監査行は、同じ考えを四度当てはめたものです。**一度きちんと述べれば、カスケードも一意性もドリフト検出も同時に片づきます。**
 
 **考え方：**行から、そこに由来するすべてのキーへの**純関数**をひとつ書きます。キーを更新する手続きではなく、「何が存在すべきか」を**返す**関数です。
 
@@ -420,8 +425,8 @@ if ctx.idx_count(b"email_idx", &want, &want)? > 0 { return Err(Taken); }
 
 制限が二つ、どちらも意図的です：
 
-- **`atomic_all_shards` の上だけ。** インデックスの項目は、それが指すキーのシャードに住むので、「この email を持つ行があるか」はすべてのシャードについての問いです。単一シャードの `atomic()` はロックを一つしか持たず、自分の取り分についてしか答えられません——キースペースの 1/N しか見ない一意性検査はほぼ常に「一意」と報告するので、脚注付きで提供するのではなく、**提供しません**。
-- **インデックスの読みは、そのトランザクション自身の書き込みを見ません。** 保守はコミット時に走ります。二行を挿入するクロージャは、その二行同士を自分で比べる必要があります。
+- **`atomic_all_shards` の上だけ。** インデックスの項目は、それが指すキーのシャードに住むので、「この email を持つ行があるか」はすべてのシャードについての問いです。インデックスの読み取りは `atomic_all_shards` がクロージャに渡すコンテキストにだけあり、`atomic()` のコンテキストにはありません。
+- **インデックスの読みは、そのトランザクション自身の書き込みを見ます。** 読むたびに、それまでに書いた行までインデックスを更新するので、二行を挿入するクロージャは二行目を一行目と照合できます。
 
 **検証。** `derived` が関数である以上、**検査器はその関数そのもの**です——同じものを `reconcile` に渡してください：
 

@@ -4,7 +4,7 @@
 
 所有 recipe 背后的设计立场是：**建模访问路径，而不是 schema**。RDS 允许你把这个决定推迟给查询规划器；kevy 要你把它说出来——回报是服务时的微秒级页面（实测数字见 [PERFORMANCE.md](https://github.com/goliajp/kevy/blob/develop/PERFORMANCE.md)）。
 
-每个命令块都能对一台新起的本地 kevy 原样运行（`kevy --port 6004`；recipe 11–14、16 和 20 还需要 `kevy.toml` 里 `[feed] enabled = true`——见 [docs/cdc.md](cdc.md)）。`bench/cookbook_smoke.sh` 会把（英文版）cookbook 里的每一行 `kevy-cli` 对一台一次性服务器执行一遍，保证这些命令块永远诚实。
+每个命令块都能对一台新起的本地 kevy 原样运行（`kevy --port 6004`；recipe 11–14、16 和 20 还需要 `kevy.toml` 里 `[feed] enabled = true`——见 [docs/cdc.md](cdc.md)）。
 
 ## 1. 表与行
 
@@ -83,14 +83,19 @@ Embedded 侧：把「读—判断—写」放进一个 `atomic()` 块——shard
 
 RDS 在引擎里跑 `CHECK (balance >= 0)`。kevy 的替代是**原子块内的读**：应用评估不变量，引擎保证判断与写提交在一起。
 
-具体地说：从闭包里返回 `Err` 会回滚它做过的每一次写入——内存里和 AOF 里都回滚——所以一个被拒绝的事务不留下任何痕迹，你也不必把闭包安排成「校验必须先于每一次写入」。（这条保证自 4.0 起才是真的；更早的版本会把被拒绝闭包的写入留在内存里，却丢掉它们的 AOF 帧，于是重启后的状态与运行中的进程对不上。）
+具体地说：从闭包里返回 `Err` 会回滚它做过的每一次写入——内存里和 AOF 里都回滚——所以一个被拒绝的事务不留下任何痕迹，你也不必把闭包安排成「校验必须先于每一次写入」。
 
 ```rust
-// embedded——不许透支的扣款,附带一条审计行:
-store.atomic(b"acct:7", |ctx| {
-    let bal: i64 = parse(ctx.hget(b"acct:7", b"balance")?);
-    if bal < amount { return Err(Overdraw); }
-    ctx.hset(b"acct:7", &[(b"balance", &(bal - amount))])?;
+// embedded——不许透支的扣款，附带一条审计行：
+store.atomic(|ctx| {
+    let bal: i64 = ctx
+        .hget(b"acct:7", b"balance")?
+        .and_then(|b| std::str::from_utf8(&b).ok()?.parse().ok())
+        .unwrap_or(0);
+    if bal < amount {
+        return Err(KevyError::InvalidInput("would overdraw".into()));
+    }
+    ctx.hset(b"acct:7", &[(b"balance", (bal - amount).to_string().as_bytes())])?;
     ctx.rpush(b"acct:7:ledger", &[entry])?;
     Ok(())
 })
@@ -151,7 +156,7 @@ kevy-cli -p 6004 IDX.QUERY evt_ord RANGE '2026-07-04|000000' '2026-07-04|999999'
 
 **SQL 对应物**：JSON/JSONB 列 + 生成列索引——[矩阵：类型系统](rds-workloads.md#类型系统)。
 
-拍平成 hash 字段：`profile.city` → 字段 `profile.city`。你保住了按字段读写、字段级 TTL（HEXPIRE）和可索引性——JSONB 给你的一切，除了 JSON-path 查询，那是**永久出局**的（查询引擎斜坡；见 [designing-on-kevy.md](designing-on-kevy.md) 的 REFUSED 表）。
+拍平成 hash 字段：`profile.city` → 字段 `profile.city`。你保住了按字段读写、字段级 TTL（HEXPIRE）和可索引性——JSONB 给你的一切，除了 JSON-path 查询，那是**永久出局**的（查询引擎斜坡；见[考虑过并拒绝的方案](designing-on-kevy.md#想过然后拒绝)）。
 
 ```console
 kevy-cli -p 6004 HSET user:7 profile.city tokyo profile.plan pro
@@ -289,7 +294,7 @@ kevy-cli -p 6004 IDX.QUERY mem_ann KNN csv:0.85,0.2,0,0,0,0,0,0 LIMIT 2 FIELDS w
 kevy-cli -p 6004 IDX.QUERY COMPOSE AND mem_ts RANGE 1783203000 1783210000 mem_kind EQ reflection LIMIT 10 FIELDS what
 ```
 
-`COMPOSE AND` 合取标量腿（`RANGE`/`EQ`）——这里是「在这个时间窗内 AND 是一条 reflection」。至于*窗口内的相似*，有意不提供 KNN 腿（在图遍历里做过滤是查询引擎斜坡，REFUSED）：给 `LIMIT` 留余量跑 KNN，像上面那样用 `FIELDS` hydrate `ts`，窗口外的命中在客户端丢弃。
+`COMPOSE AND` 合取标量腿（`RANGE`/`EQ`）——这里是「在这个时间窗内 AND 是一条 reflection」。至于*窗口内的相似*，有意不提供 KNN 腿（在图遍历里做过滤是查询引擎斜坡，[已拒绝](designing-on-kevy.md#想过然后拒绝)）：给 `LIMIT` 留余量跑 KNN，像上面那样用 `FIELDS` hydrate `ts`，窗口外的命中在客户端丢弃。
 
 ## 18. 带混合检索的 RAG 分块
 
@@ -311,7 +316,7 @@ kevy-cli -p 6004 IDX.QUERY HYBRID chunk_text MATCH 'change frame' chunk_ann KNN 
 
 ---
 
-最后两个 recipe 彻底离开机架：边缘节点上的 kevy——同一个服务器二进制，或裁到 `core` 档 655 KB 的 `kevy-embedded`（[iot.md](iot.md)）——说的还是同一套 verb，模式从数据中心到传感器网关逐字迁移。
+最后两个 recipe 彻底离开机架：边缘节点上的 kevy——同一个服务器二进制，或裁到 `core` 档、按目标平台 383–454 KB 的 `kevy-embedded`（[iot.md](iot.md)）——说的还是同一套 verb，模式从数据中心到传感器网关逐字迁移。
 
 ## 19. 传感器缓存（最新值 + 存活租约）
 
@@ -338,7 +343,7 @@ kevy-cli -p 6004 XLEN sensor:t1:log
 kevy-cli -p 6004 XRANGE sensor:t1:log - + COUNT 10
 ```
 
-Embedded 形态：同一批 verb 走网关进程内的类型化 API——`store.hset(…)` / `store.expire(…)` / `store.xadd(…)`——完全不经过 socket；`core` feature 档承载本 recipe 用到的一切（[iot.md](iot.md)）。
+Embedded 形态：同一批 verb 走网关进程内的类型化 API——`store.hset(…)`、`store.expire(…)`，`XADD` 走 `store.dispatch_argv(…)`——完全不经过 socket。stream 要在 `core` 档之外再开 `streams-geo` feature（[iot.md](iot.md)）。
 
 ## 20. 边缘聚合（写时 GROUP BY + 上行）
 
@@ -369,7 +374,7 @@ kevy-cli -p 6004 FEED.READ 0 $(kevy-cli -p 6004 FEED.TAIL 0 | head -1) 0 COUNT 1
 
 **SQL 对应：**整个触发器层，一次全包——`ON DELETE CASCADE`、`UNIQUE` 约束，以及你在不再信任它们之后写的那个对账任务——[矩阵：约束与触发器](rds-workloads.md#约束与触发器)。
 
-这是上面那些配方一直在绕的模式：§2 的链接键、§5 的不变量、§10 的级联、§12 的审计行，是同一个想法用了四遍。**把它说清楚一次，级联、唯一性与漂移检测就一起解决了。** 它来自一次真实迁移，那次花了一天才走到这里——这一天值得替你省下。
+这是上面那些配方一直在绕的模式：§2 的链接键、§5 的不变量、§10 的级联、§12 的审计行，是同一个想法用了四遍。**把它说清楚一次，级联、唯一性与漂移检测就一起解决了。**
 
 **想法：**写一个从行到"由它派生出的每一个键"的**纯函数**。不是一个去更新键的过程——是一个**返回**"应该存在什么"的函数。
 
@@ -420,8 +425,8 @@ if ctx.idx_count(b"email_idx", &want, &want)? > 0 { return Err(Taken); }
 
 两条限制，都是刻意的：
 
-- **只在 `atomic_all_shards` 上。** 一条索引条目住在它所索引的那个键的分片上，所以"有没有任何行用了这个 email"是一个关于**每一个**分片的问题。单分片的 `atomic()` 只持有一把锁，只能替它自己那一片作答——一个只查了 1/N 键空间的唯一性检查，几乎总会报"唯一"，所以**它不被提供**，而不是提供了再加个脚注。
-- **索引读看不见本事务自己的写。** 维护发生在提交时。一个在同一闭包里插入两行的写者，必须自己把它们互相比一遍。
+- **只在 `atomic_all_shards` 上。** 一条索引条目住在它所索引的那个键的分片上，所以"有没有任何行用了这个 email"是一个关于**每一个**分片的问题。索引读取只在 `atomic_all_shards` 交给闭包的上下文上提供，`atomic()` 的上下文没有。
+- **索引读能看见本事务自己的写。** 每次读取都先把索引更新到截至目前写入的行，所以在同一闭包里插入两行时，可以拿第二行去查第一行。
 
 **校验。**因为 `derived` 是个函数，**检查器就是那个函数**——把同一个传给 `reconcile`：
 

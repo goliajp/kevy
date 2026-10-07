@@ -18,7 +18,7 @@ If you only want a quick "does it survive `kill -9`?" answer: yes. A killed embe
 
 Every shard owns two files in the persistence directory: an append-only log of mutating commands (`aof-<id>.aof`) and an optional binary snapshot (`dump-<id>.rdb`). The AOF alone is a complete durable record; the snapshot exists only to bound replay time. On boot kevy loads the snapshot if present, then replays the AOF; on a successful snapshot the AOF is reset so the two files together cover the full history exactly once.
 
-The directory itself is created at boot if missing (v3.17); a path that cannot be created is one named startup error, not a bare ENOENT from whichever subsystem touches it first.
+The directory itself is created at boot if missing; a path that cannot be created is one named startup error, not a bare ENOENT from whichever subsystem touches it first.
 
 ## Worked examples
 
@@ -51,10 +51,13 @@ $ redis-cli -p 6379 BGREWRITEAOF
 Background append only file rewriting started
 
 $ redis-cli -p 6379 INFO persistence
+# Persistence
+loading:0
 aof_enabled:1
 appendfsync:everysec
 aof_rewrite_in_progress:0
 aof_rewrites_total:3
+…
 ```
 
 `CONFIG SET appendfsync always` retunes the policy live without a restart.
@@ -140,10 +143,6 @@ the commit loop, not from when it syncs.
 data already written. It is orthogonal to whether a transaction is
 all-or-nothing.
 
-Both are true as of 4.0. Earlier versions documented group commit but
-never enabled it, so every mutation in a transaction was synced
-separately AND replayed independently.
-
 v1-format logs have no record envelope and cannot express a transaction
 boundary; they keep the old behaviour until their first rewrite
 promotes them to v2.
@@ -151,15 +150,14 @@ promotes them to v2.
 **The markers belong to transactions and to nothing else.** A pipelined
 read batch is not a transaction — Redis pipelining is explicitly
 non-atomic — so reactor batches carry no markers (they only share one
-fsync under `always`; briefly in the 4.x line every single-command
-batch paid the ~65 B marker pair, which a disk gate caught). On the
+fsync under `always`). On the
 server, `MULTI`/`EXEC` brackets its queued commands on the connection's
 shard; commands that fan out to other shards land in those shards' own
 logs individually. Cross-shard `EXEC` atomicity under crash is
 therefore per-shard, not global — same spirit as Redis's own rule that
 a runtime error inside `EXEC` does not undo the other commands. The
 all-or-nothing guarantee above is the embedded `atomic()` family's,
-whose writes are single-shard by construction.
+which holds the lock of every shard it writes for the whole closure.
 
 
 | Knob | Server (TOML / `CONFIG SET`) | Embedded (`Config::…`) | Default | Notes |
@@ -171,7 +169,7 @@ whose writes are single-shard by construction.
 | Auto-rewrite absolute cap | `auto_aof_rewrite_bytes` | `with_auto_rewrite_bytes(n)` | `0` (off) | Independent trigger: rewrite whenever the AOF exceeds `n` bytes, regardless of growth ratio. Live-tunable (`CONFIG SET auto-aof-rewrite-bytes`). |
 | Auto-rewrite staleness | `auto_aof_rewrite_interval_secs` | `with_auto_rewrite_interval(d)` | `0` (off) | Independent trigger: rewrite when this long has passed since the last rewrite AND the log has grown since. Live-tunable. |
 | Resync replay | `replay_resync` (`[persistence]`) | `with_replay_mode(ReplayMode::Resync)` | `false` (strict) | Boot-time only. Recovers the good tail behind a mid-file corrupt region instead of stopping at it — see the resync section. |
-| Persistence directory | `data_dir` / env `KEVY_DIR` | `with_persist(path)` | `./data` (server); none (embedded) | One directory per kevy instance. |
+| Persistence directory | `data_dir` / env `KEVY_DIR` | `with_persist(path)` | `.`, the working directory (server); none (embedded) | One directory per kevy instance. |
 | Reactor / reaper cadence | reactor tick, ~100 ms | background reaper, or your `Store::tick` calls | ~100 ms | Drives the `EverySec` fsync, the `No` buffer write, auto-rewrite checks, TTL eviction. |
 
 ### Trigger surface
@@ -180,7 +178,7 @@ whose writes are single-shard by construction.
 |---|---|---|---|
 | Synchronous snapshot | `SAVE` | `Store::save_snapshot()` | Returns after the file is on disk; locks held only for freeze + rename. |
 | Background snapshot | `BGSAVE` | call `save_snapshot` from a worker thread | Returns immediately; commit lands within one reactor tick of the disk write finishing. |
-| AOF rewrite | `BGREWRITEAOF` | `Store::rewrite_aof()` | Returns after the atomic rename; serialization runs with the keyspace live. |
+| AOF rewrite | `BGREWRITEAOF` | `Store::rewrite_aof()` | `BGREWRITEAOF` returns at once; `rewrite_aof` returns after the atomic rename. Serialization runs with the keyspace live either way. |
 | Live-tune fsync | `CONFIG SET appendfsync everysec` | rebuild `Config` | n/a |
 | Graceful shutdown | `SHUTDOWN [SAVE\|NOSAVE]` (or SIGTERM) | drop the last `Store` clone | Drains every shard: in-flight persist jobs land, the AOF tail is force-fsynced, then the process exits. `SAVE` additionally takes one final snapshot per shard. No reply is sent — the client observes the connection closing (Redis behavior). |
 
@@ -194,12 +192,12 @@ whose writes are single-shard by construction.
 
 ## Trade-offs and limits
 
-**Per-policy throughput vs data loss.** `Always` blocks each reply on `fsync`; it is the only policy that survives `kill -9` with zero command loss, and it cuts SET-heavy throughput roughly in half on typical NVMe. `EverySec` fsyncs about once a second in the background without blocking writes, so a power loss can lose that second plus whatever arrived while the fsync itself ran — the default precisely because it matches the Redis trade and the lost window is usually tolerable. `No` leaves the disk to the kernel; throughput is highest, but a power loss can lose anything the kernel had not yet written back, potentially many seconds. Under both, what a killed process loses is set by the write path, not the policy (next paragraph and [the durability contract](#durability-contract-v21)).
+**Per-policy throughput vs data loss.** `Always` blocks each reply on `fsync`; it is the only policy that survives `kill -9` with zero command loss, and it cuts SET-heavy throughput roughly in half on typical NVMe. `EverySec` fsyncs about once a second in the background without blocking writes, so a power loss can lose that second plus whatever arrived while the fsync itself ran — the default precisely because it matches the Redis trade and the lost window is usually tolerable. `No` leaves the disk to the kernel; throughput is highest, but a power loss can lose anything the kernel had not yet written back, potentially many seconds. Under both, what a killed process loses is set by the write path, not the policy (next paragraph and [the durability contract](#durability-contract)).
 
 **What `AppendFsync` does and does not govern.** It sets the power-loss
 window for individual commands. It has never had anything to do with
 whether an `atomic` block is all-or-nothing — that is transaction
-markers in the log (see [crash-consistency](#crash-consistency-contract-v4)),
+markers in the log (see [crash-consistency](#crash-consistency-contract)),
 and it holds under every fsync policy as of 4.0.
 
 This is worth saying plainly because the names invite the opposite
@@ -224,7 +222,7 @@ One consequence worth knowing, reported from a consumer's gate: because the pers
 
 **Shard-layout changes are crash-idempotent.** Changing `--threads` / `shards` writes new snapshots under `.reshard` temp names, commits via a durable `reshard.journal`, and rolls an interrupted migration forward on the next start. Source files survive as `.premigration.<unix_ts>` backups; the journal is the commit point and must never be deleted by hand.
 
-**Giant single collections vs the rewrite window.** Lists, hashes, sets, and sorted sets past ~16K elements use element-granular (segmented) copy-on-write: a write while a rewrite or snapshot view pins the value clones only the ~16K-element segment it touches, so the cost is about a millisecond and independent of collection size (box-measured 0.4-2.1 ms first-write at 20M elements, where the previous whole-value clone paid 0.35-9.5 s and briefly doubled the collection's resident memory). Streams are the remaining exception: a stream value still clones whole under a pinned view, so an unbounded single-key stream at multi-GB scale can see rewrite-window latency spikes on its shard — trim with `XTRIM` if you keep one.
+**Giant single collections vs the rewrite window.** Large lists, hashes, sets, and sorted sets use segmented copy-on-write: a write while a rewrite or snapshot view pins the value clones only the part it touches (a 16K-element segment of a list, a bucket of about 512 entries of a hash or set, a 512-member segment of a sorted set), so the cost is about a millisecond and independent of collection size (box-measured 0.4-2.1 ms first-write at 20M elements, where the previous whole-value clone paid 0.35-9.5 s and briefly doubled the collection's resident memory). Streams are the remaining exception: a stream value still clones whole under a pinned view, so an unbounded single-key stream at multi-GB scale can see rewrite-window latency spikes on its shard — trim with `XTRIM` if you keep one.
 
 **What is not persisted.** Pub/sub channels, subscriptions, and undelivered messages live only in memory. Blocking-command waiters such as `BLPOP` and blocking `XREAD` are connection state, not data. Neither is written to the AOF or snapshot, and neither is replayed.
 
@@ -242,8 +240,8 @@ Rewrite is non-blocking for the keyspace: serialization and `fsync` run with rea
 
 Yes, in two ways:
 
-- **Server:** set `appendonly = false` in `kevy.toml` (or omit `--dir`). The server runs as a pure in-memory cache; no `aof-*` or `dump-*` files are created.
-- **Embedded:** build a `Config` without calling `with_persist(...)`. `Store::open` runs the keyspace entirely in memory; `save_snapshot` and `rewrite_aof` become no-ops at the API surface (or surface an error indicating no persistence directory is configured).
+- **Server:** set `aof = false` under `[persistence]` in `kevy.toml`, or pass `--no-aof`. No AOF is written, and no `dump-*` file appears unless a `SAVE`, `BGSAVE` or `SHUTDOWN SAVE` asks for one.
+- **Embedded:** build a `Config` without calling `with_persist(...)`. `Store::open` runs the keyspace entirely in memory; `save_snapshot` returns `Ok(false)` and `rewrite_aof` returns `Ok(None)`.
 
 If you want persistence but no AOF growth at all between snapshots, that combination is not supported — kevy's durability model is AOF-first, and the snapshot exists to bound AOF replay, not to replace the AOF.
 
@@ -251,7 +249,7 @@ If you want persistence but no AOF growth at all between snapshots, that combina
 
 The blocking portion is tiny. A per-shard freeze of the keyspace is O(keys), not O(bytes), because collection values are reference-counted and shared with the live store; on a million-key shard the freeze takes single-digit milliseconds. Serialization itself runs with the keyspace live — writes are not paused.
 
-The transient cost you pay is memory. A collection mutated while the snapshot is being written clones the parts the writes touch, so the live store can move on without disturbing the frozen view. For plain string keys and for lists/hashes/sets/sorted-sets (which clone per ~16K-element segment) the extra memory is a few megabytes at worst; only a stream mutated under a pinned view still clones whole and can briefly double that stream's resident size.
+The transient cost you pay is memory. A collection mutated while the snapshot is being written clones the parts the writes touch, so the live store can move on without disturbing the frozen view. For plain string keys and for lists, hashes, sets and sorted sets (which clone one segment or bucket at a time) the extra memory is a few megabytes at worst; only a stream mutated under a pinned view still clones whole and can briefly double that stream's resident size.
 
 A successful snapshot also resets the AOF — the snapshot now carries everything the log used to, and the log restarts with only writes that landed after the freeze. A restart then loads snapshot + log without ever double-applying history.
 
@@ -305,9 +303,9 @@ store.evictions_total();        // total evicted by maxmemory
 | `dump-<id>.rdb.reshard` + `reshard.journal` | In-progress shard-layout migration. Rolled forward on next start; never delete the journal by hand. |
 | `*.premigration.<unix_ts>` | Pre-migration source backups, kept for rollback. |
 | `aof-<id>.aof.corrupt-quarantine.<unix_ts>` | The non-replayable region set aside during recovery (torn tail, or everything behind a corrupt mid-file frame). Inspect or salvage by hand; kevy will not re-apply it. |
-| `elect.meta` (+ transient `elect.meta.tmp`) | Election durability (v3.15): the elector's `(epoch, votedFor)` pair, persisted *before* any vote answer leaves the node so a crash-restart can never double-vote. Written tmp + fsync + rename — a crash mid-save leaves the old pair or the new pair, never a torn file. Only present with a `[cluster]` quorum configured. |
+| `elect.meta` (+ transient `elect.meta.tmp`) | Election durability: the elector's `(epoch, votedFor)` pair, persisted *before* any vote answer leaves the node so a crash-restart can never double-vote. Written tmp + fsync + rename — a crash mid-save leaves the old pair or the new pair, never a torn file. Only present with a `[cluster]` quorum configured. |
 
-## Durability contract (v2.1)
+## Durability contract
 
 What "the call returned OK" guarantees, per `appendfsync` × write path.
 "Durable" = on stable storage (`fdatasync` completed); "windowed" = not
@@ -369,12 +367,12 @@ policy: the drain force-fsyncs the AOF tail before exit, so the
 `everysec` window that a crash can lose does not apply to a clean
 shutdown.
 
-## Crash-consistency contract (v4)
+## Crash-consistency contract
 
 The open path is a fixed state machine per shard —
 **open → verify → replay → verdict → repair → append** — and each
-verdict carries a hard loss bound. `crashgate`
-(`bench/crashgate.sh`) executes this table: a SIGKILL matrix
+verdict carries a hard loss bound. `bench/crashgate.sh` executes
+this table: a SIGKILL matrix
 (mid-append, mid-rewrite, mid-snapshot, mid-feed-emit × fsync
 policies × shard counts) plus injected torn-tail / mid-file /
 payload damage.
@@ -388,8 +386,7 @@ payload damage.
 | Length header that outran the file, mid-stream | `LengthOutranFile` — a truncation the file is too short to honour, sitting where a record should be | prefix before it; with `replay_resync` on, the good tail behind it as well | the region past it — **or**, with `replay_resync` on, only the skipped region itself |
 | Bit-rot inside a record's payload | CRC mismatch → corrupt record (v2 files) | nothing tainted — the record is refused, never applied | as the row above; v1-era files carry no checksum and replay bit-rot silently until their first rewrite upgrades them |
 
-**The no-black-hole invariant** (the 3.18 incident's fix, held by
-crashgate): the truncate-on-open happens **before the first append**,
+**The no-black-hole invariant**: the truncate-on-open happens **before the first append**,
 so the replay stop point never regresses across restarts — a
 post-crash restart's writes always survive the next restart.
 
@@ -419,7 +416,7 @@ unclean primary restart the primary rolls back by its un-fsynced
 suffix and bumps the feed generation; a replica that applied the
 rolled-back writes is ahead, and on reconnect its forked history is
 discarded via a full snapshot resync. The reconnect handshake
-carries the replica's generation (v4), and the primary refuses to
+carries the replica's generation, and the primary refuses to
 serve offset continuity across a generation mismatch — a replica
 can no longer be silently fed the new history's same-numbered
 offsets, no matter how long it waits to reconnect (see
@@ -463,8 +460,8 @@ could not handle:
   windows and the operator sequence live in
   [UPGRADING.md](UPGRADING.md).
 
-The per-record overhead is 8 bytes; for the mailrs-shaped workload
-(mixed small commands) the disk cost measures in the low single-digit
+The per-record overhead is 8 bytes; for a workload of mixed small
+commands the disk cost measures in the low single-digit
 percent, and the CRC rides the hardware instruction on both server
 architectures.
 
@@ -537,34 +534,33 @@ Repair semantics differ from strict mode: the on-disk file is
 truncated (and the tail quarantined) only past the **last**
 recoverable record; interior corrupt regions stay in place — hopped
 again on every boot — until the next rewrite compacts the file. The
-recovered-good-tail guarantee is executable: `crashgate`'s mid-file
-splice cell (the mailrs damage shape, 8 bytes spliced out of a
-231 MB-class log) must report every post-damage record recovered.
+recovered-good-tail guarantee is tested: with 8 bytes spliced out of
+the middle of a 231 MB log, every record after the damage must come
+back.
 
 When to leave it off: if your host treats *any* corruption as a
 reason to fail over to a replica or restore from backup, strict mode
 gives you the loudest, earliest stop. When to turn it on: single-node
-deployments where the AOF is the only copy — the mailrs posture —
-and losing three days of writes to an 8-byte splice is the worse
+deployments where the AOF is the only copy, and losing three days of writes to an 8-byte splice is the worse
 outcome.
 
-## Atomicity charter (embedded serving-store, v2.1)
+## Atomicity charter (embedded serving store)
 
-- **`Store::atomic(body)`** — single-shard transaction: takes that
-  shard's write lock for the closure, reads inside see the closure's
-  own writes, AOF appends are deferred and committed with **one fsync
-  at commit** (under `always`). Every key touched must hash to the
-  same shard — the blessed serving-store config is therefore
-  **1 shard** when your write patterns span arbitrary keys: you keep
-  full atomicity and pay no cross-shard coordination. The ceiling of
-  the 1-shard config is single-core write throughput; measured
-  numbers live in [PERFORMANCE.md](https://github.com/goliajp/kevy/blob/develop/PERFORMANCE.md).
-- **`Store::atomic_all_shards(body)`** — multi-shard transaction:
-  acquires **every** shard's write lock in shard-index order
-  (deterministic order = no deadlock), commits per-shard AOF batches
-  on return. Cost: blocks all other readers + writers for the
-  closure's duration — use it for cross-shard invariants, not as the
-  default write path.
+- **`Store::atomic(body)`** — a transaction over keys on any shard:
+  reads inside see the closure's own writes, and AOF appends are
+  deferred and committed with **one fsync per shard at commit** (under
+  `always`). With one shard (the default) it takes that shard's write
+  lock; with more, it holds every shard's write lock for the closure,
+  as `atomic_all_shards` does. One shard therefore costs no
+  cross-shard coordination; its ceiling is single-core write
+  throughput, and measured numbers live in
+  [PERFORMANCE.md](https://github.com/goliajp/kevy/blob/develop/PERFORMANCE.md).
+- **`Store::atomic_all_shards(body)`** — the same locks, taken in
+  shard-index order (a fixed order, so no deadlock), with a context
+  that can also read indexes (`idx_count` and the other index reads).
+  Cost: blocks all other readers and writers for the closure's
+  duration — use it for cross-shard invariants, not as the default
+  write path.
 - **`Store::pipeline()`** — NOT atomic: each op takes its own lock;
   other writers interleave. It batches fsyncs (N ops → ≤ shard-count
   fsyncs), nothing more.
@@ -572,7 +568,7 @@ outcome.
   `SPOP`) as unconditional verbs, so replay and replica-apply are
   deterministic by construction.
 
-## Recovery points (v2.3)
+## Recovery points
 
 With the change feed enabled (`[feed] enabled = true`, see
 [cdc.md](cdc.md)), every snapshot records the feed cursor it was taken
@@ -585,7 +581,7 @@ That yields the recovery-point contract:
 `kevy_persist::read_snapshot_cursor(path)` reads the cursor back
 (`None` for pre-v2.3 snapshots — format v4 and older carry no cursor
 and remain fully loadable). The executable form of the contract is
-`bench/restore-drill.sh`, run as a `diskgate` line: write → SAVE →
+`bench/restore-drill.sh`: write → SAVE →
 write more → kill → restore the dumps alone → replay the captured
 feed frames → byte-exact key-by-key verification.
 
@@ -595,7 +591,7 @@ is a plain snapshot restore (state at S), not a PITR base. Take
 snapshots at least as often as the window turns over if you rely on
 exact-point recovery.
 
-## The snapshot on the replication wire (v3.15)
+## The snapshot on the replication wire
 
 The same snapshot format is what a primary in-line-ships to a replica
 that has fallen past the backlog window (see
@@ -617,16 +613,16 @@ wrong base.
 
 ## Operator runbook
 
-The incident-shaped checklist. Every line here is backed by a gate
-(`crashgate`, `repligate`, `diskgate`) or a test named in this doc.
+What to do, and what to watch, when a process stops or a disk
+misbehaves. Every line here is backed by a test.
 
 **Stopping kevy.** Prefer an orderly stop — `SHUTDOWN` / SIGTERM
 (server) or dropping the last `Store` clone / `Store::shutdown()`
 (embedded). The drain force-fsyncs every AOF tail, so an orderly
 stop loses nothing under any fsync policy, and the feed writes its
 clean-shutdown marker so consumers and replicas resume without a
-generation bump. `kill -9` is *survivable* (that is crashgate's
-whole matrix) but spends the fsync window and breaks feed/replica
+generation bump. `kill -9` is *survivable* (the SIGKILL matrix above
+tests it) but spends the fsync window and breaks feed/replica
 continuity (generation bump → consumers rebuild, replicas
 snapshot-resync).
 
@@ -639,8 +635,8 @@ surfaces; wire at least one into your health checks:
   bytes and the quarantine path.
 - `INFO persistence` on the server: `aof_last_open_dropped_bytes`
   and `aof_last_open_corrupt` — nonzero means this boot recovered
-  less than the files held. Alert on it; the 3-day silent-loss
-  incident was exactly this signal living only in stderr.
+  less than the files held. Alert on it: otherwise the only trace is
+  a line on stderr.
 - `Store::open_report()` embedded (or `kevy_open_report` over the C
   ABI): `dropped_bytes`, `corrupt`, `quarantine_paths`,
   `resynced_bytes` as data — turn a bad boot into a refused

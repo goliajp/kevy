@@ -14,8 +14,6 @@ numbers).
 Every command block runs as-is against a fresh local kevy
 (`kevy --port 6004`; recipes 11–14, 16 and 20 additionally want
 `[feed] enabled = true` in `kevy.toml` — see docs/cdc.md).
-`bench/cookbook_smoke.sh` executes every `kevy-cli` line below
-against a throwaway server, so the blocks stay honest.
 
 ## 1. Tables and rows
 
@@ -119,17 +117,19 @@ together.
 Concretely: returning `Err` from the closure rolls back every write it
 made — in memory and in the AOF — so a rejected transaction leaves no
 trace, and you do not have to arrange your closure so that validation
-precedes every write. (That guarantee is real as of 4.0; earlier
-versions left a rejected closure's writes live in memory while
-discarding their AOF frames, so a restart disagreed with the running
-process.)
+precedes every write.
 
 ```rust
 // embedded — debit that must not overdraw, plus an audit row:
-store.atomic(b"acct:7", |ctx| {
-    let bal: i64 = parse(ctx.hget(b"acct:7", b"balance")?);
-    if bal < amount { return Err(Overdraw); }
-    ctx.hset(b"acct:7", &[(b"balance", &(bal - amount))])?;
+store.atomic(|ctx| {
+    let bal: i64 = ctx
+        .hget(b"acct:7", b"balance")?
+        .and_then(|b| std::str::from_utf8(&b).ok()?.parse().ok())
+        .unwrap_or(0);
+    if bal < amount {
+        return Err(KevyError::InvalidInput("would overdraw".into()));
+    }
+    ctx.hset(b"acct:7", &[(b"balance", (bal - amount).to_string().as_bytes())])?;
     ctx.rpush(b"acct:7:ledger", &[entry])?;
     Ok(())
 })
@@ -208,8 +208,8 @@ kevy-cli -p 6004 IDX.QUERY evt_ord RANGE '2026-07-04|000000' '2026-07-04|999999'
 Flatten to hash fields: `profile.city` → field `profile.city`. You
 keep per-field reads/writes, field TTLs (HEXPIRE), and indexability —
 everything JSONB gave you except JSON-path queries, which are
-**permanently out** (query-engine slope; see the REFUSED table in
-docs/designing-on-kevy.md).
+**permanently out** (query-engine slope; see
+[Considered and refused](designing-on-kevy.md#considered-and-refused)).
 
 ```console
 kevy-cli -p 6004 HSET user:7 profile.city tokyo profile.plan pro
@@ -397,7 +397,7 @@ kevy-cli -p 6004 IDX.QUERY COMPOSE AND mem_ts RANGE 1783203000 1783210000 mem_ki
 `COMPOSE AND` conjoins scalar legs (`RANGE`/`EQ`) — here "in this
 time window AND a reflection". For *similar within a window* there
 is deliberately no KNN leg (filtering inside the graph walk is the
-query-engine slope, REFUSED): run the KNN with headroom on `LIMIT`,
+query-engine slope, [refused](designing-on-kevy.md#considered-and-refused)): run the KNN with headroom on `LIMIT`,
 hydrate `ts` via `FIELDS` as above, and drop out-of-window hits
 client-side.
 
@@ -432,7 +432,7 @@ in both lists.
 
 The last two recipes leave the rack entirely: a kevy on an edge node
 — the same server binary, or `kevy-embedded` compiled down to its
-`core` tier at 655 KB ([docs/iot.md](iot.md)) — speaks the same
+`core` tier at 383–454 KB depending on the target ([docs/iot.md](iot.md)) — speaks the same
 verbs, so the patterns transfer verbatim from datacenter to sensor
 gateway.
 
@@ -472,9 +472,9 @@ kevy-cli -p 6004 XRANGE sensor:t1:log - + COUNT 10
 ```
 
 Embedded form: same verbs through the typed API inside your gateway
-process — `store.hset(…)` / `store.expire(…)` / `store.xadd(…)` —
-with no socket at all; the `core` feature tier carries everything
-this recipe uses (docs/iot.md).
+process — `store.hset(…)` and `store.expire(…)`, and `XADD` through
+`store.dispatch_argv(…)` — with no socket at all. Streams need the
+`streams-geo` feature on top of the `core` tier (docs/iot.md).
 
 ## 20. Edge aggregation (write-time GROUP BY + uplink)
 
@@ -522,8 +522,7 @@ after you stop trusting them —
 This is the pattern the recipes above keep circling: §2's link keys,
 §5's invariants, §10's cascades and §12's audit rows are all the same
 idea applied four times. Stated once, it resolves cascades, uniqueness
-and drift detection together. It comes from a production migration that
-took a day to arrive at it, which is a day worth saving.
+and drift detection together.
 
 **The idea:** write one pure function from a row to every key derived
 from it. Not a procedure that updates keys — a function that *returns*
@@ -585,13 +584,11 @@ Two limits, both deliberate:
 
 - **Only on `atomic_all_shards`.** An index entry lives on the shard of
   the key it indexes, so "does any row have this email" is a question
-  about every shard. Single-shard `atomic()` holds one lock and could
-  answer only for its own slice — a uniqueness check that consults 1/N
-  of the keyspace would report "unique" nearly always, so it is not
-  offered rather than offered with a footnote.
-- **Index reads do not see the transaction's own writes.** Maintenance
-  runs at commit. A closure inserting two rows must compare them to each
-  other itself.
+  about every shard; the index reads are offered on the context that
+  `atomic_all_shards` hands the closure, not on `atomic()`'s.
+- **Index reads see the transaction's own writes.** Each read brings
+  the indexes up to date with the rows written so far, so a closure
+  inserting two rows can check the second against the first.
 
 **Verification.** Because `derived` is a function, the checker *is* the
 function — pass the same one to `reconcile`:
