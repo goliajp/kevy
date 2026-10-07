@@ -62,6 +62,10 @@ pub const MAX_BULK_LEN: usize = 512 * 1024 * 1024;
 /// assert_eq!(parse_command(b"*1\r\n$4\r\nPI")?, None);
 /// # Ok::<(), kevy_resp::ProtocolError>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`parse_command_into`].
 pub fn parse_command(buf: &[u8]) -> Result<Option<(Command, usize)>, ProtocolError> {
     let mut argv = Argv::default();
     match parse_command_into(buf, &mut argv)? {
@@ -91,6 +95,14 @@ pub fn parse_command(buf: &[u8]) -> Result<Option<(Command, usize)>, ProtocolErr
 /// assert_eq!(scratch, vec![b"ECHO".to_vec(), b"hi".to_vec()]);
 /// # Ok::<(), kevy_resp::ProtocolError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`ProtocolError::Malformed`] for a frame that can never become
+/// a valid command: a bad multibulk count or bulk length, a count or
+/// length over its limit, a command larger than 4 GiB, a bulk not ended
+/// by CRLF, an element that is not a bulk string, an inline line over the
+/// inline limit, or unbalanced quotes. `dst` is left empty.
 pub fn parse_command_into(buf: &[u8], dst: &mut Argv) -> Result<Option<usize>, ProtocolError> {
     // Empty parses are consumed silently and parsing continues — the
     // Redis semantics the borrowed twin documents (see

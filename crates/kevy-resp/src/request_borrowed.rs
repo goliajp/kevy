@@ -31,6 +31,15 @@ use crate::request::{MAX_MULTIBULK_LEN, find_crlf, parse_bulk_len, parse_int};
 /// assert!(parse_command_borrowed(b"*2\r\n$4\r\nIN")?.is_none());
 /// # Ok::<(), kevy_resp::ProtocolError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`ProtocolError::Malformed`] for a frame that can never become
+/// a valid command: a bad multibulk count or bulk length, a count or
+/// length over its limit, a command larger than 4 GiB, a bulk not ended
+/// by CRLF, an element that is not a bulk string, an inline line over the
+/// inline limit, unbalanced quotes, or a quoted inline command, which only
+/// [`parse_command_into`](crate::parse_command_into) can unescape.
 #[inline]
 pub fn parse_command_borrowed(
     buf: &[u8],

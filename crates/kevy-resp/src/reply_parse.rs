@@ -34,6 +34,15 @@ use crate::request::{find_crlf, parse_int};
 /// assert_eq!(parse_reply(b"$5\r\nhel")?, None);
 /// # Ok::<(), kevy_resp::ProtocolError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`ProtocolError::Malformed`] when the front of `buf` can never
+/// become a valid reply: an unknown type byte, a length or count that is
+/// not a valid integer or is negative where that is not allowed, a bulk
+/// longer than the protocol limit or not ended by CRLF, an integer,
+/// double, boolean or null payload that does not parse, a verbatim string
+/// without its format prefix, or aggregates nested too deep.
 pub fn parse_reply(buf: &[u8]) -> Result<Option<(Reply, usize)>, ProtocolError> {
     parse_with(buf, &mut DoubleText { texts: None, depth: 0 })
 }
