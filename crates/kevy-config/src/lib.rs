@@ -98,6 +98,12 @@ impl Config {
     /// assert!(Config::load(Some(&path)).is_err(), "an explicit path must exist");
     /// # Ok::<(), kevy_config::ConfigError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::IoOpen`] when the given or detected file cannot
+    /// be read, and the errors of [`Self::from_toml_str`] for its content. No
+    /// file at all, given none, is not an error: the defaults are returned.
     pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
         if let Some(p) = path {
             let text = read_required(p)?;
@@ -130,6 +136,12 @@ impl Config {
     /// assert!(Config::from_toml_str("[nosuch]\nkey = 1\n", None).is_err());
     /// # Ok::<(), kevy_config::ConfigError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Parse`] with the line and column when `text` is
+    /// not valid TOML for this subset, and [`ConfigError::Schema`] when a key
+    /// is unknown or a value has the wrong type or is rejected by its field.
     #[cold]
     pub fn from_toml_str(text: &str, source_path: Option<&Path>) -> Result<Self, ConfigError> {
         let mut cfg = Self::default();
@@ -161,6 +173,12 @@ impl Config {
     /// assert!(cfg.merge_env([("KEVY_PORT", "not-a-port")]).is_err());
     /// # Ok::<(), kevy_config::ConfigError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Schema`] naming the variable when a recognised
+    /// variable's value does not parse for its field, such as a `KEVY_PORT`
+    /// that is not a port number. Variables applied before it stay applied.
     pub fn merge_env<I, K, V>(&mut self, env: I) -> Result<(), ConfigError>
     where
         I: IntoIterator<Item = (K, V)>,
@@ -185,6 +203,10 @@ impl Config {
     /// assert_eq!(cfg.server.port, 7000);
     /// # Ok::<(), kevy_config::ConfigError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Never returns an error: every override is already typed.
     pub fn merge_cli(&mut self, cli: CliOverrides) -> Result<(), ConfigError> {
         if let Some(bind) = cli.bind {
             self.server.bind = bind;

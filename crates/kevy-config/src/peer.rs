@@ -144,6 +144,11 @@ impl ScopeEntry {
     /// assert!(ScopeEntry::parse_list("a:=n1,oops").is_err());
     /// # Ok::<(), kevy_config::ValueError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ValueError`] quoting the first non-empty token that is not
+    /// `prefix=writer` or `prefix=writer|fallback` with every part non-empty.
     pub fn parse_list(s: &str) -> Result<Vec<ScopeEntry>, ValueError> {
         let mut out = Vec::new();
         for raw in s.split(',') {
@@ -353,6 +358,11 @@ impl PeerEntry {
     /// assert_eq!(e.to_string(), "bad peer token: \"bad\"");
     /// # Ok::<(), kevy_config::ValueError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ValueError`] quoting the first non-empty token that is not
+    /// `id@host:port` or one of its extended forms.
     pub fn parse_list(s: &str) -> Result<Vec<PeerEntry>, ValueError> {
         let mut out = Vec::new();
         for raw in s.split(',') {

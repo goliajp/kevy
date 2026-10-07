@@ -76,6 +76,11 @@ impl TierBudgetSpec {
     /// assert_eq!(TierBudgetSpec::parse("70%"), Ok(TierBudgetSpec::Percent(70)));
     /// assert!(TierBudgetSpec::parse("0%").is_err());
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ValueError`] when a percentage is not a number or not in
+    /// `1..=100`, and when a byte size is refused by [`parse_size`].
     pub fn parse(s: &str) -> Result<Self, ValueError> {
         let t = s.trim();
         if t.eq_ignore_ascii_case("auto") {

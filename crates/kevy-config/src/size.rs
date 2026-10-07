@@ -23,6 +23,12 @@ use crate::error::ValueError;
 /// assert_eq!(kevy_config::parse_size("64mb"), Ok(64 * 1024 * 1024));
 /// assert!(kevy_config::parse_size("1.5gb").is_err());
 /// ```
+///
+/// # Errors
+///
+/// Returns a [`ValueError`] quoting `input` when it is empty, has no
+/// leading number, has a number that does not fit `u64`, has an unknown
+/// unit, or comes to more than `i64::MAX` bytes.
 pub fn parse_size(input: &str) -> Result<u64, ValueError> {
     let s = input.trim();
     if s.is_empty() {
