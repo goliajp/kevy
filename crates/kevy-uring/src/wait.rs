@@ -31,6 +31,12 @@ impl IoUring {
     /// ring.wait_timeout(Duration::from_millis(5)).unwrap();
     /// assert!(t.elapsed() >= Duration::from_millis(5), "nothing came, so it waited");
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `io_uring_enter(2)` other than `ETIME` and
+    /// `EINTR`, and an error when the kernel reports that it dropped
+    /// submissions.
     pub fn wait_timeout(&mut self, timeout: Duration) -> io::Result<()> {
         let to_submit = self.publish_tail();
         let (fd, fd_flag) = self.enter_fd();

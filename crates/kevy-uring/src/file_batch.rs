@@ -156,6 +156,14 @@ impl IoUring {
     /// ring meanwhile, and reaps every completion it sees: another
     /// submitter's completions on the same ring are consumed here, so
     /// give batched reads a ring of their own.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the submission queue has no free slot for a
+    /// read (another submitter filled it), when `io_uring_enter` fails or
+    /// reports dropped submissions, and when any read completes with an
+    /// error or fewer bytes than asked. The buffers are leaked rather than
+    /// freed on an error, since the kernel may still write into them.
     pub fn read_file_batch(&mut self, reads: &[FileRead]) -> io::Result<(Vec<Vec<u8>>, u64)> {
         let mut bufs: Vec<Vec<u8>> = reads.iter().map(|r| vec![0u8; r.len as usize]).collect();
         let mut submissions = 0u64;

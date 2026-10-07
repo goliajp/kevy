@@ -112,6 +112,12 @@ unsafe impl Send for IoUring {}
 impl IoUring {
     /// Create a ring sized for at least `entries` in-flight submissions.
     ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `io_uring_setup(2)`, such as `ENOSYS` on a
+    /// kernel without io_uring or `EPERM` where it is disabled, or from
+    /// mapping the ring's shared regions.
+    ///
     /// # Examples
     ///
     /// A no-op submitted and reaped — the smallest complete round trip
@@ -155,6 +161,12 @@ impl IoUring {
     /// 10 shards on a 16-core box). Reserved for
     /// callers with a single-threaded reactor and an unallocated core
     /// budget for the kernel poll thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `io_uring_setup(2)`, such as `EPERM` on a
+    /// kernel that still requires `CAP_SYS_NICE` for a poll thread, or from
+    /// mapping the ring's shared regions.
     pub fn new_sqpoll(entries: u32, idle_ms: u32, cpu: Option<u32>) -> io::Result<IoUring> {
         Self::new_inner(entries, Some((idle_ms, cpu)))
     }
@@ -241,6 +253,12 @@ impl IoUring {
     /// on completions (`wait_nr == 0`), we publish the tail and return
     /// **without any syscall** — the kernel thread will reap submissions on
     /// its next poll spin.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `io_uring_enter(2)` other than `EINTR`, which
+    /// is retried, and an error when the kernel reports that it dropped
+    /// submissions, which will never complete.
     // LOC-WAIVER: per-iter busy-poll submit hot body; bulk of the length is enter-skip contract comments.
     pub fn submit_and_wait(&mut self, wait_nr: u32) -> io::Result<u32> {
         let to_submit = self.publish_tail();
@@ -375,27 +393,6 @@ impl IoUring {
     pub(crate) fn entered(&mut self) -> io::Result<()> {
         self.iters_since_enter = 0;
         self.check_dropped()
-    }
-
-    /// This ring's fd: the target to give [`IoUring::prep_msg_ring`] on
-    /// another ring of the same process.
-    pub fn raw_fd(&self) -> i32 {
-        self.ring_fd
-    }
-
-    /// Whether the kernel delivers [`IoUring::prep_msg_ring`] messages:
-    /// sends one to this ring and waits for it. Call on a fresh ring,
-    /// before anything else is queued — it consumes every completion.
-    pub fn msg_ring_works(&mut self) -> bool {
-        const DELIVERED: u64 = 0x6d73_6721;
-        const REFUSED: u64 = 0x6d73_6758;
-        if !self.prep_msg_ring(self.ring_fd, DELIVERED, REFUSED) || self.submit_and_wait(1).is_err()
-        {
-            return false;
-        }
-        let mut delivered = false;
-        self.for_each_completion(|c| delivered |= c.user_data == DELIVERED && c.res == 0);
-        delivered
     }
 
     /// The kernel has completion work queued for this ring
