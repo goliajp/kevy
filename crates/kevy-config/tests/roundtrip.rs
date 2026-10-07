@@ -273,3 +273,27 @@ fn secure_keys_of_the_wrong_shape_are_schema_errors() {
         vec![[0xab; 32]]
     );
 }
+
+#[test]
+fn a_written_config_reads_back_with_control_characters_in_its_strings() {
+    let mut cfg = Config::default();
+    let dir = "/data/a\"b\\c\nd\re\u{1}f\u{7f}g\th\u{8}i\u{c}j日本";
+    cfg.server.data_dir = PathBuf::from(dir);
+    let text = cfg.to_toml_string();
+    // TOML allows no raw control character but tab, which other readers enforce
+    let raw = text.lines().flat_map(str::chars).find(|c| c.is_ascii_control() && *c != '\t');
+    assert_eq!(raw, None, "{text}");
+    let back = Config::from_toml_str(&text, None).unwrap();
+    assert_eq!(back.server.data_dir, PathBuf::from(dir), "{text}");
+}
+
+#[test]
+fn toml_string_escapes_read_as_toml_defines_them() {
+    let src = "[server]\ndata_dir = \"\\b\\f\\u00e9\\U0001F600\\u0041\"\n";
+    let cfg = Config::from_toml_str(src, None).unwrap();
+    assert_eq!(cfg.server.data_dir, PathBuf::from("\u{8}\u{c}é😀A"));
+    for bad in ["\\u00e", "\\u00zz", "\\UFFFFFFFF", "\\ud800"] {
+        let src = format!("[server]\ndata_dir = \"{bad}\"\n");
+        assert!(Config::from_toml_str(&src, None).is_err(), "{bad}");
+    }
+}

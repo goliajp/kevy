@@ -153,16 +153,21 @@ impl Config {
     }
 }
 
-/// Escape a string for use inside a TOML basic (double-quoted) string.
-/// `\` and `"` need backslash escape; other ASCII passes through. The
-/// values we emit (paths, enum names) never contain control characters,
-/// so this is sufficient for our serialiser.
+/// Escape a string for use inside a TOML basic (double-quoted) string:
+/// `\\`, `"` and the control characters TOML does not allow raw are
+/// escaped; tab and everything else passes through.
 fn escape_toml_basic_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\t' => out.push('\t'),
+            c if c.is_ascii_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
             other => out.push(other),
         }
     }
