@@ -60,3 +60,18 @@ fn rejects_empty_and_malformed() {
     assert!(build_topology(&[]).is_err());
     assert!(parse_cluster_slots(Reply::Array(vec![Reply::Array(vec![Reply::Int(0)])])).is_err());
 }
+
+#[test]
+fn a_slot_past_the_last_one_is_a_malformed_reply() {
+    let row = |start: i64, end: i64| {
+        Reply::Array(vec![
+            Reply::Int(start),
+            Reply::Int(end),
+            Reply::Array(vec![Reply::Bulk(b"127.0.0.1".to_vec()), Reply::Int(7001)]),
+        ])
+    };
+    for (start, end) in [(16000, 16384), (16384, 16384), (100, 99)] {
+        assert!(parse_cluster_slots(Reply::Array(vec![row(start, end)])).is_err(), "{start}-{end}");
+    }
+    assert!(parse_cluster_slots(Reply::Array(vec![row(0, 16383)])).is_ok());
+}

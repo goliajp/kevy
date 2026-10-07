@@ -414,8 +414,12 @@ fn parse_cluster_slots(reply: Reply) -> KevyResult<Vec<SlotRange>> {
         }
         let host = as_str(&node[0]).ok_or_else(bad)?;
         let port = as_int(&node[1]).ok_or_else(bad)?;
-        if !(0..=i64::from(u16::MAX)).contains(&start)
-            || !(0..=i64::from(u16::MAX)).contains(&end)
+        // a slot past the last one, or a range that runs backwards, is a
+        // reply this client cannot route by
+        let slots = 0..NUM_SLOTS as i64;
+        if !slots.contains(&start)
+            || !slots.contains(&end)
+            || start > end
             || !(0..=i64::from(u16::MAX)).contains(&port)
         {
             return Err(bad());
