@@ -174,6 +174,10 @@ impl ReplicaClient {
     /// assert!(sent.windows(9).any(|w| w == b"REPLICATE"));
     /// # Ok::<(), kevy_replicate::replica::ReplicaError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::connect_with`].
     pub fn connect<A: ToSocketAddrs>(
         addr: A,
         replica_id: &str,
@@ -274,6 +278,10 @@ impl ReplicaClient {
     /// assert!(runner.join().expect("runner thread"));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from duplicating the socket handle.
     pub fn socket_handle(&self) -> io::Result<TcpStream> {
         self.sock.try_clone()
     }
@@ -297,6 +305,11 @@ impl ReplicaClient {
     /// assert!(sent.ends_with(b"REPLCONF ACK 1\r\n"));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from writing to the socket, including the
+    /// encryption error of an encrypted link.
     pub fn send_ack(&mut self, offset: u64) -> std::io::Result<()> {
         use std::io::Write as _;
         let ack = crate::wire::encode_replconf_ack(offset);

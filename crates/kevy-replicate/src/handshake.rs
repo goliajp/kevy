@@ -205,9 +205,19 @@ impl HandshakeReq {
     /// assert_eq!((req.from.generation, req.from.offset, req.replica_id.as_str()), (7, 42, "r1"));
     /// # Ok::<(), kevy_replicate::handshake::HandshakeError>(())
     /// ```
-    // missing_panics_doc: the unwraps are guarded by the `len() != 6` arity check
-    // above them — unreachable, not a caller-facing panic condition.
-    #[allow(clippy::missing_panics_doc)]
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HandshakeError::WrongArity`] when `argv` does not hold six
+    /// arguments, and the error naming the first argument that is wrong: the
+    /// `REPLICATE` verb, the `FROM` or `ID` keyword, a generation or offset
+    /// that is not a decimal `u64`, or a replica id that is empty or not
+    /// UTF-8.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: every argument it reads is within the six the arity
+    /// check just confirmed.
     pub fn parse(argv: &Argv) -> Result<HandshakeReq, HandshakeError> {
         if argv.len() != 6 {
             return Err(HandshakeError::WrongArity(argv.len()));

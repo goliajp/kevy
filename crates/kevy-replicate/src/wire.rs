@@ -208,6 +208,14 @@ pub fn encode_frame<A: ArgvView + ?Sized>(offset: u64, argv: &A) -> Vec<u8> {
 /// assert_eq!((first.offset, second.offset), (0, 1));
 /// # Ok::<(), kevy_replicate::wire::WireError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`WireError::Truncated`] when `buf` does not yet hold a whole
+/// frame, [`WireError::BadEnvelope`] when it is not a two-element array,
+/// [`WireError::BadOffset`] or [`WireError::NegativeOffset`] when the
+/// offset line is malformed or negative, and [`WireError::BadPayload`]
+/// when the inner command is not valid RESP.
 pub fn decode_frame(buf: &[u8]) -> Result<(DecodedFrame, usize), WireError> {
     // Outer envelope: must be exactly `*2\r\n`.
     let after_env = parse_envelope_header(buf)?;

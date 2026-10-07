@@ -347,6 +347,12 @@ impl FeedSource {
     /// assert_eq!(page.iter().map(|f| f.offset).collect::<Vec<_>>(), [0, 1]);
     /// # Ok::<(), kevy_replicate::feed::FeedRead>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FeedRead::Resync`] with the current tail when `at` belongs to
+    /// another generation or its offset has been evicted from the backlog, and
+    /// [`FeedRead::Future`] when `at` is past the end of the stream.
     pub fn read(&self, at: FeedPosition, max: usize) -> Result<Vec<FeedFrame<'_>>, FeedRead> {
         if at.generation != self.generation {
             return Err(FeedRead::Resync { tail: self.tail() });

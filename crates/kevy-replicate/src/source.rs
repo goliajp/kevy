@@ -319,9 +319,12 @@ impl ReplicationSource {
     /// assert_eq!(backlog.len(), 1);
     /// # Ok::<(), kevy_resp::ProtocolError>(())
     /// ```
-    // missing_panics_doc: the eviction loop's expect pops a front the loop
-    // guard just observed — unreachable, not a caller-facing panic condition.
-    #[allow(clippy::missing_panics_doc)]
+    ///
+    /// # Panics
+    ///
+    /// Panics if the offset counter would pass `u64::MAX`, which takes 2^64
+    /// pushes. The eviction loop's pop never fails: it runs only while the
+    /// buffer is non-empty.
     pub fn push_mutation<A: ArgvView + ?Sized>(&mut self, argv: &A) -> u64 {
         let offset = self.next_offset;
         let bytes = encode_frame(offset, argv);
@@ -362,9 +365,10 @@ impl ReplicationSource {
     /// backlog.drop_up_to(3); // every replica has acked past offset 2
     /// assert_eq!((backlog.len(), backlog.oldest_offset()), (2, Some(3)));
     /// ```
-    // missing_panics_doc: same front-of-loop expect rationale as
-    // `push_mutation` — unreachable by the `while let` guard.
-    #[allow(clippy::missing_panics_doc)]
+    ///
+    /// # Panics
+    ///
+    /// Never panics: the loop pops only the front it has just looked at.
     pub fn drop_up_to(&mut self, watermark: u64) {
         while let Some(front) = self.buf.front() {
             if front.offset >= watermark {
@@ -398,6 +402,12 @@ impl ReplicationSource {
     /// assert_eq!(backlog.frames_from(4)?.count(), 0); // caught up
     /// # Ok::<(), kevy_replicate::source::FromOffset>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FromOffset::Future`] when `from` is past
+    /// [`Self::next_offset`], and [`FromOffset::TooOld`] when the frame at
+    /// `from` has been evicted.
     pub fn frames_from(&self, from: u64) -> Result<FramesIter<'_>, FromOffset> {
         if from > self.next_offset {
             return Err(FromOffset::Future);

@@ -202,6 +202,12 @@ pub fn encode_replconf_ack(offset: u64) -> Vec<u8> {
 /// assert_eq!(decode_replconf_ack(b"REPLCONF AC"), Err(WireError::Truncated));
 /// # Ok::<(), WireError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`WireError::Truncated`] when `buf` is empty or the line has not
+/// ended yet, and [`WireError::BadEnvelope`] when a line starting with `R`
+/// is not `REPLCONF ACK <u64>` or runs past the line limit without ending.
 pub fn decode_replconf_ack(buf: &[u8]) -> Result<Option<(u64, usize)>, WireError> {
     if buf.is_empty() {
         return Err(WireError::Truncated);
@@ -260,6 +266,13 @@ pub fn encode_snapshot_end(ack_offset: u64) -> Vec<u8> {
 /// assert_eq!(decode_snapshot_marker(b"+HELLO\r\n"), Err(WireError::BadEnvelope));
 /// # Ok::<(), WireError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`WireError::Truncated`] when `buf` is empty or the line has not
+/// ended yet, and [`WireError::BadEnvelope`] when a `+` line is longer than
+/// the line limit or is not one of the markers, or a marker's numbers do
+/// not parse.
 pub fn decode_snapshot_marker(buf: &[u8]) -> Result<Option<(SnapshotMarker, usize)>, WireError> {
     if buf.is_empty() {
         return Err(WireError::Truncated);
@@ -323,6 +336,13 @@ pub fn decode_snapshot_marker(buf: &[u8]) -> Result<Option<(SnapshotMarker, usiz
 /// assert_eq!(decode_snapshot_chunk(b"$4\r\nab"), Err(WireError::Truncated));
 /// # Ok::<(), WireError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`WireError::Truncated`] when `buf` does not yet hold the whole
+/// chunk, and [`WireError::BadEnvelope`] when it does not start with `$`,
+/// its length does not parse or exceeds the chunk limit, or the data is
+/// not followed by CRLF.
 pub fn decode_snapshot_chunk(buf: &[u8]) -> Result<(&[u8], usize), WireError> {
     if buf.is_empty() {
         return Err(WireError::Truncated);
