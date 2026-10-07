@@ -258,6 +258,12 @@ impl ChaosProxy {
     /// Bind `listen_addr` and forward every inbound connection to
     /// `upstream_addr`. Pass port 0 to let the OS pick; the resolved address
     /// is available via [`ChaosProxy::listen_addr`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from binding `listen_addr` or resolving either
+    /// address, and `InvalidInput` when `upstream_addr` resolves to no
+    /// address.
     pub fn spawn(
         listen_addr: impl ToSocketAddrs,
         upstream_addr: impl ToSocketAddrs,

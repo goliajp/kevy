@@ -93,6 +93,14 @@ pub struct Harness {
 
 impl Harness {
     /// Spawn kevy as a child, wait until it accepts a TCP PING (or timeout).
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from creating the data directory, writing
+    /// `kevy.toml` or the stderr log, or starting the binary; an error when
+    /// kevy exits before it answers PING (the message carries the end of its
+    /// stderr); and `TimedOut` when it is still running but has not answered
+    /// PING within `spawn_timeout`.
     pub fn spawn(config: HarnessConfig) -> io::Result<Self> {
         let mut h = Self { config, child: None };
         h.start_child()?;
@@ -248,6 +256,11 @@ impl Harness {
 
     /// Kill the kevy child with the given signal and reap it. Idempotent
     /// after the first call.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from sending the signal or from waiting for the
+    /// child to exit.
     pub fn kill(&mut self, sig: KillSignal) -> io::Result<()> {
         let Some(mut child) = self.child.take() else { return Ok(()) };
         match sig {
@@ -266,6 +279,10 @@ impl Harness {
     /// process is gone, `None` on timeout (the child stays owned so a
     /// follow-up `kill` can reap it). A signal-terminated child
     /// reports code `-1`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from polling the child's status.
     pub fn wait_exit(&mut self, timeout: std::time::Duration) -> io::Result<Option<i32>> {
         let Some(child) = self.child.as_mut() else { return Ok(Some(0)) };
         let deadline = std::time::Instant::now() + timeout;
@@ -282,6 +299,11 @@ impl Harness {
     }
 
     /// Restart kevy on the same data dir.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::kill`] for the running child, then those of
+    /// [`Self::spawn`] for the new one.
     pub fn restart(&mut self) -> io::Result<()> {
         if self.child.is_some() {
             self.kill(KillSignal::Sigkill)?;

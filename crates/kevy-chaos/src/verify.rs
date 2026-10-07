@@ -51,6 +51,13 @@ use crate::AckEntry;
 /// assert!(err.starts_with("LOST 1 of 2"), "{err}");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns a message listing every key that read back with a wrong value
+/// or an error reply (or the connection failure, when the server could
+/// not be read), and otherwise a message with the count of acknowledged
+/// writes that read back as nil.
 pub fn verify_all_present(port: u16, acks: &[AckEntry]) -> Result<(), String> {
     let (present, lost, corrupted) = pipelined_verify_counts(port, acks);
     if !corrupted.is_empty() {
