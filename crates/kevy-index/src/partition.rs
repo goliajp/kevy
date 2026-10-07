@@ -289,6 +289,14 @@ impl Catalog {
     /// assert!(!c.partitioning(b"other").is_global());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// For a global index: [`CatalogError::GlobalNeedsOrder`] when its kind
+    /// has no value order to split on, [`CatalogError::SplitsOutOfOrder`] when
+    /// `splits` do not ascend, and [`CatalogError::SplitNotOfType`] when a
+    /// split does not parse as the indexed type. Then the errors of
+    /// [`Self::create`].
     pub fn create_with(
         &mut self,
         spec: IndexSpec,

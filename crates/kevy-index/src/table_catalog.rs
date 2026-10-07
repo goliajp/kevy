@@ -106,6 +106,14 @@ impl TableCatalog {
     }
 
     /// Register; errors on duplicate / cap / structure.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CatalogError::Table`](crate::CatalogError::Table) when `spec` fails
+    /// [`TableSpec::validate`](crate::TableSpec::validate),
+    /// [`CatalogError::Full`](crate::CatalogError::Full) when the catalog holds the most tables it
+    /// allows, and [`CatalogError::Exists`](crate::CatalogError::Exists) when a table of that name
+    /// is registered.
     pub fn create(&mut self, spec: TableSpec) -> Result<(), crate::CatalogError> {
         spec.validate()?;
         if self.specs.len() >= MAX_TABLES {

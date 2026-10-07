@@ -102,6 +102,11 @@ fn is_table_kw(a: &[u8]) -> bool {
 /// assert_eq!(global, Err(TableError::GlobalNotHere));
 /// # Ok::<(), TableError>(())
 /// ```
+///
+/// # Errors
+///
+/// The errors of [`parse_table_declare_partitioned`], and
+/// [`TableError::GlobalNotHere`] when a path is declared `GLOBAL`.
 pub fn parse_table_declare(argv: &[&[u8]]) -> Result<TableSpec, TableError> {
     let (spec, globals) = parse_table_declare_partitioned(argv)?;
     if !globals.is_empty() {
@@ -127,6 +132,19 @@ pub fn parse_table_declare(argv: &[&[u8]]) -> Result<TableSpec, TableError> {
 /// assert_eq!(global[0].split_at, [b"40".to_vec()]);
 /// # Ok::<(), kevy_index::TableError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`TableError::Usage`] when the argv does not open with
+/// `TABLE.DECLARE <name> PREFIX <prefix> PK <col>`, the [`TableError`]
+/// naming the first clause that is malformed, duplicated or refers to an
+/// undeclared column, and the errors of
+/// [`TableSpec::validate`](crate::TableSpec::validate).
+///
+/// # Panics
+///
+/// Never panics: each `expect` reads the index or orderpath the line
+/// before it has just pushed.
 pub fn parse_table_declare_partitioned(
     argv: &[&[u8]],
 ) -> Result<(TableSpec, Vec<GlobalPath>), TableError> {

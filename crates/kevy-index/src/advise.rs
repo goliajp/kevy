@@ -312,6 +312,11 @@ impl AdviseLog {
     /// deduplicate on (name, shape); a full log evicts its
     /// least-refused family for a NEW one (an existing family always
     /// just counts).
+    ///
+    /// # Panics
+    ///
+    /// Never panics: a full log is never empty, since [`AdviseLog::with_cap`]
+    /// raises a capacity of 0 to 1.
     pub fn observe(&mut self, name: &[u8], shape: AdviseShape, argv: &[Vec<u8>]) -> u64 {
         if let Some(e) = self.entries.iter_mut().find(|e| e.name == name && e.shape == shape) {
             e.count += 1;

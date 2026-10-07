@@ -67,6 +67,14 @@ impl ViewCatalog {
     }
 
     /// Register; errors on duplicate/cap/structure.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CatalogError::View`](crate::CatalogError::View) when `spec` fails
+    /// [`ViewSpec::validate`](crate::ViewSpec::validate),
+    /// [`CatalogError::Full`](crate::CatalogError::Full) when the catalog holds the most views it
+    /// allows, and [`CatalogError::Exists`](crate::CatalogError::Exists) when a view of that name
+    /// is registered.
     pub fn create(&mut self, spec: ViewSpec) -> Result<(), crate::CatalogError> {
         spec.validate()?;
         if self.specs.len() >= MAX_VIEWS {

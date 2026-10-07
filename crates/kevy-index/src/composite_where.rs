@@ -168,6 +168,14 @@ fn component_max(col: &CompositeCol) -> Vec<u8> {
 /// assert!(matches!(composite_bounds(&cols, &skip, 0), Err(WhereError::NotLeadingPrefix { .. })));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`WhereError::UnknownColumn`] for a column the index does not
+/// have, [`WhereError::NotLeadingPrefix`] when the constrained columns are
+/// not a leading prefix of the declared order, and [`WhereError::Value`]
+/// or [`WhereError::TimeExpression`] when a bound does not parse for its
+/// column's type.
 pub fn composite_bounds(
     cols: &[CompositeCol],
     w: &WhereClause,

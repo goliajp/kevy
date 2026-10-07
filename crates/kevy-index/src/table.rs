@@ -363,6 +363,12 @@ impl TableSpec {
     /// assert_eq!(compiled[0].name(), b"t.at");
     /// # Ok::<(), kevy_index::TableError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::validate`], [`TableError::Spec`] when a
+    /// path compiles to an index spec its builder refuses, and
+    /// [`TableError::ColumnUndeclared`] for a column the table does not declare.
     pub fn compile(&self) -> Result<Vec<IndexSpec>, TableError> {
         compile_table(self)
     }
@@ -404,6 +410,12 @@ impl TableSpec {
 
     /// Structural validation — every refusal named. Runs at parse time
     /// AND at catalog admission (a sidecar line re-validates on load).
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`TableError`] naming the first structural refusal: an empty
+    /// name or prefix, no columns, a bad or duplicate column, an undeclared
+    /// primary key, a bad index, orderpath or window declaration.
     pub fn validate(&self) -> Result<(), TableError> {
         if self.name.is_empty() {
             return Err(TableError::EmptyName);

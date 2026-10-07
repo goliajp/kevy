@@ -388,6 +388,12 @@ impl ViewSpec {
     }
 
     /// Validate the structural caps.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::ViewError::TooDeep`] when the tree is nested deeper
+    /// than allowed, and [`crate::ViewError::TooManyLeaves`] when it has more
+    /// leaves than allowed.
     pub fn validate(&self) -> Result<(), crate::ViewError> {
         if self.tree.depth() > MAX_TREE_DEPTH {
             return Err(crate::ViewError::TooDeep);

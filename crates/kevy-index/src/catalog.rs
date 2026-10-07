@@ -281,6 +281,12 @@ impl Catalog {
 
     /// Register a new index. Errors on duplicate name / cap; the spec
     /// itself is consistent by construction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CatalogError::Full`] when the catalog already holds the most
+    /// indexes it allows, and [`CatalogError::Exists`] when an index of the
+    /// same name is registered.
     pub fn create(&mut self, spec: IndexSpec) -> Result<(), CatalogError> {
         if self.specs.len() >= MAX_INDEXES {
             return Err(CatalogError::Full(Declared::Index));
