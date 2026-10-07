@@ -104,7 +104,7 @@ pub(crate) struct Shard<C: Commands> {
     /// Ready-set for
     /// `uring_reap_closed`. Mirror of `arm_pending`, applied to the reap
     /// path. Populated by `uring_mark_closing` + QUIT dispatch sites
-    /// (`exec_dispatch::try_inline_local` + `start_single_at_seq` —
+    /// (`exec_dispatch::try_inline_local` + `push_pending_single` —
     /// every place that flips `conn.closing = true`). Drained via
     /// `mem::take` on each reap pass, so a reap costs O(closing), not a
     /// scan of every conn.

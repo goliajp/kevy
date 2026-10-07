@@ -37,10 +37,6 @@ use std::time::{Duration, Instant};
 // `KEVY_SQPOLL=1` env switch (see `uring_setup::build_uring`) opts in
 // for A/B measurement on layouts with spare cores; the wire-level
 // support lives in `kevy_uring::IoUring::new_sqpoll`.
-/// Busy-poll iterations after the last work before yielding the core (the
-/// epoll reactor reads `Shard::spin_limit` instead). Keeps -c1 latency low
-/// without spinning a quiet shard at 100% forever.
-const URING_SPIN_LIMIT: u32 = 256;
 // The `user_data` op-tag layout (`OP_*` / `CONN_MASK`), the writev
 // iovec cap, and the special-cased errnos live in [`crate::uring_ops`].
 // Re-exported so the sibling uring modules keep their
@@ -91,6 +87,9 @@ impl<C: Commands> Shard<C> {
         // UDS: only shard 0 may hold a unix listener.
         let mut un_accept_inflight = self.unix_listener.is_none();
         let mut comps: Vec<Completion> = Vec::with_capacity(URING_ENTRIES as usize);
+        // `[advanced] spin_limit`: busy-poll iterations after the last work
+        // before the idle ladder, low -c1 latency without spinning a quiet shard
+        let spin_limit = self.spin_limit;
         let mut idle_spins: u32 = 0;
         let stall_dump_every = crate::uring_stalldump::stall_dump_interval();
         let mut last_stall_dump = crate::uring_stall_cadence::stall_dump_start(stall_dump_every);
@@ -372,7 +371,7 @@ impl<C: Commands> Shard<C> {
             }
 
             // Idle ladder — spin, then a batch-gated hot idle, then park:
-            //   1. busy-poll `URING_SPIN_LIMIT` empty iterations, so a -c1
+            //   1. busy-poll `spin_limit` empty iterations, so a -c1
             //      client's next request is reaped immediately;
             //   2. hot idle (only when the last inbound drain was a real
             //      batch, `>= HOT_IDLE_BATCH_MIN`): keep polling, unparked, for
@@ -413,7 +412,7 @@ impl<C: Commands> Shard<C> {
                     continue;
                 }
                 idle_spins = idle_spins.saturating_add(1);
-                if idle_spins >= URING_SPIN_LIMIT {
+                if idle_spins >= spin_limit {
                     let now = std::time::Instant::now();
                     match idle_step(last_inbound_batch, &mut hot_until, now) {
                         IdleStep::Poll => std::hint::spin_loop(),

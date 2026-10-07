@@ -184,10 +184,9 @@ pub(crate) enum Agg {
     /// `EXEC` pre-execution accumulator: a non-empty WATCH set fans
     /// `CheckWatch` out to every shard that owns a watched key. Each
     /// reply ORs into `dirty`. When the last reply arrives, the origin
-    /// shard either aborts (dirty → header = `*-1\r\n`, every queued
-    /// placeholder slot emits 0 bytes) or commits (clean → header =
-    /// `*N\r\n`, then dispatches each `queued` cmd at its pre-allocated
-    /// seq via `start_command_at_seq`).
+    /// shard either aborts (dirty → header = `*-1\r\n`, nothing runs) or
+    /// commits (clean → header = `*N\r\n`, then runs the `queued` cmds
+    /// through `run_queued`).
     ExecPrep {
         dirty: bool,
         queued: Vec<Argv>,

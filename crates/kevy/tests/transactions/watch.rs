@@ -393,11 +393,8 @@ fn watched_exec_with_queued_multi_target_del() {
 }
 
 #[test]
-fn watched_exec_with_queued_publish_emits_error_placeholder() {
-    // PUBLISH inside MULTI is queued (TxnKind::Other). Inside a WATCH'd
-    // EXEC its `start_command_at_seq` arm fills the placeholder with
-    // an explicit "pub/sub inside MULTI" error — keeps the conn's seq
-    // ring consistent (no stalled placeholder).
+fn watched_exec_runs_publish_like_an_unwatched_one() {
+    // PUBLISH inside a WATCH'd transaction runs as Redis runs it
     let srv = Server::start(4);
     let mut c = srv.connect();
 
@@ -410,12 +407,67 @@ fn watched_exec_with_queued_publish_emits_error_placeholder() {
     c.write_all(&req(&[b"INCR", b"pw:k"])).unwrap();
     read_reply(&mut c, b"+QUEUED\r\n");
     c.write_all(&req(&[b"EXEC"])).unwrap();
-    // *2 + error frame for PUBLISH + :1 for INCR.
-    // Error frame: kevy v2-3a expanded the in-MULTI deny list to also
-    // cover HELLO and RENAME (their orchestration doesn't have an
-    // at_seq variant yet — see exec_watch.rs).
-    let want = b"*2\r\n-ERR pub/sub or WATCH or HELLO or RENAME not allowed inside MULTI in v2-3a (queued-RENAME orchestration pending v2-3b)\r\n:1\r\n";
-    read_reply(&mut c, want);
+    read_reply(&mut c, b"*2\r\n:0\r\n:1\r\n");
+}
+
+#[test]
+fn a_transaction_runs_a_command_after_the_copy_it_reads() {
+    // COPY lands on its destination's shard in a later step; the RENAME
+    // queued after it must see the copy, watched or not
+    let srv = Server::start(4);
+    let mut c = srv.connect();
+    for round in 0..8u8 {
+        let (a, b, d) = (format!("o{round}:a"), format!("o{round}:b"), format!("o{round}:d"));
+        c.write_all(&req(&[b"MULTI"])).unwrap();
+        read_reply(&mut c, b"+OK\r\n");
+        for cmd in [
+            vec![&b"SET"[..], a.as_bytes(), b"v"],
+            vec![b"COPY", a.as_bytes(), b.as_bytes()],
+            vec![b"RENAME", b.as_bytes(), d.as_bytes()],
+            vec![b"GET", d.as_bytes()],
+        ] {
+            c.write_all(&req(&cmd)).unwrap();
+            read_reply(&mut c, b"+QUEUED\r\n");
+        }
+        c.write_all(&req(&[b"EXEC"])).unwrap();
+        read_reply(&mut c, b"*4\r\n+OK\r\n:1\r\n+OK\r\n$1\r\nv\r\n");
+    }
+}
+
+#[test]
+fn watched_exec_runs_every_route_an_unwatched_one_runs() {
+    // copies, renames, moves and multi-key writes span shards; a WATCH'd
+    // EXEC runs them as an unwatched EXEC does, not as a nil
+    let srv = Server::start(4);
+    let mut c = srv.connect();
+    c.write_all(&req(&[b"WATCH", b"w:k"])).unwrap();
+    read_reply(&mut c, b"+OK\r\n");
+    c.write_all(&req(&[b"MULTI"])).unwrap();
+    read_reply(&mut c, b"+OK\r\n");
+    let cmds: [&[&[u8]]; 10] = [
+        &[b"SET", b"t:a", b"1"],
+        &[b"COPY", b"t:a", b"t:b"],
+        &[b"RENAME", b"t:b", b"t:c"],
+        &[b"RPUSH", b"t:l", b"x"],
+        &[b"LMOVE", b"t:l", b"t:m", b"LEFT", b"RIGHT"],
+        &[b"SADD", b"t:s", b"m"],
+        &[b"SMOVE", b"t:s", b"t:t", b"m"],
+        &[b"MSETNX", b"t:n1", b"1", b"t:n2", b"2"],
+        &[b"PUBSUB", b"NUMPAT"],
+        &[b"MGET", b"t:c", b"t:n2"],
+    ];
+    for cmd in cmds {
+        c.write_all(&req(cmd)).unwrap();
+        read_reply(&mut c, b"+QUEUED\r\n");
+    }
+    c.write_all(&req(&[b"EXEC"])).unwrap();
+    read_reply(
+        &mut c,
+        b"*10\r\n+OK\r\n:1\r\n+OK\r\n:1\r\n$1\r\nx\r\n:1\r\n:1\r\n:1\r\n:0\r\n*2\r\n$1\r\n1\r\n$1\r\n2\r\n",
+    );
+    // the conn carries on after the transaction
+    c.write_all(&req(&[b"SMEMBERS", b"t:t"])).unwrap();
+    read_reply(&mut c, b"*1\r\n$1\r\nm\r\n");
 }
 
 #[test]

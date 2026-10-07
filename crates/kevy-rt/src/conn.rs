@@ -57,6 +57,9 @@ pub(crate) struct Conn {
     /// The seq of a multi-step cross-shard command this conn's later
     /// commands wait behind until it is answered; see `crate::exec_hold`.
     pub(crate) hold: Option<u64>,
+    /// The queued commands of an `EXEC` still to run: the transaction
+    /// stopped behind a held command and resumes once it is answered.
+    pub(crate) txn_rest: Option<VecDeque<Argv>>,
     /// Accepted on this shard's per-shard cluster listener (vs the shared
     /// SO_REUSEPORT compat port). Cluster conns get `-MOVED` for
     /// wrong-shard single-key commands instead of transparent forwarding.
@@ -152,6 +155,7 @@ impl Conn {
             proto: RespVersion::default(),
             blocked: false,
             hold: None,
+            txn_rest: None,
             cluster: false,
             relayed: false,
             pending_write: false,

@@ -6,7 +6,8 @@
 
 use crate::shard::Shard;
 use crate::{Commands, TxnKind};
-use kevy_resp::{ArgvView, encode_array_len};
+use kevy_resp::{Argv, ArgvView, encode_array_len};
+use std::collections::VecDeque;
 
 impl<C: Commands> Shard<C> {
     /// Transaction-state arms of `handle_command` (rare next to the
@@ -112,26 +113,47 @@ impl<C: Commands> Shard<C> {
         let mut header = Vec::new();
         encode_array_len(&mut header, queued.len() as i64);
         self.immediate_reply(conn_id, header);
-        // EXEC is the real atomic unit: bracket the queued commands'
-        // local AOF appends with transaction markers so replay applies
-        // them all-or-nothing. One queued command is atomic by itself —
-        // no markers.
-        let marked = queued.len() > 1;
+        self.run_queued(conn_id, queued);
+    }
+
+    /// Run a transaction's queued commands in order, each taking the
+    /// conn's next seq, so their replies follow the `*N` header.
+    pub(crate) fn run_queued(&mut self, conn_id: u64, queued: Vec<Argv>) {
+        self.resume_queued(conn_id, queued.into());
+    }
+
+    /// Run `rest` until it is empty or a command leaves the conn held — a
+    /// multi-step cross-shard command (COPY, RENAME, LMOVE …) whose later
+    /// steps must land before the next queued command reads them. Then
+    /// the rest waits on the conn and [`Self::dispatch_held_input`]
+    /// resumes it once that command is answered.
+    pub(crate) fn resume_queued(&mut self, conn_id: u64, mut rest: VecDeque<Argv>) {
+        // bracket the queued commands' local AOF appends with transaction
+        // markers so replay applies them all-or-nothing; a transaction that
+        // waits for a held command is bracketed in parts, since other
+        // connections' writes may land in between
+        let marked = rest.len() > 1;
         if marked {
             self.aof_begin_group();
         }
-        for cmd in &queued {
-            let resolved = self.commands.resolve(cmd);
+        while let Some(cmd) = rest.pop_front() {
+            let resolved = self.commands.resolve(&cmd);
             // EXEC's queued cmds inherit the conn's proto at execution
             // time (same per-cmd capture as the live dispatch path).
-            let Some(c) = self.conns.get_mut(&conn_id) else { return };
+            let Some(c) = self.conns.get_mut(&conn_id) else { break };
             let seq = c.next_seq;
             c.next_seq += 1;
             let proto = c.proto;
             // cluster_conn = false: queued transactions execute with full
             // cross-shard fan-out even on a cluster conn (superset
             // behaviour — the redirect already happened, or never will).
-            self.start_command(conn_id, seq, proto, cmd, resolved, false);
+            self.start_command(conn_id, seq, proto, &cmd, resolved, false);
+            if !rest.is_empty() && self.held_unanswered(conn_id) {
+                if let Some(c) = self.conns.get_mut(&conn_id) {
+                    c.txn_rest = Some(rest);
+                }
+                break;
+            }
         }
         if marked {
             self.aof_end_group_logged();
