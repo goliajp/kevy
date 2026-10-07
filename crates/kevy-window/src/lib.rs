@@ -379,6 +379,13 @@ impl WindowRt {
     /// assert_eq!(w.idle_ticks(), 1);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ColdError::Io`] when the segment directory cannot be created,
+    /// [`ColdError::Seg`] when removing stale segments, writing the new
+    /// segment or recording it in the manifest fails, and
+    /// [`ColdError::Reopen`] when the segment just written does not reopen.
     pub fn slide(
         &mut self,
         index_name: &[u8],

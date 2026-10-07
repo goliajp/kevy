@@ -28,6 +28,12 @@ impl WindowRt {
     /// assert_eq!(w.cold_count(ValType::I64, &IndexValue::I64(0), &IndexValue::I64(1_000))?, 2);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ColdError::Seg`] when a cold segment cannot be read or fails
+    /// its checks, and [`ColdError::CorruptKey`] when a cold key does not
+    /// decode.
     pub fn cold_count(
         &self,
         ty: ValType,
@@ -74,6 +80,12 @@ impl WindowRt {
     /// assert_eq!(next, [(b"r:20".to_vec(), IndexValue::I64(20))]);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ColdError::Seg`] when a cold segment cannot be read or fails
+    /// its checks, and [`ColdError::CorruptKey`] when a cold key does not
+    /// decode. No partial page is returned.
     pub fn cold_hits(
         &self,
         ty: ValType,
@@ -123,6 +135,12 @@ impl WindowRt {
     /// assert_eq!(w.cold_claused_count(ValType::I64, &lo, &hi, &paid)?, 2);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ColdError::Seg`] when a cold segment cannot be read or fails
+    /// its checks, [`ColdError::CorruptKey`] when a cold key does not decode,
+    /// and [`ColdError::CorruptPayload`] when its stored values do not.
     pub fn cold_claused_count(
         &self,
         ty: ValType,
@@ -163,6 +181,10 @@ impl WindowRt {
     /// assert_eq!(buckets[0].len(), 2); // two distinct statuses among the cold rows
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::cold_claused_count`].
     pub fn cold_claused(
         &self,
         ty: ValType,

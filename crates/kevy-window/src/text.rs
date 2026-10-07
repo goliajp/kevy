@@ -214,6 +214,13 @@ impl TextColdDir {
     /// assert!(!cold.freeze_batch(&mut ts, b"t.body", &[b"d:9".to_vec()], dir.path())?);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ColdError::Io`] when the segment directory cannot be created,
+    /// [`ColdError::Seg`] when removing stale segments, writing the new
+    /// segment or recording it in the manifest fails, and
+    /// [`ColdError::Reopen`] when the segment just written does not reopen.
     pub fn freeze_batch(
         &mut self,
         ts: &mut TextSegment,
