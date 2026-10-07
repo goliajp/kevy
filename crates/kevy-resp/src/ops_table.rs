@@ -310,7 +310,7 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("XGROUP",       WR, GROW, Some(N::Stream), None,    SERVER | REPLAY | REWRITE),
     op("XINFO",        RD, NG,   None,            None,    SERVER),
     op("XLEN",         RD, NG,   None,            None,    SERVER),
-    op("XNACK",        WR, NG,   Some(N::Stream), None,    SERVER | REPLAY),
+    op("XNACK",        WR, NG,   Some(N::Stream), None,    SERVER | REPLAY | REWRITE),
     op("XPENDING",     RD, NG,   None,            None,    SERVER),
     op("XRANGE",       RD, NG,   None,            None,    SERVER),
     op("XREAD",        RD, NG,   None,            None,    SERVER),
@@ -319,11 +319,11 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("XSETID",       WR, NG,   Some(N::Stream), None,    SERVER | REPLAY | REWRITE),
     op("XTRIM",        WR, NG,   Some(N::Stream), None,    SERVER | REPLAY),
     // internal: applied from a record, refused from a client
-    op(CONSUMER_SEEN,  WR, NG,   None,            None,    REPLAY),
+    op(CONSUMER_SEEN,  WR, NG,   None,            None,    REPLAY | REWRITE),
     op(CATALOG,        WR, NG,   None,            None,    REPLAY),
-    op(PENDING,        WR, NG,   None,            None,    REPLAY),
+    op(PENDING,        WR, NG,   None,            None,    REPLAY | REWRITE),
     op(CLOCK,          WR, NG,   None,            None,    REPLAY),
-    op(STAMPS,         WR, NG,   None,            None,    REPLAY),
+    op(STAMPS,         WR, NG,   None,            None,    REPLAY | REWRITE),
     // ---- arrays ---------------------------------------------------------
     op("ARCOUNT",      RD, NG,   None,            None,    SERVER | ESTORE),
     op("ARDEL",        WR, NG,   Some(N::Array),  None,    SERVER | ESTORE | REPLAY),

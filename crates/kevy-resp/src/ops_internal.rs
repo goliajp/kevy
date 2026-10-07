@@ -11,7 +11,7 @@
 /// ```
 /// use kevy_resp::ops_table::{CONSUMER_SEEN, spec, surface};
 /// let row = spec(CONSUMER_SEEN).unwrap();
-/// assert!(row.write && row.surfaces == surface::REPLAY, "applied, never served");
+/// assert!(row.write && row.surfaces == surface::REPLAY | surface::REWRITE, "applied and rewritten, never served");
 /// ```
 pub const CONSUMER_SEEN: &str = "XINTERNAL.CONSUMERSEEN";
 
@@ -50,7 +50,7 @@ pub const CLOCK: &str = "XINTERNAL.CLOCK";
 /// ```
 /// use kevy_resp::ops_table::{STAMPS, spec, surface};
 /// let row = spec(STAMPS).unwrap();
-/// assert!(row.write && row.surfaces == surface::REPLAY, "applied, never served");
+/// assert!(row.write && row.surfaces == surface::REPLAY | surface::REWRITE, "applied and rewritten, never served");
 /// ```
 pub const STAMPS: &str = "XINTERNAL.STAMPS";
 
@@ -64,6 +64,6 @@ pub const STAMPS: &str = "XINTERNAL.STAMPS";
 /// ```
 /// use kevy_resp::ops_table::{PENDING, spec, surface};
 /// let row = spec(PENDING).unwrap();
-/// assert!(row.write && row.surfaces == surface::REPLAY, "applied, never served");
+/// assert!(row.write && row.surfaces == surface::REPLAY | surface::REWRITE, "applied and rewritten, never served");
 /// ```
 pub const PENDING: &str = "XINTERNAL.PENDING";

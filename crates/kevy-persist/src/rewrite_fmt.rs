@@ -386,6 +386,10 @@ pub(crate) const REWRITE_EMIT_VERBS: &[&str] = &[
     "XSETID",
     "XGROUP",
     "XCLAIM",
+    "XNACK",
+    "XINTERNAL.PENDING",
+    "XINTERNAL.CONSUMERSEEN",
+    "XINTERNAL.STAMPS",
     "ARMSET",
     "ARSEEK",
 ];
@@ -393,7 +397,7 @@ pub(crate) const REWRITE_EMIT_VERBS: &[&str] = &[
 #[cfg(test)]
 mod op_table_parity {
     use super::REWRITE_EMIT_VERBS;
-    use kevy_resp::ops_table::{ops_with, surface};
+    use kevy_resp::ops_table::{CONSUMER_SEEN, PENDING, STAMPS, ops_with, surface};
     use std::collections::BTreeSet;
 
     #[test]
@@ -408,17 +412,24 @@ mod op_table_parity {
 
     #[test]
     fn rewrite_manifest_verbs_have_source_literals() {
-        // the emitters only, and byte literals only: the manifest above
-        // spells every verb as a `"…"` string and would vouch for itself
+        // the emitters only, and byte literals or the internal verbs'
+        // constants only: the manifest above spells every verb as a `"…"`
+        // string and would vouch for itself
         let src = [
             include_str!("rewrite_fmt.rs"),
             include_str!("rewrite_stream_fmt.rs"),
             include_str!("array_fmt.rs"),
+            include_str!("snapshot_stamps.rs"),
         ]
         .concat();
+        let internal = [(PENDING, "PENDING"), (CONSUMER_SEEN, "CONSUMER_SEEN"), (STAMPS, "STAMPS")];
         for v in REWRITE_EMIT_VERBS {
+            let spelled = match internal.iter().find(|(verb, _)| verb == v) {
+                Some((_, name)) => format!("ops_table::{name}.as_bytes()"),
+                None => format!("b\"{v}\""),
+            };
             assert!(
-                src.contains(&format!("b\"{v}\"")),
+                src.contains(&spelled),
                 "REWRITE_EMIT_VERBS lists {v} but no rewrite emitter writes it"
             );
         }
