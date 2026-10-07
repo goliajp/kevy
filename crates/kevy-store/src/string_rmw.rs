@@ -17,9 +17,11 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// [`StoreError::WrongType`] if `key` holds a value that is not a string.
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string,
+    /// and [`StoreError::TooLarge`] if the string would pass
+    /// [`crate::STRING_MAX_BYTES`]; nothing is written then.
     pub fn append(&mut self, key: &[u8], data: &[u8]) -> Result<usize, StoreError> {
-        self.tier_resolve(key, crate::value::COLD_TAG_STRING)?; // cold string pages in
+        self.append_ready(key, data.len())?;
         let outcome = match self.live_entry_mut(key) {
             Some(e) => match (e.value.weight(), &mut e.value) {
                 (before, Value::Str(v)) => {
@@ -68,6 +70,19 @@ impl Store {
             }
         }
     }
+    /// Page a cold string in, and check that `add` more bytes keep it
+    /// within [`crate::STRING_MAX_BYTES`] (an integer-encoded value is at
+    /// most 20).
+    fn append_ready(&mut self, key: &[u8], add: usize) -> Result<(), StoreError> {
+        self.tier_resolve(key, crate::value::COLD_TAG_STRING)?;
+        let held = match self.live_entry(key).map(|e| &e.value) {
+            Some(Value::Str(v)) => v.len(),
+            Some(Value::ArcBulk(a)) => a.len(),
+            _ => 0,
+        };
+        if held + add > crate::STRING_MAX_BYTES { Err(StoreError::TooLarge) } else { Ok(()) }
+    }
+
     /// `GETSET` — set to `val`, return the previous string (WRONGTYPE if the old
     /// value isn't a string). Clears any TTL, like SET.
     ///

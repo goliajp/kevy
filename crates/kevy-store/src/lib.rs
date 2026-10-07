@@ -194,7 +194,7 @@ pub use tier_serve::{ColdBatchReader, ColdRead, PeekRow, SyncColdRead};
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub use tier_ticket::{ColdBytes, ColdReadPlan, ColdTicket, STAGED_MAX};
 mod types;
-pub use types::{EvictionPolicy, RANDOM_REPEATS_MAX, RenameOutcome, StoreError};
+pub use types::{EvictionPolicy, RANDOM_REPEATS_MAX, RenameOutcome, STRING_MAX_BYTES, StoreError};
 mod util;
 mod value;
 mod value_cold;

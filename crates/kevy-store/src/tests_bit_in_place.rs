@@ -48,3 +48,21 @@ fn a_pinned_snapshot_keeps_its_bytes() {
     assert_eq!(pinned, before, "the snapshot is untouched");
     assert_ne!(bulk(&s, b"k").0, before, "the live value took the writes");
 }
+
+#[test]
+fn a_string_cannot_grow_past_its_limit() {
+    use crate::{STRING_MAX_BYTES, StoreError};
+    let mut s = Store::new();
+    let max = STRING_MAX_BYTES as u64;
+    assert_eq!(s.setrange(b"k", max, b"x"), Err(StoreError::TooLarge));
+    assert_eq!(s.setrange(b"k", u64::MAX, b"x"), Err(StoreError::TooLarge));
+    assert_eq!(s.setbit(b"b", max * 8, 1), Err(StoreError::OutOfRange));
+    assert_eq!(s.setbit(b"b", u64::MAX, 1), Err(StoreError::OutOfRange));
+    // nothing to write: no key, no allocation
+    assert_eq!(s.setrange(b"e", max * 4, b""), Ok(0));
+    assert_eq!(s.exists(&[b"e".as_slice()]), 0);
+    s.setrange(b"k", 0, b"abc").unwrap();
+    assert_eq!(s.setrange(b"k", max * 4, b""), Ok(3));
+    // the limit is the string's length, not the offset alone
+    assert_eq!(s.setrange(b"k", max - 1, b"xy"), Err(StoreError::TooLarge));
+}

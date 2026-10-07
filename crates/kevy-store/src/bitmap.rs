@@ -13,7 +13,7 @@ use alloc::sync::Arc;
 use core::num::NonZeroU64;
 
 use crate::value::{SmallBytes, Value};
-use crate::{Entry, Store, StoreError};
+use crate::{Entry, STRING_MAX_BYTES, Store, StoreError};
 
 impl Store {
     /// `GETBIT key offset` — read the bit at `offset` (MSB-first
@@ -43,10 +43,12 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::OutOfRange`] when `value` is above 1, and
-    /// [`StoreError::WrongType`] when `key` is not a string.
+    /// Returns [`StoreError::OutOfRange`] when `value` is above 1 or
+    /// `offset` is past the bits a string may hold
+    /// ([`crate::STRING_MAX_BYTES`] × 8), and [`StoreError::WrongType`]
+    /// when `key` is not a string.
     pub fn setbit(&mut self, key: &[u8], offset: u64, value: u8) -> Result<u8, StoreError> {
-        if value > 1 {
+        if value > 1 || offset >= STRING_MAX_BYTES as u64 * 8 {
             return Err(StoreError::OutOfRange);
         }
         let byte_idx = (offset / 8) as usize;
@@ -258,12 +260,22 @@ impl Store {
     /// `SETRANGE key offset value` — overwrite bytes at `offset`
     /// with `value`. Extends the string with zero padding if
     /// `offset > len`. Returns the new total length. Preserves
-    /// any existing TTL.
+    /// any existing TTL. An empty `value` writes nothing, not even a
+    /// missing key, and returns the current length.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::WrongType`] when `key` is not a string.
+    /// Returns [`StoreError::TooLarge`] when the string would pass
+    /// [`crate::STRING_MAX_BYTES`], and [`StoreError::WrongType`] when
+    /// `key` is not a string.
     pub fn setrange(&mut self, key: &[u8], offset: u64, value: &[u8]) -> Result<usize, StoreError> {
+        // nothing to write: no key is made and the string keeps its length
+        if value.is_empty() {
+            return self.strlen(key);
+        }
+        if offset.saturating_add(value.len() as u64) > STRING_MAX_BYTES as u64 {
+            return Err(StoreError::TooLarge);
+        }
         let offset = offset as usize;
         if let Some(bytes) = self.bytes_in_place(key, offset + value.len()) {
             bytes[offset..offset + value.len()].copy_from_slice(value);

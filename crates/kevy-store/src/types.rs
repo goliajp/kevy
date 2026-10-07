@@ -215,11 +215,24 @@ pub enum StoreError {
     /// # Ok::<(), StoreError>(())
     /// ```
     TooManyPicks,
+    /// The string would grow past [`STRING_MAX_BYTES`] (`SETRANGE`,
+    /// `APPEND`), as Redis refuses at its `proto-max-bulk-len`.
+    ///
+    /// ```
+    /// use kevy_store::{STRING_MAX_BYTES, Store, StoreError};
+    /// let mut s = Store::new();
+    /// assert_eq!(s.setrange(b"k", STRING_MAX_BYTES as u64, b"x"), Err(StoreError::TooLarge));
+    /// ```
+    TooLarge,
 }
 
 /// The most items one random pick with repeats returns; see
 /// [`StoreError::TooManyPicks`].
 pub const RANDOM_REPEATS_MAX: usize = 1 << 20;
+
+/// The most bytes a string may hold, as Redis's default
+/// `proto-max-bulk-len`; see [`StoreError::TooLarge`].
+pub const STRING_MAX_BYTES: usize = 512 * 1024 * 1024;
 
 impl StoreError {
     /// The Redis error reply text for this error, prefix included
@@ -248,6 +261,7 @@ impl StoreError {
                 "ERR The stream has exhausted the last possible ID, unable to add more items"
             }
             Self::TooManyPicks => "ERR count is out of range, at most 1048576 picks with repeats",
+            Self::TooLarge => "ERR string exceeds maximum allowed size (proto-max-bulk-len)",
         }
     }
 }
@@ -270,6 +284,7 @@ impl fmt::Display for StoreError {
             Self::OutOfMemory => "maxmemory reached and the eviction policy is noeviction",
             Self::StreamExhausted => "the stream has exhausted the last possible ID",
             Self::TooManyPicks => "more random picks with repeats than RANDOM_REPEATS_MAX",
+            Self::TooLarge => "string would exceed STRING_MAX_BYTES",
         })
     }
 }

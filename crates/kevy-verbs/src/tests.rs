@@ -490,3 +490,15 @@ fn lmovem_records_what_it_moved() {
         assert!(at(&live).abs_diff(at(&replayed)) <= 1, "{cmd}: deadline");
     }
 }
+
+#[test]
+fn offsets_past_a_strings_limit_are_refused_as_redis_refuses_them() {
+    let mut s = Store::new();
+    let bit = b"-ERR bit offset is not an integer or out of range\r\n".to_vec();
+    assert_eq!(run(&mut s, "SETBIT b 4294967296 1").1, bit);
+    assert_eq!(run(&mut s, "GETBIT b 4294967296").1, bit);
+    let big = b"-ERR string exceeds maximum allowed size (proto-max-bulk-len)\r\n".to_vec();
+    assert_eq!(run(&mut s, "SETRANGE k 536870912 x").1, big);
+    assert_eq!(run(&mut s, "SETRANGE k 536870912 ").1, b":0\r\n".to_vec());
+    assert_eq!(run(&mut s, "EXISTS k").1, b":0\r\n".to_vec());
+}
