@@ -112,6 +112,12 @@ pub struct Export {
 /// assert!(text.starts_with("*2\r\n$3\r\nDEL\r\n$6\r\nuser:1\r\n*3\r\n$3\r\nSET\r\n"));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from creating or writing `out_path` or of the
+/// connection, and `InvalidData` when a `SCAN` reply, or a reply read to
+/// rebuild a key, has the wrong shape.
 pub fn run_export(
     client: &mut dyn Link,
     prefix: Option<&[u8]>,
@@ -356,6 +362,15 @@ pub enum OnErrorReply {
 /// assert_eq!(client.request_borrowed(&[b"GET", b"greet"])?, Reply::Bulk(b"hello".to_vec()));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from opening or reading `src`, writing the
+/// progress file, or the connection; `InvalidData` with the byte offset
+/// when `src` holds a malformed command or ends inside one; and
+/// `InvalidData` when the server refuses a command and `on_error` is
+/// [`OnErrorReply::Abort`]. The progress file records how far the import
+/// got.
 pub fn run_import(
     client: &mut dyn Link,
     src: &Path,

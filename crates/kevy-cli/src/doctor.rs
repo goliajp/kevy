@@ -45,7 +45,9 @@ use std::process::ExitCode;
 use crate::link::Link;
 use kevy_resp_client::Reply;
 
+mod options;
 mod verify;
+pub use options::{OnWarning, Scope};
 use verify::{classify, listed_names, report};
 pub(crate) use verify::{fields, run_on};
 
@@ -231,6 +233,12 @@ pub struct TableHealth {
 /// assert_eq!(table_names(&mut client)?, ["users"]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection, an error carrying the
+/// server's message when `TABLE.LIST` is refused, and `InvalidData` when
+/// its reply is not an array.
 pub fn table_names(client: &mut dyn Link) -> io::Result<Vec<String>> {
     let tables = list_rows(client.request_borrowed(&[b"TABLE.LIST"])?, "TABLE.LIST")?;
     Ok(tables
@@ -272,6 +280,13 @@ pub(crate) fn list_rows(reply: Reply, verb: &str) -> io::Result<Vec<Reply>> {
 /// assert_eq!(h.health, Health::Ok);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection. A `TABLE.VERIFY` that is
+/// refused or answers in a shape that cannot be read is not an error: it
+/// is reported in the result as drift, or as building while the index
+/// builds.
 pub fn check_table(client: &mut dyn Link, name: &str) -> io::Result<TableHealth> {
     check_with(client, b"TABLE.VERIFY", name)
 }
@@ -343,108 +358,12 @@ fn check_with(client: &mut dyn Link, verb: &[u8], name: &str) -> io::Result<Tabl
 /// assert_eq!(code, std::process::ExitCode::SUCCESS);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// The errors of [`run_scoped`] with the default scope.
 pub fn run(client: &mut dyn Link, on_warning: OnWarning) -> io::Result<ExitCode> {
     run_scoped(client, on_warning, Scope::default())
-}
-
-/// What a warning (duplicates on an ORDERPATH) does to `doctor`'s exit
-/// code. Drift fails either way.
-///
-/// ```
-/// use kevy_cli::doctor::OnWarning;
-/// // `doctor --warn-is-failure`
-/// assert_ne!(OnWarning::Fail, OnWarning::default());
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[non_exhaustive]
-pub enum OnWarning {
-    /// Print the warning and still exit successfully.
-    #[default]
-    ///
-    /// ```
-    /// use kevy_cli::doctor::{OnWarning, run};
-    /// # let port = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/doc_server/serve.rs"));
-    /// let mut client = kevy_resp_client::RespClient::connect("127.0.0.1", port)?;
-    /// # client.request_borrowed(&[b"TABLE.DECLARE", b"users", b"PREFIX", b"user:", b"PK", b"id",
-    /// #     b"COLUMN", b"id", b"i64", b"COLUMN", b"age", b"i64", b"INDEX", b"age", b"range"])?;
-    /// # client.request_borrowed(&[b"HSET", b"user:1", b"id", b"1", b"age", b"30"])?;
-    /// # client.request_borrowed(&[b"HSET", b"user:2", b"id", b"2", b"age", b"41"])?;
-    /// client.request_borrowed(&[b"HSET", b"user:3", b"id", b"3", b"age", b"30"])?; // a second 30
-    /// // the duplicate warns, and the cron still succeeds
-    /// assert_eq!(run(&mut client, OnWarning::Report)?, std::process::ExitCode::SUCCESS);
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    Report,
-    /// Exit non-zero when anything warned (`--warn-is-failure`).
-    ///
-    /// ```
-    /// use kevy_cli::doctor::{OnWarning, run};
-    /// # let port = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/doc_server/serve.rs"));
-    /// let mut client = kevy_resp_client::RespClient::connect("127.0.0.1", port)?;
-    /// # client.request_borrowed(&[b"TABLE.DECLARE", b"users", b"PREFIX", b"user:", b"PK", b"id",
-    /// #     b"COLUMN", b"id", b"i64", b"COLUMN", b"age", b"i64", b"INDEX", b"age", b"range"])?;
-    /// # client.request_borrowed(&[b"HSET", b"user:1", b"id", b"1", b"age", b"30"])?;
-    /// # client.request_borrowed(&[b"HSET", b"user:2", b"id", b"2", b"age", b"41"])?;
-    /// client.request_borrowed(&[b"HSET", b"user:3", b"id", b"3", b"age", b"30"])?; // a second 30
-    /// assert_eq!(run(&mut client, OnWarning::Fail)?, std::process::ExitCode::FAILURE);
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    Fail,
-}
-
-/// What `doctor` verifies besides tables. The default is tables only.
-///
-/// ```
-/// use kevy_cli::doctor::Scope;
-/// // `doctor --indexes --views`
-/// let everything = Scope::default().with_indexes(true).with_views(true);
-/// assert!(everything.indexes && everything.views);
-/// assert!(!Scope::default().indexes);
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[non_exhaustive]
-pub struct Scope {
-    /// Indexes declared on their own (not compiled from a table).
-    ///
-    /// ```
-    /// // `doctor --indexes`: an index `users.age` belongs to table `users`
-    /// // and is verified with it; only an index no table compiled is added.
-    /// let s = kevy_cli::doctor::Scope::default().with_indexes(true);
-    /// assert!(s.indexes);
-    /// ```
-    pub indexes: bool,
-    /// Views.
-    ///
-    /// ```
-    /// // `doctor --views`: VIEW.VERIFY for every view VIEW.LIST names.
-    /// let s = kevy_cli::doctor::Scope::default().with_views(true);
-    /// assert!(s.views);
-    /// ```
-    pub views: bool,
-}
-
-impl Scope {
-    /// Also verify indexes no table compiled (`--indexes`).
-    ///
-    /// ```
-    /// let s = kevy_cli::doctor::Scope::default().with_indexes(true);
-    /// assert!(s.indexes && !s.views);
-    /// ```
-    pub fn with_indexes(mut self, indexes: bool) -> Self {
-        self.indexes = indexes;
-        self
-    }
-
-    /// Also verify every view (`--views`).
-    ///
-    /// ```
-    /// let s = kevy_cli::doctor::Scope::default().with_views(true);
-    /// assert!(s.views && !s.indexes);
-    /// ```
-    pub fn with_views(mut self, views: bool) -> Self {
-        self.views = views;
-        self
-    }
 }
 
 /// [`run`], also verifying bare indexes and views when `scope` says so.
@@ -462,6 +381,12 @@ impl Scope {
 /// assert_eq!(code, std::process::ExitCode::SUCCESS);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection, and an error when a `LIST`
+/// verb is refused or does not answer with an array. A target that fails
+/// verification is not an error: it sets the exit code.
 pub fn run_scoped(
     client: &mut dyn Link,
     on_warning: OnWarning,

@@ -144,6 +144,11 @@ pub struct Overlap {
 /// assert_eq!(overlap(&mut client, "box:")?.shared, 0, "a column can carry this");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection, and an error when a `SCAN` or
+/// `TYPE` reply has the wrong shape.
 pub fn overlap(client: &mut dyn Link, prefix: &str) -> io::Result<Overlap> {
     let keys = crate::collections::scan_prefix(client, prefix)?;
     let mut owners_of: BTreeMap<Vec<u8>, Vec<String>> = BTreeMap::new();
@@ -301,6 +306,11 @@ impl Coincidence {
 /// assert!(column_pairs(&mut client, "post:", 100, 90)?.1.is_empty());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection, and an error when a `SCAN`
+/// reply has the wrong shape.
 pub fn column_pairs(
     client: &mut dyn Link,
     prefix: &str,

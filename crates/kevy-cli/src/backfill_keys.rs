@@ -274,6 +274,12 @@ pub struct Union {
 /// assert!(err.to_string().contains("does not exist"));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection, an error when a `SCAN` or
+/// member-listing reply has the wrong shape, and the I/O error from
+/// reading a file source.
 pub fn collect(client: &mut dyn Link, sources: &[Source]) -> io::Result<Union> {
     let mut per_source: Vec<BTreeSet<Vec<u8>>> = Vec::with_capacity(sources.len());
     let mut names: Vec<Vec<u8>> = Vec::new();

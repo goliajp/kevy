@@ -182,6 +182,11 @@ pub enum DeleteMode {
 /// assert_eq!(run_delete_prefix(&mut client, b"tmp:", 1000, DeleteMode::Unlink)?, would);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection, and `InvalidData` when a
+/// `SCAN` reply is not a cursor and a batch of keys.
 pub fn run_delete_prefix(
     client: &mut dyn Link,
     prefix: &[u8],
@@ -250,6 +255,13 @@ fn refuse_overlap(src_prefix: &[u8], dst_prefix: &[u8]) -> io::Result<()> {
 /// assert!(matches!(client.request_borrowed(&[b"PTTL", b"dst:2"])?, Reply::Int(ms) if ms > 0));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns `InvalidInput` when one prefix contains the other, the I/O
+/// error of the connection, `InvalidData` when a `SCAN` reply has the
+/// wrong shape, and `InvalidData` carrying the server's message when a
+/// rebuild command is refused.
 pub fn run_copy_prefix(
     client: &mut dyn Link,
     src_prefix: &[u8],
@@ -320,6 +332,12 @@ fn count_commands(mut b: &[u8]) -> usize {
 /// assert_ne!(before, after, "any change to a value changes the digest");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection, and `InvalidData` when the
+/// reply is not `[count, digest]`, as from a server without
+/// `PREFIX.DIGEST`.
 pub fn run_digest(client: &mut dyn Link, prefix: &[u8]) -> io::Result<(i64, String)> {
     let r = client.request_borrowed(&[b"PREFIX.DIGEST", prefix])?;
     let Reply::Array(items) = r else {
@@ -353,6 +371,11 @@ pub fn run_digest(client: &mut dyn Link, prefix: &[u8]) -> io::Result<(i64, Stri
 /// assert!(String::from_utf8(out)?.lines().next().is_some_and(|l| l.ends_with("OK")));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// The errors of [`run_digest`] against either server, and the I/O error
+/// from writing to `out`.
 pub fn run_diff(
     a: &mut dyn Link,
     b: &mut dyn Link,
@@ -392,6 +415,11 @@ pub fn run_diff(
 /// assert!(text.starts_with("prefix s:: 3 keys\n  string: 2\n  set: 1\n"), "{text}");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection or of writing to `out`, and
+/// `InvalidData` when a `SCAN` reply has the wrong shape.
 pub fn run_inspect(client: &mut dyn Link, prefix: &[u8], mut out: impl Write) -> io::Result<()> {
     let pattern = prefix_pattern(prefix);
     let mut cursor: Vec<u8> = b"0".to_vec();

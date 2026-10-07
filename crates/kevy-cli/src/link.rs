@@ -45,6 +45,12 @@ pub trait Link: sealed::Sealed {
     /// assert_eq!(set, kevy_resp_client::Reply::Simple(b"OK".to_vec()));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error of the connection, including `UnexpectedEof`
+    /// when the server closes it and `InvalidData` for a malformed reply. A
+    /// server error reply is `Ok(Reply::Error(..))`.
     fn request_borrowed(&mut self, argv: &[&[u8]]) -> io::Result<Reply>;
     /// Send `raw` (already-encoded commands) in one write and read `n`
     /// replies, in order.
@@ -61,6 +67,11 @@ pub trait Link: sealed::Sealed {
     /// assert_eq!(link.pipeline_raw(&batch, 2)?.len(), 2);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Link::request_borrowed`], for the write and each of the
+    /// `n` replies.
     fn pipeline_raw(&mut self, raw: &[u8], n: usize) -> io::Result<Vec<Reply>>;
 }
 

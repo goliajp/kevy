@@ -64,6 +64,12 @@ const MAGIC: &[u8; 8] = b"KEVYBKP1";
 /// assert!(pack(data.path(), &bundle).is_err());
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns `AlreadyExists` when `out_path` exists (a backup is never
+/// overwritten), and the I/O error from listing `data_dir`, reading one of
+/// its files, or writing the bundle.
 pub fn pack(data_dir: impl AsRef<Path>, out_path: impl AsRef<Path>) -> io::Result<u64> {
     let (data_dir, out_path) = (data_dir.as_ref(), out_path.as_ref());
     let out = OpenOptions::new().create_new(true).write(true).open(out_path)?;
@@ -153,6 +159,12 @@ fn copy_file_body(w: &mut impl Write, path: &Path, body_len: u64) -> io::Result<
 /// assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns `AlreadyExists` when `target_dir` is not empty, `InvalidData`
+/// when `in_path` is not a well-formed bundle, and the I/O error from
+/// reading it or writing the restored files.
 pub fn unpack(in_path: impl AsRef<Path>, target_dir: impl AsRef<Path>) -> io::Result<u64> {
     let (in_path, target_dir) = (in_path.as_ref(), target_dir.as_ref());
     std::fs::create_dir_all(target_dir)?;
