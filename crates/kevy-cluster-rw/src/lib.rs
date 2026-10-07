@@ -138,6 +138,11 @@ impl ReadWriteClient {
     /// assert!(ReadWriteClient::connect(node, &[("127.0.0.1", 1)]).is_err(), "a node is down");
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from connecting to the primary or to the first
+    /// replica that cannot be reached, such as `ConnectionRefused`.
     pub fn connect(primary: (&str, u16), replicas: &[(&str, u16)]) -> io::Result<Self> {
         let primary_conn = RespClient::connect(primary.0, primary.1)?;
         let mut replica_conns = Vec::with_capacity(replicas.len());
@@ -159,6 +164,11 @@ impl ReadWriteClient {
     /// `kevys://host:port?server_key=<hex>[&client_key_file=<path>]` for a
     /// node's encrypted client port (each node has its own key).
     ///
+    /// # Errors
+    ///
+    /// Returns the error of [`RespClient::connect_url`] for the first URL that
+    /// is invalid or whose node cannot be reached or refuses the handshake or
+    /// the `SELECT` of its `/db` path.
     #[doc = include_str!("rw_docs/connect_urls.md")]
     pub fn connect_urls(primary: &str, replicas: &[&str]) -> io::Result<Self> {
         let replica_conns =
@@ -228,6 +238,16 @@ impl ReadWriteClient {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error of the connection that carried the command (the
+    /// primary, or the writer a `MISDIRECTED` reply named), including
+    /// `UnexpectedEof` when it closes and `InvalidData` for a malformed reply.
+    /// For a `MISDIRECTED` reply it also returns the error from connecting to
+    /// the named writer, `InvalidData` when the target is not `host:port`, and
+    /// `PermissionDenied` on an encrypted client, which has no key for that
+    /// writer. A server error reply is `Ok(Reply::Error(..))`.
     pub fn request_write(&mut self, args: &[Vec<u8>]) -> io::Result<Reply> {
         if self.pinned {
             return self.request_pinned(args);
@@ -331,6 +351,11 @@ impl ReadWriteClient {
     /// the primary when no replica is configured or when `consistency`
     /// is [`ReadConsistency::Primary`].
     ///
+    /// # Errors
+    ///
+    /// Returns the I/O error of the connection that carried the command,
+    /// including `UnexpectedEof` when it closes and `InvalidData` for a
+    /// malformed reply. A server error reply is `Ok(Reply::Error(..))`.
     #[doc = include_str!("rw_docs/request_read.md")]
     pub fn request_read(
         &mut self,
@@ -384,6 +409,11 @@ impl ReadWriteClient {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::request_write`] or [`Self::request_read`],
+    /// whichever the command is routed to.
     pub fn request(&mut self, args: &[Vec<u8>]) -> io::Result<Reply> {
         let Some(verb) = args.first() else {
             return self.primary.request(args);
