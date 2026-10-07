@@ -398,40 +398,16 @@ impl Commands for KevyCommands {
     /// variadic command that would in fact execute. Those still surface
     /// their own arity error at `EXEC` time — an error inside the
     /// transaction, not a false abort of it.
+    fn plain_set(&self, store: &Store, _key: &[u8]) -> bool {
+        self.set_is_plain(store)
+    }
+
     fn queue_refusal<A: ArgvView + ?Sized>(&self, store: &mut Store, args: &A) -> Option<Vec<u8>> {
-        // Redis refuses a growing write over maxmemory before it queues it
-        let mut buf = [0u8; 32];
-        let upper = upper_verb(args.first()?, &mut buf);
-        (store.precheck_needed()
-            && crate::cmd::is_growing_write_verb(upper)
-            && store.precheck_for_write().is_err())
-        .then(|| format!("-{}\r\n", crate::dispatch::oom_reply(store)).into_bytes())
+        self.queue_store_refusal(store, args)
     }
 
     fn queue_error<A: ArgvView + ?Sized>(&self, args: &A) -> Option<Vec<u8>> {
-        let name = args.first()?;
-        let mut buf = [0u8; 32];
-        let upper = upper_verb(name, &mut buf);
-        let shown = String::from_utf8_lossy(name);
-        let known = std::str::from_utf8(upper).ok().and_then(crate::verb_meta::verb_meta);
-        let Some(meta) = known else {
-            return Some(format!("-ERR unknown command '{shown}'\r\n").into_bytes());
-        };
-        let min_args = i64::from(meta.arity.unsigned_abs());
-        if (args.len() as i64) < min_args {
-            return Some(
-                format!(
-                    "-ERR wrong number of arguments for '{}' command\r\n",
-                    meta.name.to_lowercase()
-                )
-                .into_bytes(),
-            );
-        }
-        // Redis weighs the role and disk gates before it queues a command
-        if upper == b"PING" {
-            return self.state().aof_faults.refusal();
-        }
-        if self.is_write(args) { self.write_denied_for(args) } else { self.read_denied(args) }
+        self.queue_gate_error(args)
     }
 
     /// Freeze `$` IDs in an `XREAD BLOCK` argv at park time. Default

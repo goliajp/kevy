@@ -331,6 +331,11 @@ pub trait Commands: Clone + Send + 'static {
         false
     }
 
+    #[doc = include_str!("commands_docs/plain_set.md")]
+    fn plain_set(&self, _store: &Store, _key: &[u8]) -> bool {
+        false
+    }
+
     #[doc = include_str!("commands_docs/queue_refusal.md")]
     fn queue_refusal<A: ArgvView + ?Sized>(
         &self,

@@ -560,9 +560,11 @@ fn a_growing_write_over_maxmemory_aborts_the_transaction_when_queued() {
     }
     let value = vec![b'x'; 20_000];
     let mut buf = [0u8; 128];
-    let full = (0..1000u32).any(|i| {
+    // the shards take a new maxmemory on their next tick
+    let full = (0..5000u32).any(|i| {
         c.write_all(&req(&[b"SET", format!("k{i}").as_bytes(), &value])).unwrap();
         let n = c.read(&mut buf).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
         buf[..n].starts_with(b"-OOM")
     });
     assert!(full, "the server never reached maxmemory");
@@ -577,4 +579,21 @@ fn a_growing_write_over_maxmemory_aborts_the_transaction_when_queued() {
     read_reply(&mut c, b"-EXECABORT Transaction discarded because of previous errors.\r\n");
     c.write_all(&req(&[b"EXISTS", b"k0"])).unwrap();
     read_reply(&mut c, b":1\r\n");
+}
+
+#[test]
+fn a_large_set_inside_multi_is_queued_like_any_other() {
+    // values past 4 KiB arriving in pieces take the io_uring reactor's
+    // straight-into-the-store receive; inside MULTI they must still queue
+    let srv = Server::start(1);
+    let mut c = srv.connect();
+    let value = vec![b'v'; 64 * 1024];
+    c.write_all(&req(&[b"MULTI"])).unwrap();
+    read_reply(&mut c, b"+OK\r\n");
+    c.write_all(&req(&[b"SET", b"big", &value])).unwrap();
+    read_reply(&mut c, b"+QUEUED\r\n");
+    c.write_all(&req(&[b"DISCARD"])).unwrap();
+    read_reply(&mut c, b"+OK\r\n");
+    c.write_all(&req(&[b"EXISTS", b"big"])).unwrap();
+    read_reply(&mut c, b":0\r\n");
 }

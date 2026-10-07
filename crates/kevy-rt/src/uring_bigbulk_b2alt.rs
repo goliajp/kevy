@@ -226,6 +226,16 @@ impl<C: Commands> Shard<C> {
         debug_assert_eq!(body.len(), body_len);
         debug_assert_eq!(body.capacity(), body_len);
         let view = ThreeSliceView { verb: b"SET", key: &key, body: &body };
+        if !self.bareset_is_plain(cid, &key) {
+            // the command layer has work to do, or a reply is owed first:
+            // run it as any SET, paying the copy of the value
+            let w0 = self.always_hold_w0();
+            self.handle_command(cid, &view);
+            self.uring_stamp_hold(w0, cid, io);
+            self.mark_arm_pending(cid, io);
+            return;
+        }
+        self.commands.on_command();
         // No propagation-override take here (cf. post_write_housekeeping):
         // this path records a literal `SET` it built itself — deterministic,
         // never SPOP — and none can be pending anyway: every other dispatch
@@ -249,6 +259,17 @@ impl<C: Commands> Shard<C> {
         }
         self.uring_stamp_hold(w0, cid, io);
         self.mark_arm_pending(cid, io);
+    }
+}
+
+impl<C: Commands> Shard<C> {
+    /// The value may go straight into the store: the conn owes no earlier
+    /// reply and is not in a transaction or subscribed, and the command
+    /// layer says a SET there would do nothing but write the value.
+    fn bareset_is_plain(&self, cid: u64, key: &[u8]) -> bool {
+        self.conns.get(&cid).is_some_and(|c| {
+            c.multi.is_none() && c.pending.is_empty() && c.sub.is_empty() && c.psub.is_empty()
+        }) && self.commands.plain_set(&self.store, key)
     }
 }
 

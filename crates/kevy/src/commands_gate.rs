@@ -4,6 +4,10 @@
 //! here.
 
 use kevy_resp::ArgvView;
+use kevy_rt::Commands;
+use kevy_store::Store;
+
+use crate::cmd::upper_verb;
 
 use crate::state::KevyCommands;
 
@@ -37,6 +41,59 @@ impl KevyCommands {
         // serves no stale data, carry the `loading` / `stale` flag
         let flag = if refusal.starts_with(b"-LOADING") { "loading" } else { "stale" };
         if redis_runs_while(args, flag) { None } else { Some(refusal) }
+    }
+
+    /// A SET here would only write its value (see `Commands::plain_set`).
+    pub(crate) fn set_is_plain(&self, store: &Store) -> bool {
+        // no role, disk or scope gate, no index, view or table to feed, no
+        // memory bound, no tier to spill to, no cluster to redirect to
+        self.gate_bits() == 0
+            && !store.precheck_needed()
+            && !store.tier_enabled()
+            && !self.state().config().cluster.enabled
+    }
+
+    /// The store gate a command meets before MULTI queues it.
+    pub(crate) fn queue_store_refusal<A: ArgvView + ?Sized>(
+        &self,
+        store: &mut Store,
+        args: &A,
+    ) -> Option<Vec<u8>> {
+        // Redis refuses a growing write over maxmemory before it queues it
+        let mut buf = [0u8; 32];
+        let upper = upper_verb(args.first()?, &mut buf);
+        (store.precheck_needed()
+            && crate::cmd::is_growing_write_verb(upper)
+            && store.precheck_for_write().is_err())
+        .then(|| format!("-{}\r\n", crate::dispatch::oom_reply(store)).into_bytes())
+    }
+
+    /// The verb, arity, role and disk checks a command meets before MULTI
+    /// queues it.
+    pub(crate) fn queue_gate_error<A: ArgvView + ?Sized>(&self, args: &A) -> Option<Vec<u8>> {
+        let name = args.first()?;
+        let mut buf = [0u8; 32];
+        let upper = upper_verb(name, &mut buf);
+        let shown = String::from_utf8_lossy(name);
+        let known = std::str::from_utf8(upper).ok().and_then(crate::verb_meta::verb_meta);
+        let Some(meta) = known else {
+            return Some(format!("-ERR unknown command '{shown}'\r\n").into_bytes());
+        };
+        let min_args = i64::from(meta.arity.unsigned_abs());
+        if (args.len() as i64) < min_args {
+            return Some(
+                format!(
+                    "-ERR wrong number of arguments for '{}' command\r\n",
+                    meta.name.to_lowercase()
+                )
+                .into_bytes(),
+            );
+        }
+        // Redis weighs the role and disk gates before it queues a command
+        if upper == b"PING" {
+            return self.state().aof_faults.refusal();
+        }
+        if self.is_write(args) { self.write_denied_for(args) } else { self.read_denied(args) }
     }
 }
 
