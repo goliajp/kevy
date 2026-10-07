@@ -30,6 +30,13 @@ use crate::{DeclarationError, QueryCard, SqlError, ValType, parse_view, viewplan
 /// let refused = kevy_sql::select_card(&[orders], "SELECT id FROM orders WHERE total >= 1").unwrap_err();
 /// assert!(refused.message.contains("total"), "{refused}");
 /// ```
+///
+/// # Errors
+///
+/// Returns a [`SqlError`] when `select` is not one `SELECT` statement this
+/// compiler reads, when a declaration cannot be read, when its `FROM`
+/// table is not among `declarations`, when the query cannot be planned,
+/// or when it uses a `$n` parameter instead of a literal.
 pub fn select_card(declarations: &[Vec<String>], select: &str) -> Result<QueryCard, SqlError> {
     let v = parse_one_select(select)?;
     let tables = declarations
@@ -97,6 +104,13 @@ fn parse_one_select(select: &str) -> Result<CreateView, SqlError> {
 /// );
 /// assert_eq!(kevy_sql::compile(&ddl).unwrap().commands, vec![decl]);
 /// ```
+///
+/// # Errors
+///
+/// Returns the [`DeclarationError`] when `declaration` is not a
+/// `TABLE.DECLARE` argv this crate can read, and
+/// [`DeclarationError::Unspellable`] when a table, column or index name
+/// contains `"`.
 pub fn table_ddl(declaration: &[String]) -> Result<String, DeclarationError> {
     let d = declared::read(declaration)?;
     let t = &d.table;

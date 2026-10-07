@@ -393,6 +393,13 @@ impl Plan {
 /// assert!(kevy_sql::plan("CREATE TABLE (").is_err());
 /// # Ok::<(), kevy_sql::SqlError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns a [`SqlError`] when the script does not lex, or when a
+/// statement other than `CREATE VIEW` does not parse. A view that does not
+/// parse or cannot be planned, and a table that cannot be declared, are
+/// reported in the plan instead.
 pub fn plan(sql: &str) -> Result<Plan, SqlError> {
     let toks = lex::lex(sql)?;
     let (stmts, unparsed) = crate::parse_view::parse_script_lenient(&toks)?;

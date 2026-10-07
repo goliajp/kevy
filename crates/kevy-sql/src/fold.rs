@@ -55,6 +55,13 @@ pub struct Folded {
 /// assert!(e.message.starts_with("FROM is not foldable"));
 /// # Ok::<(), kevy_sql::SqlError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns a [`SqlError`] at the offending token when `sql` does not lex,
+/// does not start with `SELECT`, has an expression that does not parse or
+/// fold to a constant, or has anything after the select list, such as a
+/// `FROM` clause.
 pub fn fold_select(sql: &str, now_micros: i64) -> Result<Folded, SqlError> {
     let toks = lex(sql)?;
     let mut p = Parser { t: &toks, i: 0, now: now_micros };
