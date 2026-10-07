@@ -96,7 +96,7 @@ VIEW.CREATE assignable
 
 ## Embedded
 
-类型化 API，在 `index` 这个 cargo feature 后面（默认开启）——树作为一个值传进去，进程内没有文本语法，而且每个调用都返回 `KevyResult`（4.0 的单一错误货币）：
+类型化 API，在 `index` 这个 cargo feature 后面（默认开启）——树作为一个值传进去，进程内没有文本语法，而且每个调用都返回 `KevyResult`，也就是这个 crate 唯一的错误类型：
 
 ```rust
 use kevy_embedded::{

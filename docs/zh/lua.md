@@ -84,7 +84,7 @@ if i < tries then goto again end
 return redis.error_reply("LOCK_FAILED")
 ```
 
-`goto` / 标签和整数类型的算术是 5.3+ 的特性；这行 shebang 把这一个脚本路由到 5.4 的 VM 池，其他脚本照旧跑在 5.1 上。
+`goto` / 标签从 5.2 开始有，整数类型的算术从 5.3 开始有；这行 shebang 把这一个脚本路由到 5.4 的 VM 池，其他脚本照旧跑在 5.1 上。
 
 ## 绑定
 
@@ -115,7 +115,7 @@ Lua 返回值按标准 Redis 规则编排成 RESP：`nil` 和 `false` 变 nil-bu
 | `#!lua version=5.5`（或 `55`） | Lua 5.5——已发布的最新方言 |
 | `#!lua version=<其他>` | `-ERR unknown lua version: <X>` |
 
-shebang 行上的 Redis 7.0 Functions 元数据（`flags=`、`name=`）会被解析并忽略，所以为 Functions 接口面写的脚本可以干净地在 `EVAL` 下加载。
+shebang 行还接受 Redis 7 的 `flags=` 列表，kevy 在脚本运行前就按它处理：`no-writes` 让脚本只读（脚本里的写入会失败，返回 `-ERR Write commands are not allowed from read-only scripts.`）；`allow-oom` 允许它在超过 `maxmemory` 时写入；`allow-stale` 允许它在拒绝读的副本上运行；`no-cluster` 在开着 cluster 模式时拒绝它；`allow-cross-slot-keys` 被接受，但不改变任何行为。带 shebang 却没有 `no-writes` 的脚本被当作写脚本：在只读副本上或通过 `EVAL_RO` 调用时，它在运行前就会被拒绝。其他选项（例如 `name=`）一律报错：`Unknown lua shebang option: name=…`。
 
 想要纯 Redis 生态兼容性的部署，可以在配置里把可接受的方言钉死：`[lua] allow_dialects = ["5.1"]` 会拒绝任何 shebang 要求更新 VM 的脚本。没有 shebang 的脚本按 5.1 运行，所以列表里不写 5.1，这些脚本也会被拒绝。每一项必须是 `5.1`–`5.5` 之一，其他值会让服务端启动时报配置错误。默认（空列表）接受全部五种。
 
@@ -143,7 +143,7 @@ shebang 行上的 Redis 7.0 Functions 元数据（`flags=`、`name=`）会被解
 把同一份脚本体用 `EVAL` 重发一次。服务器会重新缓存它并回答这次调用。大多数客户端库会自动处理这个回退。`SCRIPT FLUSH` 和进程重启都会清空缓存。
 
 **脚本里能调 `BLPOP` 之类的阻塞命令吗？**
-不能。`EVAL` 内部的阻塞命令会击穿原子性契约——那个 shard 要么冻在原地等自己，要么就得交错去干别的活。从脚本里分派阻塞命令会返回错误。
+能调，但不会阻塞：脚本是原子的，shard 不能在脚本里面等待。有数据可取的阻塞命令照常立刻返回；没有数据的，按超时已到处理，返回 nil，和 Redis 一样。
 
 **已经有更新的版本了，为什么默认还是 Lua 5.1？**
 Redis 生态里发布的每一段脚本都假定 5.1。默认 5.1 意味着那些脚本可以复制粘贴直接跑，不会在整数子类型、位运算符或 `goto` 上冒出意外。真的想要新特性时，用 shebang 把单个脚本切到新方言，是一行的改动。

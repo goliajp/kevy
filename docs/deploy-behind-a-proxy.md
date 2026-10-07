@@ -85,10 +85,11 @@ Start kevy with the socket:
 KEVY_UNIX_SOCKET=/run/kevy/kevy.sock kevy --dir /var/lib/kevy
 ```
 
-Two things about that path. kevy **refuses to start** if it already
-exists — it will not clobber a path it did not create — so clean it up
-on restart or use a per-run path. And the TCP listener on `127.0.0.1`
-stays up regardless; the socket is an addition, not a replacement.
+Two things about that path. kevy removes any file already at it before
+binding, so a socket left by an earlier run does not block a restart;
+give kevy a path no other service uses. And the TCP listener on
+`127.0.0.1` stays up regardless; the socket is an addition, not a
+replacement.
 
 ### nginx stream → unix socket
 

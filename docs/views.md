@@ -176,7 +176,7 @@ global snapshot (SCAN-class).
 
 Typed API behind the `index` cargo feature (on by default) — the
 tree is passed as a value, no text grammar in-process, and every
-call returns `KevyResult` (4.0's single error currency):
+call returns `KevyResult`, the crate's one error type:
 
 ```rust
 use kevy_embedded::{

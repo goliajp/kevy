@@ -29,42 +29,36 @@ kevyは同一のエンジンから三つの形態で提供されます。
   純粋なRust、依存ゼロ。素の`core` KVからインデックス／レプリケー
   ションのフルサーフェスまでfeatureで段階化されており、両極端にも
   届きます——ブラウザ（npmの[`@goliapkg/kevy`](docs/ja/wasm.md)）と
-  655 KBのIoTビルド（[docs/iot.md](docs/iot.md)）です。
+  600 KB以内の静的IoTビルド（[docs/iot.md](docs/iot.md)）です。
 - **クライアント** — `kevy-client`（ブロッキング）と`kevy-client-async`
   （ランタイムごとにfeature flag一つ：tokio / smol / async-std）が
-  あります。どちらもURLを受け取るため、同一のコードでTCPサーバー
-  （`kevy://host:port`）にもプロセス内バス（`mem://name`）にも接続できます。
+  あります。どちらもサーバーのURL（`kevy://host:port`）を受け取り、
+  ブロッキング版は同じ形のURLでプロセス内ストア（`mem://name`）も
+  開けるので、同一のコードがどちらでも動きます。
 
-## kevy 4 — サービングエンジン、ここで確定
+## サービングエンジン
 
-3.xでkevyは**serving engine**であることを宣言しました。従来なら
-「RDS+前段キャッシュ」で構成していたアプリケーションの、プライマリ
-ストアになるものです。完全なRedis互換に加えて、宣言型セカンダリ
-インデックス（range / unique / CJK全文検索 / ベクトルANN。サーバー
-サイドでBM25とKNNを融合するハイブリッド検索付き）とワンホップの
-hydration、合成可能なビュー（仮想およびマテリアライズドtop-K）、
-正確な復旧ポイントを持つCDCフィード（組み込みのoutbox）、チェック
-サム検証付きの移行ツールチェーンが手に入ります。すべて
-derived-by-construction（書き込みパスで維持され、ドリフトせず、
-データから再構築可能）です。3.x本線ではマシン向けの顔——自己記述的な
-verbコントラクト（`COMMAND DOCS`、自動生成リファレンス、`kevy-mcp`の
-公式MCPサーバー）——と、可用性の一連の機能が加わりました。ハート
-ビート/ACKによるラグの真値を持つストリーミングレプリケーション、
-計画的なゼロロスの引き継ぎ（`FAILOVER`）とクォーラムによるクラッシュ
-選出、そしてオプトインの整合性ラダー（`WAIT`、read-your-writes
-トークン、上限付きステイルネス、クォーラムでフェンスされた書き込み）
-です。詳細は[docs/availability.md](docs/availability.md)を参照して
-ください。
-4.0はこれらを確定させます。公開Rust APIは一度だけ整備され——エラー
-型の統一（`KevyError`）、builderの統一、書き込み面の借用スライス化
-（[docs/UPGRADING.md](docs/UPGRADING.md)）——6.x の間は追加のみでした（7.0 で
-Rust API Guidelines に合わせてもう一度変わりました。[docs/rust-api-7.0.md](docs/rust-api-7.0.md)
-を参照）。
-ランタイムはインスタンススコープになり、一つのプロセスで独立した
-複数のkevyを走らせられます。そして同じエンジンがブラウザにも
-エッジデバイスにも届きます（下の二つのセクション）。
-4.0はさらに容量の上限を一段引き上げます：データセットはもうRAMに
-収まる必要がありません。**透過的ティアリング**はストアにRAM予算を
+kevyは、従来なら「RDS+前段キャッシュ」で構成していたアプリケーションの
+プライマリストアになることを想定しています。Redis互換に加えて、宣言型
+セカンダリインデックス（range / unique / CJK全文検索 / ベクトルANN。
+サーバーサイドでBM25とKNNを融合するハイブリッド検索付き）とワンホップの
+hydration、合成可能なビュー（仮想およびマテリアライズドtop-K）、正確な
+復旧ポイントを持つCDCフィード（組み込みのoutbox）、チェックサム検証付きの
+移行ツールチェーンがあります。インデックスとビューは書き込みパスで維持
+され、データから再構築もできるので、データとずれることはありません。
+verbコントラクトは自己記述的です（`COMMAND DOCS`、自動生成リファレンス、
+`kevy-mcp`のMCPサーバー）。可用性の面では、ハートビート/ACKによるラグの
+報告を持つストリーミングレプリケーション、計画的なゼロロスの引き継ぎ
+（`FAILOVER`）、クォーラムによるクラッシュ選出、そしてオプトインの整合性
+ラダー（`WAIT`、read-your-writesトークン、上限付きステイルネス、
+クォーラムでフェンスされた書き込み）があります。詳細は
+[docs/availability.md](docs/availability.md)を参照してください。
+公開Rust APIのエラー型は一つ（`KevyError`）、builderも一つで、Rust API
+Guidelinesに従っています（[docs/rust-api-7.0.md](docs/rust-api-7.0.md)）。
+ランタイムはインスタンススコープで、一つのプロセスで独立した複数のkevyを
+走らせられます。そして同じエンジンがブラウザにもエッジデバイスにも
+届きます（下の二つのセクション）。
+データセットはRAMに収まる必要がありません。**透過的ティアリング**はストアにRAM予算を
 与えます——コールドな値は使い捨てのディスク上value logへ退避し、
 アクセス時に戻ります。コールドキーでもすべてのコマンドの意味は
 厳密に不変で、AOFの永続化コントラクトはバイト単位で無変更——RAMが
@@ -76,7 +70,7 @@ Rust API Guidelines に合わせてもう一度変わりました。[docs/rust-a
 RAMだけで答えます。
 [docs/ja/tiering.md](docs/ja/tiering.md)と
 [docs/ja/tables.md](docs/ja/tables.md)を参照してください。
-主要な数値はすべてゲートされ、毎トレインで再計測されます。hydrated
+主要な数値はリリースのたびに再計測されます。hydrated
 行リストページのp99 < 1ms、書き込みファンアウトのp99 < 200µs、
 ANN recall ≥ 0.9 — [設計マップ](docs/designing-on-kevy.md)、
 [クックブック](docs/cookbook.md)、
@@ -222,9 +216,11 @@ let v = conn.get(b"k").await?;
 # }
 ```
 
-`tokio`、`smol`、`async-std`のうちちょうど一つをCargo featureとして
-選んでください。ゼロ個または二つ以上を選ぶとクレートはコンパイルを
-拒否します。
+デフォルトのランタイムfeatureは`tokio`です。`smol`か`async-std`を
+使うには`default-features = false`にしてそれを有効にします。ランタイムが
+一つもない場合と二つ以上の場合、クレートはコンパイルできません。非同期
+クライアントが接続するのはサーバーだけです（`kevy://`、`redis://`、
+`tcp://`、そして`connect_secure_url`経由の`kevys://`）。
 
 ## ブラウザで
 
@@ -264,17 +260,18 @@ db.subscribe("events", (payload) => { /* どのタブからでも発火 */ });
 ## エッジデバイスで（IoT）
 
 同じ組み込みライブラリは下方向にもスケールします。`kevy-embedded`は
-featureで段階化されており（`core` / `persist` / `index` / `text` /
-`vector` / `replicate` / `listener`。デフォルトは全部入り）、`core`
-段は**655 KB**のバイナリ（予算 ≤ 700 KB）にコンパイルされ、空の
-ストアを2 MB未満のRSSで開きます——どちらのラインも
-[`bench/iotgate.sh`](bench/iotgate.sh)がラチェットとして強制します。
+featureで段階化されています（`core` / `persist` / `index` / `text` /
+`vector` / `replicate` / `listener` / `tier` / `streams-geo`、それに
+オプトインの`host-log`。デフォルトは`host-log`以外の全部入り）。`core`
+段だけを使うプログラムは最大600 KB（x86_64の実測で454 KB）の静的musl
+バイナリになり、空のストアを2 MB未満のRSSで開きます。どちらかの数値を
+超えると[`bench/iotgate.sh`](bench/iotgate.sh)が失敗します。
 
 - `aarch64`と`armv7`の静的muslクロスビルドはCIでゲートされています。
-- さらにLinuxの外へ：五つの基盤クレート（`kevy-store`、`kevy-hash`、
-  `kevy-bytes`、`kevy-map`、`kevy-madvise`）は`no_std` + `alloc`で
-  ビルドでき、Cortex-Mターゲット（`thumbv7em-none-eabihf`）で
-  実証済みです。
+- さらにLinuxの外へ：`kevy-store`とそれが依存するクレート（`kevy-hash`、
+  `kevy-bytes`、`kevy-map`、`kevy-ranktree`、`kevy-sparse`、
+  `kevy-num`）、それに`kevy-madvise`は`no_std` + `alloc`でビルドでき、
+  CIがCortex-Mターゲット（`thumbv7em-none-eabihf`）で確認しています。
 
 ティア表、予算、センサーキャッシュの例は[docs/iot.md](docs/iot.md)を
 参照してください。
@@ -386,10 +383,10 @@ kevyに対してエンドツーエンドで検証済みのクライアントラ�
 |---|---|
 | [`kevy`](crates/kevy) | サーバーバイナリとライブラリのエントリポイント |
 | [`kevy-embedded`](crates/kevy-embedded) | Redis形状のRust APIを持つプロセス内KV |
-| [`kevy-client`](crates/kevy-client) | ブロッキングRESPクライアント。サーバーまたはプロセス内バックエンドに対するURLファサード——**独自のバージョン線（2.x）。workspaceの4.xではありません** |
-| [`kevy-client-async`](crates/kevy-client-async) | tokio / smol / async-std向けの`kevy-client`の非同期版——**同じく2.x** |
+| [`kevy-client`](crates/kevy-client) | ブロッキングRESPクライアント。サーバーまたはプロセス内バックエンドに対するURLファサード——**6.2.1からworkspaceと同じバージョン**（以前は独自の2.x線。[docs/upgrading-6.2.0-to-6.2.1.md](docs/upgrading-6.2.0-to-6.2.1.md)参照） |
+| [`kevy-client-async`](crates/kevy-client-async) | tokio / smol / async-std向けの`kevy-client`の非同期版——**6.2.1からworkspaceと同じバージョン**。`kevy-client`と同じ |
 | [`kevy-cluster-rw`](crates/kevy-cluster-rw) | プライマリ書き込み・レプリカ読み取りのクライアントラッパー |
-| [`kevy-cli`](crates/kevy-cli) | 運用CLI。バックアップ、リストア、スモークテスト |
+| [`kevy-cli`](crates/kevy-cli) | redis-cli互換のREPLと、`--kevy`の後に置く運用ツール：バックアップとリストア、移行ツールチェーン（import / export / verify / diff / inspect / digest）、SQLスキーマのコンパイル |
 | [`kevy-config`](crates/kevy-config) | CLI/env/fileの優先順位を持つTOML設定スキーマ |
 | [`kevy-resp-client`](crates/kevy-resp-client) | 低レベルRESP2クライアントプリミティブ |
 | [`kevy-bytes`](crates/kevy-bytes) | インラインまたはヒープの小文字列最適化付きownedバイト文字列 |
@@ -403,12 +400,17 @@ kevyに対してエンドツーエンドで検証済みのクライアントラ�
 | [`kevy-wasm`](crates/kevy-wasm) | ブラウザビルド。手書きC ABI + `@goliapkg/kevy`ローダー |
 | [`kevy-lua`](crates/kevy-lua) | Luaスクリプトブリッジ（[luna](https://github.com/goliajp/luna)ランタイムによる）|
 
-残りのクレート（`kevy-store`、`kevy-verbs`、`kevy-rt`、`kevy-persist`、`kevy-sys`、
-`kevy-elect`、`kevy-replicate`、`kevy-scope`、`kevy-lua-host`、
-`kevy-chaos`、`kevy-bench`、`kevy-pubsub-bench`）はサーバーと組み込み
-ライブラリのための内部インフラです。ワークスペースが再現可能にビルド
-できるよう公開していますが、エンドユーザーは通常上記の表面に手を
-伸ばすことになります。
+公開しているその他のクレートは、サーバーと組み込みライブラリを構成する
+部品です：`kevy-store`、`kevy-verbs`、`kevy-rt`、`kevy-persist`、
+`kevy-sys`、`kevy-elect`、`kevy-replicate`、`kevy-scope`、
+`kevy-lua-host`、`kevy-index`、`kevy-text`、`kevy-vector`、
+`kevy-window`、`kevy-sql`、`kevy-mcp`（MCPサーバー）、`kevy-alloc`、
+`kevy-compress`、`kevy-crypto`、`kevy-noise`、`kevy-num`、
+`kevy-ranktree`、`kevy-scalar`、`kevy-seg`、`kevy-sparse`、`kevy-time`、
+`kevy-vlog`、`kevy-tmpdir`、`kevy-bench`。ほとんどのプログラムは上の表の
+クレートだけを使います。`kevy-ffi`、`kevy-jni`、`kevy-napi`（各言語
+バインディングのネイティブ側）、`kevy-chaos`、`kevy-pubsub-bench`、
+`kevy-testnet`は公開していません。
 
 **AIエージェント・ツール向け**：[`llms.txt`](llms.txt)（マシン
 ファーストの索引）· [verbリファレンス](docs/verb-reference.md)
@@ -470,15 +472,12 @@ macOSでビルドできます。`kevy-embedded`とその依存クロージャは
 ワイヤプロトコル、公開Rust API、CLIフラグ、環境変数、TOMLスキーマ、
 エビクションセマンティクスは各メジャーラインを通じて追加のみです。
 さらにアップグレード方向では、オンディスクフォーマットはメジャーを
-またいで引き継がれます。v2.0で書かれたスナップショットやAOFは、
-すべての3.x・4.xビルドでそのまま読み込め、7.0は6.4のディレクトリを
-そのまま開けます（[docs/UPGRADING.md](docs/UPGRADING.md)と各ホップの
-ガイドを参照）。一つ前のメジャーに戻すのは文書化された手順が必要で、
-そのまま使えることは保証しません。追加
-機能は既存コードを壊すことなくマイナーリリースで導入されます。完全な
-安定性契約は
-[`MIGRATION-FROM-VALKEY.md`](MIGRATION-FROM-VALKEY.md#v1x-stability-commitment)
-にあります。
+またいで引き継がれます。各メジャーは一つ前のメジャーのスナップショット
+とAOFをそのまま開けます（7.0は6.4のディレクトリをそのまま開けます。
+[docs/UPGRADING.md](docs/UPGRADING.md)と各ホップのガイドを参照）。一つ
+前のメジャーに戻すのは文書化された手順が必要で、そのまま使えることは
+保証しません。追加機能は既存コードを壊すことなくマイナーリリースで
+導入されます。
 
 ## ライセンス
 

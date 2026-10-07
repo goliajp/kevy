@@ -54,7 +54,7 @@ default dialect is 5.1.
 Under the 5.1 default, the standard library now offers what Lua 5.1
 actually has:
 
-| | 5.1 (kevy 5.1) | 5.2 (kevy 5.2) |
+| | kevy 5.1 server | kevy 5.2 server |
 |---|---|---|
 | `table.setn` | absent | present — raises `'setn' is obsolete`, as upstream does |
 | `table.unpack` | present | **absent** |
@@ -86,7 +86,7 @@ Upstream Lua ≤ 5.2 puts the operand before the type; 5.3 flipped to
 type-first. kevy emitted the 5.3+ shape on every dialect. Under 5.1 and
 5.2 the messages now read as upstream writes them:
 
-| | 5.1 (kevy 5.1) | 5.2 (kevy 5.2) |
+| | kevy 5.1 server | kevy 5.2 server |
 |---|---|---|
 | calling a nil local | `attempt to call a nil value (local 'f')` | `attempt to call local 'f' (a nil value)` |
 | indexing a nil local | `attempt to index a nil value (local 't')` | `attempt to index local 't' (a nil value)` |

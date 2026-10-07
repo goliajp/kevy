@@ -29,7 +29,7 @@
 
 既定の 5.1 では、標準ライブラリは Lua 5.1 が実際に持つものを提供します。
 
-| | 5.1（kevy 5.1） | 5.2（kevy 5.2） |
+| | kevy 5.1 サーバー | kevy 5.2 サーバー |
 |---|---|---|
 | `table.setn` | なし | **あり**——上流と同じく `'setn' is obsolete` を送出 |
 | `table.unpack` | あり | **なし** |
@@ -57,7 +57,7 @@
 
 上流の Lua ≤ 5.2 はオペランドが先で型が後、5.3 で型が先に変わりました。kevy はどの方言でも 5.3 以降の形を出していました。5.1 と 5.2 では、上流の書き方に揃います。
 
-| | 5.1（kevy 5.1） | 5.2（kevy 5.2） |
+| | kevy 5.1 サーバー | kevy 5.2 サーバー |
 |---|---|---|
 | nil のローカルを呼ぶ | `attempt to call a nil value (local 'f')` | `attempt to call local 'f' (a nil value)` |
 | nil のローカルを索引 | `attempt to index a nil value (local 't')` | `attempt to index local 't' (a nil value)` |

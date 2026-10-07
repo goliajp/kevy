@@ -14,8 +14,7 @@ files. That is what this page is about.
 
 ## What is published, and where
 
-Every line here was installed from its registry and run before it was
-written down.
+Each release publishes every package below to its registry.
 
 | Language | Install | Version |
 |---|---|---|
@@ -26,6 +25,10 @@ written down.
 | Node / TypeScript | `npm i @goliapkg/kevy-ts` | 7.0.0 |
 | Browser (wasm) | `npm i @goliapkg/kevy` | 7.0.0 |
 | Flutter | `flutter pub add flutter_kevy` | 7.0.0 |
+| C# / .NET | `dotnet add package kevy` | 7.0.0 |
+| React Native (Expo) | `npx expo install expo-kevy` | 7.0.0 |
+| React Native (Nitro) | `npm i react-native-kevy-nitro` | 7.0.0 |
+| Electron | `npm i @goliapkg/kevy-electron` | 7.0.0 |
 
 ```xml
 <!-- Java, in pom.xml -->
@@ -34,14 +37,9 @@ written down.
 </dependency>
 ```
 
-**.NET is not on NuGet.** The 5.1.0 package was published and is unlisted:
-it declared a dependency on an internal package that does not exist, so it
-could not be restored. The fix is in the repository and ships with the
-next release. Until then, build it from `bindings/csharp`.
-
-**Swift, Kotlin, C# and React Native** have bindings in
-[`bindings/`](https://github.com/goliajp/kevy/tree/develop/bindings) that
-build from source and are not on their registries yet.
+**Swift** is consumed through SwiftPM from the repository's release tag,
+and **Kotlin** uses the Java package (`jp.golia:kevy`); both bindings are
+in [`bindings/`](https://github.com/goliajp/kevy/tree/develop/bindings).
 
 ## What a published package carries
 
@@ -52,13 +50,16 @@ The engine is a per-platform native library. Python wheels, Go modules and
 have to carry tens of megabytes per platform, forever, for every version.
 So the published package is the part that works everywhere:
 
-- **Python and Go** publish the RESP client. It needs nothing but the
-  standard library and works wherever the language does. `mem://` and
-  `file://` raise an error naming where to get the engine.
+- **Python, Go and .NET** publish the RESP client. It needs nothing but
+  the standard library and works wherever the language does. In Python
+  and Go, `mem://` and `file://` raise an error naming where to get the
+  engine.
 - **Java, Node, the browser and Flutter** carry the engine, because their
   packaging formats are built to (a jar with a JNI library, an npm
   package with a `.node` addon, a wasm module, a pub package with an
-  xcframework and jniLibs).
+  xcframework and jniLibs). The React Native packages carry the
+  prebuilt engine for iOS and Android, and the Electron package depends
+  on the Node one, which carries it.
 
 Where the engine is not in the package, it is one command away:
 

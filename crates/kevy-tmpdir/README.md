@@ -2,9 +2,7 @@
 
 A temporary directory that is actually unique, and cleans up after itself.
 
-This crate exists because nine places in one workspace had each invented their
-own, using five different ways of trying to make the name unique — and **none
-of them was unique**:
+Two common ways of naming a temporary directory are not unique:
 
 - `process::id()` is the *same* for every test in a binary: cargo runs tests as
   threads, not processes. Two tests in one file get the same directory and

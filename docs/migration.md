@@ -174,9 +174,10 @@ AOF (+ feed-cursor recovery points) per
   checked by sampling `PTTL`, not by `diff`.
 - **`KEYS`/`SCAN` habits.** Ops one-liners that did `SELECT COUNT(*)`
   should use `PREFIX.STATS` or `IDX.COUNT` — `KEYS pattern` is a
-  full-keyspace gather and `SCAN MATCH` a full NON-incremental sweep — every SCAN call walks the entire keyspace on every shard and returns all matches with cursor 0, so the usual SCAN loop terminates after one round trip;
-  neither is a serving path (and on a big keyspace, barely an ops
-  path).
+  full-keyspace gather, and a `SCAN MATCH` loop visits every key over
+  the whole sweep (each call walks about COUNT buckets and filters
+  after collecting); neither is a serving path (and on a big keyspace,
+  barely an ops path).
 - **Index build racing reads.** Right after declarations, queries
   answer `-INDEXBUILDING`. Clients in the cutover window need the
   poll-and-retry loop (below), or declare in phase 3 where no reader
@@ -213,7 +214,7 @@ kevy-cli -p 6004 --kevy doctor                            # VERIFY as a cron
 ## Wire format
 
 `export` writes a plain **RESP command stream** of rebuild frames —
-`DEL` + `SET`/`HSET`/`RPUSH`/`SADD`/`ZADD`, plus absolute `PEXPIREAT`
+`DEL` + `SET`/`HSET`/`RPUSH`/`SADD`/`ZADD`/`ARMSET`, plus absolute `PEXPIREAT`
 for TTLs. That makes the file bidirectionally compatible with
 `redis-cli --pipe`: kevy exports feed a Redis, and any RESP command
 file feeds `kevy-cli --kevy import` — including one you generate yourself
@@ -223,11 +224,11 @@ The leading `DEL` per key makes replay **rebuild from scratch** —
 genuinely idempotent for every type it emits (an append verb like
 RPUSH would otherwise double list content on re-import).
 
-**It does not emit every type.** Strings, hashes, lists, sets and
-sorted sets rebuild; **streams do not** — there is no rebuild verb for
-them here, so an export leaves them behind. That is a real limitation
-of this tool, not a property of your data, and it is now **reported by
-name**:
+**It does not emit every type.** Strings, hashes, lists, sets, sorted
+sets and arrays rebuild (an array as `ARMSET`, plus `ARSEEK` when its
+insert cursor has moved); **streams do not** — there is no rebuild verb
+for them here, so an export leaves them behind. The export reports each
+skipped type by name:
 
 ```console
 kevy-cli export: SKIPPED 1 key(s) of type 'stream' — nothing here
@@ -235,10 +236,8 @@ rebuilds that type, so they are NOT in this file
 exported 4006 keys -> dump.resp
 ```
 
-Until 4.1 the skip was silent: the key was counted as one that vanished
-mid-walk, and a store with streams exported clean and short. If your
-migration includes streams, move them separately — and check that line
-before you trust the file.
+If your migration includes streams, move them separately, and check
+for that line before you trust the file.
 
 **`copy-prefix` reads through the same rebuild set** and reports the
 same way, for the same reason: a copy that leaves a type behind while
@@ -326,5 +325,3 @@ kevy-cli -p 6004 --kevy import dump.resp
 kevy-cli -p 6004 IDX.CREATE users ON PREFIX user: FIELD age TYPE i64 KIND range
 ```
 
-Gate: `bench/onrampgate.sh` (1M-row round trip, ≥200k cmd/s import,
-kill -9 resume convergence, ±20% rate accuracy).

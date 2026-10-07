@@ -73,7 +73,7 @@ use kevy_client::{Connection, Subscriber, PubsubEvent};
 fn run(url: &str) -> kevy_client::KevyResult<()> {
     // `news` に対する購読者を開く。バスが最初に返すフレームは subscribe ack なので、
     // ボディをアサートする前にドレインする。
-    let mut sub = Subscriber::connect_channels(url, &[b"news"])?;
+    let mut sub = Subscriber::connect_channels(url, &[b"news".as_slice()])?;
     let _ack = sub.recv()?;
 
     let mut conn = Connection::connect(url)?;
@@ -109,7 +109,7 @@ use kevy_embedded::{Config, PubsubEvent, Store};
 let store = Store::open(Config::default().with_ttl_reaper_manual())?;
 
 // 購読者は受信キューを所有する。
-let sub = store.subscribe(&[b"jobs"]);
+let sub = store.subscribe(&[b"jobs".as_slice()]);
 let _ack = sub.recv()?; // PubsubEvent::Subscribe
 
 // `store` のどのクローンも同じバスに届く。
@@ -136,7 +136,7 @@ match sub.recv()? {
 use kevy_client::{Connection, Subscriber, PubsubEvent};
 
 let mut sub = Subscriber::connect("mem://signals")?;
-sub.psubscribe(&[b"news.*"])?;
+sub.psubscribe(&[b"news.*".as_slice()])?;
 let _ack = sub.recv()?;            // PubsubEvent::Psubscribe
 
 let mut conn = Connection::connect("mem://signals")?;
@@ -217,7 +217,7 @@ redis-cli -p 6379 PSUBSCRIBE '__keyevent@0__:*'
 - **オフラインバックログなし。** 購読者ゼロのpublishは`0`を返してボディを破棄します。切断中に見逃した分を購読者に追いつかせるバッファはありません。
 - **購読者のバックプレッシャは購読者単位で、グローバルではありません。** 各購読者は自分専用の有界キューを持ちます。遅いコンシューマは自分のキューを埋め、その後はフレームを落とすか、TCPならサーバーのクライアント出力バッファポリシーによって切断されます。publishパスは送信前にバスのミューテックスを手放すので、遅いリスナー1人が無関係なチャネルのpublishを止めることはできません。その代わり、発行者へバックプレッシャを掛けることもできません。
 - **Linuxの`writev`上限。** Linuxでは、`writev`が1回の呼び出しでカーネルに渡せるiovecエントリは最大`IOV_MAX = 1024`です。サーバーは購読者ごとのフレームヘッダと共有ボディのArcをiovecにまとめます。1購読者あたりiovecを3つ使うため、チャネルあたり約340購読者を超えるファンアウトでは、サーバーが自動的に複数回の`writev`呼び出しに分割します。この上限はソフトな性能の天井として現れるだけで、配信失敗にはなりません。
-- **購読中のクライアントは制限されます。** `Subscriber`コネクションはpub/sub以外のコマンドを拒否します。`kevy-client`が発行者と購読者を、同じURLを共有する**別々の2つの型**として公開しているのはこのためです。
+- **購読中のコネクションは制限されません。** kevyにはRESP2の購読モードがありません。`SUBSCRIBE`の後もコネクションはどのコマンドでも送れます（Redisではpub/subコマンドと`PING`、`QUIT`、`RESET`だけに限られます）。それでも`kevy-client`は発行者と購読者を、同じURLを共有する2つの型に分けています。`Subscriber`はプッシュされたフレームを受け取り、`Connection`はコマンドを送ります。
 
 ## 運用イントロスペクション
 

@@ -66,7 +66,7 @@ listen kevy
 KEVY_UNIX_SOCKET=/run/kevy/kevy.sock kevy --dir /var/lib/kevy
 ```
 
-这个路径有两点要注意。**路径已经存在时 kevy 拒绝启动**，它不会覆盖一个不是自己创建的路径，所以重启时要先清掉，或者每次用不同的路径。另外 `127.0.0.1` 上的 TCP 监听照旧在，socket 是加上去的，不是替换。
+这个路径有两点要注意。绑定之前，kevy 会删掉这个路径上已有的文件，所以上一次运行留下的 socket 不会妨碍重启；要给 kevy 一个别的服务不用的路径。另外 `127.0.0.1` 上的 TCP 监听照旧在，socket 是加上去的，不是替换。
 
 ### nginx stream → unix socket
 

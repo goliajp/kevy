@@ -90,7 +90,7 @@ IDX.QUERY HYBRID posts MATCH "rust storage" embs KNN <f32-le-blob>
     [LIMIT n] [RRFK k] [EF ef] [FIELDS f…]
 ```
 
-——基于排名（`Σ 1/(k + rank_i)`，`RRFK` 默认 60），所以 BM25 分数和向量距离之间不需要相互校准。MATCH 那一半见 [text-search.md](text-search.md)。embedded 调用方自己跑 `idx_knn` + `idx_match`，在进程内融合。
+——基于排名（`Σ 1/(k + rank_i)`，`RRFK` 默认 60），所以 BM25 分数和向量距离之间不需要相互校准。MATCH 那一半见 [text-search.md](text-search.md)。embedded 调用方可以通过 `Store::dispatch_argv` 发同样的 `IDX.QUERY HYBRID`，也可以自己跑 `idx_knn` + `idx_match`，在进程内融合。
 
 **多模态告诫**：导航图在“由彼此远离的模态构成”的语料上会退化（模态间的间隙远大于模态内的距离，例如把两个互不相干的租户的 embedding 塞进一个索引）——某个模态里较晚插入的点发现不了另一个模态，图因此缺桥。真实的 embedding 语料是连续流形，不会触发这个问题；如果你的数据强烈多模态，就把各模态分开建索引（一个前缀一个索引——它们既便宜又互相独立）。
 

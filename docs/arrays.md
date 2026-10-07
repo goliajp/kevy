@@ -111,8 +111,9 @@ other type. An AOF rewrite stores an array as `ARMSET` commands, 64
 values each, and an `ARSEEK` when the cursor is not at 0. A snapshot
 that holds an array cannot be read by a kevy release from before
 arrays: it stops at the first array with an "unknown opcode" error
-rather than loading the keyspace without it. `kevy-cli migrate` exports
-arrays as the same `ARMSET` and `ARSEEK` commands.
+rather than loading the keyspace without it. `kevy-cli --kevy export`
+and `--kevy copy-prefix` write arrays as the same `ARMSET` and `ARSEEK`
+commands.
 
 ## Where kevy differs
 

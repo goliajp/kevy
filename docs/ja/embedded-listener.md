@@ -46,9 +46,9 @@ HGET HMGET HGETALL HLEN LRANGE LLEN SMEMBERS SCARD SISMEMBER
 ZSCORE ZCARD ZRANGE FEED.READ FEED.TAIL FEED.SHARDS INFO
 ```
 
-拒否される側には、すべての書き込みverb、`MULTI`、ブロッキングpop、pub/sub、そして拡張プレーン（`IDX.*` / `VIEW.*`——これらはプロセス内から型付きAPIでクエリしてください）が含まれます。`FEED.*`の3つは`replicate` cargoフィーチャを必要とします（デフォルトで有効）。
+拒否されるもの：すべての書き込みverb、`MULTI`、ブロッキングpop、pub/sub、そして拡張verb（`IDX.*` / `VIEW.*`——これらはプロセス内から型付きAPIでクエリしてください）。`FEED.*`の3つは`replicate` cargoフィーチャを必要とします（デフォルトで有効）。
 
-`INFO`は、組み込み向けの小さなレポートを返します。crateのバージョン、シャード数、キー数、そして`listener:readonly`——ダッシュボードが「自分は何と話しているのか」を識別するには十分な内容です。
+`INFO`は、組み込み向けの小さなレポートを返します。crateのバージョン、シャード数、キー数、そして`listener:readonly`——ダッシュボードが「自分は何と話しているのか」を識別するには十分な内容です。ティアリングが有効なときは、その後にサーバーと同じフィールド名（`tier_budget_bytes`、`cold_keys`、`cold_bytes`、`vlog_size_bytes`、`demotions_total`、`promotions_total`など）の`# Tiering`セクションが続きます。
 
 この拒否テキストは契約です。ツールは書き込みを試み、`READONLY embedded listener`にマッチするかどうかで「これは本物のサーバーか、組み込みの窓か」を判定できます。
 

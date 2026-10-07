@@ -60,14 +60,17 @@ HGET HMGET HGETALL HLEN LRANGE LLEN SMEMBERS SCARD SISMEMBER
 ZSCORE ZCARD ZRANGE FEED.READ FEED.TAIL FEED.SHARDS INFO
 ```
 
-That includes every write verb, `MULTI`, blocking pops, pub/sub,
-and the extension planes (`IDX.*` / `VIEW.*` — query those
-in-process through the typed API). The `FEED.*` trio needs the
+Refused: every write verb, `MULTI`, blocking pops, pub/sub, and the
+extension verbs (`IDX.*` / `VIEW.*` — query those in-process through
+the typed API). The `FEED.*` trio needs the
 `replicate` cargo feature (on by default).
 
 `INFO` answers a small embedded-shaped report — crate version,
 shard count, key count, and `listener:readonly` — enough for a
-dashboard to identify what it is talking to.
+dashboard to identify what it is talking to. With tiering on, a
+`# Tiering` section follows, with the same field names as the server's
+(`tier_budget_bytes`, `cold_keys`, `cold_bytes`, `vlog_size_bytes`,
+`demotions_total`, `promotions_total` and the rest).
 
 The rejection text is a contract: tooling can probe "is this a real
 server or an embedded window?" by attempting a write and matching

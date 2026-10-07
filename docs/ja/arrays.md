@@ -65,7 +65,7 @@ kevy-cli -p 6004 ARGREP logs - + MATCH timeout GLOB "*disk*" AND NOCASE
 
 ## 永続化とレプリケーション
 
-配列はほかの型と同じくスナップショット、AOF、レプリカに書かれます。AOF の書き直しでは配列を `ARMSET` コマンド（1 つにつき値 64 個）として保存し、カーソルが 0 でなければ `ARSEEK` を 1 つ加えます。配列を含むスナップショットは、配列に対応する前の kevy では読めません。最初の配列で「unknown opcode」エラーを出して止まり、配列を落として残りのキーを読み込むことはしません。`kevy-cli migrate` も配列を同じ `ARMSET` と `ARSEEK` コマンドとして書き出します。
+配列はほかの型と同じくスナップショット、AOF、レプリカに書かれます。AOF の書き直しでは配列を `ARMSET` コマンド（1 つにつき値 64 個）として保存し、カーソルが 0 でなければ `ARSEEK` を 1 つ加えます。配列を含むスナップショットは、配列に対応する前の kevy では読めません。最初の配列で「unknown opcode」エラーを出して止まり、配列を落として残りのキーを読み込むことはしません。`kevy-cli --kevy export` と `--kevy copy-prefix` も配列を同じ `ARMSET` と `ARSEEK` コマンドとして書き出します。
 
 ## Redis との違い
 

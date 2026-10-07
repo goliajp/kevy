@@ -4,19 +4,22 @@
 
 ## フィーチャの階層
 
-`kevy-embedded`はサブシステムごとにCargoフィーチャを1つ公開します。デフォルトは全部入りです。IoT向けのビルドは`core`から始めて、デバイスが実際にやることだけを足していきます。
+`kevy-embedded`はサブシステムごとにCargoフィーチャを1つ公開します。デフォルトは`host-log`以外の全部入りです。IoT向けのビルドは`core`から始めて、デバイスが実際にやることだけを足していきます。
 
 | フィーチャ | 何が加わるか | 引き込むもの |
 |---|---|---|
-| `core` | KV + TTL + カウンタ + pub/sub + atomic/pipelineのファサード | （基底の面。実務上は常にオン。最小のアーキタイプを綴れるように名前が付いている） |
-| `persist` | スナップショット + AOFの耐久性。`Config::with_persist`、`save_snapshot`、`rewrite_aof`、open時のAOFリプレイ | `kevy-persist` |
-| `index` | 宣言型のセカンダリインデックス + materializedビュー | `kevy-index` |
+| `core` | KV + TTL + カウンタ + pub/sub + atomic/pipelineのファサード | `kevy-store`、`kevy-verbs`、`kevy-hash`、`kevy-resp`（基底の面で、常にリンクされる。最小のアーキタイプを書けるように名前が付いている） |
+| `persist` | スナップショット + AOFの耐久性。`Config::with_persist`、`save_snapshot`、`rewrite_aof`、open時のAOFリプレイ | `kevy-persist` + `kevy-sys` |
+| `index` | 宣言型のセカンダリインデックス + materializedビュー | `kevy-index` + `kevy-window`（`wasm32`ではリンクされない） |
 | `text` | 全文（BM25）インデックスのセグメント | `index` + `kevy-text` |
 | `vector` | ANN / HNSWのベクトルインデックスセグメント | `index` + `kevy-vector` |
-| `replicate` | 組み込みをレプリカにする、組み込みをライターにする、そしてCDCフィード | `persist` + `kevy-replicate` + `kevy-resp` |
+| `replicate` | 組み込みをレプリカにする、組み込みをライターにする、そしてCDCフィード | `persist` + `kevy-replicate` + `kevy-noise` + `kevy-crypto` |
 | `listener` | 読み取り専用のRESPリスナー（[docs/embedded-listener.md](embedded-listener.md)） | — |
+| `tier` | 透過的なティアリング。RAMに予算を設け、冷えた値はデータディレクトリ下のvalue logへ移す | `persist` + `kevy-sys` + `kevy-config` |
+| `streams-geo` | `dispatch_argv`のストリーム（`X*`）とgeo（`GEO*`）コマンド、およびリプレイするログとプライマリのストリームに含まれるそれら | —（コードは`kevy-verbs`の中） |
+| `host-log` | `Store::dispatch_argv_recorded`。コマンドを実行し、その書き込みレコードを呼び出し側に渡す。ログを自分で持つホスト向けで、デフォルトはオフ | — |
 
-階層間の依存関係はフィーチャ自身に符号化されています。`text`と`vector`は`index`を含意し、`replicate`は`persist`を含意します（レプリケートされたフレームはAOFのverbテーブルを通ってリプレイされるためです）。外したものは、リンカが落とす死んだコードになるのではありません——その背後にあるcrateは、そもそもビルドグラフに一切入りません。
+階層間の依存関係はフィーチャ自身に符号化されています。`text`と`vector`は`index`を含意し、`replicate`と`tier`は`persist`を含意します（レプリケートされたフレームはAOFのverbテーブルを通ってリプレイされ、ティアリングにはデータディレクトリが要るためです）。外したものは、リンカが落とす死んだコードになるのではありません——その背後にあるcrateは、そもそもビルドグラフに一切入りません。
 
 6つのアーキタイプが、pushのたびにCIでコンパイルゲートされます。ワークスペースが動いても、それぞれの組み合わせがビルドされ続けるようにするためです。
 
@@ -33,7 +36,7 @@ core,listener               # + redis-cli-able diagnostics port
 
 ```toml
 [dependencies]
-kevy-embedded = { version = "4", default-features = false, features = ["core"] }
+kevy-embedded = { version = "7", default-features = false, features = ["core"] }
 ```
 
 APIの顔はどの階層でも同じです。`Store::open(Config)`、`KevyResult` / `KevyError`のエラー、書き込みメソッドの借用スライスargv。`core`に対して書いたコードは、デバイスがのちに`persist`を得ても、そのまま再コンパイルできます。
@@ -47,7 +50,7 @@ APIの顔はどの階層でも同じです。`Store::open(Config)`、`KevyResult
 | バイナリサイズ（`core`のコンシューマ、静的musl） | 600 KB以下 | **454 KB**（x86_64）・**411 KB**（aarch64）・**383 KB**（armv7） |
 | `open`直後の空ストアのRSS（Linux） | 2 MB以下 | **336 KB**（aarch64） |
 
-> これらは`bench/iot-consumer`上で計測しています——ワークスペースの**外側**に意図的に置いた、唯一の依存が`kevy-embedded`であるcrateです。それこそが、あなたが出荷する形です。このゲートの以前のバージョンはワークスペースの`--example`を測っていました。exampleのビルドはdev-dependencies（`kevy`サーバーcrate）を引き込むため、報告されるサイズがおよそ60%も水増しされていました。
+> これらは`bench/iot-consumer`上で計測しています——ワークスペースの**外側**に意図的に置いた、唯一の依存が`kevy-embedded`であるcrateです。それこそが、あなたが出荷する形です。ワークスペースの`--example`を測ると、dev-dependencies（`kevy`サーバーcrate）まで引き込むため、サイズはおよそ60%大きくなります。
 
 `iot` cargoプロファイルはワークスペースのルートで定義されています——`release`のcodegenに、サイズを最優先させたものです。
 
@@ -63,9 +66,10 @@ strip = true
 サイズの数値を再現するには、こうします。
 
 ```sh
-cargo build --profile iot -p kevy-embedded --example iot_core \
-  --no-default-features --features core
-ls -l target/iot/examples/iot_core
+cd bench/iot-consumer
+cargo build --release --no-default-features --features core \
+  --target x86_64-unknown-linux-musl
+ls -l target/x86_64-unknown-linux-musl/release/kevy-iot-consumer
 ```
 
 ## センサーキャッシュの全体像
@@ -121,7 +125,7 @@ rustup target add armv7-unknown-linux-musleabihf
 cargo build --profile iot --target armv7-unknown-linux-musleabihf -p kevy-embedded
 ```
 
-kevyのゼロ依存の法が、ここで報われます。クロスコンパイルすべきCライブラリはなく、`-sys` crateの動物園もありません——OSの境界はkevy自身の`kevy-sys`だけであり、`core`より下の組み込みクロージャは、それすら含みません。
+kevyはサードパーティ依存を持たないので、ここで効いてきます。クロスコンパイルすべきCライブラリはなく、`-sys` crateの動物園もありません——OSの境界はkevy自身の`kevy-sys`だけであり、`core`より下の組み込みクロージャは、それすら含みません。
 
 コンパイルの証明より先を見たいときは、エミュレーション下でテストスイートを走らせるのも1行です。
 
@@ -132,7 +136,7 @@ CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER=qemu-aarch64 \
 
 ## `no_std`コア
 
-Linuxよりさらに下では、ストレージの石が`std`なしでビルドされます。5つのcrateが、`std`というデフォルトフィーチャの背後に`#![no_std]`のコアを抱えています——`kevy-store`、`kevy-hash`、`kevy-bytes`、`kevy-map`、`kevy-madvise`です。
+Linuxよりさらに下では、ストレージ系のcrateが`std`なしでビルドされます。`kevy-store`とそれが依存するすべてのcrate（`kevy-hash`、`kevy-bytes`、`kevy-map`、`kevy-ranktree`、`kevy-sparse`、`kevy-num`）、それに`kevy-madvise`です。`std`フィーチャを持つcrateではそれがデフォルトでオンになっており、オフにすると`no_std`ビルドになります。
 
 CIは、それらをCortex-M向けにコンパイルするだけではありません。**その上でブートさせます**。`bench/mcu-probe`はベアメタルのファームウェアであり——手書きのベクタテーブル、bumpアロケータ、パニックハンドラ、semihostingのI/Oを備えています。kevyは依存を取らないので、`cortex-m-rt`や`embedded-alloc`に手を伸ばせないからです——これがQEMU（`mps2-an386`、Cortex-M4）上で本物の`Store`を立ち上げ、KVとTTLの面を動かします。pushのたびに走ります。MCU上でストアが誤動作すれば、ビルドが落ちます。
 

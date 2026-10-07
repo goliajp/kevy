@@ -40,7 +40,7 @@ kevy 的错误以 RESP simple-error 字符串传输：`-<PREFIX> <message>\r\n`�
 | `-NOREPLICAS Not enough good replicas to write.` | `min_replicas_to_write = N` 的主节点看到的健康副本少于 N。| 退避重试；恢复副本（见 [docs/availability.md](availability.md)）。|
 | `-NOREPLICAS primary lost quorum; writes fenced` | elect 多数派主节点联系不上严格多数的同僚（分区少数侧）；写入在租约窗口内自我围栏。| 退避重试——分区愈合后围栏解除，或多数派选出新主节点、路由客户端会找到它。|
 | `-STALE replica is stale; read the primary or raise replica_max_staleness_ms` | 读请求发给了上一次主节点心跳早于其 `replica_max_staleness_ms` 界限的副本。| 在副本追平前读主节点，或调高/关闭该界限。|
-| `-READONLY can't write against a read-only script` | 通过 `EVAL_RO` / `EVALSHA_RO` 求值的脚本尝试写入。| 改用可写的 `EVAL` / `EVALSHA` 变体。|
+| `-ERR Write commands are not allowed from read-only scripts.` | 通过 `EVAL_RO` / `EVALSHA_RO` 求值的脚本尝试写入。| 改用可写的 `EVAL` / `EVALSHA` 变体。|
 | `-NOSCRIPT No matching script. Please use EVAL.` | `EVALSHA <sha>` 请求的脚本不在缓存中。| 直接调 `EVAL`（kevy 自动缓存）或先 `SCRIPT LOAD`。|
 | `-LOADING kevy is loading the dataset in memory` | 副本正在从主节点接收 full-resync 快照期间收到读请求。| 等待重试（窗口以快照传送时长为界）；Redis 在加载期间照常执行的命令（`INFO`、`HELLO`、`CLIENT`、`CONFIG GET`、`SHUTDOWN` 等）仍会应答；`PING` 和 Redis 一样不应答，健康检查会看到副本尚未就绪。|
 | `-ERR No such client address in the list` | 旧式 `CLIENT KILL <addr:port>` 没有匹配到任何连接。| 用 `CLIENT LIST` 列出在线连接后按现存 `addr` 重发；过滤式形态（`CLIENT KILL ID\|ADDR\|LADDR …`）返回计数 0 而不报错。|
@@ -99,7 +99,7 @@ kevy 有意不在协议层做认证与授权；下面这些 Redis 兼容前缀�
 
 ## 扩展面（IDX. / VIEW. / FEED.）
 
-扩展 verb 遵循同一套前缀契约。每个错误都自我解释：点名 verb 和对象，并指向发现面（撞上错误的 agent 可以在带内恢复）。
+扩展 verb 遵循同一套前缀契约。每个错误都自我解释：点名 verb 和对象，并指向发现面，客户端可以在带内恢复。
 
 | 前缀 | 触发时机 | 恢复 |
 |---|---|---|
@@ -109,13 +109,3 @@ kevy 有意不在协议层做认证与授权；下面这些 Redis 兼容前缀�
 | `INDEXBUILDING index '<name>' is still building (poll IDX.LIST until state=ready)` | 查询撞上了建索引后的回填窗口 | 轮询 `IDX.LIST` 的 `state`；见 [docs/migration.md](migration.md) |
 | `INDEXOVERBUDGET index '<name>' build exceeded MAXMEM (raise maxmemory or DROP the index)` | 构建触到内存预算 | 调高 `maxmemory` 或 `IDX.DROP` |
 | `FEEDRESYNC <gen> <tail>` | FEED 游标不再可服务（generation 递增或超出 backlog）| 从新快照 + 返回的游标重启消费；见 [docs/cdc.md](cdc.md) |
-
-## 更新这份目录
-
-如果你新增或修改了发出 `-<PREFIX> ...` 回复的代码路径：
-
-1. 更新[核心目录](#核心目录)里的行（或加一行）。
-2. 引入新前缀时，扩展线协议层混沌测试 [crates/kevy/tests/wire_torture_chaos.rs](https://github.com/goliajp/kevy/blob/develop/crates/kevy/tests/wire_torture_chaos.rs)。
-3. 在发布它的版本的 [CHANGELOG.md](https://github.com/goliajp/kevy/blob/develop/CHANGELOG.md) 里记一笔。
-
-错误是客户端契约的一部分。悄悄改消息文本，会弄坏生态里对其做模式匹配的库。

@@ -387,9 +387,11 @@ std::thread::spawn(move || {
 # Ok::<(), kevy_embedded::KevyError>(())
 ```
 
-For multi-core scale where a single mutex would dominate, use the
-[`kevy`](https://crates.io/crates/kevy) server, which shards the
-keyspace across cores with no shared lock.
+The keyspace is split into `Config::shards` shards, each behind its own
+lock; the default is one shard, so every access takes the same lock.
+For more parallelism across cores, raise it with
+`Config::default().with_shards(n)`: a key maps to a shard by hash, and
+each shard has its own AOF.
 
 ## Join a kevy server cluster from your own process
 
@@ -410,9 +412,10 @@ store.set(b"k", b"v")?;
 ### Embed as a read replica
 
 Subscribe to a kevy server primary's replication stream. Every applied
-mutation flows into the in-process `Store` over RESP, except stream and
-geo writes, which the embedded engine has no type for. Local reads pay
-zero network round-trip; local writes return `READONLY`.
+mutation flows into the in-process `Store` over RESP. Stream and geo
+writes are applied by the `streams-geo` feature, which is on by
+default; a build without it drops them. Local reads pay zero network
+round-trip; local writes return `READONLY`.
 
 ```rust
 use kevy_embedded::Store;
@@ -513,12 +516,23 @@ are reaped.
 
 ## Dependencies
 
-Zero `crates.io` dependencies. The only crates pulled in are kevy's
-own `kevy-store`, `kevy-persist`, `kevy-hash`, and `kevy-replicate` —
-all path-deps inside the workspace. The network reactor crates
-(`kevy-rt`, `kevy-sys`, `kevy-uring`) are intentionally not pulled,
-so `kevy-embedded` compiles for any target `kevy-store + kevy-persist`
-compile for, including `wasm32-unknown-unknown` and `wasm32-wasip1`.
+No third-party dependencies: every dependency is another kevy crate.
+`kevy-store`, `kevy-verbs`, `kevy-hash` and `kevy-resp` are always
+linked; the features add the rest:
+
+| Feature | Adds |
+|---|---|
+| `persist` | `kevy-persist`, `kevy-sys` |
+| `index` | `kevy-index`, `kevy-window` |
+| `text` | `kevy-text` |
+| `vector` | `kevy-vector` |
+| `replicate` | `kevy-replicate`, `kevy-noise`, `kevy-crypto` |
+| `tier` | `kevy-sys`, `kevy-config` |
+
+`kevy-sys` and `kevy-window` are never linked on `wasm32`. The network
+reactor crates (`kevy-rt`, `kevy-uring`) are not dependencies, so
+`kevy-embedded` also builds for `wasm32-unknown-unknown` and
+`wasm32-wasip1`.
 
 ## License
 

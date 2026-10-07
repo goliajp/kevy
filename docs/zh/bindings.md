@@ -11,7 +11,7 @@
 
 ## 已发布什么，在哪里
 
-下表每一行都是先从各自的包管理器装下来跑通，再写下来的。
+每次发版都会把下表里的每个包发布到各自的包管理器。
 
 | 语言 | 安装 | 版本 |
 |---|---|---|
@@ -22,6 +22,10 @@
 | Node / TypeScript | `npm i @goliapkg/kevy-ts` | 7.0.0 |
 | 浏览器（wasm） | `npm i @goliapkg/kevy` | 7.0.0 |
 | Flutter | `flutter pub add flutter_kevy` | 7.0.0 |
+| C# / .NET | `dotnet add package kevy` | 7.0.0 |
+| React Native（Expo） | `npx expo install expo-kevy` | 7.0.0 |
+| React Native（Nitro） | `npm i react-native-kevy-nitro` | 7.0.0 |
+| Electron | `npm i @goliapkg/kevy-electron` | 7.0.0 |
 
 ```xml
 <!-- Java，写在 pom.xml 里 -->
@@ -30,13 +34,9 @@
 </dependency>
 ```
 
-**.NET 目前不在 NuGet 上。** 5.1.0 那个包发出去了，现已下架：它声明依赖一个
-不存在的内部包，因此还原不了。修复已在仓库里，随下一版发布。在那之前请从
-`bindings/csharp` 自行构建。
-
-**Swift、Kotlin、C# 和 React Native** 的绑定在
-[`bindings/`](https://github.com/goliajp/kevy/tree/develop/bindings) 里，
-可从源码构建，尚未上各自的包管理器。
+**Swift** 通过 SwiftPM 从仓库的发版 tag 引用，**Kotlin** 直接用 Java 包
+（`jp.golia:kevy`）；这两种绑定都在
+[`bindings/`](https://github.com/goliajp/kevy/tree/develop/bindings) 里。
 
 ## 发布出去的包里带什么
 
@@ -46,11 +46,13 @@
 源码或托管代码，要它们为每个平台、每个版本永久携带几十 MB 是不合适的。所以
 发布的是"到处都能用"的那一半：
 
-- **Python 和 Go** 发的是 RESP 客户端。它只依赖标准库，语言支持的平台它都
-  支持。`mem://` 与 `file://` 会抛出一个指明去哪拿引擎的错误。
+- **Python、Go 和 .NET** 发的是 RESP 客户端。它只依赖标准库，语言支持的平台
+  它都支持。在 Python 和 Go 里，`mem://` 与 `file://` 会抛出一个指明去哪拿
+  引擎的错误。
 - **Java、Node、浏览器和 Flutter** 带引擎，因为它们的打包格式本来就是为此
   设计的（带 JNI 库的 jar、带 `.node` 插件的 npm 包、wasm 模块、带
-  xcframework 与 jniLibs 的 pub 包）。
+  xcframework 与 jniLibs 的 pub 包）。React Native 的包带着 iOS 和 Android
+  上预先构建好的引擎；Electron 包依赖 Node 包，引擎在 Node 包里。
 
 引擎不在包里的地方，它离你只有一条命令：
 

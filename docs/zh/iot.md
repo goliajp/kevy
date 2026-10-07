@@ -4,19 +4,22 @@
 
 ## Feature 分档
 
-`kevy-embedded` 为每个子系统暴露一个 Cargo feature。默认是全都开；IoT 构建从 `core` 起步，只加设备真正会用的东西：
+`kevy-embedded` 为每个子系统暴露一个 Cargo feature。默认除了 `host-log` 全都开；IoT 构建从 `core` 起步，只加设备真正会用的东西：
 
 | Feature | 加进来什么 | 拉进哪些 crate |
 |---|---|---|
-| `core` | KV + TTL + 计数器 + pub/sub + 原子块 / pipeline 门面 | （基础面——实践中始终开着；单独命名是为了让最小档位能被拼写出来） |
-| `persist` | 快照 + AOF 耐久性：`Config::with_persist`、`save_snapshot`、`rewrite_aof`、open 时重放 AOF | `kevy-persist` |
-| `index` | 声明式二级索引 + 物化视图 | `kevy-index` |
+| `core` | KV + TTL + 计数器 + pub/sub + 原子块 / pipeline 门面 | `kevy-store`、`kevy-verbs`、`kevy-hash`、`kevy-resp`（基础面，始终链接；单独命名是为了让最小档位能写出来） |
+| `persist` | 快照 + AOF 耐久性：`Config::with_persist`、`save_snapshot`、`rewrite_aof`、open 时重放 AOF | `kevy-persist` + `kevy-sys` |
+| `index` | 声明式二级索引 + 物化视图 | `kevy-index` + `kevy-window`（`wasm32` 上不链接） |
 | `text` | 全文（BM25）索引段 | `index` + `kevy-text` |
 | `vector` | ANN / HNSW 向量索引段 | `index` + `kevy-vector` |
-| `replicate` | embed 作副本、embed 作写者，以及 CDC feed | `persist` + `kevy-replicate` + `kevy-resp` |
+| `replicate` | embed 作副本、embed 作写者，以及 CDC feed | `persist` + `kevy-replicate` + `kevy-noise` + `kevy-crypto` |
 | `listener` | 只读 RESP listener（[embedded-listener.md](embedded-listener.md)） | —— |
+| `tier` | 透明分层：给内存设预算，冷值放进数据目录下的 value log | `persist` + `kevy-sys` + `kevy-config` |
+| `streams-geo` | `dispatch_argv` 上的 stream（`X*`）和 geo（`GEO*`）命令，以及重放日志和主节点复制流里的这两类命令 | ——（代码在 `kevy-verbs` 里） |
+| `host-log` | `Store::dispatch_argv_recorded`：执行命令并把它的写记录交给调用方，给自己保存日志的宿主用；默认关闭 | —— |
 
-档位之间的依赖被编码进 feature 本身：`text` 和 `vector` 蕴含 `index`；`replicate` 蕴含 `persist`（被复制的帧要通过 AOF 的 verb 表重放）。你没选的那些，不只是被链接器丢掉的死代码——它们背后的 crate 压根不会进入构建图。
+档位之间的依赖被编码进 feature 本身：`text` 和 `vector` 蕴含 `index`；`replicate` 和 `tier` 蕴含 `persist`（被复制的帧要通过 AOF 的 verb 表重放，分层需要数据目录）。你没选的那些，不只是被链接器丢掉的死代码——它们背后的 crate 压根不会进入构建图。
 
 六个原型档位在每次 push 时都由 CI 做编译门禁，所以工作区往前走的时候，每一种组合都保持可构建：
 
@@ -33,7 +36,7 @@ core,listener               # + redis-cli-able diagnostics port
 
 ```toml
 [dependencies]
-kevy-embedded = { version = "4", default-features = false, features = ["core"] }
+kevy-embedded = { version = "7", default-features = false, features = ["core"] }
 ```
 
 每一档的 API 面都是同一副：`Store::open(Config)`、`KevyResult` / `KevyError` 错误、写方法收借用切片形式的 argv。照着 `core` 写的代码，等设备日后长出 `persist` 时，原样重新编译即可。
@@ -47,7 +50,7 @@ kevy-embedded = { version = "4", default-features = false, features = ["core"] }
 | 二进制体积（`core` 档消费者，静态 musl） | ≤ 600 KB | **454 KB**（x86_64）· **411 KB**（aarch64）· **383 KB**（armv7） |
 | `open` 之后空 store 的 RSS（Linux） | ≤ 2 MB | **336 KB**（aarch64） |
 
-> 这些数字是在 `bench/iot-consumer` 上测的——那是一个刻意留在工作区**之外**的 crate，唯一的依赖就是 `kevy-embedded`。那才是你真正会发布出去的形状。这道 gate 的早期版本量的是工作区里的一个 `--example`；构建 example 会把 dev-dependencies（`kevy` 服务器 crate）拉进来，把上报的体积虚高了约 60%。
+> 这些数字是在 `bench/iot-consumer` 上测的——那是一个刻意留在工作区**之外**的 crate，唯一的依赖就是 `kevy-embedded`。那才是你真正会发布出去的形状。如果改量工作区里的一个 `--example`，构建时会把 dev-dependencies（`kevy` 服务器 crate）也拉进来，体积要大出约 60%。
 
 `iot` 这个 cargo profile 定义在工作区根部——`release` 的 codegen，但优先级给体积：
 
@@ -63,9 +66,10 @@ strip = true
 复现体积数字：
 
 ```sh
-cargo build --profile iot -p kevy-embedded --example iot_core \
-  --no-default-features --features core
-ls -l target/iot/examples/iot_core
+cd bench/iot-consumer
+cargo build --release --no-default-features --features core \
+  --target x86_64-unknown-linux-musl
+ls -l target/x86_64-unknown-linux-musl/release/kevy-iot-consumer
 ```
 
 ## 一个完整的传感器缓存
@@ -121,7 +125,7 @@ rustup target add armv7-unknown-linux-musleabihf
 cargo build --profile iot --target armv7-unknown-linux-musleabihf -p kevy-embedded
 ```
 
-kevy 的零依赖法则在这里得到了回报：没有 C 库要交叉编译，也没有一堆 `-sys` crate 动物园——唯一的 OS 边界是 kevy 自家的 `kevy-sys`，而 `core` 以下的 embedded 闭包连它都不含。
+kevy 没有第三方依赖，这一点在这里很有用：没有 C 库要交叉编译，也没有一堆 `-sys` crate 动物园——唯一的 OS 边界是 kevy 自家的 `kevy-sys`，而 `core` 以下的 embedded 闭包连它都不含。
 
 想要的不只是一份编译证明时，在模拟器下跑测试套件是一行的事：
 
@@ -132,7 +136,7 @@ CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER=qemu-aarch64 \
 
 ## `no_std` 内核
 
-再往下、彻底离开 Linux，那些存储石头不带 `std` 也能构建。五个 crate 在各自的 `std` 默认 feature 后面藏着 `#![no_std]` 内核——`kevy-store`、`kevy-hash`、`kevy-bytes`、`kevy-map`、`kevy-madvise`。
+再往下、彻底离开 Linux，存储相关的 crate 不带 `std` 也能构建：`kevy-store` 和它依赖的所有 crate（`kevy-hash`、`kevy-bytes`、`kevy-map`、`kevy-ranktree`、`kevy-sparse`、`kevy-num`），再加上 `kevy-madvise`。有 `std` feature 的 crate 默认开着它，关掉就是 `no_std` 构建。
 
 CI 不只是为 Cortex-M 编译它们：它**在一块 Cortex-M 上把它们引导起来**。`bench/mcu-probe` 是一份裸机固件——手写中断向量表、bump 分配器、panic handler、semihosting I/O，因为 kevy 不接受任何依赖，也就无法去拿 `cortex-m-rt` 或 `embedded-alloc`——它在 QEMU（`mps2-an386`，Cortex-M4）下立起一个真实的 `Store`，并把 KV 与 TTL 接口面跑一遍。它在每次 push 时都跑；store 一旦在 MCU 上行为失常，构建就挂。
 

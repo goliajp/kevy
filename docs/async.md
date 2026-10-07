@@ -8,7 +8,7 @@ Reach for the async client when your app already runs on a `tokio`, `smol`, or `
 
 ## Core idea
 
-Pick exactly one runtime via a Cargo feature (`tokio`, `smol`, or `async-std`); the crate compiles down to that runtime's `TcpStream` adapter and nothing else. The public surface mirrors the blocking client 1:1 — `AsyncConnection::connect(url).await?`, `conn.set(k, v).await?`, `conn.get(k).await?` — so porting from blocking is `Connection` → `AsyncConnection` plus an `.await` per call. A pipeline builder collapses N commands into one TCP round-trip when latency matters.
+Pick exactly one runtime via a Cargo feature (`tokio`, the default, or `smol` / `async-std` with default features off); the crate compiles down to that runtime's `TcpStream` adapter and nothing else. The public surface mirrors the blocking client 1:1 — `AsyncConnection::connect(url).await?`, `conn.set(k, v).await?`, `conn.get(k).await?` — so porting from blocking is `Connection` → `AsyncConnection` plus an `.await` per call. A pipeline builder collapses N commands into one TCP round-trip when latency matters.
 
 ## Worked examples
 
@@ -16,7 +16,7 @@ Pick exactly one runtime via a Cargo feature (`tokio`, `smol`, or `async-std`); 
 
 ```toml
 [dependencies]
-kevy-client-async = { version = "1", features = ["tokio"] }
+kevy-client-async = "7"   # tokio is the default runtime
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ```
 
@@ -35,11 +35,11 @@ async fn main() -> std::io::Result<()> {
 
 ### Smol
 
-Same code; swap the runtime feature.
+Same code; turn the default `tokio` feature off and enable `smol`.
 
 ```toml
 [dependencies]
-kevy-client-async = { version = "1", features = ["smol"] }
+kevy-client-async = { version = "7", default-features = false, features = ["smol"] }
 smol = "2"
 ```
 
@@ -77,7 +77,7 @@ let replies = conn
 
 ## Runtime features
 
-Exactly one of these must be enabled. Zero features, or two-plus features at once, is a compile-time error — there is no implicit default.
+Exactly one of these must be enabled. `tokio` is the default feature; to use `smol` or `async-std`, set `default-features = false` and enable that one. No runtime feature (default features off and none named), or two at once, is a compile-time error.
 
 | feature      | transport adapter                  | runtime crate pulled |
 |--------------|------------------------------------|----------------------|
@@ -85,7 +85,7 @@ Exactly one of these must be enabled. Zero features, or two-plus features at onc
 | `smol`       | `smol::net::TcpStream`             | `smol`               |
 | `async-std`  | `async_std::net::TcpStream`        | `async-std`          |
 
-Each runtime crate is pulled with `default-features = false` plus the minimum surface the adapter needs. These are the only crates.io dependencies in the kevy workspace — a deliberate carved exemption to the pure-Rust, zero-dependency rule, because the Rust async ecosystem has no std-only viable substrate.
+Each runtime crate is pulled with only what the adapter needs: `tokio` and `smol` with `default-features = false`; `async-std` keeps its default features, because 1.x exposes its `net` types only behind them. The server, the blocking client and the embedded library have no third-party dependencies; an async client needs a runtime, and the Rust async ecosystem has none built on `std` alone, so these runtime crates are the exception.
 
 ## URL backends
 
@@ -96,6 +96,7 @@ Each runtime crate is pulled with `default-features = false` plus the minimum su
 | `tcp://`     | kevy or Redis-compat server     | yes                       |
 | `kevy://`    | kevy server (alias of `tcp://`) | yes                       |
 | `redis://`   | Redis or Redis-compat server    | yes                       |
+| `kevys://`   | kevy server's encrypted client port | yes, through `AsyncConnection::connect_secure_url` |
 | `mem://`     | in-process embedded store       | no — use blocking client  |
 | `file:///`   | on-disk embedded store          | no — use blocking client  |
 

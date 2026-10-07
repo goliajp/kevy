@@ -74,7 +74,7 @@ fn run(url: &str) -> kevy_client::KevyResult<()> {
     // Open a subscriber against `news`. The first frame the bus
     // hands back is the subscribe ack; drain it before asserting
     // on bodies.
-    let mut sub = Subscriber::connect_channels(url, &[b"news"])?;
+    let mut sub = Subscriber::connect_channels(url, &[b"news".as_slice()])?;
     let _ack = sub.recv()?;
 
     let mut conn = Connection::connect(url)?;
@@ -110,7 +110,7 @@ use kevy_embedded::{Config, PubsubEvent, Store};
 let store = Store::open(Config::default().with_ttl_reaper_manual())?;
 
 // Subscriber owns the receive queue.
-let sub = store.subscribe(&[b"jobs"]);
+let sub = store.subscribe(&[b"jobs".as_slice()]);
 let _ack = sub.recv()?; // PubsubEvent::Subscribe
 
 // Any clone of `store` reaches the same bus.
@@ -137,7 +137,7 @@ match sub.recv()? {
 use kevy_client::{Connection, Subscriber, PubsubEvent};
 
 let mut sub = Subscriber::connect("mem://signals")?;
-sub.psubscribe(&[b"news.*"])?;
+sub.psubscribe(&[b"news.*".as_slice()])?;
 let _ack = sub.recv()?;            // PubsubEvent::Psubscribe
 
 let mut conn = Connection::connect("mem://signals")?;
@@ -218,7 +218,7 @@ redis-cli -p 6379 PSUBSCRIBE '__keyevent@0__:*'
 - **没有离线 backlog。** 发布时一个订阅者都没有，调用返回 `0`，消息体直接丢弃。没有任何缓冲区能帮订阅者补上断线期间错过的消息。
 - **订阅者反压是按订阅者算的，不是全局的。** 每个订阅者各有一条有界队列。慢消费者填满的是自己的队列，之后开始丢帧；TCP 场景下则会被服务器的客户端输出缓冲策略断开。发布路径在发送之前就释放了总线锁，所以一个慢的监听者拖不慢其他频道上的发布——但反过来，它也没法对发布者施加反压。
 - **Linux `writev` 上限。** Linux 上一次 `writev` 最多向内核递交 `IOV_MAX = 1024` 个 iovec。服务器会把每订阅者的帧头和共享的消息体 Arc 打包成 iovec；单频道扇出超过约 340 个订阅者时（每个订阅者占三个 iovec 槽），服务器会自动拆成多次 `writev`。这个上限只会表现为软性的性能天花板，绝不会造成投递失败。
-- **订阅中的客户端受限。** `Subscriber` 连接会拒绝非 pub/sub 命令；这正是 `kevy-client` 把发布者和订阅者拆成**两个独立类型**、共用同一个 URL 的原因。
+- **订阅中的连接不受限。** kevy 没有 RESP2 的订阅模式：`SUBSCRIBE` 之后，连接仍然可以发任何命令；Redis 这时只允许 pub/sub 命令和 `PING`、`QUIT`、`RESET`。`kevy-client` 仍把发布者和订阅者做成共用同一个 URL 的两个类型：`Subscriber` 接收推送过来的帧，`Connection` 发命令。
 
 ## 运维内省
 

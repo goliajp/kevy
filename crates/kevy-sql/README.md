@@ -1,6 +1,7 @@
 # kevy-sql
 
-**Your schema's access paths, compiled — not a drop-in PG.**
+Compiles the access paths of a SQL schema into kevy declarations. It is
+not a PostgreSQL replacement: the server never runs SQL.
 
 kevy-sql is a *declaration-time* SQL compiler for [kevy]: it reads a
 PG/MySQL-flavoured schema file ONCE — like a migration tool — and emits
@@ -15,13 +16,13 @@ explicit kevy engine commands plus ready-made query templates:
   (constant predicates) or a **query card**: the exact
   `IDX.QUERY …` argv with `$N` slots your app fills at runtime.
 
-Nothing here ever runs per-query inside a serving process. Ad-hoc
-runtime SQL stays refused by the engine itself (unknown command) —
-that is kevy's Law 3: meaning and planning never enter the engine.
+Nothing here runs per query inside a serving process. The server has
+no SQL command (a SQL string is an unknown command), and it does no
+query planning: each query names the declared path it reads.
 
 ```text
-$ kevy-cli sql compile schema.sql            # print the compiled script
-$ kevy-cli sql compile schema.sql --apply --url 127.0.0.1:6004
+$ kevy-cli --kevy sql compile schema.sql                   # print the compiled script
+$ kevy-cli -p 6004 --kevy sql compile schema.sql --apply   # run it against a server
 ```
 
 Or as a library:
@@ -57,9 +58,10 @@ Deterministic path choice (no cost model, no statistics):
 
 ## What refuses, and how
 
-Everything outside the subset errors **by name, with line/column**, and
-the message teaches the kevy-shaped alternative instead of just saying
-no:
+Everything outside the subset fails with an error that names the
+construct and its line and column, and says what to use in kevy
+instead. The section numbers in the messages refer to the chapters of
+the [kevy cookbook](https://github.com/goliajp/kevy/blob/develop/docs/cookbook.md):
 
 ```text
 line 12, col 3: JOIN is not compilable — kevy refuses query-time joins
@@ -71,7 +73,7 @@ JOIN, subqueries, OR, GROUP BY/HAVING, expressions and function calls,
 `!=`, LIKE, IS NULL, NOT NULL/DEFAULT/CHECK/FOREIGN KEY constraints,
 INSERT/UPDATE/DELETE/ALTER — all named refusals.
 
-## The coarse type mapping (honest)
+## The type mapping
 
 kevy columns are `i64 | f64 | str` — nothing else:
 

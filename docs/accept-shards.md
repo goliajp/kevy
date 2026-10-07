@@ -82,7 +82,7 @@ For the canonical `--threads 10 -c 50 -d 65536 SET` workload, `--accept-shards 3
 | per-conn read / write cost      | local, no hop                             | n/a (no owned conns)                                |
 | cross-shard dispatch cost       | one channel send per hop                  | one channel recv + execute + reply send             |
 | keyspace ownership              | own slice                                 | own slice                                           |
-| CPU floor at idle               | accept-armed, blocks in `io_uring_enter`  | spins to `URING_SPIN_LIMIT` then blocks             |
+| CPU floor at idle               | accept-armed, blocks in `io_uring_enter`  | spins to `[advanced] spin_limit` then blocks             |
 | effect on tail latency          | accept SQE adds work to hot loop          | cleaner hot loop; cross-shard hop adds one channel  |
 
 Concretely, the smaller `N` you pick, the more each conn benefits from a hot accept-set shard, but the higher the fraction of writes that take a cross-shard hop (`(threads - N) / threads` of all keys). The plateau at conns/shard ≈ 15–25 is where the busy-poll win pays for the extra hops; well below it the dispatch cost dominates, well above it you're back to the unset default.
@@ -93,7 +93,7 @@ Concretely, the smaller `N` you pick, the more each conn benefits from a hot acc
 No. If `concurrent_conns / threads >= 1` on average, the default (every shard accepts) is already optimal — the busy-poll body amortizes without help. `--accept-shards` is for the sparse-conn regime where adding shards hurts throughput.
 
 **How do I pick `N` for my workload?**
-Start from the rule of thumb `ceil(conns / 20)`. Sweep `N` in a perfgate across `{ceil(conns/25), ceil(conns/20), ceil(conns/15)}` and pick the one that maximises throughput at your target tail-latency budget. Anywhere on the 15–25 conns/shard plateau is a safe production setting.
+Start from the rule of thumb `ceil(conns / 20)`. Benchmark your workload with `N` set to each of `{ceil(conns/25), ceil(conns/20), ceil(conns/15)}` and pick the one that maximises throughput at your target tail-latency budget. Anywhere on the 15–25 conns/shard plateau is a safe production setting.
 
 **Does it break replication, AOF, or persistence?**
 No. Off-accept-set shards run the same reactor loop, the same TTL reaper, the same AOF writer, and the same replication ticks as accept-set shards. The only thing they skip is binding the listener and arming `accept`. Replication followers and snapshot/AOF restore behave identically regardless of `N`.

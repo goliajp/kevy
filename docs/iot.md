@@ -11,22 +11,26 @@ budgets are enforced by a gate, not promised by a README.
 ## The feature tiers
 
 `kevy-embedded` exposes one Cargo feature per subsystem. The default
-is everything; IoT builds start from `core` and add only what the
-device actually does:
+is everything except `host-log`; IoT builds start from `core` and add
+only what the device actually does:
 
 | Feature | Adds | Pulls in |
 |---|---|---|
-| `core` | KV + TTL + counters + pub/sub + atomic/pipeline facades | (the base surface — always on in practice; named so the minimal archetype is spellable) |
-| `persist` | Snapshot + AOF durability: `Config::with_persist`, `save_snapshot`, `rewrite_aof`, AOF replay on open | `kevy-persist` |
-| `index` | Declared secondary indexes + materialized views | `kevy-index` |
+| `core` | KV + TTL + counters + pub/sub + atomic/pipeline facades | `kevy-store`, `kevy-verbs`, `kevy-hash`, `kevy-resp` (the base surface, always linked; the feature is named so the minimal archetype can be spelled) |
+| `persist` | Snapshot + AOF durability: `Config::with_persist`, `save_snapshot`, `rewrite_aof`, AOF replay on open | `kevy-persist` + `kevy-sys` |
+| `index` | Declared secondary indexes + materialized views | `kevy-index` + `kevy-window` (not on `wasm32`) |
 | `text` | Full-text (BM25) index segments | `index` + `kevy-text` |
 | `vector` | ANN / HNSW vector index segments | `index` + `kevy-vector` |
-| `replicate` | Embed-as-replica, embed-as-writer, and the CDC feed | `persist` + `kevy-replicate` + `kevy-resp` |
+| `replicate` | Embed-as-replica, embed-as-writer, and the CDC feed | `persist` + `kevy-replicate` + `kevy-noise` + `kevy-crypto` |
 | `listener` | The read-only RESP listener ([docs/embedded-listener.md](embedded-listener.md)) | — |
+| `tier` | Transparent tiering: a RAM budget with cold values in a value log under the data directory | `persist` + `kevy-sys` + `kevy-config` |
+| `streams-geo` | The stream (`X*`) and geo (`GEO*`) commands on `dispatch_argv`, and in replayed logs and a primary's stream | — (code inside `kevy-verbs`) |
+| `host-log` | `Store::dispatch_argv_recorded`: runs a command and hands its write records to the caller, for a host that keeps the log itself; off by default | — |
 
 Dependencies between tiers are encoded in the features themselves:
-`text` and `vector` imply `index`; `replicate` implies `persist`
-(replicated frames replay through the AOF verb table). Whatever you
+`text` and `vector` imply `index`; `replicate` and `tier` imply
+`persist` (replicated frames replay through the AOF verb table, and
+tiering needs a data directory). Whatever you
 leave out is not just dead code that the linker drops — the crates
 behind it never enter the build graph at all.
 
@@ -46,7 +50,7 @@ In `Cargo.toml`:
 
 ```toml
 [dependencies]
-kevy-embedded = { version = "4", default-features = false, features = ["core"] }
+kevy-embedded = { version = "7", default-features = false, features = ["core"] }
 ```
 
 The API face is the same at every tier: `Store::open(Config)`,
@@ -65,11 +69,11 @@ either number requires a written verdict:
 | Binary size (`core` consumer, static musl) | ≤ 600 KB | **454 KB** (x86_64) · **411 KB** (aarch64) · **383 KB** (armv7) |
 | Empty-store RSS right after `open` (Linux) | ≤ 2 MB | **336 KB** (aarch64) |
 
-> These are measured on `bench/iot-consumer` — a crate deliberately kept
-> **outside** the workspace whose only dependency is `kevy-embedded`. That
-> is the shape you ship. An earlier version of this gate sized a workspace
-> `--example` instead; building an example pulls dev-dependencies (the
-> `kevy` server crate), which inflated the reported size by ~60%.
+> These are measured on `bench/iot-consumer` — a crate kept **outside**
+> the workspace whose only dependency is `kevy-embedded`. That is the
+> shape you ship. A workspace `--example` would also pull in
+> dev-dependencies (the `kevy` server crate) and come out about 60%
+> larger.
 
 The `iot` cargo profile is defined in the workspace root — `release`
 codegen with size the priority:
@@ -86,9 +90,10 @@ strip = true
 Reproduce the size number:
 
 ```sh
-cargo build --profile iot -p kevy-embedded --example iot_core \
-  --no-default-features --features core
-ls -l target/iot/examples/iot_core
+cd bench/iot-consumer
+cargo build --release --no-default-features --features core \
+  --target x86_64-unknown-linux-musl
+ls -l target/x86_64-unknown-linux-musl/release/kevy-iot-consumer
 ```
 
 ## A sensor-cache in full
@@ -156,7 +161,7 @@ rustup target add armv7-unknown-linux-musleabihf
 cargo build --profile iot --target armv7-unknown-linux-musleabihf -p kevy-embedded
 ```
 
-kevy's zero-dependency law pays off here: there is no C library to
+kevy has no third-party dependencies, which pays off here: there is no C library to
 cross-compile and no `-sys` crate zoo — the only OS boundary is
 kevy's own `kevy-sys`, and the embedded closure below `core` doesn't
 even include that.
@@ -171,9 +176,11 @@ CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER=qemu-aarch64 \
 
 ## The `no_std` core
 
-Below Linux entirely, the storage stones build without `std`. Five
-crates carry `#![no_std]` cores behind their `std` default feature —
-`kevy-store`, `kevy-hash`, `kevy-bytes`, `kevy-map`, `kevy-madvise`.
+Below Linux entirely, the storage crates build without `std`:
+`kevy-store` and every crate it depends on (`kevy-hash`, `kevy-bytes`,
+`kevy-map`, `kevy-ranktree`, `kevy-sparse`, `kevy-num`), plus
+`kevy-madvise`. Where a crate has a `std` feature it is on by default;
+turn it off to get the `no_std` build.
 
 CI does not merely compile them for a Cortex-M: it **boots them on
 one**. `bench/mcu-probe` is a bare-metal firmware — hand-written vector

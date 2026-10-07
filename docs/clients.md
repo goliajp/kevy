@@ -53,8 +53,8 @@ Rust gets first-party typed clients, because that is where the typed
 extension surface lives natively:
 
 - [`kevy-client`](https://crates.io/crates/kevy-client) — synchronous,
-  the full wrapped surface (indexes, views, feeds, pipelining,
-  MULTI/EXEC + WATCH).
+  typed methods for indexes, feeds, pipelining and MULTI/EXEC + WATCH;
+  views and the other raw-only verbs go through `pipeline(|p| p.cmd(…))`.
 - [`kevy-client-async`](https://crates.io/crates/kevy-client-async) —
   the same surface on async I/O.
 

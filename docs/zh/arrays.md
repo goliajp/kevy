@@ -65,7 +65,7 @@ kevy-cli -p 6004 ARGREP logs - + MATCH timeout GLOB "*disk*" AND NOCASE
 
 ## 持久化和复制
 
-数组和其他类型一样写进快照、AOF 和副本。AOF 重写把一个数组存成若干条 `ARMSET` 命令，每条 64 个值；游标不在 0 时再加一条 `ARSEEK`。含数组的快照，不支持数组的旧版 kevy 读不了：读到第一个数组时报「unknown opcode」并停下，而不是丢掉它加载其余的键。`kevy-cli migrate` 也把数组导出成同样的 `ARMSET` 和 `ARSEEK` 命令。
+数组和其他类型一样写进快照、AOF 和副本。AOF 重写把一个数组存成若干条 `ARMSET` 命令，每条 64 个值；游标不在 0 时再加一条 `ARSEEK`。含数组的快照，不支持数组的旧版 kevy 读不了：读到第一个数组时报「unknown opcode」并停下，而不是丢掉它加载其余的键。`kevy-cli --kevy export` 和 `--kevy copy-prefix` 也把数组写成同样的 `ARMSET` 和 `ARSEEK` 命令。
 
 ## 和 Redis 的差别
 

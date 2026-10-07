@@ -146,7 +146,8 @@ IDX.QUERY HYBRID posts MATCH "rust storage" embs KNN <f32-le-blob>
 — rank-based (`Σ 1/(k + rank_i)`, `RRFK` default 60), so BM25 scores
 and vector distances need no calibration against each other. See
 [text-search.md](text-search.md) for the MATCH half. Embedded
-callers run `idx_knn` + `idx_match` and fuse in-process.
+callers send the same `IDX.QUERY HYBRID` through `Store::dispatch_argv`,
+or run `idx_knn` + `idx_match` and fuse in-process.
 
 **Multi-modal caveat**: navigation graphs degrade on corpora made of
 far-separated modes (inter-mode gaps ≫ intra-mode distances, e.g.

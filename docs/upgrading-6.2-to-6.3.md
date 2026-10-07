@@ -93,14 +93,6 @@ harmless. If you have a golden-file or snapshot test that recorded the
 RESP2 shapes over a RESP3 connection, re-record it: that test was
 pinning a defect.
 
-**How this was found**, because it says something about what to trust:
-`bench/resp3gate.sh` asks the pinned Redis which verbs change shape
-under `HELLO 3`, and requires kevy to move exactly where Redis moves. It
-is not a hand-written list of commands we believe are RESP3-aware — the
-list comes from the opponent, on every run, and the gate refuses to pass
-if it finds implausibly few. Eleven verbs change shape; kevy now
-disagrees on none.
-
 ---
 
 ## 3. `HRANDFIELD` is implemented
@@ -194,13 +186,11 @@ published numbers are worth.
   Raising a pin is a documented procedure rather than an edit.
 - **Every command the pinned Redis serves is now accounted for.** Of its
   599 commands and subcommands, kevy implements 206 verbs; of the rest,
-  256 are exempt with a written reason each and 80 are owned by a named
-  RFC. Nothing is unclassified, and that count sits on a ratchet that
-  can only go down — so a future Redis release adding commands lands as
-  a decision to make rather than as silence. If you have wondered
-  whether some verb you need is missing, the answer is now written down
-  in `bench/COMMAND-COVERAGE.json` instead of being discoverable by
-  trying it.
+  256 are left out with a written reason each and 80 are planned.
+  Nothing is unclassified. If you have wondered whether some verb you
+  need is missing, the answer is written down in
+  `bench/COMMAND-COVERAGE.json` instead of being discoverable by trying
+  it.
 
 The measured numbers for 6.3.0 — lx64, three full runs, per-cell median,
 each engine's own command counter, `-c 50 -P 16`:

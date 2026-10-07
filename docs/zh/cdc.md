@@ -58,7 +58,7 @@ let from = batch.next;                              // resume here
 
 > **快照 S + 从 S 的游标起的 feed 帧 = 之后任意游标处的精确状态。**
 
-`kevy_persist::read_snapshot_cursor(path)` 把它读回来（v2.3 之前的快照返回 `None`）。一次恢复演练：把快照载入一个全新的数据目录，然后从记录下来的游标开始重放 `FEED.READ` 的帧——得到逐字节精确的状态，可以用 `PREFIX.STATS` / 键 dump 验证。演练脚本就是 `bench/diskgate.sh` 里的 restore 那一行。
+`kevy_persist::read_snapshot_cursor(path)` 把它读回来（快照里没有记录游标时返回 `None`）。一次恢复演练：把快照载入一个全新的数据目录，然后从记录下来的游标开始重放 `FEED.READ` 的帧——得到逐字节精确的状态，可以用 `PREFIX.STATS` / 键 dump 验证。
 
 ## 逐前缀统计
 
@@ -66,4 +66,4 @@ let from = batch.next;                              // resume here
 
 ## 这不是什么
 
-没有跨 shard 的全局顺序，没有服务端保存的消费位点，没有 consumer group，没有查询谓词（前缀只是一个字节过滤器）。如果你需要这些，你描述的是一个消息中间件或者一个 RDS——kevy 的 feed 是刻意停在视界之前的（见 [designing-on-kevy.md](designing-on-kevy.md) 里的三条法则）。
+没有跨 shard 的全局顺序，没有服务端保存的消费位点，没有 consumer group，没有查询谓词（前缀只是一个字节过滤器）。如果你需要这些，你描述的是一个消息中间件或者一个 RDS——kevy 的 feed 刻意不做这些（见 [kevy 守的规则](designing-on-kevy.md#kevy-守的规则)）。

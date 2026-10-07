@@ -34,7 +34,9 @@ Top wins:
 
 1. CLI overrides via `Config::merge_cli`.
 2. Environment variables via `Config::merge_env`
-   (`KEVY_BIND`, `KEVY_PORT`, `KEVY_THREADS`, `KEVY_DIR`, `KEVY_AOF`).
+   (`KEVY_BIND`, `KEVY_PORT`, `KEVY_THREADS`, `KEVY_DIR`, `KEVY_AOF`,
+   `KEVY_CLUSTER`, `KEVY_ACCEPT_SHARDS`, `KEVY_PACKED_ROWS`,
+   `KEVY_TIER_BUDGET`).
 3. TOML file via `Config::load`. An explicit path is honoured; with
    `None` the loader auto-detects `$KEVY_DIR/kevy.toml`, then
    `./kevy.toml`, then `/etc/kevy/kevy.toml`.
@@ -71,12 +73,15 @@ kevy's config needs:
 
 - `[section]` table headers (one level deep).
 - `key = value` with `value` ∈ `{string, integer, boolean, size
-  literal}`.
+  literal, array}`.
 - String literals: `"double-quoted"` (with escapes) and
   `'single-quoted'` (raw).
 - Integers: signed decimal, underscore separators
   (`1_000_000`).
 - Booleans: `true` / `false`.
+- Arrays of strings or integers, on one line or over several, with an
+  optional trailing comma (`allow_dialects = ["5.1", "5.4"]`). Integers
+  in an array are read as their text.
 - `# comment` to end of line.
 
 Size literals (`"64mb"`, `"2gb"`, `"512kb"`) are a kevy extension
@@ -84,8 +89,8 @@ parsed when a schema field expects bytes. Suffixes are
 case-insensitive; multipliers are binary (1 KB = 1024 bytes) to match
 the Redis convention.
 
-Not supported: dotted keys, multi-line strings, arrays, arrays of
-tables, inline tables, datetime literals.
+Not supported: dotted keys, multi-line strings, nested arrays,
+arrays of tables, inline tables, datetime literals.
 
 ## Errors
 

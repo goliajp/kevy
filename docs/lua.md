@@ -84,7 +84,7 @@ if i < tries then goto again end
 return redis.error_reply("LOCK_FAILED")
 ```
 
-`goto` / labels and integer-typed arithmetic are 5.3+ features; the shebang routes this one script to the 5.4 VM pool while other scripts keep running on 5.1.
+`goto` / labels arrived in 5.2 and integer-typed arithmetic in 5.3; the shebang routes this one script to the 5.4 VM pool while other scripts keep running on 5.1.
 
 ## Bindings
 
@@ -115,7 +115,7 @@ Lua return values marshal to RESP using the standard Redis rules: `nil` and `fal
 | `#!lua version=5.5` (or `55`) | Lua 5.5 — latest published dialect |
 | `#!lua version=<other>` | `-ERR unknown lua version: <X>` |
 
-Redis 7.0 Functions metadata (`flags=`, `name=`) on the shebang line is parsed and ignored, so scripts written for the Functions surface load cleanly under `EVAL`.
+The shebang line also takes Redis 7's `flags=` list, and kevy applies it before the script runs: `no-writes` makes the script read-only (a write from it fails with `-ERR Write commands are not allowed from read-only scripts.`), `allow-oom` lets it write past `maxmemory`, `allow-stale` lets it run on a replica that is refusing reads, `no-cluster` refuses it when cluster mode is on, and `allow-cross-slot-keys` is accepted and changes nothing. A shebang script without `no-writes` counts as a writer: on a read-only replica, or under `EVAL_RO`, it is refused before it runs. Any other option, such as `name=`, is an error: `Unknown lua shebang option: name=…`.
 
 Deployments that want pure Redis-ecosystem compatibility can pin the accepted dialects in config: `[lua] allow_dialects = ["5.1"]` rejects any script whose shebang asks for a newer VM. A script with no shebang runs as 5.1, so a list that leaves out 5.1 refuses those scripts too. Each entry must be one of `5.1`–`5.5`; any other value stops the server at startup with a config error. The default (empty list) accepts all five.
 
@@ -143,7 +143,7 @@ You can't — atomicity is the whole point. Split the work into per-shard script
 Re-send the same body via `EVAL`. The server caches it again and answers the call. Most client libraries handle this fallback automatically. `SCRIPT FLUSH` and process restarts both reset the cache.
 
 **Can a script call `BLPOP` or other blocking commands?**
-No. Blocking commands inside `EVAL` would defeat the atomicity contract — the shard would either freeze waiting for itself or have to interleave other work. Blocking commands return an error when dispatched from a script.
+It can call them, but they never block: a script is atomic, so the shard cannot wait inside it. A blocking command with something to serve answers at once as usual; one with nothing to serve answers as if its timeout had passed (a nil reply), as in Redis.
 
 **Why Lua 5.1 by default when newer versions exist?**
 Every script published in the Redis ecosystem assumes 5.1. Defaulting to 5.1 means those scripts copy-paste in without surprises around integer subtypes, bitwise operators, or `goto`. Opting individual scripts into a newer dialect via the shebang is a one-line change when you actively want the newer features.

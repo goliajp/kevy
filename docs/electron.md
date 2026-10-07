@@ -22,12 +22,13 @@ Node-API addon over `kevy-ffi`); the renderer only ever holds the async
 
 ```js
 // main process
-import { ipcMain, BrowserWindow } from "electron";
+import { app, ipcMain, BrowserWindow } from "electron";
+import path from "node:path";
 import { createRequire } from "node:module";
 import { installKevyMain } from "@goliapkg/kevy-electron";
 const require = createRequire(import.meta.url);
 
-const kevy = await installKevyMain({ ipcMain, dir: "userData/kevy" });
+const kevy = await installKevyMain({ ipcMain, dir: path.join(app.getPath("userData"), "kevy") });
 new BrowserWindow({
   webPreferences: {
     preload: require.resolve("@goliapkg/kevy-electron/preload"),

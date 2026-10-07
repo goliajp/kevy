@@ -94,7 +94,7 @@ fn run(url: &str) -> kevy_client::KevyResult<()> {
     // Open a subscriber against `news`. The first frame the bus
     // hands back is the subscribe ack; drain it before asserting
     // on bodies.
-    let mut sub = Subscriber::connect_channels(url, &[b"news"])?;
+    let mut sub = Subscriber::connect_channels(url, &[b"news".as_slice()])?;
     let _ack = sub.recv()?;
 
     let mut conn = Connection::connect(url)?;
@@ -135,7 +135,7 @@ use kevy_embedded::{Config, PubsubEvent, Store};
 let store = Store::open(Config::default().with_ttl_reaper_manual())?;
 
 // Subscriber owns the receive queue.
-let sub = store.subscribe(&[b"jobs"]);
+let sub = store.subscribe(&[b"jobs".as_slice()]);
 let _ack = sub.recv()?; // PubsubEvent::Subscribe
 
 // Any clone of `store` reaches the same bus.
@@ -168,7 +168,7 @@ matcher `KEYS` and `SCAN` use.
 use kevy_client::{Connection, Subscriber, PubsubEvent};
 
 let mut sub = Subscriber::connect("mem://signals")?;
-sub.psubscribe(&[b"news.*"])?;
+sub.psubscribe(&[b"news.*".as_slice()])?;
 let _ack = sub.recv()?;            // PubsubEvent::Psubscribe
 
 let mut conn = Connection::connect("mem://signals")?;
@@ -295,10 +295,13 @@ server and opening `kevy://host:port` from both sides.
   three iovec slots) the server splits into multiple `writev` calls
   automatically. The cap shows up only as a soft performance
   ceiling, never as a delivery failure.
-- **Subscribed clients are restricted.** A `Subscriber` connection
-  rejects non-pub/sub commands; that is why `kevy-client` exposes
-  publisher and subscriber as **two separate types** sharing the
-  same URL.
+- **A subscribed connection is not restricted.** kevy has no RESP2
+  subscriber mode: after `SUBSCRIBE` a connection may still send any
+  command, where Redis allows only the pub/sub verbs plus `PING`,
+  `QUIT` and `RESET`. `kevy-client` still exposes publisher and
+  subscriber as two separate types sharing the same URL: a
+  `Subscriber` receives pushed frames, and a `Connection` sends
+  commands.
 
 ## Operational introspection
 
