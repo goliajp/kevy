@@ -47,6 +47,9 @@ fn typing_editing_and_the_ends_of_a_line() {
     let (_, screen) = type_keys(b"one\x0ctwo\r", &h, &none, false);
     assert_eq!(screen, ["> onetwo"], "Ctrl-L clears and redraws the line on top");
     assert_eq!(type_keys(b"pw\r", &h, &none, true), (line("pw"), vec!["> **".to_string()]));
+    // one `*` per character, not per byte
+    let typed = "p日\r".as_bytes();
+    assert_eq!(type_keys(typed, &h, &none, true), (line("p日"), vec!["> **".to_string()]));
 }
 
 #[test]

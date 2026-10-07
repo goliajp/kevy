@@ -7,11 +7,13 @@
 //! correct whatever the previous frame looked like — including one that
 //! wrapped onto more rows than this one.
 
+use super::width::Pen;
+
 /// What the frame shows after the prompt.
 #[derive(Debug)]
 pub(crate) enum Body<'a> {
     Text(&'a [u8]),
-    /// Password entry: one `*` per byte.
+    /// Password entry: one `*` per character.
     Masked(usize),
     /// Incremental search: `line` with `line[start..start+len]` in bold.
     Match {
@@ -22,11 +24,19 @@ pub(crate) enum Body<'a> {
 }
 
 impl Body<'_> {
-    fn width(&self) -> usize {
+    /// Move `pen` over the body up to byte (or, when masked, character)
+    /// `upto`.
+    fn write(&self, pen: &mut Pen, upto: usize) {
         match self {
-            Body::Text(t) => t.len(),
+            Body::Text(t) | Body::Match { line: t, .. } => pen.write(&t[..upto.min(t.len())]),
+            Body::Masked(n) => pen.blank(upto.min(*n)),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Body::Text(t) | Body::Match { line: t, .. } => t.len(),
             Body::Masked(n) => *n,
-            Body::Match { line, .. } => line.len(),
         }
     }
 }
@@ -36,7 +46,8 @@ impl Body<'_> {
 pub(crate) struct Frame<'a> {
     pub(crate) prompt: &'a [u8],
     pub(crate) body: Body<'a>,
-    /// Byte offset of the cursor within the body.
+    /// Byte offset of the cursor within the body (a character count when
+    /// masked).
     pub(crate) cursor: usize,
     pub(crate) hint: Option<&'a [u8]>,
 }
@@ -53,21 +64,26 @@ impl View {
     /// `cols` wide.
     pub(crate) fn draw(&mut self, f: &Frame<'_>, cols: usize) -> Vec<u8> {
         let cols = cols.max(1);
-        let mut out = Vec::with_capacity(f.prompt.len() + f.body.width() + 32);
+        let mut out = Vec::with_capacity(f.prompt.len() + f.body.len() + 32);
         if self.cursor_row > 0 {
             out.extend_from_slice(format!("\x1b[{}A", self.cursor_row).as_bytes());
         }
         out.extend_from_slice(b"\r\x1b[0J");
         out.extend_from_slice(f.prompt);
         body(&mut out, &f.body);
-        let mut end = f.prompt.len() + f.body.width();
+        // positions count terminal cells, not bytes
+        let mut pen = Pen::new(cols);
+        pen.write(f.prompt);
+        let mut at_cursor = pen.clone();
+        f.body.write(&mut at_cursor, f.cursor);
+        f.body.write(&mut pen, f.body.len());
         if let Some(h) = f.hint {
             out.extend_from_slice(b"\x1b[0;90;49m");
             out.extend_from_slice(h);
             out.extend_from_slice(b"\x1b[0m");
-            end += h.len();
+            pen.write(h);
         }
-        let cursor = f.prompt.len() + f.cursor;
+        let (end, cursor) = (pen.at, at_cursor.at);
         // A frame that fills its last row exactly leaves the terminal's
         // cursor pending at that row's end; step onto a fresh row so that
         // the arithmetic below and the next draw start from a real column.
@@ -244,6 +260,22 @@ mod tests {
         assert_eq!((s.row, s.col), (1, 0));
         s.feed(&v.draw(&frame("> ", "abcdefgh", 0), 10));
         assert_eq!((s.row, s.col), (0, 2));
+    }
+
+    #[test]
+    fn wide_characters_take_two_columns() {
+        let (mut s, mut v) = (Screen::new(80), View::default());
+        let text = "SET 日本 é";
+        s.feed(&v.draw(&frame("> ", text, "SET 日本".len()), 80));
+        assert_eq!((s.row, s.col), (0, 2 + 4 + 4), "two wide characters before the cursor");
+        // a wide character that would straddle the row's end starts the next row
+        let (mut s, mut v) = (Screen::new(6), View::default());
+        s.feed(&v.draw(&frame("> ", "abc日x", "abc日".len()), 6));
+        assert_eq!((s.row, s.col), (1, 2));
+        let masked = Frame { prompt: b"pw: ", body: Body::Masked(2), cursor: 1, hint: None };
+        let (mut s, mut v) = (Screen::new(80), View::default());
+        s.feed(&v.draw(&masked, 80));
+        assert_eq!((s.text(), s.col), (vec!["pw: **".to_string()], 5));
     }
 
     #[test]

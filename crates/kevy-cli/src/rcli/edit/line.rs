@@ -1,6 +1,10 @@
 //! The line being edited: bytes and a cursor, and every edit a key can make.
 //!
-//! Each operation is at worst one shift of the bytes after the cursor.
+//! Each operation is at worst one shift of the bytes after the cursor. Moving
+//! and deleting step over whole UTF-8 characters, so the cursor never stops
+//! inside one; bytes that are not UTF-8 are a character each.
+
+use super::width::{next_boundary, prev_boundary};
 
 /// Longest line the editor accepts, in bytes; typing past it is ignored.
 pub(crate) const MAX_LINE: usize = 4095;
@@ -45,34 +49,40 @@ impl Line {
 
     pub(crate) fn backspace(&mut self) {
         if self.pos > 0 {
-            self.pos -= 1;
-            self.buf.remove(self.pos);
+            let start = prev_boundary(&self.buf, self.pos);
+            self.buf.drain(start..self.pos);
+            self.pos = start;
         }
     }
 
     pub(crate) fn delete(&mut self) {
         if self.pos < self.buf.len() {
-            self.buf.remove(self.pos);
+            let end = next_boundary(&self.buf, self.pos);
+            self.buf.drain(self.pos..end);
         }
     }
 
-    /// Swap the bytes either side of the cursor and step past them, except at
-    /// the last byte, where the cursor stays.
+    /// Swap the characters either side of the cursor and step past them,
+    /// except at the last character, where the cursor stays between them.
     pub(crate) fn transpose(&mut self) {
         if self.pos > 0 && self.pos < self.buf.len() {
-            self.buf.swap(self.pos - 1, self.pos);
-            if self.pos != self.buf.len() - 1 {
-                self.pos += 1;
-            }
+            let (start, end) =
+                (prev_boundary(&self.buf, self.pos), next_boundary(&self.buf, self.pos));
+            self.buf[start..end].rotate_left(self.pos - start);
+            self.pos = if end == self.buf.len() { start + (end - self.pos) } else { end };
         }
     }
 
     pub(crate) fn left(&mut self) {
-        self.pos = self.pos.saturating_sub(1);
+        if self.pos > 0 {
+            self.pos = prev_boundary(&self.buf, self.pos);
+        }
     }
 
     pub(crate) fn right(&mut self) {
-        self.pos = (self.pos + 1).min(self.buf.len());
+        if self.pos < self.buf.len() {
+            self.pos = next_boundary(&self.buf, self.pos);
+        }
     }
 
     pub(crate) fn home(&mut self) {
@@ -169,6 +179,28 @@ mod tests {
         let mut edge = line("ab", 0);
         edge.transpose();
         assert_eq!(show(&edge), ("ab".into(), 0));
+    }
+
+    #[test]
+    fn edits_step_over_whole_characters() {
+        let mut l = line("a日é", 6);
+        l.left();
+        assert_eq!(l.cursor(), 4);
+        l.left();
+        assert_eq!(l.cursor(), 1);
+        l.right();
+        assert_eq!(l.cursor(), 4);
+        l.backspace();
+        assert_eq!(show(&l), ("aé".into(), 1));
+        l.delete();
+        assert_eq!(show(&l), ("a".into(), 1));
+        let mut t = line("日本語", 3);
+        t.transpose();
+        assert_eq!(show(&t), ("本日語".into(), 6));
+        t.end();
+        t.left();
+        t.transpose();
+        assert_eq!(show(&t), ("本語日".into(), 6), "at the last character the cursor stays");
     }
 
     #[test]
