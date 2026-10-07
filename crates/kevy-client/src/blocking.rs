@@ -35,6 +35,12 @@ impl Connection {
     /// `timeout = None` waits forever. `Some(Duration::ZERO)` is
     /// rejected with `InvalidInput`: the wire encodes `0` as "wait
     /// forever", so a zero duration cannot mean "poll once".
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] when `keys` is empty or `timeout` is
+    /// `Some(Duration::ZERO)`, and otherwise the errors listed on
+    /// [`Connection`]; a key of another type is a wrong-type error.
     pub fn blpop(
         &mut self,
         keys: &[&[u8]],
@@ -49,6 +55,10 @@ impl Connection {
 
     /// `BRPOP key [key ...] timeout` — symmetric to [`Self::blpop`]
     /// from the tail.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::blpop`].
     pub fn brpop(
         &mut self,
         keys: &[&[u8]],
@@ -65,6 +75,11 @@ impl Connection {
     /// sorted sets has a member, then pop the lowest-scored one.
     /// Returns `(key, member, score)`; `None` on timeout. Timeout
     /// semantics as in [`Self::blpop`].
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::blpop`], plus a `Protocol` error when the server's
+    /// score does not parse as a float.
     pub fn bzpopmin(
         &mut self,
         keys: &[&[u8]],
@@ -80,6 +95,11 @@ impl Connection {
     /// `BZPOPMAX key [key ...] timeout` — [`Self::bzpopmin`] from the
     /// top: pop the highest-scored member. A server older than 7.6.0
     /// does not know the verb and the call fails with its error.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::bzpopmin`]; a server that does not know `BZPOPMAX`
+    /// answers a `Protocol` error.
     pub fn bzpopmax(
         &mut self,
         keys: &[&[u8]],

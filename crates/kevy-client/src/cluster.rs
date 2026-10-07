@@ -47,6 +47,11 @@ struct SlotRange {
 impl ClusterClient {
     /// Connect via a seed node, discover the topology (`CLUSTER SLOTS`), and
     /// open one connection per shard.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::Io`] when the seed or a shard cannot be reached, and
+    /// [`KevyError::Protocol`] when `CLUSTER SLOTS` is refused, malformed or lists no slots.
     pub fn connect(host: &str, port: u16) -> KevyResult<Self> {
         Self::build(RespClient::connect(host, port)?, RespClient::connect)
     }
@@ -66,6 +71,11 @@ impl ClusterClient {
     /// c.ping()?;
     /// # Ok::<(), kevy_client::KevyError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::connect`], and [`KevyError::Io`] for a URL or client key file
+    /// that cannot be used or a `kevys://` handshake that fails.
     pub fn connect_url(url: &str) -> KevyResult<Self> {
         if url.starts_with("kevys://") {
             let u = kevy_resp_client::SecureUrl::parse(url)?;
@@ -106,6 +116,11 @@ impl ClusterClient {
     }
 
     /// Route a single-key command (`args`) to the shard owning `key`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::Io`] for a transport failure on the owner shard's connection;
+    /// a server error reply is `Ok(Reply::Error(..))`.
     pub fn request_keyed(&mut self, key: &[u8], args: &[Vec<u8>]) -> KevyResult<Reply> {
         let i = self.shard_for(key);
         Ok(self.shards[i].request(args)?)
@@ -113,6 +128,11 @@ impl ClusterClient {
 
     /// A keyless command (PING / etc.) — answered identically by any shard, so
     /// send it to the first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::Io`] for a transport failure on the first shard's connection;
+    /// a server error reply is `Ok(Reply::Error(..))`.
     pub fn request_unkeyed(&mut self, args: &[Vec<u8>]) -> KevyResult<Reply> {
         Ok(self.shards[0].request(args)?)
     }
@@ -131,6 +151,10 @@ impl ClusterClient {
 
 impl ClusterClient {
     /// `PING` — answered by any shard.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`].
     pub fn ping(&mut self) -> KevyResult<()> {
         match self.request_unkeyed(&[b"PING".to_vec()])? {
             Reply::Simple(s) if s == b"PONG" || s == b"OK" => Ok(()),
@@ -142,6 +166,10 @@ impl ClusterClient {
     /// `PUBLISH channel message` — returns the number of subscribers reached.
     /// kevy's pub/sub is process-global (delivered to subscribers on every
     /// core), so a cluster PUBLISH goes to any one shard.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`].
     pub fn publish(&mut self, channel: &[u8], message: &[u8]) -> KevyResult<usize> {
         match self.request_unkeyed(&vec3(b"PUBLISH", channel, message))? {
             Reply::Int(n) if n >= 0 => Ok(n as usize),
@@ -151,6 +179,10 @@ impl ClusterClient {
     }
 
     /// `SET key value`.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`].
     pub fn set(&mut self, key: &[u8], value: &[u8]) -> KevyResult<()> {
         match self.request_keyed(key, &vec3(b"SET", key, value))? {
             Reply::Simple(s) if s == b"OK" => Ok(()),
@@ -160,6 +192,10 @@ impl ClusterClient {
     }
 
     /// `SET key value PX ttl_ms` — value with an expiry.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`].
     pub fn set_with_ttl(&mut self, key: &[u8], value: &[u8], ttl: Duration) -> KevyResult<()> {
         let ms = ttl.as_millis().min(i64::MAX as u128) as i64;
         let args = vec![
@@ -177,6 +213,10 @@ impl ClusterClient {
     }
 
     /// `GET key`. `None` if absent or expired.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`].
     pub fn get(&mut self, key: &[u8]) -> KevyResult<Option<Vec<u8>>> {
         match self.request_keyed(key, &vec2(b"GET", key))? {
             Reply::Bulk(v) => Ok(Some(v)),
@@ -187,6 +227,11 @@ impl ClusterClient {
     }
 
     /// `INCR key`. Returns the post-increment value.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`]; a value that is not an integer, or an
+    /// overflow, is a server error reply.
     pub fn incr(&mut self, key: &[u8]) -> KevyResult<i64> {
         match self.request_keyed(key, &vec2(b"INCR", key))? {
             Reply::Int(n) => Ok(n),
@@ -196,6 +241,11 @@ impl ClusterClient {
     }
 
     /// `INCRBY key delta`.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`]; a value that is not an integer, or an
+    /// overflow, is a server error reply.
     pub fn incr_by(&mut self, key: &[u8], delta: i64) -> KevyResult<i64> {
         let args = vec![b"INCRBY".to_vec(), key.to_vec(), delta.to_string().into_bytes()];
         match self.request_keyed(key, &args)? {
@@ -206,6 +256,10 @@ impl ClusterClient {
     }
 
     /// `PEXPIRE key ttl_ms`. Whether the key existed and got a TTL.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`].
     pub fn expire(&mut self, key: &[u8], ttl: Duration) -> KevyResult<bool> {
         let ms = ttl.as_millis().min(i64::MAX as u128) as i64;
         let args = vec![b"PEXPIRE".to_vec(), key.to_vec(), ms.to_string().into_bytes()];
@@ -218,6 +272,10 @@ impl ClusterClient {
     }
 
     /// `PERSIST key`. Whether a TTL was removed.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`].
     pub fn persist(&mut self, key: &[u8]) -> KevyResult<bool> {
         match self.request_keyed(key, &vec2(b"PERSIST", key))? {
             Reply::Int(1) => Ok(true),
@@ -228,6 +286,10 @@ impl ClusterClient {
     }
 
     /// `PTTL key`. ms remaining, -2 no key, -1 no TTL.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`].
     pub fn ttl_ms(&mut self, key: &[u8]) -> KevyResult<i64> {
         match self.request_keyed(key, &vec2(b"PTTL", key))? {
             Reply::Int(n) => Ok(n),
@@ -238,6 +300,11 @@ impl ClusterClient {
 
     /// `DEL key [key ...]` — routed per key (each to its owner) and summed, so
     /// keys spanning shards work without a same-slot constraint.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`], for the first key whose request fails;
+    /// the keys before it were already sent.
     pub fn del(&mut self, keys: &[&[u8]]) -> KevyResult<usize> {
         let mut removed = 0;
         for k in keys {
@@ -252,6 +319,11 @@ impl ClusterClient {
 
     /// `EXISTS key [key ...]` — routed per key and summed (a repeated key
     /// counts each time, matching Redis).
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`], for the first key whose request fails;
+    /// the keys before it were already sent.
     pub fn exists(&mut self, keys: &[&[u8]]) -> KevyResult<usize> {
         let mut count = 0;
         for k in keys {
@@ -267,6 +339,10 @@ impl ClusterClient {
     /// `DBSIZE` — the cluster-wide total. kevy answers DBSIZE by fanning out
     /// across shards internally, so a single shard already
     /// reports the whole-cluster count; no client-side summing.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`].
     pub fn dbsize(&mut self) -> KevyResult<usize> {
         match self.request_unkeyed(&[b"DBSIZE".to_vec()])? {
             Reply::Int(n) if n >= 0 => Ok(n as usize),
@@ -277,6 +353,10 @@ impl ClusterClient {
 
     /// `FLUSHALL` — clears every shard. kevy fans FLUSHALL out internally,
     /// so one call wipes the whole cluster.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`ClusterClient`].
     pub fn flushall(&mut self) -> KevyResult<()> {
         match self.request_unkeyed(&[b"FLUSHALL".to_vec()])? {
             Reply::Simple(s) if s == b"OK" => Ok(()),
@@ -360,69 +440,5 @@ fn as_str(r: &Reply) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A 4-shard even split mirroring the server's contiguous slot ranges,
-    /// encoded as a `CLUSTER SLOTS` reply, then parsed + routed.
-    fn four_shard_reply() -> Reply {
-        // 16384 / 4 = 4096 slots each.
-        let row = |start: i64, end: i64, port: i64| {
-            Reply::Array(vec![
-                Reply::Int(start),
-                Reply::Int(end),
-                Reply::Array(vec![
-                    Reply::Bulk(b"127.0.0.1".to_vec()),
-                    Reply::Int(port),
-                    Reply::Bulk(b"nodeid".to_vec()),
-                    Reply::Array(vec![]),
-                ]),
-            ])
-        };
-        Reply::Array(vec![
-            row(0, 4095, 7001),
-            row(4096, 8191, 7002),
-            row(8192, 12287, 7003),
-            row(12288, 16383, 7004),
-        ])
-    }
-
-    #[test]
-    fn parse_and_build_4_shard_topology() {
-        let ranges = parse_cluster_slots(four_shard_reply()).unwrap();
-        assert_eq!(ranges.len(), 4);
-        let (nodes, slot_to_shard) = build_topology(&ranges).unwrap();
-        assert_eq!(nodes.len(), 4);
-        assert_eq!(nodes[0], ("127.0.0.1".to_string(), 7001));
-        assert_eq!(nodes[3], ("127.0.0.1".to_string(), 7004));
-        // Every slot maps to the advertised shard.
-        assert_eq!(slot_to_shard[0], 0);
-        assert_eq!(slot_to_shard[4095], 0);
-        assert_eq!(slot_to_shard[4096], 1);
-        assert_eq!(slot_to_shard[8192], 2);
-        assert_eq!(slot_to_shard[16383], 3);
-    }
-
-    #[test]
-    fn keys_route_to_their_slot_owner() {
-        let ranges = parse_cluster_slots(four_shard_reply()).unwrap();
-        let (_, slot_to_shard) = build_topology(&ranges).unwrap();
-        // A key's shard = its CRC16 slot's owner — the same mapping the server
-        // enforces, so `-MOVED` never fires.
-        for k in ["k0", "k1", "user:42", "rate:10.0.0.1", "gl:abc"] {
-            let slot = key_hash_slot(k.as_bytes()) as usize;
-            let shard = slot_to_shard[slot] as usize;
-            // Sanity: slot's owner is the contiguous-range shard.
-            assert_eq!(shard, slot / 4096, "key {k} slot {slot}");
-        }
-    }
-
-    #[test]
-    fn rejects_empty_and_malformed() {
-        assert!(parse_cluster_slots(Reply::Int(1)).is_err());
-        assert!(build_topology(&[]).is_err());
-        assert!(
-            parse_cluster_slots(Reply::Array(vec![Reply::Array(vec![Reply::Int(0)])])).is_err()
-        );
-    }
-}
+#[path = "cluster_tests.rs"]
+mod tests;

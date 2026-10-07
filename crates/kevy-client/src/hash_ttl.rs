@@ -19,6 +19,12 @@ impl Connection {
     /// per-field TTLs, **whole-second** precision (`ttl` is truncated
     /// to seconds on both backends, matching the verb; use
     /// [`Self::hpexpire`] for milliseconds). One code per field.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] when `fields` is empty, and
+    /// otherwise the errors listed on [`Connection`] for a write; a key of
+    /// another type is a wrong-type error.
     pub fn hexpire(
         &mut self,
         key: &[u8],
@@ -39,6 +45,10 @@ impl Connection {
 
     /// `HPEXPIRE key milliseconds [NX|XX|GT|LT] FIELDS n field…` —
     /// millisecond-precision variant of [`Self::hexpire`].
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::hexpire`].
     pub fn hpexpire(
         &mut self,
         key: &[u8],
@@ -59,6 +69,10 @@ impl Connection {
 
     /// `HPERSIST key FIELDS n field…` — clear per-field TTLs. Codes:
     /// `-2` missing, `-1` had no TTL, `1` cleared.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::hexpire`].
     pub fn hpersist(&mut self, key: &[u8], fields: &[&[u8]]) -> KevyResult<Vec<HExpireCode>> {
         check_fields(fields)?;
         match self {
@@ -74,6 +88,12 @@ impl Connection {
     /// (`-2` key/field missing, `-1` no TTL).
     ///
     /// [`Self::hpttl`] is the millisecond form.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] when `fields` is empty, and
+    /// otherwise the errors listed on [`Connection`]; a key of another type is
+    /// a wrong-type error.
     pub fn httl(&mut self, key: &[u8], fields: &[&[u8]]) -> KevyResult<Vec<i64>> {
         check_fields(fields)?;
         match self {
@@ -84,6 +104,10 @@ impl Connection {
 
     /// `HPTTL key FIELDS n field…` — remaining TTL per field in
     /// **milliseconds** (`-2` key/field missing, `-1` no TTL).
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::httl`].
     pub fn hpttl(&mut self, key: &[u8], fields: &[&[u8]]) -> KevyResult<Vec<i64>> {
         check_fields(fields)?;
         match self {

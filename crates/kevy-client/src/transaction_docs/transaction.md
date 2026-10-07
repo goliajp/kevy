@@ -31,3 +31,10 @@ assert_eq!(conn.get(b"balance")?, Some(b"70".to_vec()));
 # std::fs::remove_dir_all(&dir)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+# Errors
+
+Every call that talks to the server returns [`KevyError::Io`] when the
+connection fails or closes or the reply is not valid RESP, and
+[`KevyError::Protocol`] carrying the server's error text, or naming a reply
+other than the expected `+OK`, `+QUEUED` or array.

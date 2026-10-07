@@ -32,3 +32,21 @@ for url in ["mem://".to_string(), format!("kevy://127.0.0.1:{port}")] {
 # std::fs::remove_dir_all(&dir)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+# Errors
+
+Every command method returns a [`KevyResult`]. The **read errors**: on a
+server, [`KevyError::Io`] when the connection fails or closes before the
+whole reply arrives, or the reply is not valid RESP, and
+[`KevyError::Protocol`] carrying the server's error text (such as
+`WRONGTYPE ...`) or naming a reply of a kind the command does not answer
+with; on an embedded store, the error of the matching
+[`kevy_embedded::Store`] call, as [`KevyError::Store`] for a refusal such as
+[`StoreError::WrongType`]. The **write errors** are the read errors plus, on
+an embedded store, [`KevyError::Closed`] after it has shut down,
+[`KevyError::ReadOnly`] on a replica, and [`KevyError::Io`] when its
+persistence log cannot be written. A wrong-type error is
+`KevyError::Protocol` with the server's `WRONGTYPE` text on a server and
+`KevyError::Store(StoreError::WrongType)` on an embedded store. A command
+only a server can run returns [`KevyError::Unsupported`] on an embedded
+store.

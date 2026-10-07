@@ -79,6 +79,13 @@ impl Connection {
     /// server errors to [`crate::KevyError::Protocol`].
     /// An empty batch returns `Ok(vec![])`
     /// without touching the wire.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::Unsupported`] on the embedded backend,
+    /// [`KevyError::InvalidInput`] when a queued command has an empty argv, and
+    /// [`KevyError::Io`] when the batch cannot be written or a reply cannot be
+    /// read. A command the server refuses is a [`Reply::Error`] entry instead.
     pub fn pipeline(&mut self, build: impl FnOnce(&mut PipelineBuf)) -> KevyResult<Vec<Reply>> {
         let client = self.remote("pipeline")?;
         let mut p = PipelineBuf::default();

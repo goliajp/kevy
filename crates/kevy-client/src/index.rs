@@ -124,6 +124,10 @@ impl Connection {
     /// `IDX.CREATE name ON PREFIX prefix FIELD field TYPE ty KIND range`
     /// — declare a plain range index (the common case: range + EQ
     /// queries over one hash field under a key prefix).
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::idx_create_raw`].
     pub fn idx_create_range(
         &mut self,
         name: &[u8],
@@ -149,6 +153,12 @@ impl Connection {
     /// `IDX.CREATE <args…>` — raw passthrough; `args` is everything
     /// after the verb (see docs/verb-reference.md for the full
     /// grammar: MAXMEM, DIM/DISTANCE/M/EF for ANN, GROUPBY for agg…).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::Unsupported`] on the embedded backend, and the
+    /// errors listed on [`Connection`]; the server's refusal (a name already
+    /// declared, a bad option) is a `Protocol` error with its text.
     pub fn idx_create_raw(&mut self, args: &[&[u8]]) -> KevyResult<()> {
         match self.remote("IDX.CREATE")?.request(&raw_argv(b"IDX.CREATE", args))? {
             Reply::Simple(s) if s == b"OK" => Ok(()),
@@ -158,6 +168,11 @@ impl Connection {
     }
 
     /// `IDX.DROP name` — returns whether the index existed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::Unsupported`] on the embedded backend, and the
+    /// errors listed on [`Connection`].
     pub fn idx_drop(&mut self, name: &[u8]) -> KevyResult<bool> {
         match self.remote("IDX.DROP")?.request_borrowed(&[b"IDX.DROP", name])? {
             Reply::Int(1) => Ok(true),
@@ -168,6 +183,12 @@ impl Connection {
     }
 
     /// `IDX.LIST` — declared indexes with build state and stats.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::Unsupported`] on the embedded backend, and the
+    /// errors listed on [`Connection`], including a `Protocol` error when an
+    /// `entries` or `bytes` value does not parse.
     pub fn idx_list(&mut self) -> KevyResult<Vec<IdxInfo>> {
         match self.remote("IDX.LIST")?.request_borrowed(&[b"IDX.LIST"])? {
             Reply::Array(items) => items.into_iter().map(parse_info).collect(),
@@ -180,6 +201,11 @@ impl Connection {
     /// of `(key, value)` hits in `(value, key)` order. `min`/`max` are
     /// the wire string forms (e.g. `b"18"`), coerced server-side per
     /// the index's declared type. Resume with [`IdxPage::cursor`].
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::idx_query_raw`], and a `Protocol` error when the
+    /// reply is not a `[cursor, rows]` page.
     pub fn idx_query_range(
         &mut self,
         name: &[u8],
@@ -198,6 +224,10 @@ impl Connection {
     }
 
     /// `IDX.QUERY name EQ value [LIMIT n]` — point-lookup page.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::idx_query_range`].
     pub fn idx_query_eq(&mut self, name: &[u8], value: &[u8], limit: usize) -> KevyResult<IdxPage> {
         let lim = limit.to_string();
         parse_page(self.idx_query_raw(&[name, b"EQ", value, b"LIMIT", lim.as_bytes()])?)
@@ -205,6 +235,11 @@ impl Connection {
 
     /// `IDX.QUERY name MATCH text [LIMIT n]` — BM25-ranked full-text
     /// hits as `(key, score)`, best first (needs a `KIND text` index).
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::idx_query_raw`], and a `Protocol` error when a row
+    /// is not `[key, score]` with a score that parses as a float.
     pub fn idx_query_match(
         &mut self,
         name: &[u8],
@@ -219,6 +254,10 @@ impl Connection {
     /// `(key, distance)`, closest first (needs a `KIND ann` index).
     /// `vector` is encoded as the f32 little-endian blob the index
     /// stores.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::idx_query_match`].
     pub fn idx_query_knn(
         &mut self,
         name: &[u8],
@@ -234,6 +273,12 @@ impl Connection {
     /// [`Reply`]; `args` is everything after the verb. The escape
     /// hatch for COMPOSE / HYBRID / GROUPS / FIELDS hydration and any
     /// future query shape.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::Unsupported`] on the embedded backend, the I/O
+    /// error of the connection, and a `Protocol` error carrying the server's
+    /// text when it refuses the query (an unknown index, a bad clause).
     pub fn idx_query_raw(&mut self, args: &[&[u8]]) -> KevyResult<Reply> {
         match self.remote("IDX.QUERY")?.request(&raw_argv(b"IDX.QUERY", args))? {
             Reply::Error(e) => Err(KevyError::Protocol(string(e))),

@@ -17,6 +17,10 @@ impl Connection {
     /// `ZINTERSTORE dest numkeys key…` — store the intersection of the
     /// given sorted sets into `dest` (unweighted, `AGGREGATE SUM`).
     /// Returns the destination's cardinality.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::zinterstore_with`].
     pub fn zinterstore(&mut self, dest: &[u8], keys: &[&[u8]]) -> KevyResult<usize> {
         self.zinterstore_with(dest, keys, None, ZAggregate::Sum)
     }
@@ -24,6 +28,14 @@ impl Connection {
     /// `ZINTERSTORE dest numkeys key… [WEIGHTS w…] [AGGREGATE SUM|MIN|MAX]`
     /// — full option face. `weights`, when given, must have one entry
     /// per key (the backend rejects a mismatch).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] when `keys` is empty, and otherwise
+    /// the errors listed on [`Connection`] for a write; a source of another
+    /// type is a wrong-type error. Remote, a `weights` length other than
+    /// `keys.len()` is a syntax `Protocol` error; embedded, missing weights
+    /// count as 1 and extra ones are ignored.
     pub fn zinterstore_with(
         &mut self,
         dest: &[u8],
@@ -41,12 +53,20 @@ impl Connection {
     /// `ZUNIONSTORE dest numkeys key…` — store the union of the given
     /// sorted sets into `dest` (unweighted, `AGGREGATE SUM`). Returns
     /// the destination's cardinality.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::zunionstore_with`].
     pub fn zunionstore(&mut self, dest: &[u8], keys: &[&[u8]]) -> KevyResult<usize> {
         self.zunionstore_with(dest, keys, None, ZAggregate::Sum)
     }
 
     /// `ZUNIONSTORE dest numkeys key… [WEIGHTS w…] [AGGREGATE SUM|MIN|MAX]`
     /// — full option face, as in [`Self::zinterstore_with`].
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::zinterstore_with`].
     pub fn zunionstore_with(
         &mut self,
         dest: &[u8],
@@ -64,6 +84,12 @@ impl Connection {
     /// `ZINTERCARD numkeys key… [LIMIT n]` — cardinality of the
     /// intersection without materialising it. `limit = None` counts
     /// everything; `Some(n)` short-circuits at `n`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] when `keys` is empty, and otherwise
+    /// the errors listed on [`Connection`]; a source of another type is a
+    /// wrong-type error.
     pub fn zintercard(&mut self, keys: &[&[u8]], limit: Option<usize>) -> KevyResult<usize> {
         check_keys(keys)?;
         match self {

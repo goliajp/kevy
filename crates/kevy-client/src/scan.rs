@@ -15,6 +15,11 @@ use crate::{Connection, array_to_bulks, string, unexpected};
 impl Connection {
     /// `KEYS pattern` — every key matching `pattern` (glob: `*`, `?`,
     /// `[abc]`). Use sparingly: O(N) over the whole keyspace.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Connection`] (remote only; the embedded backend
+    /// always answers).
     pub fn keys(&mut self, pattern: &[u8]) -> KevyResult<Vec<Vec<u8>>> {
         match self {
             Self::Embedded(s) => Ok(s.with(|inner| inner.collect_keys(Some(pattern), None))),
@@ -33,6 +38,12 @@ impl Connection {
     /// On the embedded backend the iteration always finishes in one
     /// call — `next_cursor` is `0` and `batch` holds every matching key;
     /// `count` is a hint, as on the server, and is not a limit there.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Connection`] (remote only; the embedded backend
+    /// always answers), including a `Protocol` error for a cursor that is not
+    /// a number.
     pub fn scan(
         &mut self,
         cursor: u64,
@@ -68,6 +79,11 @@ impl Connection {
     /// `RANDOMKEY` — sample one key, or `None` if the keyspace is empty.
     ///
     /// Both backends draw a random key.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Connection`] (remote only; the embedded backend
+    /// always answers).
     pub fn randomkey(&mut self) -> KevyResult<Option<Vec<u8>>> {
         match self {
             Self::Embedded(s) => Ok(s.randomkey()),

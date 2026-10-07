@@ -32,3 +32,10 @@ replies.expect_empty()?;
 # std::fs::remove_dir_all(&dir)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+# Errors
+
+Each extractor consumes one reply and returns [`KevyError::Protocol`] when
+none is left, or when the reply is not the kind it expects; a queued
+command's own error reply is such a mismatch, and its text is in the
+message. The cursor advances either way.

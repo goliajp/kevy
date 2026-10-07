@@ -37,3 +37,13 @@ assert_eq!(kevy_hash::key_hash_slot(b"b"), 3300);
 assert_eq!(c.get(b"b")?, Some(b"from-a".to_vec()));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+# Errors
+
+Each command goes to the shard that owns its key; keyless commands go to
+the first shard. A transport failure on that connection is
+[`KevyError::Io`]. A server error reply is [`KevyError::Protocol`] carrying
+the server's text: `WRONGTYPE ...` when the key holds another type, and
+`MOVED ...` when the slot moved after connect or a multi-key command names
+keys in different slots. A reply of a shape the method does not expect is
+[`KevyError::Protocol`] naming that shape.
