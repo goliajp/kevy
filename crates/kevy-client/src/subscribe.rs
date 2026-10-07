@@ -73,8 +73,8 @@ enum Inner {
     Embedded { subscription: Subscription, timeout: Option<Duration> },
 }
 
-// The pubsub frame vocabulary is canonical in `kevy_resp_client`,
-// shared with the async client — one enum, no per-crate mirrors.
+// the pubsub frame vocabulary is defined in `kevy_resp` and shared with
+// the async client
 pub use kevy_resp_client::PubsubEvent;
 
 impl Subscriber {
@@ -237,7 +237,8 @@ impl Subscriber {
     /// `PUBLISH` deliveries arrive as push frames (`>N\r\n…`) instead
     /// of the legacy RESP2 array shape (`*N\r\n…`); [`Self::recv`]
     /// accepts both transparently, so existing code keeps working with
-    /// no other changes.
+    /// no other changes. Returns `Subscribe { channel: b"HELLO", count: 3 }`
+    /// as a marker that the switch happened; it is not a subscription.
     ///
     /// Remote-only: the embedded backend has no proto negotiation
     /// concept (frames go through the in-process bus typed). Calling
@@ -245,8 +246,8 @@ impl Subscriber {
     /// [`KevyError::Unsupported`].
     ///
     /// Must be called BEFORE any [`Self::subscribe`] /
-    /// [`Self::psubscribe`] — Redis requires `HELLO` be the first
-    /// command on a connection that uses it.
+    /// [`Self::psubscribe`]: once subscribed, a RESP2 connection accepts
+    /// only (P)(UN)SUBSCRIBE, PING, QUIT and RESET.
     pub fn hello3(&mut self) -> KevyResult<PubsubEvent> {
         match &mut self.inner {
             Inner::Embedded { .. } => Err(KevyError::Unsupported(
@@ -258,7 +259,7 @@ impl Subscriber {
                 encode_command(&mut frame, &[b"HELLO".to_vec(), b"3".to_vec()]);
                 stream.write_all(&frame)?;
                 // The HELLO 3 ack itself comes back as a RESP3 Map
-                // (`%7\r\n…`). parse_reply accepts it (P1); we drain
+                // (`%7\r\n…`). parse_reply accepts it; we drain
                 // and discard since the proto switch is the actual
                 // semantic — the body's just server metadata.
                 let mut chunk = [0u8; 4096];
@@ -369,14 +370,7 @@ fn classify_hello3_reply(reply: Reply) -> KevyResult<PubsubEvent> {
 }
 
 // `send_to` / `recv_remote` / `classify` and the
-// per-field reply unwrap helpers live in [`crate::subscribe_io`] —
-// split out so this file stays under the 500-LOC house rule.
-
-// ─────────────────────────────────────────────────────────────────────────
-// Remote host:port extraction. Reuses the same authority parsing logic
-// kevy-resp-client::from_url applies, but only needs host+port (pub/sub
-// is global, not db-scoped — any /N path segment is ignored).
-// ─────────────────────────────────────────────────────────────────────────
+// per-field reply unwrap helpers live in [`crate::subscribe_io`]
 
 /// kevy has no AUTH: a `user:pass@` in the host part is refused before
 /// connecting. Only the host part is looked at, since a `kevys://` key

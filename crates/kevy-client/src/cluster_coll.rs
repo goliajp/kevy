@@ -1,6 +1,6 @@
 //! [`ClusterClient`] collection commands (hash / list / set / sorted set).
 //! Every collection command is single-key, so each routes to its key's owner
-//! shard — split out of `cluster.rs` for the 500-LOC house rule. The multi-key
+//! shard. The multi-key
 //! set-combine ops (SINTER/SUNION/SDIFF) route by their first key: like Redis
 //! Cluster, they require all keys in one slot (use a `{hashtag}`), else the
 //! server answers `-MOVED`.

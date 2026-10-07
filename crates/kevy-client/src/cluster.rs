@@ -1,7 +1,6 @@
 //! Cluster-aware client: one connection per shard, routing each key to its
 //! owner shard by CRC16 slot — so no command pays the server-side cross-shard
-//! forwarding hop (the low-load tail / high-load throughput cost measured on
-//! the kevy-server role). The topology is discovered once at connect via
+//! forwarding hop. The topology is discovered once at connect via
 //! `CLUSTER SLOTS`, which advertises each shard's slot range + address, so the
 //! client routes against the server's *actual* partition (no need to replicate
 //! its `slot → shard` arithmetic).
@@ -124,7 +123,7 @@ impl ClusterClient {
     }
 }
 
-// ───────────── command surface (routed) ─────────────
+// command surface (routed)
 //
 // One connection per shard, so each single-key command goes straight to its
 // owner — no `-MOVED`, no server forwarding hop. Multi-key DEL/EXISTS route
@@ -266,7 +265,7 @@ impl ClusterClient {
     }
 
     /// `DBSIZE` — the cluster-wide total. kevy answers DBSIZE by fanning out
-    /// across shards internally (`Route::Dbsize`), so a single shard already
+    /// across shards internally, so a single shard already
     /// reports the whole-cluster count; no client-side summing.
     pub fn dbsize(&mut self) -> KevyResult<usize> {
         match self.request_unkeyed(&[b"DBSIZE".to_vec()])? {
@@ -276,8 +275,8 @@ impl ClusterClient {
         }
     }
 
-    /// `FLUSHALL` — clears every shard. kevy fans FLUSHALL out internally
-    /// (`Route::Flush`), so one call wipes the whole cluster.
+    /// `FLUSHALL` — clears every shard. kevy fans FLUSHALL out internally,
+    /// so one call wipes the whole cluster.
     pub fn flushall(&mut self) -> KevyResult<()> {
         match self.request_unkeyed(&[b"FLUSHALL".to_vec()])? {
             Reply::Simple(s) if s == b"OK" => Ok(()),

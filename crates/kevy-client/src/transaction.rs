@@ -10,10 +10,10 @@
 //!
 //! Embedded mode rejects [`Connection::multi`] / [`Connection::watch`]
 //! / [`Connection::unwatch`] with [`KevyError::Unsupported`]:
-//! kevy-embedded has no MULTI dispatcher, and single-Connection embed
-//! access is already sequential (the inner mutex serialises every op),
-//! so the locking guarantee transactions add doesn't exist as a
-//! separate concept. Call methods directly instead.
+//! kevy-embedded has no MULTI dispatcher, so multi-command atomicity is
+//! not available through an embedded `Connection` (a named `mem://` or
+//! `file://` store can be shared by several Connections, whose commands
+//! interleave). Use kevy-embedded's `Store::atomic` for that.
 //!
 //! ```
 //! use kevy_client::Connection;
@@ -95,7 +95,7 @@ impl Connection {
     /// (EXEC returns Nil) if any watched key was modified between
     /// this call and EXEC. Remote-only.
     ///
-    /// Per RESP spec, WATCH must be sent **before** MULTI. Repeated
+    /// Redis requires WATCH to come **before** MULTI. Repeated
     /// `watch` calls accumulate — the abort triggers on any of the
     /// watched keys changing.
     pub fn watch(&mut self, keys: &[&[u8]]) -> KevyResult<()> {
@@ -151,8 +151,8 @@ impl Transaction<'_> {
     /// Consumes the transaction handle.
     ///
     /// When a `WATCH` violation aborts the transaction the server
-    /// returns Nil; this method collapses that into an empty `Vec`
-    /// (legacy behaviour, retained for compat). For new code, prefer
+    /// returns Nil; this method collapses that into an empty `Vec`.
+    /// Prefer
     /// [`exec_watched`](Self::exec_watched), which distinguishes
     /// "aborted by WATCH" (returns `None`) from "successful empty
     /// transaction" (returns `Some(vec![])`).
@@ -223,14 +223,12 @@ impl Transaction<'_> {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────
 // Typed builders. Each mirrors the same-named Connection method's
 // argument shape; on EXEC the matching index in the returned Vec carries
 // the raw `Reply` (use `exec_typed` for cursor-based typed decode).
 //
 // All builders return `&mut Self` so they can chain:
 //     txn.set(k, v)?.incr(c)?.del(&[k2])?;
-// ─────────────────────────────────────────────────────────────────────────
 
 impl Transaction<'_> {
     /// Queue `SET key value`.
@@ -335,10 +333,8 @@ impl Drop for Transaction<'_> {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-// Typed EXEC reply cursor. Sits between the existing raw
-// `Vec<Reply>` API and the maximalist typestate-tuple alternative —
-// callers consume queued replies in order via per-typed extractors:
+// Typed EXEC reply cursor: callers consume queued replies in order via
+// per-typed extractors:
 //
 //     let mut r = txn.exec_typed()?;
 //     let counter: i64       = r.next_int()?;        // INCR
@@ -351,7 +347,6 @@ impl Drop for Transaction<'_> {
 // also exposes `raw()` as an escape hatch for verbs the typed helpers
 // don't cover (HGETALL → array of bulks; ZRANGE WITHSCORES → mixed
 // pairs; etc.).
-// ─────────────────────────────────────────────────────────────────────────
 
 /// Typed cursor over the per-queued-command replies of a successful
 /// `EXEC`. Produced by [`Transaction::exec_typed`] /

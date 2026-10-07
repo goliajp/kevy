@@ -1,10 +1,6 @@
 //! Connection methods for the four collection-typed Redis data types:
 //! hash, list, set, sorted set. Plus the small `LPUSH`/`SADD`-style
 //! request builders shared between them.
-//!
-//! Lives in its own module so `lib.rs` stays focused on the `Connection`
-//! enum + open + the generic + string ops. Behaviour and API are
-//! unchanged from the original single-file layout.
 
 use crate::{KevyError, KevyResult};
 
@@ -359,10 +355,8 @@ impl Connection {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────
 // Shared request builders. Both backends accept a slice of byte-slices,
 // but the RESP path needs to splat them into a single argv vector.
-// ─────────────────────────────────────────────────────────────────────────
 
 pub(crate) fn list_push(
     c: &mut RespClient,

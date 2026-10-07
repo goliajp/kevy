@@ -27,6 +27,7 @@
 //! - `kevy://host[:port][/db]`      — TCP RESP, kevy-native scheme
 //! - `redis://host[:port][/db]`     — TCP RESP, standard Redis URL (alias)
 //! - `tcp://host[:port]`            — TCP RESP, raw (no SELECT round-trip)
+//! - `kevys://host[:port][/db]?server_key=<hex>` — kevy's encrypted port
 //!
 //! Auth (`redis://user:pass@…`) and TLS (`rediss://`) are rejected up front
 //! — kevy ships without either. The crate covers the full string/hash/list/
@@ -35,9 +36,7 @@
 //! normal commands, so it needs its own socket and lives outside the
 //! `Connection` enum. `mem://<name>` / `file:///path` route through a
 //! process-local registry so the publisher and consumer can find each
-//! other when both opens use the same URL. The trait-vs-enum design
-//! decision is enum for now (closed two-backend universe); see ROADMAP
-//! for the trait extension path.
+//! other when both opens use the same URL.
 //!
 //! Beyond that base the wrap surface tracks the full server op surface:
 //! blocking pops (`blpop`/`brpop`/`bzpopmin`/`bzpopmax`), hash field-TTL
@@ -438,8 +437,7 @@ impl Connection {
     /// The embedded backend has a real in-process pub/sub
     /// bus: when a [`Subscriber`] is open against the same `mem://<name>`
     /// or `file:///path` URL, this delivers there and returns the actual
-    /// receiver count. Anonymous `mem://` keeps the old "no subscribers,
-    /// returns 0" behaviour (the URL is its own bus, by design).
+    /// receiver count. Anonymous `mem://` has no bus and returns 0.
     ///
     /// The pub/sub *consumer* side lives in [`Subscriber`]. On the remote
     /// backend a subscribed TCP connection cannot send normal commands

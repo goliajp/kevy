@@ -1,5 +1,4 @@
-//! Wire-level helpers for [`crate::subscribe::Subscriber`] — extracted
-//! to keep `subscribe.rs` under the 500-LOC house rule.
+//! Wire-level helpers for [`crate::subscribe::Subscriber`].
 //!
 //! Pure stateless functions: framing a command onto a `TcpStream`,
 //! pulling the next pub/sub frame, and shaping a [`Reply`] (RESP2
@@ -30,26 +29,15 @@ pub(crate) fn send_to(stream: &mut ClientStream, verb: &[u8], args: &[&[u8]]) ->
     Ok(stream.write_all(&frame)?)
 }
 
-/// Pull the next pub/sub frame from `stream`, parsing into a
-/// [`PubsubEvent`]. Loops over read+parse until one complete reply is
-/// in `buf`; a malformed frame returns [`KevyError::Protocol`], a
-/// 0-length read returns [`KevyError::Closed`]. Trailing partial
-/// frames stay in `buf` for the next call.
 /// Read until `n` acks of `kind` have arrived, queueing everything else in
-/// arrival order.
-///
-/// `subscribe()` used to write SUBSCRIBE and return, handing back a
-/// subscriber that was not yet subscribed. Anyone publishing straight
-/// after was racing the registration, and a lost message parks a blocking
-/// `recv_message()` forever. Three independent tests raced exactly that
-/// way in one day, including a CI job that hung for 3h46m.
+/// arrival order, so a subscriber is subscribed when `subscribe()` returns
+/// and a message published right after it is not lost.
 ///
 /// Everything read while waiting is QUEUED, not consumed: a message for an
 /// already-subscribed channel can legitimately arrive before the ack for a
 /// new one, and dropping it would trade a race for a lost message. The
 /// acks themselves still reach `recv`, so the observable event stream is
-/// unchanged — `subscribe` simply now costs the round trip it always
-/// implied.
+/// the server's.
 pub(crate) fn await_acks(
     stream: &mut ClientStream,
     buf: &mut ReplyReadBuf,
@@ -73,6 +61,11 @@ pub(crate) fn await_acks(
     Ok(())
 }
 
+/// Pull the next pub/sub frame from `stream`, parsing into a
+/// [`PubsubEvent`]. Loops over read+parse until one complete reply is
+/// in `buf`; a malformed frame returns [`KevyError::Protocol`], a
+/// 0-length read returns [`KevyError::Closed`]. Trailing partial
+/// frames stay in `buf` for the next call.
 pub(crate) fn recv_remote(
     stream: &mut ClientStream,
     buf: &mut ReplyReadBuf,
@@ -80,12 +73,9 @@ pub(crate) fn recv_remote(
     let mut chunk = [0u8; 8192];
     loop {
         match buf.parse_next() {
-            // The frame classifier is canonical in `kevy_resp_client`,
-            // shared with the async client — no per-crate copy. A
-            // classify failure is a protocol-shape error (bad frame /
-            // unknown kind), so its `io::Error` message surfaces as
-            // `KevyError::Protocol`, matching the malformed-parse arm
-            // below and the pre-refactor local classifier's contract.
+            // a classify failure is a protocol-shape error (bad frame,
+            // unknown kind), surfaced as `KevyError::Protocol` like the
+            // malformed-parse arm below
             Ok(Some(reply)) => {
                 return PubsubEvent::try_from(reply)
                     .map_err(|e| KevyError::Protocol(e.to_string()));
