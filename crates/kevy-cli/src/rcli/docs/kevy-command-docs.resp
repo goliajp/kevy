@@ -6209,7 +6209,7 @@ Return the number of indices holding a value.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6241,7 +6241,7 @@ Clear values at indices; the key goes with its last value.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6273,7 +6273,7 @@ Clear every value in one or more inclusive index ranges.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6305,7 +6305,7 @@ Return the value at an index.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6337,7 +6337,7 @@ Return every index of a range, nil where empty, descending when start > end.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6369,7 +6369,7 @@ Return the indices in a range whose values match EXACT, MATCH, GLOB or RE predic
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6401,7 +6401,7 @@ Return the array's counts and layout.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6433,7 +6433,7 @@ Write values at the cursor and move it past them.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6465,7 +6465,7 @@ Return the values at the last count positions before the cursor.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6497,7 +6497,7 @@ Return the highest index holding a value, plus one.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6529,7 +6529,7 @@ Return the values at several indices.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6561,7 +6561,7 @@ Set several index and value pairs.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6593,7 +6593,7 @@ Return the index the next ARINSERT writes.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6625,7 +6625,7 @@ Sum, minimum, maximum, bitwise fold or count of the values in a range.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6657,7 +6657,7 @@ Keep the array a ring of a size and write values at the cursor, wrapping it.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6689,7 +6689,7 @@ Return the index and value pairs present in a range.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6721,7 +6721,7 @@ Move the cursor of an existing array.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
@@ -6753,7 +6753,7 @@ Write values at consecutive indices from a start.
 $5
 since
 $5
-8.8.0
+7.6.0
 $5
 group
 $5
