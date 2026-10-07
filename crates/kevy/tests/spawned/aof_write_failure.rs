@@ -36,7 +36,9 @@ fn limit_file_size(limit: u64) -> std::io::Result<()> {
         max: u64,
     }
     const RLIMIT_FSIZE: i32 = 1;
-    let lim = Rlimit { cur: limit, max: limit };
+    // the hard limit stays open, so the test can lift the soft one later
+    const NO_LIMIT: u64 = if cfg!(target_os = "linux") { u64::MAX } else { i64::MAX as u64 };
+    let lim = Rlimit { cur: limit, max: NO_LIMIT };
     // SAFETY: `lim` lives on this frame for the call, which only reads it.
     let rc = unsafe { kevy_sys::os::setrlimit(RLIMIT_FSIZE, (&raw const lim).cast()) };
     if rc == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
