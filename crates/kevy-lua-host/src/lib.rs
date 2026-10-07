@@ -114,6 +114,12 @@ thread_local! {
 /// assert_eq!(reply.ok_or("re-entrant eval")?, b":5\r\n");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Panics
+///
+/// Panics if the slot is empty or holds another type right after it was
+/// filled with a `LuaHost<T>`, which cannot happen. A panic inside `build`
+/// or `f` propagates.
 pub fn with_thread_host<T: 'static, R>(
     build: impl FnOnce() -> LuaHost<T>,
     f: impl FnOnce(&mut LuaHost<T>) -> R,
@@ -360,6 +366,12 @@ impl<T: 'static> LuaHost<T> {
     /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
     /// assert!(host.compile(kevy_lua::sha1::sha1(b"return +"), b"return +").is_err());
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The error reply of [`kevy_lua::Bridge::compile`]: a `#!` line Redis
+    /// would refuse, a dialect switched off by `allow_dialects`, or a script
+    /// that does not compile.
     pub fn compile(&mut self, sha1: ScriptSha1, script: &[u8]) -> Result<(), Reply> {
         self.bridge.compile(sha1, script)
     }
