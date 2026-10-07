@@ -130,6 +130,11 @@ impl<V> SparseArray<V> {
     }
 
     /// The highest index holding a value, plus one; 0 when empty.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the last chunk in the directory holds no value, which never
+    /// happens: a chunk is dropped from the directory as soon as it empties.
     #[must_use]
     pub fn len(&self) -> u64 {
         self.dir.last().map_or(0, |c| {
