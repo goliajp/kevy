@@ -41,6 +41,20 @@ pub struct Seg {
 impl Seg {
     /// Open and verify the trailer + footer. Data pages verify lazily
     /// on first touch (a cold segment can be huge; open stays O(footer)).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Io`] when the file cannot be opened or read, and
+    /// [`SegError::Corrupt`] when it is shorter than the trailer, the magic
+    /// number is wrong, the trailer does not locate a footer that ends at the
+    /// trailer, the footer fails its CRC or shape check, or the footer names
+    /// no data pages.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a fixed slice of the 16-byte trailer does not convert to an
+    /// array of its own length, which cannot happen.
+    ///
     /// # Examples
     ///
     /// ```
@@ -117,6 +131,14 @@ impl Seg {
     }
 
     /// The record at `key`, if present.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Io`] when a page cannot be read, and
+    /// [`SegError::Corrupt`] when the data page or an overflow page fails its
+    /// CRC, a cell or the slot count is malformed, or an overflow run ends
+    /// early.
+    ///
     /// # Examples
     ///
     /// ```
@@ -184,6 +206,13 @@ impl Seg {
     /// How many records fall in `lo..=hi` — two fence descents plus at
     /// most two page walks; the pages between are counted whole. The
     /// cross-window COUNT primitive.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Io`] when a page cannot be read, and
+    /// [`SegError::Corrupt`] when a data page fails its CRC or holds a
+    /// malformed cell or slot count.
+    ///
     /// # Examples
     ///
     /// ```

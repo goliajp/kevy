@@ -62,6 +62,11 @@ impl SegBuilder {
     /// Start a segment at `path` (truncating any leftover — a partial
     /// build is garbage by contract; the manifest above this crate is
     /// what makes a segment real).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Io`] when the file at `path` cannot be created.
+    ///
     /// # Examples
     ///
     /// ```
@@ -99,6 +104,14 @@ impl SegBuilder {
     /// Append one record. Keys strictly ascend; equal keys are refused
     /// (a segment is a map, not a multimap — the caller disambiguates
     /// with its own key suffix when it needs duplicates).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Invalid`] when `payload` is 4 GiB or longer or when
+    /// `key` is too large to fit a page in either cell form,
+    /// [`SegError::Unsorted`] when `key` is not strictly greater than the
+    /// previous key, and [`SegError::Io`] when writing a filled page fails.
+    ///
     /// # Examples
     ///
     /// ```
@@ -157,6 +170,13 @@ impl SegBuilder {
     }
 
     /// Seal: flush the open page, write the footer and trailer, fsync.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Invalid`] when no record was pushed, and
+    /// [`SegError::Io`] when writing the last page, the footer or the
+    /// trailer, or syncing the file or its directory, fails.
+    ///
     /// # Examples
     ///
     /// ```
