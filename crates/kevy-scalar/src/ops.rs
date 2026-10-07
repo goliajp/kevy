@@ -9,6 +9,13 @@ use crate::{Scalar, ScalarError};
 
 /// Apply `a <op> b` where `op` is one of `+ - * /`.
 ///
+/// # Errors
+///
+/// Returns [`ScalarError::Domain`] for an integer division by zero, a
+/// result outside the range of its type (bigint, date, timestamp or
+/// interval), an unknown operator, or operand types the operator does not
+/// support.
+///
 /// # Examples
 ///
 /// ```

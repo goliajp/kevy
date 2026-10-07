@@ -6,6 +6,12 @@ use crate::{Scalar, ScalarError};
 
 /// Three-valued `AND`: `false` dominates, otherwise `NULL` if either
 /// side is unknown (PG: `NULL AND false = false`).
+///
+/// # Errors
+///
+/// Returns [`ScalarError::Type`] when either operand is neither a boolean
+/// nor NULL.
+///
 /// # Examples
 ///
 /// ```
@@ -24,6 +30,12 @@ pub fn logic_and(a: &Scalar, b: &Scalar) -> Result<Scalar, ScalarError> {
 }
 
 /// Three-valued `OR`: `true` dominates (PG: `NULL OR true = true`).
+///
+/// # Errors
+///
+/// Returns [`ScalarError::Type`] when either operand is neither a boolean
+/// nor NULL.
+///
 /// # Examples
 ///
 /// ```
@@ -41,6 +53,12 @@ pub fn logic_or(a: &Scalar, b: &Scalar) -> Result<Scalar, ScalarError> {
 }
 
 /// Three-valued `NOT`: `NOT NULL` is `NULL`.
+///
+/// # Errors
+///
+/// Returns [`ScalarError::Type`] when the operand is neither a boolean nor
+/// NULL.
+///
 /// # Examples
 ///
 /// ```
@@ -68,6 +86,14 @@ fn as_bool3(v: &Scalar, func: &'static str, arg: usize) -> Result<Option<bool>, 
 /// NULL propagation. Same-type comparisons only, plus the int↔float
 /// numeric promotion; PG orders `false < true`, text compares bytewise
 /// (C collation — the corpus subset's semantics).
+///
+/// # Errors
+///
+/// Returns [`ScalarError::Type`] when the operands are of types that do
+/// not compare (for example text against an integer), or when `op` is not
+/// one of the comparison operators. Either operand being NULL is not an
+/// error: the answer is NULL.
+///
 /// # Examples
 ///
 /// ```
