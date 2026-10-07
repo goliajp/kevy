@@ -86,13 +86,15 @@ fn reshard<C: Commands>(
         temp.enable_tiering(&scratch(".reshard-merge".into()), budget)?;
     }
     let mut frames: u64 = 0;
+    let mut refusals = crate::replay_refusals::ReplayRefusals::default();
     let sources = merge_sources(dir, prev.n, &StdLayout, &mut temp, |store, args| {
-        crate::shard_run::replay_dispatch(commands, store, &args);
+        crate::shard_run::replay_dispatch(commands, store, &args, &mut refusals);
         frames += 1;
         if frames.is_multiple_of(kevy_persist::REPLAY_DEMOTE_INTERVAL) {
             store.demote_to_watermark();
         }
     })?;
+    refusals.report(&format!("reshard of {}", dir.display()));
 
     let mut stores = target_stores::<C>(target.n, tier_budget, tier_root)?;
     redistribute(&temp, target, &mut stores);

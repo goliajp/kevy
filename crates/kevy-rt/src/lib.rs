@@ -179,6 +179,7 @@ pub mod propagation;
 mod pubsub_frames;
 mod reduce;
 mod repl_trace;
+mod replay_refusals;
 mod replica_inbox;
 mod replication;
 mod replication_apply;

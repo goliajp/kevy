@@ -35,9 +35,11 @@ pub(crate) fn replay_dispatch<C: Commands, A: ArgvView + ?Sized>(
     commands: &C,
     store: &mut kevy_store::Store,
     args: &A,
+    refusals: &mut crate::replay_refusals::ReplayRefusals,
 ) {
     let _replaying = crate::replication_gate::RecordApplyGuard::enter();
-    commands.dispatch(store, args);
+    let reply = commands.dispatch(store, args);
+    refusals.note(args, &reply);
     crate::propagation::discard_override();
 }
 
@@ -110,6 +112,7 @@ impl<C: Commands> Shard<C> {
             // outrun the batch budget while the reactor is not yet up.
             let mut frames: u64 = 0;
             let mut torn: Option<kevy_store::SegRowsError> = None;
+            let mut refusals = crate::replay_refusals::ReplayRefusals::default();
             let apply = |args: kevy_persist::Argv| {
                 if let Some(f) = kevy_persist::segmented_frame(&args) {
                     // The stitch frame re-does a hot-layer eviction; a
@@ -121,7 +124,7 @@ impl<C: Commands> Shard<C> {
                     }
                     return;
                 }
-                replay_dispatch(commands, store, &args);
+                replay_dispatch(commands, store, &args, &mut refusals);
                 frames += 1;
                 if frames.is_multiple_of(kevy_persist::REPLAY_DEMOTE_INTERVAL) {
                     store.demote_to_watermark();
@@ -132,6 +135,7 @@ impl<C: Commands> Shard<C> {
             } else {
                 replay_aof(&aof_path, apply)?
             };
+            refusals.report(&format!("shard {} AOF {}", self.id, aof_path.display()));
             if let Some(e) = torn {
                 return Err(io::Error::other(format!("shard {}: {e}", self.id)));
             }
