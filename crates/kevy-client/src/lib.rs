@@ -40,7 +40,7 @@
 //! for the trait extension path.
 //!
 //! Beyond that base the wrap surface tracks the full server op surface:
-//! blocking pops (`blpop`/`brpop`/`bzpopmin`), hash field-TTL
+//! blocking pops (`blpop`/`brpop`/`bzpopmin`/`bzpopmax`), hash field-TTL
 //! (`hexpire`/`hpexpire`/`hpersist`/`httl`), zset algebra
 //! (`zinterstore`/`zunionstore`/`zintercard` + WEIGHTS/AGGREGATE),
 //! declarative indexes (`idx_*`), the CDC change feed (`feed_*`), and
@@ -311,9 +311,9 @@ impl Connection {
         }
     }
 
-    /// `TYPE key`. Returns the value's type as a Redis-style string (e.g.
-    /// `"string"`, `"hash"`, `"list"`, `"set"`, `"zset"`, or `"none"` if
-    /// the key doesn't exist).
+    /// `TYPE key`. Returns the value's type as a Redis-style string:
+    /// `"string"`, `"hash"`, `"list"`, `"set"`, `"zset"`, `"stream"`,
+    /// `"array"`, or `"none"` if the key doesn't exist.
     ///
     #[doc = include_str!("lib_docs/type_of.md")]
     pub fn type_of(&mut self, key: &[u8]) -> KevyResult<String> {

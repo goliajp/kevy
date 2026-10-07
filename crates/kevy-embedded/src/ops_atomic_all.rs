@@ -377,9 +377,13 @@ impl Store {
     /// see prior writes (full read-modify-write). On closure
     /// return, AOF writes commit with one fsync per shard.
     ///
+    /// It takes the same locks as [`Store::atomic`] on a store with
+    /// more than one shard, and its context can also read indexes
+    /// (`idx_count`, `idx_query`).
+    ///
     /// Cost: blocks every other writer + reader on this Store for
-    /// the closure body. Use when atomic multi-shard semantics are
-    /// required; otherwise prefer the single-shard `atomic`.
+    /// the closure body. Use it for invariants that span shards or
+    /// need an index read.
     pub fn atomic_all_shards<R>(
         &self,
         body: impl FnOnce(&mut AtomicAllShards<'_>) -> KevyResult<R>,

@@ -1,4 +1,4 @@
-//! Embedded blocking pops (`blpop` / `brpop` / `bzpopmin`).
+//! Embedded blocking pops (`blpop` / `brpop` / `bzpopmin` / `bzpopmax`).
 //!
 //! Design:
 //! - One process-wide [`Blocker`] per store: a wake **generation**
@@ -129,6 +129,27 @@ impl Store {
     ) -> KevyResult<Option<ZPopHit>> {
         self.block_on(keys, timeout, |s, k| {
             Ok(s.zpopmin(k, 1)?.into_iter().next().map(|(m, sc)| (k.to_vec(), m, sc)))
+        })
+    }
+
+    /// `BZPOPMAX` — highest-score counterpart of [`Self::bzpopmin`].
+    ///
+    /// ```
+    /// use kevy_embedded::{Config, Store};
+    /// use std::time::Duration;
+    /// let s = Store::open(Config::default())?;
+    /// s.zadd(b"z", &[(1.0, b"lo"), (2.0, b"hi")])?;
+    /// let hit = s.bzpopmax(&[b"z"], Some(Duration::from_secs(1)))?;
+    /// assert_eq!(hit, Some((b"z".to_vec(), b"hi".to_vec(), 2.0)));
+    /// # Ok::<(), kevy_embedded::KevyError>(())
+    /// ```
+    pub fn bzpopmax(
+        &self,
+        keys: &[&[u8]],
+        timeout: Option<Duration>,
+    ) -> KevyResult<Option<ZPopHit>> {
+        self.block_on(keys, timeout, |s, k| {
+            Ok(s.zpopmax(k, 1)?.into_iter().next().map(|(m, sc)| (k.to_vec(), m, sc)))
         })
     }
 

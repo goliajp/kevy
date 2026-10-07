@@ -5,14 +5,11 @@
 //! are a second source of truth that has to be reconciled at boot; an
 //! index is derived by construction and cannot drift.
 //!
-//! **Only the all-shards context gets these, deliberately.** An index
-//! entry lives on the shard of the key it indexes, so "does any row
-//! have this email" is a question about every shard. `atomic()` holds
-//! one shard's lock and can answer only for its own slice — and a
-//! uniqueness check that silently consults 1/N of the keyspace is worse
-//! than no uniqueness check, because it returns "unique" most of the
-//! time. `atomic_all_shards()` already holds every shard's write lock,
-//! so the same read is both complete and consistent there.
+//! **Only the all-shards context gets these.** An index entry lives on
+//! the shard of the key it indexes, so "does any row have this email"
+//! is a question about every shard, and `atomic_all_shards()` holds
+//! every shard's write lock, so the read is both complete and
+//! consistent there.
 //!
 //! **These see the transaction's own writes.** Every read brings the
 //! indexes up to date with the rows written so far, so a closure that

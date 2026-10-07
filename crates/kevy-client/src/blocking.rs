@@ -1,4 +1,4 @@
-//! Blocking pops: `BLPOP` / `BRPOP` / `BZPOPMIN`.
+//! Blocking pops: `BLPOP` / `BRPOP` / `BZPOPMIN` / `BZPOPMAX`.
 //!
 //! Both backends block for real. The embedded store parks the calling
 //! thread on the store's process-wide condvar (kevy-embedded's
@@ -21,7 +21,8 @@ use kevy_resp_client::RespClient;
 
 use crate::{Connection, num_f64, string, unexpected};
 
-/// `(key, member, score)` from [`Connection::bzpopmin`].
+/// `(key, member, score)` from [`Connection::bzpopmin`] and
+/// [`Connection::bzpopmax`].
 ///
 #[doc = include_str!("blocking_docs/zpop_hit.md")]
 pub type ZPopHit = (Vec<u8>, Vec<u8>, f64);
@@ -63,8 +64,7 @@ impl Connection {
     /// `BZPOPMIN key [key ...] timeout` — block until one of the
     /// sorted sets has a member, then pop the lowest-scored one.
     /// Returns `(key, member, score)`; `None` on timeout. Timeout
-    /// semantics as in [`Self::blpop`]. (The server has no `BZPOPMAX`;
-    /// see docs/verb-reference.md.)
+    /// semantics as in [`Self::blpop`].
     pub fn bzpopmin(
         &mut self,
         keys: &[&[u8]],
@@ -74,6 +74,21 @@ impl Connection {
         match self {
             Self::Embedded(s) => s.bzpopmin(keys, timeout),
             Self::Remote(c) => pop_kv_score(blocking_request(c, b"BZPOPMIN", keys, timeout)?),
+        }
+    }
+
+    /// `BZPOPMAX key [key ...] timeout` — [`Self::bzpopmin`] from the
+    /// top: pop the highest-scored member. A server older than 7.6.0
+    /// does not know the verb and the call fails with its error.
+    pub fn bzpopmax(
+        &mut self,
+        keys: &[&[u8]],
+        timeout: Option<Duration>,
+    ) -> KevyResult<Option<ZPopHit>> {
+        check_blocking_args(keys, timeout)?;
+        match self {
+            Self::Embedded(s) => s.bzpopmax(keys, timeout),
+            Self::Remote(c) => pop_kv_score(blocking_request(c, b"BZPOPMAX", keys, timeout)?),
         }
     }
 }
@@ -179,6 +194,16 @@ mod tests {
         let hit = c.bzpopmin(&[&b"z"[..]], Some(Duration::from_secs(1))).unwrap();
         assert_eq!(hit, Some((b"z".to_vec(), b"lo".to_vec(), 1.0)));
         let miss = c.bzpopmin(&[&b"gone"[..]], Some(Duration::from_millis(30))).unwrap();
+        assert_eq!(miss, None);
+    }
+
+    #[test]
+    fn embedded_bzpopmax_pops_highest_score() {
+        let mut c = Connection::connect("mem://").unwrap();
+        c.zadd(b"z", &[(2.0, b"hi".as_ref()), (1.0, b"lo".as_ref())]).unwrap();
+        let hit = c.bzpopmax(&[&b"z"[..]], Some(Duration::from_secs(1))).unwrap();
+        assert_eq!(hit, Some((b"z".to_vec(), b"hi".to_vec(), 2.0)));
+        let miss = c.bzpopmax(&[&b"gone"[..]], Some(Duration::from_millis(30))).unwrap();
         assert_eq!(miss, None);
     }
 

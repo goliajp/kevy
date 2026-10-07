@@ -543,7 +543,8 @@ honor the same timeout contract below.
 |---|---|---|---|
 | `blpop` | `keys: list (≥1), timeout: opt<duration>` | `opt<(key, value)>` | head; `None` = timed out |
 | `brpop` | `keys: list, timeout` | `opt<(key, value)>` | tail |
-| `bzpopmin` | `keys: list, timeout` | `opt<ZPopHit>` = `opt<(key, member, score: f64)>` | lowest-scored member; no `BZPOPMAX` server-side |
+| `bzpopmin` | `keys: list, timeout` | `opt<ZPopHit>` = `opt<(key, member, score: f64)>` | lowest-scored member |
+| `bzpopmax` | `keys: list, timeout` | `opt<ZPopHit>` | highest-scored member (server 7.6.0 or later) |
 
 `timeout = None` waits forever (wire `0`). **`Some(zero)` → `InvalidInput`**
 (ambiguous: wire `0` means forever, so a zero duration cannot mean "poll

@@ -75,6 +75,9 @@ fn blocking_pop_immediate_when_data_present() {
     c.zadd(b"bz", &[(3.0, b"hi".as_ref()), (1.5, b"lo".as_ref())]).unwrap();
     let hit = c.bzpopmin(&[&b"bz"[..]], Some(Duration::from_secs(2))).unwrap();
     assert_eq!(hit, Some((b"bz".to_vec(), b"lo".to_vec(), 1.5)));
+    c.zadd(b"bz", &[(4.0, b"top".as_ref())]).unwrap();
+    let hit = c.bzpopmax(&[&b"bz"[..]], Some(Duration::from_secs(2))).unwrap();
+    assert_eq!(hit, Some((b"bz".to_vec(), b"top".to_vec(), 4.0)));
 }
 
 #[test]

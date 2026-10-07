@@ -75,6 +75,28 @@ impl Store {
         Ok(popped)
     }
 
+    /// `ZPOPMAX key count` — atomically remove + return up to `count`
+    /// members with the highest scores, highest first. Pairs are
+    /// `(member, score)`.
+    ///
+    /// ```
+    /// use kevy_embedded::{Config, Store};
+    /// let s = Store::open(Config::default())?;
+    /// s.zadd(b"z", &[(1.0, b"lo"), (2.0, b"hi")])?;
+    /// assert_eq!(s.zpopmax(b"z", 1)?, vec![(b"hi".to_vec(), 2.0)]);
+    /// # Ok::<(), kevy_embedded::KevyError>(())
+    /// ```
+    pub fn zpopmax(&self, key: &[u8], count: usize) -> KevyResult<Vec<(Vec<u8>, f64)>> {
+        ensure_writable(self)?;
+        let mut g = self.wshard(key);
+        let popped = g.store.zpopmax(key, count).map_err(store_err)?;
+        if !popped.is_empty() {
+            let count_str = format!("{count}");
+            commit_write(&mut g, &[b"ZPOPMAX", key, count_str.as_bytes()])?;
+        }
+        Ok(popped)
+    }
+
     /// `ZREMRANGEBYRANK key start stop` — remove members in
     /// `[start, stop]` rank range (inclusive, Redis-style negative
     /// indexing). Returns count removed.
