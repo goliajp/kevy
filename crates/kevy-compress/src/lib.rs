@@ -277,6 +277,15 @@ pub fn encode_high(dict: &[u8], input: &[u8]) -> Vec<u8> {
 /// Decode one frame produced by [`encode`]. `dict` must be the same
 /// bytes the encoder was given — the tag records whether the frame
 /// depends on it at all.
+///
+/// # Errors
+///
+/// Returns [`DecodeError`] when `frame` is empty, its length prefix is
+/// cut short or malformed, its tag is unknown, a raw frame's payload
+/// length differs from the recorded length, the frame needs a dictionary
+/// and `dict` has no content, or the compressed payload does not decode
+/// to exactly the recorded length.
+///
 /// # Examples
 ///
 /// ```
