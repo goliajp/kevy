@@ -333,13 +333,20 @@ mod tests {
     /// itself.
     #[test]
     fn the_fixed_deviations_stay_fixed() {
-        for name in ["SPOP", "SRANDMEMBER", "RANDOMKEY", "HSCAN", "SSCAN", "ZSCAN"] {
+        for name in ["SPOP", "RANDOMKEY", "HSCAN", "SSCAN", "ZSCAN"] {
             let m = verb_meta(name).expect(name);
             assert_eq!(
                 m.compat, "full",
                 "{name} is fixed (random draws, cursors that page); the old note must not come back"
             );
         }
+        // its one difference is the bound on picks with repeats
+        let srandmember = verb_meta("SRANDMEMBER").expect("SRANDMEMBER");
+        assert!(
+            srandmember.compat.starts_with("differs: a negative count below -1048576 is refused"),
+            "{}",
+            srandmember.compat
+        );
         let zrank = verb_meta("ZRANK").expect("ZRANK");
         assert!(
             zrank.complexity.contains("O(log N)"),

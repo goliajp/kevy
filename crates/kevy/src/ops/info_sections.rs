@@ -170,9 +170,8 @@ pub(super) fn info_persistence(ctx: &Ctx<'_>, cfg: &Config, b: &mut String) {
     // a BGSAVE/BGREWRITEAOF starting or finishing.
     b.push_str(&format!("aof_rewrite_in_progress:{}\r\n", i32::from(in_flight)));
     b.push_str(&format!("aof_rewrites_total:{rewrites}\r\n"));
-    // The on-disk format this shard's AOF speaks (the smix
-    // ask's server twin): v1 = a pre-4.0 file still being appended, so
-    // a 3.x binary swap-back still works; v2 closes that window.
+    // the on-disk format this shard's AOF speaks: v1 is a pre-4.0 file
+    // still being appended, which a 3.x binary can still read; v2 is not
     b.push_str(&format!(
         "aof_format:{}\r\n",
         match ctx.shard.aof_format() {

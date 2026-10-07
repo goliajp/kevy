@@ -13,15 +13,16 @@ GENERATED from the server's verb metadata table — do not edit by hand.
 Read `compat` before you assume a verb behaves the way Redis's docs say. kevy
 is wire-compatible, not behaviour-identical, and the differences that matter
 are stated per verb rather than buried in a migration guide. Three that catch
-people: SCAN is not a cursor iterator (one call sweeps the whole keyspace and
-returns cursor 0); RANDOMKEY, SPOP and SRANDMEMBER are NOT random (they return
-the same members every time); and multi-key writes are atomic only within one
-shard — co-locate keys with a {hashtag} when you need them to move together.
+people: a SCAN cursor encodes (shard, position), so it is valid only on the
+server that issued it; a random pick with repeats (a negative count to
+SRANDMEMBER, HRANDFIELD or ZRANDMEMBER) is refused past 1048576 picks; and
+multi-key writes are atomic only within one shard — co-locate keys with a
+{hashtag} when you need them to move together.
 
 Read `complexity` before you assume a cost. It was derived from THIS engine's
 code, not copied from Redis — several genuinely differ in both directions:
-LINDEX and LSET are O(1) on our ring buffer where Redis's quicklist is O(N),
-while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
+LINDEX and LSET are O(1) on a list of up to 16K elements where Redis's
+quicklist is O(N), while SINTER has no smallest-set-first ordering.
 
 ## Docs
 
@@ -43,7 +44,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
   - complexity: O(N) keys in the whole keyspace — every shard walks its entire map, plus an O(P*K) glob match per key
   - compat: full
 - `RANDOMKEY` [readonly] — Return a random key from the keyspace.
-  - complexity: O(1) expected — each shard probes a random slot, and the origin folds the candidates through a reservoir weighted by shard key counts, so every key is equally likely
+  - complexity: O(1) expected — each shard probes a random slot and takes the first occupied one after it, and the origin picks among the shards' candidates weighted by their key counts; within a shard a key that follows a long run of empty slots is likelier, as it is in Redis
   - compat: full
 - `SCAN cursor [MATCH pattern] [COUNT count] [TYPE type]` [readonly] — Iterate the keyspace incrementally: each call walks ~COUNT buckets of one shard and returns the next cursor.
   - complexity: O(COUNT) buckets per call, amortised O(N) for a full sweep — reverse-binary cursor, rehash-tolerant (a key present for the whole sweep is returned at least once even across table growth)
@@ -260,7 +261,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
   - compat: full
 - `HRANDFIELD key [count [WITHVALUES]]` [readonly] — Return random fields from a hash; a negative count allows repeats, WITHVALUES pairs each with its value.
   - complexity: O(count) for the positive form (partial Fisher-Yates over a materialised field list), O(|count|) for the negative form
-  - compat: full
+  - compat: differs: a negative count below -1048576 is refused with `-ERR count is out of range`; Redis has no bound and allocates the whole reply
 - `HKEYS key` [readonly] — Return all field names of a hash.
   - complexity: O(N) fields
   - compat: full
@@ -331,7 +332,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
   - complexity: O(1) to serve
   - compat: differs: a cross-shard move is not atomic — the element is popped on the source's shard and pushed on the destination's, and between those two steps it is in neither list. Co-locate the keys with a {hashtag} to get Redis's atomic path
 - `LINDEX key index` [readonly] — Return the element at the given list index.
-  - complexity: O(1) — the list is a VecDeque, so an index is a direct offset (Redis's quicklist is O(N))
+  - complexity: O(1) for a list of up to 16K elements, a direct offset into one buffer (Redis's quicklist is O(N)); a longer list is stored in 16K-element segments, and finding the segment is O(N/16K)
   - compat: full
 - `LLEN key` [readonly] — Return the length of a list.
   - complexity: O(1)
@@ -367,7 +368,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
   - complexity: O(N) — the pivot is found by a scan from the head
   - compat: full
 - `LSET key index element` [write] — Set the list element at the given index.
-  - complexity: O(1) — a direct index write (Redis is O(N) for a mid-list index)
+  - complexity: O(1) for a list of up to 16K elements, a direct index write (Redis is O(N) for a mid-list index); O(N/16K) to find the segment of a longer one
   - compat: full
 - `LTRIM key start stop` [write] — Trim a list to the given range.
   - complexity: O(R) elements removed
@@ -428,7 +429,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
   - compat: full
 - `SRANDMEMBER key [count]` [readonly] — Return one or more random members of a set without removing them. A negative count allows repeats.
   - complexity: O(count) expected when count is a small fraction of the set (random-slot probing); O(N) once count exceeds a quarter of it, where copying and shuffling beats rejection sampling
-  - compat: full
+  - compat: differs: a negative count below -1048576 is refused with `-ERR count is out of range`; Redis has no bound and allocates the whole reply
 - `SREM key member [member ...]` [write] — Remove one or more members from a set.
   - complexity: O(M) members
   - compat: full
@@ -509,7 +510,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
   - compat: full
 - `ZRANDMEMBER key [count [WITHSCORES]]` [readonly] — Return random members, distinct for a positive count and possibly repeated for a negative one.
   - complexity: O(M log N) — each pick is one rank descent
-  - compat: full
+  - compat: differs: a negative count below -1048576 is refused with `-ERR count is out of range`; Redis has no bound and allocates the whole reply
 - `ZRANGEBYLEX key min max [LIMIT offset count]` [readonly] — Return members between two member bounds.
   - complexity: O(log² N + M)
   - compat: full
@@ -739,12 +740,12 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
   - complexity: bare / LIST / DOCS: O(V) verbs. COUNT: O(1). INFO: O(log V) per name. GETKEYS: O(N) arguments
   - compat: differs: LIST takes no FILTERBY and HELP is absent; DOCS answers kevy's own fields (complexity, compat). An INFO row of a command Redis also has is Redis 8.10.2's, key specs and subcommands included, even for the subcommands kevy does not implement
 - `CONFIG GET parameter | SET parameter value | REWRITE | RESETSTAT` [write,admin] — Read or change server configuration parameters.
-  - complexity: GET: O(patterns * 16). SET: O(1) plus one config swap that shards pick up on their next tick. REWRITE: O(config file size)
-  - compat: differs: 16 Redis-named parameters exist; only maxmemory, maxmemory-policy, appendfsync, the auto-rewrite pair, hz, maxmemory-samples, loglevel and logfile are hot-settable — bind, port, io-threads, dir and appendonly error at runtime; RESETSTAT is a no-op
+  - complexity: GET: O(patterns * parameters). SET: O(1) plus one config swap that shards pick up on their next tick. REWRITE: O(config file size)
+  - compat: differs: 23 parameters, Redis-named where Redis has one: bind, port, io-threads, dir, appendonly, save, appendfsync, auto-aof-rewrite-percentage, auto-aof-rewrite-min-size, auto-aof-rewrite-bytes, auto-aof-rewrite-interval-secs, maxmemory, maxmemory-policy, maxmemory-samples, hz, notify-keyspace-events, loglevel, logfile, cluster-enabled, cluster-port-base, packed-rows, tiering-budget and tiering-spill-dir. SET changes appendfsync, the four auto-aof-rewrite parameters, maxmemory, maxmemory-policy, maxmemory-samples, hz, notify-keyspace-events, loglevel, logfile (stdout or stderr only), packed-rows and tiering-budget; bind, port, io-threads, dir, appendonly and tiering-spill-dir error at runtime. RESETSTAT is a no-op
 - `CLIENT ID | GETNAME | SETNAME name | LIST [TYPE NORMAL | MASTER | REPLICA | PUBSUB] [ID client-id ...] | KILL filter | INFO | NO-EVICT ON|OFF` [readonly,admin] — Connection introspection and control subcommands.
   - complexity: ID / GETNAME / SETNAME / INFO: O(1). LIST: O(S) fan-out + O(C) rows. KILL: O(S) + O(C) scan
   - compat: differs: ID / GETNAME / SETNAME / INFO / LIST (TYPE, ID) / KILL (ID, ADDR) / NO-EVICT only, and every other subcommand (PAUSE, REPLY, TRACKING, UNBLOCK, NO-TOUCH) is unknown; replication runs over links of its own, so LIST TYPE master / replica lists none
-- `CLUSTER INFO | NODES | SLOTS | SHARDS | KEYSLOT key | COUNTKEYSINSLOT slot` [readonly,admin] — Cluster topology introspection (virtual-node model over shards).
+- `CLUSTER INFO | NODES | SLOTS | SHARDS | MYID | KEYSLOT key | COUNTKEYSINSLOT slot` [readonly,admin] — Cluster topology introspection (virtual-node model over shards).
   - complexity: INFO / NODES / SLOTS / SHARDS / MYID: O(S). KEYSLOT: O(len(key)). COUNTKEYSINSLOT: O(N/S)
   - compat: differs: a read-only virtual-node topology derived from config (one virtual master per shard) — no gossip, no MEET / FORGET / SETSLOT effect (they reply OK as no-ops), no MIGRATE / ASK, no failover; COUNTKEYSINSLOT counts only the answering shard's keys
 - `DBSIZE` [readonly] — Return the number of keys across all shards.
@@ -761,10 +762,10 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
   - compat: differs: kevy is single-DB, so FLUSHDB is an alias of FLUSHALL
 - `INFO [section]` [readonly] — Report server statistics and status sections as text.
   - complexity: O(1) in the keyspace — it never walks it; O(S) to sum the per-shard gauges
-  - compat: differs: 8 sections only (server, clients, memory, persistence, stats, replication, cluster, keyspace) — no commandstats / latencystats / errorstats / cpu; reports redis_version 7.4.0 for client sniffing plus a kevy_version line, and the values are up to one tick stale
+  - compat: differs: the sections are server, clients, memory, allocator (when the server runs on kevy-alloc), persistence, stats, replication, modules, cluster and keyspace, plus tiering when tiering is on — no commandstats / latencystats / errorstats / cpu; reports redis_version 7.4.0 for client sniffing plus a kevy_version line, and the values are up to one tick stale
 - `MEMORY USAGE key [SAMPLES count] | STATS | DOCTOR | PURGE | MALLOC-STATS` [readonly] — Memory introspection subcommands.
   - complexity: USAGE: O(1) — the accounting is exact, not sampled. STATS: O(1) from the instance-wide gauges
-  - compat: differs: USAGE's SAMPLES count is parsed and ignored (our accounting is exact); PURGE is a no-op (system allocator, no arena); DOCTOR and MALLOC-STATS return canned strings; STATS is a trimmed 8-field set
+  - compat: differs: USAGE's SAMPLES count is parsed and ignored (our accounting is exact); PURGE answers OK: on kevy-alloc (the default) every shard already returns its free pages to the system each 100 ms tick, and the answering shard does so at once; MALLOC-STATS reports kevy-alloc's accounting, the fields of INFO allocator; DOCTOR returns a canned string; STATS is a trimmed 8-field set
 - `SAVE` [write,admin] — Snapshot the dataset to disk, replying once every shard's snapshot is on disk.
   - complexity: O(S) fan-out; O(N/S) copy-on-write freeze per shard, serialised off-thread after any running rewrite
   - compat: differs: writes one dump per shard, and the shards keep serving other clients while it waits
@@ -879,7 +880,7 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
 - `IDX.EXPLAIN name RANGE min max|EQ value|MATCH text|KNN vector|GROUPS [args ...]` [readonly,extension] — The IDX.QUERY parse without the execution: kind, state, est_rows, and the plan line.
   - complexity: The plan is parse-only, but est_rows costs the same live stats walk as IDX.LIST
   - compat: kevy-only: nearest is FT.EXPLAIN, which returns a parsed query tree; ours returns kind, build state, estimated rows and a one-line plan
-- `IDX.QUERY name RANGE min max|EQ value [LIMIT n] [CURSOR c] [FILTER field RANGE min max|EQ value ...] [SORT field ASC|DESC] [DISTINCT field] [FACET field ...] [OFFSET n] [FIELDS field ...] | name MATCH text [LIMIT n] [FIELDS field ...] | name KNN vector [LIMIT k] [EF ef] [FIELDS field ...] | name GROUP group | name GROUPS [BY count|sum|min|max] [LIMIT n] | HYBRID text_idx MATCH text ann_idx KNN vector [LIMIT n] [RRFK k] [EF ef] [FIELDS field ...] | COMPOSE AND|OR nameA RANGE min max|EQ value nameB RANGE min max|EQ value [LIMIT n] [CURSOR c] [FIELDS field ...]` [readonly,extension] — Query an index: range/equality, text MATCH, vector KNN, aggregation groups, or a two-index COMPOSE.
+- `IDX.QUERY name RANGE min max|EQ value|WHERE col EQ value [col EQ value ...] [RANGE col min max] [LIMIT n] [CURSOR c] [FILTER field RANGE min max|EQ value ...] [SORT field ASC|DESC] [DISTINCT field] [FACET field ...] [OFFSET n] [FIELDS field ...] | name MATCH text [LIMIT n] [FIELDS field ...] | name KNN vector [LIMIT k] [EF ef] [FIELDS field ...] | name GROUP group | name GROUPS [BY count|sum|min|max] [LIMIT n] | HYBRID text_idx MATCH text ann_idx KNN vector [LIMIT n] [RRFK k] [EF ef] [FIELDS field ...] | COMPOSE AND|OR nameA RANGE min max|EQ value nameB RANGE min max|EQ value [LIMIT n] [CURSOR c] [FIELDS field ...]` [readonly,extension] — Query an index: range/equality, text MATCH, vector KNN, aggregation groups, or a two-index COMPOSE.
   - complexity: Depends on the index kind. range: O(log N + limit). unique: O(log N + hits). full-text: O(sum of the posting lists), MaxScore-pruned. vector ANN: O(dim * (M log N + ef * M)) distance evaluations (HNSW). agg GROUPS: a bounded top-K with 1 to 3 fan-out rounds. HYBRID: both sub-queries at 4x depth, fused by RRF at the origin. COMPOSE: NOT limit-bounded — both leaves are materialised in full, because the result is key-ordered while a segment is value-ordered
   - compat: kevy-only: nearest is RediSearch FT.SEARCH, and for the HYBRID shape FT.HYBRID (Redis 8.4+, which fuses by RRF with the same default constant of 60) — genuinely comparable on two axes (our text index is BM25 over inverted segments, our vector index is HNSW, and RediSearch offers both). Differences: nothing to load, RediSearch being `redisearch.so` and auto-loaded since Redis 8; our BM25 statistics are per-shard, not global; and our query surface is a fixed grammar, not a DSL — no field boosting, no phrase or proximity search, no stemming, no aggregation pipeline
 - `IDX.REBUILD name` [write,extension] — Rebuild an index: a range or unique index packs its leaves, an ANN index compacts its tombstones, a global index samples its split points again. A text or agg index is refused.
@@ -895,10 +896,10 @@ while SINTER has no smallest-set-first ordering and ZSCAN copies the set.
   - complexity: O(declaration size) at the call; each compiled index then backfills like IDX.CREATE (2048 rows per tick per shard). The engine gains no query planner: queries name the compiled paths (`<table>.<col>`, `<table>.<orderpath>`) explicitly
   - compat: kevy-only: nearest is CREATE TABLE in an RDBMS — but this is a declaration compiler, not a schema enforcer: a row with a missing column is a row with an absent field (NULL semantics), never an error, and no SQL executes at query time
 - `TABLE.ENSURE name PREFIX prefix PK col COLUMN name i64|f64|str [COLUMN ...] [INDEX ...] [ORDERPATH ...] [WINDOW ...] [AUTODECLARE n]` [write,extension] — TABLE.DECLARE's boot form: identical existing declaration answers +UNCHANGED, a different one is a named refusal saying which part differs — never a silent rebuild.
-  - complexity: declare-at-boot is the steady state; plain DECLARE errors on re-declare, which quiet boot code then ignores forever (dogfood F8.2)
+  - complexity: O(declaration size) to compare with the existing declaration; a first declaration costs what TABLE.DECLARE costs
   - compat: kevy-only: nearest is CREATE TABLE IF NOT EXISTS — plus the spec comparison IF NOT EXISTS does not do
 - `TABLE.REPLACE name PREFIX prefix PK col COLUMN name i64|f64|str [COLUMN ...] [INDEX ...] [ORDERPATH ...] [WINDOW ...] [AUTODECLARE n]` [write,extension] — Drop and redeclare in one verb, rebuilding every compiled index from the rows. Named for its cost: a full backfill, asked for explicitly. A bad spec refuses BEFORE the old table drops.
-  - complexity: the migration verb: spec changed, rebuild wanted
+  - complexity: O(declaration size) at the call, then a full backfill of every compiled index from the table's rows, like TABLE.DECLARE on a populated prefix
   - compat: kevy-only: nearest is DROP TABLE + CREATE TABLE, atomic against a bad new spec
 - `TABLE.DESCRIBE name` [readonly,extension] — Read a table declaration back: columns with types, indexes, order paths, window, and the TABLE.DECLARE that recreates it (auto-declared paths are listed but left out of it).
   - complexity: O(declaration size) at the origin — the catalog is process-global

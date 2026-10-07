@@ -52,8 +52,8 @@ $9
 RANDOMKEY
 $10
 complexity
-$167
-O(1) expected — each shard probes a random slot, and the origin folds the candidates through a reservoir weighted by shard key counts, so every key is equally likely
+$263
+O(1) expected — each shard probes a random slot and takes the first occupied one after it, and the origin picks among the shards' candidates weighted by their key counts; within a shard a key that follows a long run of empty slots is likelier, as it is in Redis
 $6
 compat
 $4
@@ -2232,8 +2232,8 @@ $118
 O(count) for the positive form (partial Fisher-Yates over a materialised field list), O(|count|) for the negative form
 $6
 compat
-$4
-full
+$135
+differs: a negative count below -1048576 is refused with `-ERR count is out of range`; Redis has no bound and allocates the whole reply
 $5
 flags
 *1
@@ -2976,8 +2976,8 @@ $16
 LINDEX key index
 $10
 complexity
-$91
-O(1) — the list is a VecDeque, so an index is a direct offset (Redis's quicklist is O(N))
+$184
+O(1) for a list of up to 16K elements, a direct offset into one buffer (Redis's quicklist is O(N)); a longer list is stored in 16K-element segments, and finding the segment is O(N/16K)
 $6
 compat
 $4
@@ -3360,8 +3360,8 @@ $22
 LSET key index element
 $10
 complexity
-$66
-O(1) — a direct index write (Redis is O(N) for a mid-list index)
+$142
+O(1) for a list of up to 16K elements, a direct index write (Redis is O(N) for a mid-list index); O(N/16K) to find the segment of a longer one
 $6
 compat
 $4
@@ -3972,8 +3972,8 @@ $176
 O(count) expected when count is a small fraction of the set (random-slot probing); O(N) once count exceeds a quarter of it, where copying and shuffling beats rejection sampling
 $6
 compat
-$4
-full
+$135
+differs: a negative count below -1048576 is refused with `-ERR count is out of range`; Redis has no bound and allocates the whole reply
 $5
 flags
 *1
@@ -4812,8 +4812,8 @@ $44
 O(M log N) — each pick is one rank descent
 $6
 compat
-$4
-full
+$135
+differs: a negative count below -1048576 is refused with `-ERR count is out of range`; Redis has no bound and allocates the whole reply
 $5
 flags
 *1
@@ -7088,12 +7088,12 @@ $64
 CONFIG GET parameter | SET parameter value | REWRITE | RESETSTAT
 $10
 complexity
-$122
-GET: O(patterns * 16). SET: O(1) plus one config swap that shards pick up on their next tick. REWRITE: O(config file size)
+$130
+GET: O(patterns * parameters). SET: O(1) plus one config swap that shards pick up on their next tick. REWRITE: O(config file size)
 $6
 compat
-$258
-differs: 16 Redis-named parameters exist; only maxmemory, maxmemory-policy, appendfsync, the auto-rewrite pair, hz, maxmemory-samples, loglevel and logfile are hot-settable — bind, port, io-threads, dir and appendonly error at runtime; RESETSTAT is a no-op
+$725
+differs: 23 parameters, Redis-named where Redis has one: bind, port, io-threads, dir, appendonly, save, appendfsync, auto-aof-rewrite-percentage, auto-aof-rewrite-min-size, auto-aof-rewrite-bytes, auto-aof-rewrite-interval-secs, maxmemory, maxmemory-policy, maxmemory-samples, hz, notify-keyspace-events, loglevel, logfile, cluster-enabled, cluster-port-base, packed-rows, tiering-budget and tiering-spill-dir. SET changes appendfsync, the four auto-aof-rewrite parameters, maxmemory, maxmemory-policy, maxmemory-samples, hz, notify-keyspace-events, loglevel, logfile (stdout or stderr only), packed-rows and tiering-budget; bind, port, io-threads, dir, appendonly and tiering-spill-dir error at runtime. RESETSTAT is a no-op
 $5
 flags
 *2
@@ -7152,8 +7152,8 @@ $6
 server
 $6
 syntax
-$74
-CLUSTER INFO | NODES | SLOTS | SHARDS | KEYSLOT key | COUNTKEYSINSLOT slot
+$81
+CLUSTER INFO | NODES | SLOTS | SHARDS | MYID | KEYSLOT key | COUNTKEYSINSLOT slot
 $10
 complexity
 $89
@@ -7324,8 +7324,8 @@ $76
 O(1) in the keyspace — it never walks it; O(S) to sum the per-shard gauges
 $6
 compat
-$271
-differs: 8 sections only (server, clients, memory, persistence, stats, replication, cluster, keyspace) — no commandstats / latencystats / errorstats / cpu; reports redis_version 7.4.0 for client sniffing plus a kevy_version line, and the values are up to one tick stale
+$363
+differs: the sections are server, clients, memory, allocator (when the server runs on kevy-alloc), persistence, stats, replication, modules, cluster and keyspace, plus tiering when tiering is on — no commandstats / latencystats / errorstats / cpu; reports redis_version 7.4.0 for client sniffing plus a kevy_version line, and the values are up to one tick stale
 $5
 flags
 *1
@@ -7356,8 +7356,8 @@ $95
 USAGE: O(1) — the accounting is exact, not sampled. STATS: O(1) from the instance-wide gauges
 $6
 compat
-$204
-differs: USAGE's SAMPLES count is parsed and ignored (our accounting is exact); PURGE is a no-op (system allocator, no arena); DOCTOR and MALLOC-STATS return canned strings; STATS is a trimmed 8-field set
+$380
+differs: USAGE's SAMPLES count is parsed and ignored (our accounting is exact); PURGE answers OK: on kevy-alloc (the default) every shard already returns its free pages to the system each 100 ms tick, and the answering shard does so at once; MALLOC-STATS reports kevy-alloc's accounting, the fields of INFO allocator; DOCTOR returns a canned string; STATS is a trimmed 8-field set
 $5
 flags
 *1
@@ -8522,8 +8522,8 @@ $5
 index
 $6
 syntax
-$564
-IDX.QUERY name RANGE min max|EQ value [LIMIT n] [CURSOR c] [FILTER field RANGE min max|EQ value ...] [SORT field ASC|DESC] [DISTINCT field] [FACET field ...] [OFFSET n] [FIELDS field ...] | name MATCH text [LIMIT n] [FIELDS field ...] | name KNN vector [LIMIT k] [EF ef] [FIELDS field ...] | name GROUP group | name GROUPS [BY count|sum|min|max] [LIMIT n] | HYBRID text_idx MATCH text ann_idx KNN vector [LIMIT n] [RRFK k] [EF ef] [FIELDS field ...] | COMPOSE AND|OR nameA RANGE min max|EQ value nameB RANGE min max|EQ value [LIMIT n] [CURSOR c] [FIELDS field ...]
+$622
+IDX.QUERY name RANGE min max|EQ value|WHERE col EQ value [col EQ value ...] [RANGE col min max] [LIMIT n] [CURSOR c] [FILTER field RANGE min max|EQ value ...] [SORT field ASC|DESC] [DISTINCT field] [FACET field ...] [OFFSET n] [FIELDS field ...] | name MATCH text [LIMIT n] [FIELDS field ...] | name KNN vector [LIMIT k] [EF ef] [FIELDS field ...] | name GROUP group | name GROUPS [BY count|sum|min|max] [LIMIT n] | HYBRID text_idx MATCH text ann_idx KNN vector [LIMIT n] [RRFK k] [EF ef] [FIELDS field ...] | COMPOSE AND|OR nameA RANGE min max|EQ value nameB RANGE min max|EQ value [LIMIT n] [CURSOR c] [FIELDS field ...]
 $10
 complexity
 $460
@@ -8662,8 +8662,8 @@ $132
 TABLE.ENSURE name PREFIX prefix PK col COLUMN name i64|f64|str [COLUMN ...] [INDEX ...] [ORDERPATH ...] [WINDOW ...] [AUTODECLARE n]
 $10
 complexity
-$130
-declare-at-boot is the steady state; plain DECLARE errors on re-declare, which quiet boot code then ignores forever (dogfood F8.2)
+$112
+O(declaration size) to compare with the existing declaration; a first declaration costs what TABLE.DECLARE costs
 $6
 compat
 $103
@@ -8696,8 +8696,8 @@ $133
 TABLE.REPLACE name PREFIX prefix PK col COLUMN name i64|f64|str [COLUMN ...] [INDEX ...] [ORDERPATH ...] [WINDOW ...] [AUTODECLARE n]
 $10
 complexity
-$48
-the migration verb: spec changed, rebuild wanted
+$141
+O(declaration size) at the call, then a full backfill of every compiled index from the table's rows, like TABLE.DECLARE on a populated prefix
 $6
 compat
 $78

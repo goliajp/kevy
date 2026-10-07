@@ -16,7 +16,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
       "O(N) keys in the whole keyspace — every shard walks its entire map, plus an O(P*K) glob match per key",
       "full"),
     v("RANDOMKEY",   "scan", 1,  R, "Return a random key from the keyspace.", "1.0.0", "RANDOMKEY",
-      "O(1) expected — each shard probes a random slot, and the origin folds the candidates through a reservoir weighted by shard key counts, so every key is equally likely",
+      "O(1) expected — each shard probes a random slot and takes the first occupied one after it, and the origin picks among the shards' candidates weighted by their key counts; within a shard a key that follows a long run of empty slots is likelier, as it is in Redis",
       "full"),
     v("SCAN",        "scan", -2, R, "Iterate the keyspace incrementally: each call walks ~COUNT buckets of one shard and returns the next cursor.", "4.0.0", "SCAN cursor [MATCH pattern] [COUNT count] [TYPE type]",
       "O(COUNT) buckets per call, amortised O(N) for a full sweep — reverse-binary cursor, rehash-tolerant (a key present for the whole sweep is returned at least once even across table growth)",

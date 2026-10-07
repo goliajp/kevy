@@ -337,9 +337,7 @@ fn set_expiry(cfg: &mut Config, key: &str, value: &str) -> Result<(), SetError> 
 }
 
 /// `notify-keyspace-events` — Redis spells it hyphenated on the wire, kevy's
-/// TOML uses underscores, and nothing bridged the two until 6.3.0: the engine
-/// supported keyspace notifications from the config file and had no wire path
-/// to them. Spring Data's expiry listener sets this on connect.
+/// TOML uses underscores. Spring Data's expiry listener sets this on connect.
 fn set_notification(cfg: &mut Config, key: &str, value: &str) -> Result<(), SetError> {
     value
         .parse::<kevy_config::NotificationFlags>()
@@ -397,6 +395,11 @@ fn config_pairs(cfg: &Config) -> Vec<(&'static str, String)> {
         cfg.persistence.auto_aof_rewrite_percentage.to_string(),
     ));
     v.push(("auto-aof-rewrite-min-size", cfg.persistence.auto_aof_rewrite_min_size.to_string()));
+    v.push(("auto-aof-rewrite-bytes", cfg.persistence.auto_aof_rewrite_bytes.to_string()));
+    v.push((
+        "auto-aof-rewrite-interval-secs",
+        cfg.persistence.auto_aof_rewrite_interval_secs.to_string(),
+    ));
     v.push(("maxmemory", cfg.memory.maxmemory.to_string()));
     v.push(("maxmemory-policy", eviction_str(cfg.memory.maxmemory_policy).to_string()));
     v.push(("hz", cfg.expiry.hz.to_string()));
@@ -411,6 +414,7 @@ fn config_pairs(cfg: &Config) -> Vec<(&'static str, String)> {
     v.push(("notify-keyspace-events", text));
     v.push(("maxmemory-samples", cfg.expiry.sample.to_string()));
     v.push(("loglevel", log_level_str(cfg.log.level).to_string()));
+    v.push(("logfile", cfg.log.output.to_config_str().into_owned()));
     v.push(("cluster-enabled", yes_no(cfg.cluster.enabled)));
     v.push(("cluster-port-base", crate::cluster_port_base(cfg).to_string()));
     push_tiering_pairs(&mut v, cfg);

@@ -1,4 +1,5 @@
-//! `MEMORY` subcommands: `USAGE <key>` and `STATS`.
+//! `MEMORY` subcommands: `USAGE <key>`, `STATS`, `DOCTOR`, `PURGE` and
+//! `MALLOC-STATS`.
 //!
 //! Both surface the same accounting `kevy-store` maintains for `maxmemory`
 //! enforcement, so a client can read the exact numbers eviction is gating
@@ -34,15 +35,8 @@ pub(crate) fn cmd_memory<A: ArgvView + ?Sized>(
             // (fragmentation, high evict rate, etc.) are surfaced.
             encode_bulk(out, b"Sam, I detected a few issues in this Kevy instance memory implants:\r\n\r\n * No issues detected. Memory looks fine.\r\n");
         }
-        b"PURGE" => {
-            // No-op — kevy doesn't use jemalloc, so there's no arena to
-            // purge. Reply +OK so client code that calls PURGE after large
-            // deletes (a common Redis pattern) keeps working.
-            kevy_resp::encode_simple_string(out, "OK");
-        }
-        b"MALLOC-STATS" => {
-            encode_bulk(out, b"kevy uses the system allocator; no per-arena stats.\r\n");
-        }
+        b"PURGE" => purge(out),
+        b"MALLOC-STATS" => malloc_stats(totals, out),
         _ => {
             let shown = String::from_utf8_lossy(sub);
             encode_error(
@@ -54,6 +48,27 @@ pub(crate) fn cmd_memory<A: ArgvView + ?Sized>(
             );
         }
     }
+}
+
+/// `MEMORY PURGE`: kevy-alloc hands every shard's free pages back on its
+/// 100 ms tick; this shard's go back now.
+fn purge(out: &mut Vec<u8>) {
+    #[cfg(feature = "kevy-alloc")]
+    if crate::defrag_tick::active() {
+        kevy_alloc::thread_reclaim();
+    }
+    kevy_resp::encode_simple_string(out, "OK");
+}
+
+/// `MEMORY MALLOC-STATS`: the allocator's accounting, as `INFO allocator`
+/// reports it.
+fn malloc_stats(totals: &crate::state::Totals, out: &mut Vec<u8>) {
+    let mut text = String::new();
+    super::info_sections::info_allocator(totals, &mut text);
+    if text.is_empty() {
+        text.push_str("kevy runs on the system allocator, which reports no statistics.\r\n");
+    }
+    encode_bulk(out, text.as_bytes());
 }
 
 /// `MEMORY USAGE <key> [SAMPLES count]` — the `SAMPLES` arg is accepted for

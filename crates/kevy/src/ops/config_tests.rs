@@ -33,6 +33,48 @@ fn config_get_patterns_take_the_full_glob_ignoring_case() {
 }
 
 #[test]
+fn config_get_lists_every_parameter_config_set_knows() {
+    let out = String::from_utf8(run(b"CONFIG", &[b"GET", b"*"])).unwrap();
+    let lines: Vec<&str> = out.split("\r\n").skip(1).collect();
+    let mut keys: Vec<&str> = lines.as_chunks::<4>().0.iter().map(|p| p[1]).collect();
+    keys.sort_unstable();
+    let mut want = [
+        "appendfsync",
+        "appendonly",
+        "auto-aof-rewrite-bytes",
+        "auto-aof-rewrite-interval-secs",
+        "auto-aof-rewrite-min-size",
+        "auto-aof-rewrite-percentage",
+        "bind",
+        "cluster-enabled",
+        "cluster-port-base",
+        "dir",
+        "hz",
+        "io-threads",
+        "logfile",
+        "loglevel",
+        "maxmemory",
+        "maxmemory-policy",
+        "maxmemory-samples",
+        "notify-keyspace-events",
+        "packed-rows",
+        "port",
+        "save",
+        "tiering-budget",
+        "tiering-spill-dir",
+    ];
+    want.sort_unstable();
+    assert_eq!(keys, want);
+    // a parameter CONFIG SET accepts reads back
+    let set = ["logfile", "auto-aof-rewrite-bytes", "auto-aof-rewrite-interval-secs"];
+    for (key, value) in set.into_iter().zip(["stdout", "1048576", "60"]) {
+        let cfg = try_set(key, value).unwrap();
+        let pairs = config_pairs(&cfg);
+        assert_eq!(pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str()), Some(value));
+    }
+}
+
+#[test]
 fn config_get_exact_key() {
     let out = run(b"CONFIG", &[b"GET", b"port"]);
     let s = String::from_utf8(out).unwrap();
