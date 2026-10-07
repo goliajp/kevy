@@ -2,7 +2,7 @@
 //!
 //! A tool needs two things from a server: one request and its reply, and a
 //! pre-encoded batch with its replies. Both connections kevy-cli has
-//! provide them — [`RespClient`] (plain TCP, what the tools grew up on) and
+//! provide them — [`RespClient`] (TCP, or kevy's encrypted port) and
 //! the redis-cli half's connection, which also authenticates, speaks unix
 //! sockets and URIs, and selects a database. Tools take `&mut dyn Link`, so
 //! `kevy-cli --kevy <tool>` runs them on the same connection every other

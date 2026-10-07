@@ -40,7 +40,7 @@ pub(crate) fn run(seconds: i32) -> u8 {
     }
 }
 
-/// A few microseconds of arithmetic the compiler cannot fold away.
+/// A short burst of arithmetic the compiler cannot fold away.
 fn busy_work() {
     let mut acc = 0u64;
     for i in 0..black_box(64u64) {

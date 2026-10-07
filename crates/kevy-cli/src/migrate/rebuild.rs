@@ -39,8 +39,9 @@ pub(crate) enum Rebuilt {
 }
 
 /// Read `key` and produce DEL+rebuild frames addressed to `dst`
-/// (`dst == key` for export; a re-prefixed name for copy-prefix —
-/// the server has no COPY verb, so copying IS read+rebuild).
+/// (`dst == key` for export; a re-prefixed name for copy-prefix, which
+/// copies by read+rebuild so it also works against a server without
+/// COPY).
 pub(crate) fn rebuild_frames(client: &mut dyn Link, key: &[u8], dst: &[u8]) -> io::Result<Rebuilt> {
     let ty = match client.request_borrowed(&[b"TYPE", key])? {
         Reply::Simple(t) => t,

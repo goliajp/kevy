@@ -5,8 +5,8 @@
 //! `export-csv` writes them) and `tables`, a line per table naming its file.
 //! Only rows under a table's prefix, and of those only the declared columns,
 //! are carried — a CSV has one set of columns, and a field a row holds
-//! beyond them is not part of the table. `kevy-cli export` carries the whole
-//! keyspace byte for byte.
+//! beyond them is not part of the table. Key TTLs are not carried either.
+//! `kevy-cli --kevy export` carries the whole keyspace, TTLs included.
 //!
 //! `load` works in the order that costs least: the rows, then the
 //! declarations (so each index backfills once instead of updating per

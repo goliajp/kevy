@@ -1,8 +1,7 @@
 //! redis-cli's options: what they hold (`Opts`) and their defaults.
 //!
 //! The parser is in `opts_parse`. Every flag redis-cli 8.10.1 accepts is
-//! represented here, including the modes later phases implement, so that a
-//! flag is never "unrecognized" merely because its mode is not written yet.
+//! represented here.
 
 use super::format::{Delims, Output};
 
@@ -53,7 +52,7 @@ pub(crate) struct Opts {
     pub(crate) modes: Modes,
 }
 
-/// The special modes and their parameters (implemented in later phases).
+/// The special modes and their parameters.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Modes {
     pub(crate) eval: Option<Vec<u8>>,

@@ -206,8 +206,8 @@ fn print_entries(plan: &kevy_sql::Plan) {
 
 /// `sql eval '<stmt>' [--at <timestamp>]` — fold a table-free SELECT
 /// and print one value per line (`NULL` for SQL NULL). The clock
-/// defaults to the wall clock; `--at` pins it (funcgate replays the
-/// corpus against its pinned clock this way).
+/// defaults to the wall clock; `--at` pins it (a corpus replays
+/// against its pinned clock this way).
 fn run_eval(args: &[String]) -> ExitCode {
     let (mut stmt, mut at) = (None::<&String>, None::<i64>);
     let mut it = args.iter();

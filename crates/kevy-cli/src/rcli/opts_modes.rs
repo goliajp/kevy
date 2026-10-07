@@ -256,7 +256,8 @@ const VALUED: &[&[u8]] = &[
     b"--cluster-threshold",
 ];
 
-/// `--cluster <cmd> [args]` and the `--cluster-*` flags, stored raw for P4.
+/// `--cluster <cmd> [args]` and the `--cluster-*` flags, stored raw for the
+/// cluster manager to read.
 pub(crate) fn cluster_flag(o: &mut Opts, argv: &[Vec<u8>], i: usize) -> Option<Step> {
     let flag = argv[i].as_slice();
     if flag == b"--cluster" {
@@ -310,7 +311,7 @@ pub(crate) fn late_cluster_args(o: &mut Opts, argv: &[Vec<u8>], i: usize) -> Ste
     Step::Next(j)
 }
 
-/// DEV-006: TLS is not implemented (owner decision D1), so its flags are
+/// DEV-006: TLS is not implemented, so its flags are
 /// refused by name rather than reported as unknown or silently ignored.
 pub(crate) fn tls_flag(flag: &[u8]) -> Option<Step> {
     const TLS: &[&[u8]] = &[

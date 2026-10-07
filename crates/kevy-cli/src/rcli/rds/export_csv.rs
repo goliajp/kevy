@@ -225,7 +225,7 @@ fn parse(args: &[Vec<u8>]) -> Option<Plan> {
                 continue;
             }
             _ => {
-                eprint_bytes(&[b"usage: kevy-cli export-csv (--prefix p --columns a,b | --table t) [--via \"IDX.QUERY ...\"] <file|->\n"]);
+                eprint_bytes(&[b"usage: kevy-cli --kevy export-csv (--prefix p --columns a,b | --table t) [--via \"IDX.QUERY ...\"] <file|->\n"]);
                 return None;
             }
         }
@@ -235,7 +235,7 @@ fn parse(args: &[Vec<u8>]) -> Option<Plan> {
         && (plan.table.is_some()
             || (!plan.columns.is_empty() && (!plan.prefix.is_empty() || plan.via.is_some())));
     if !ready {
-        eprint_bytes(&[b"usage: kevy-cli export-csv (--prefix p --columns a,b | --table t) [--via \"IDX.QUERY ...\"] <file|->\n"]);
+        eprint_bytes(&[b"usage: kevy-cli --kevy export-csv (--prefix p --columns a,b | --table t) [--via \"IDX.QUERY ...\"] <file|->\n"]);
         return None;
     }
     Some(plan)

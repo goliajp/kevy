@@ -1,6 +1,6 @@
 [package]
 name = "kevy-cli"
-description = "kevy operations CLI: redis-cli-style REPL plus the migration toolchain (import/export/verify/diff/inspect/digest)."
+description = "kevy operations CLI: a redis-cli compatible REPL plus kevy's tools (import, export, diff, digest, inspect, doctor, backup, SQL)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,7 @@ keywords = ["redis", "cli", "repl", "resp", "kevy"]
 categories = ["command-line-utilities", "database"]
 
 
-# v6 — not packaged: these reference a dependency the published manifest
+# not packaged: these reference a dependency the published manifest
 # cannot declare, and `cargo package` would ship source that does not
 # compile. These four drive a live server through kevy-testnet, which is dev-only
 # scaffolding and never published.

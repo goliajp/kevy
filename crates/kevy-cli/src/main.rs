@@ -1,17 +1,16 @@
 //! kevy-cli — redis-cli for [kevy] or any RESP server, plus kevy's tools.
 //!
-//! Pure Rust, zero third-party dependencies (just [kevy-resp] + `std`).
+//! Pure Rust, with no third-party dependencies.
 //!
 //! ```text
 //! kevy-cli [options] [command args...]           # what redis-cli does
 //! kevy-cli [options] --kevy <tool> [tool args]   # sql, export, doctor, tables, …
 //! ```
 //!
-//! The redis-cli half lives in the `kevy_cli::rcli` library module; its
-//! acceptance is a byte-for-byte comparison with redis-cli (`bench/cligate.py`).
+//! The redis-cli half lives in the `kevy_cli::rcli` library module and prints
+//! the bytes redis-cli prints, except where it deliberately differs.
 //!
 //! [kevy]: https://crates.io/crates/kevy
-//! [kevy-resp]: https://crates.io/crates/kevy-resp
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;

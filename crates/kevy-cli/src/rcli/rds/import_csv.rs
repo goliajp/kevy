@@ -298,6 +298,6 @@ fn usage<T>(bad: &[u8]) -> Option<T> {
     if !bad.is_empty() {
         eprint_bytes(&[b"kevy-cli: import-csv: unexpected '", bad, b"'\n"]);
     }
-    eprint_bytes(&[b"usage: kevy-cli import-csv <file> (--prefix p --pk col | --table t | --key-column c) (--header | --columns a,b,...) [--delimiter c] [--null-marker s] [--resume] [--strict]\n"]);
+    eprint_bytes(&[b"usage: kevy-cli --kevy import-csv <file> (--prefix p --pk col | --table t | --key-column c) (--header | --columns a,b,...) [--delimiter c] [--null-marker s] [--resume] [--strict]\n"]);
     None
 }

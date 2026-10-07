@@ -224,8 +224,7 @@ fn refuse_overlap(src_prefix: &[u8], dst_prefix: &[u8]) -> io::Result<()> {
 }
 
 /// `copy-prefix`: SCAN src prefix, re-key under dst prefix via
-/// read+rebuild frames (the server has no COPY verb; TTL carried as
-/// absolute PEXPIREAT). Rate-limited per source key.
+/// read+rebuild frames (TTL carried as absolute PEXPIREAT). Rate-limited per source key.
 ///
 /// Returns what it copied **and what it could not** — same contract as
 /// `export`, for the same reason: the rebuild set does not cover every

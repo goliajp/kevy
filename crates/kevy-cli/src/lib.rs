@@ -1,10 +1,9 @@
-//! CLI-shaped Reply formatter for the kevy-cli REPL.
-//!
-//! Only `format_reply` lives here — the protocol pieces (TCP connect, request
-//! loop) live in the [`kevy-resp-client`](https://crates.io/crates/kevy-resp-client)
-//! crate so they're reusable by integration tests / scripts / other tools.
-//! This file is the CLI-specific bit (how a redis-cli user expects bulk
-//! strings quoted, arrays numbered, nil shown as `(nil)`).
+//! The library behind the `kevy-cli` binary: the redis-cli compatible
+//! client ([`rcli`]), kevy's data tools ([`backup`], [`migrate`], [`bulk`],
+//! [`shadow`], [`doctor`], [`lint`], [`backfill_keys`]) and the connection
+//! they share ([`link`]), plus [`format_reply`], which renders a reply as
+//! redis-cli does on a terminal. The protocol pieces (TCP connect, request
+//! loop) live in [`kevy-resp-client`](https://crates.io/crates/kevy-resp-client).
 //!
 //! ```
 //! use kevy_cli::{DEFAULT_HOST, format_reply};

@@ -1,6 +1,6 @@
 //! Every reply type through every output mode. The expected bytes are
-//! redis-cli 8.10.1's (read in its formatters and confirmed by
-//! `bench/cligate.py`), except where a deviation id says otherwise.
+//! what redis-cli 8.10.1 prints, observed by running it, except where a
+//! deviation id says otherwise.
 
 use super::{Delims, Output, is_verbatim_command, render};
 use kevy_resp::Reply;

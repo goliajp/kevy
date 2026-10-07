@@ -1,14 +1,14 @@
 //! Migration toolchain: `export` / `import`.
 //!
-//! Wire format = a RESP command stream of rebuild frames (SET / HSET /
-//! RPUSH / SADD / ZADD / PEXPIREAT) — bidirectionally compatible with
+//! Wire format = a RESP command stream of rebuild frames (DEL, then SET /
+//! HSET / RPUSH / SADD / ZADD / ARMSET and ARSEEK, with PEXPIREAT for a
+//! key's TTL and HPEXPIREAT for hash field TTLs) — compatible with
 //! `redis-cli --pipe`. Export walks SCAN cursors (per-key
 //! point-in-time; SCAN-class consistency). Import pipelines 512
 //! commands per batch with a fsynced progress file for `--resume`.
 //! Every key's frames start with DEL, so replay REBUILDS the key from
-//! scratch — genuinely idempotent for every type (RPUSH would
-//! otherwise append on re-import; the round-trip test caught exactly
-//! that). No cross-batch atomicity to lose.
+//! scratch, so a re-import is idempotent for every type (RPUSH would
+//! otherwise append). No cross-batch atomicity to lose.
 //!
 //! ```
 //! use kevy_cli::migrate::{ImportStart, OnErrorReply, run_export, run_import};
@@ -45,10 +45,9 @@ pub(crate) use rebuild::{Rebuilt, rebuild_frames};
 
 const PIPELINE: usize = 512;
 
-/// What an export did — including what it did NOT do. The skipped map
-/// is the half that used to be invisible: a type with no rebuild verb
-/// produced no frames, no error and no mention, so a migration could
-/// report success while leaving a whole type behind.
+/// What an export did — including what it did NOT do: the skipped map
+/// counts the keys of a type with no rebuild verb, so a migration that
+/// leaves a type behind says so.
 ///
 /// ```
 /// use kevy_cli::migrate::run_export;
@@ -437,16 +436,13 @@ fn flush_batch(
 
 /// The progress file, opened, and the offset to start from.
 ///
-/// The name is `<src>.progress`, APPENDED — the doc always said so, but
-/// `with_extension` turned dump.kevy into dump.progress, and everything
-/// written against the documented name (the migration drill's cleanup
-/// included) touched a file this code never read.
+/// The name is `<src>.progress`, appended to the full file name
+/// (`dump.kevy.progress`).
 ///
 /// A fresh (non-resume) import resets the file immediately, before any
-/// batch. A completed earlier import leaves offset = EOF on disk; kill a
-/// fresh import before its first batch lands and that stale EOF
-/// survives — a later `--resume` then seeks to the end, imports nothing,
-/// and reports success. The migration drill hit exactly that window.
+/// batch: a completed earlier import leaves offset = EOF on disk, and if
+/// that survived a fresh import killed before its first batch, a later
+/// `--resume` would seek to the end, import nothing, and report success.
 pub(crate) fn open_progress(src: &Path, start: ImportStart) -> io::Result<(File, u64)> {
     let resume = start == ImportStart::Resume;
     let path = {

@@ -799,7 +799,7 @@ fn tools_say_what_is_wrong_before_they_give_up() {
         let bad = if flag == "--bogus" { flag } else { value };
         usage(&["feed", "follow", flag, value], &format!("feed: unexpected '{bad}'"), 1);
     }
-    usage(&["export-csv", "--bogus"], "usage: kevy-cli export-csv", 1);
+    usage(&["export-csv", "--bogus"], "usage: kevy-cli --kevy export-csv", 1);
     usage(
         &["export-csv", "--table", "users", "--via", "IDX.QUERY \"open", "-"],
         "cannot split --via 'IDX.QUERY \"open' (unbalanced quotes)",

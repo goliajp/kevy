@@ -1,8 +1,7 @@
 //! Reply rendering: which formatter a reply goes through, and the
 //! commands whose replies are printed raw whatever the output mode.
 //!
-//! Each formatter produces the bytes redis-cli prints in that mode — the
-//! contract `bench/cligate.py` checks against the real binary. Where
+//! Each formatter produces the bytes redis-cli prints in that mode. Where
 //! redis-cli is wrong they deliberately do not, and each such place names its
 //! deviation id from `bench/cligate/deviations.txt`.
 

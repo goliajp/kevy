@@ -1,4 +1,4 @@
-//! `kevy-cli backup` / `kevy-cli restore` subcommands.
+//! `kevy-cli --kevy backup` / `kevy-cli --kevy restore`.
 //!
 //! Backups bundle a kevy `data_dir` (snapshot + AOF) into a single
 //! `.kevybkp` file using a tiny custom container format (std-only,
@@ -39,15 +39,13 @@ use std::path::Path;
 
 const MAGIC: &[u8; 8] = b"KEVYBKP1";
 
-/// Pack every regular file under `data_dir` into `out_path`.
-/// Subdirectories are skipped, and the data dir stopped being flat when
-/// tiering landed: `tier/<shard>/vlog-*.dat` holds demoted values and
+/// Pack every regular file under `data_dir` into `out_path`, and print a
+/// one-line summary to stderr.
+/// Subdirectories are skipped: `tier/<shard>/vlog-*.dat` holds demoted values and
 /// `segs-<shard>/` holds cold index segments. Skipping them is correct
 /// because both are **derived** — a snapshot materialises cold values
 /// rather than referencing them, so the backup carries the data without
-/// the spill area and a restore rebuilds it — measured end to end
-/// against a store whose values had actually been demoted, not
-/// reasoned about.
+/// the spill area and a restore rebuilds it.
 ///
 /// That safety is a property of what lives down there, not of the skip.
 /// `subdirectories_are_derived_spill_only` pins the set, so a future
@@ -138,7 +136,7 @@ fn copy_file_body(w: &mut impl Write, path: &Path, body_len: u64) -> io::Result<
 
 /// Unpack the container at `in_path` into `target_dir` (created if
 /// missing; refuses to overwrite an existing non-empty dir to avoid
-/// clobbering live data).
+/// clobbering live data), and print a one-line summary to stderr.
 ///
 /// ```
 /// use kevy_cli::backup::{pack, unpack};

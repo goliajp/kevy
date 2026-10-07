@@ -1,10 +1,13 @@
 //! `kevy-cli --embed <dir>`: open an embedded store's data
 //! directory READ-ONLY and answer the same CLI syntax, no server and
-//! no downtime for the process that owns the directory.
+//! no downtime for the process that owns the directory. The files are
+//! copied one after another while the owner keeps writing, so the view
+//! is close to one instant, not exactly one: two shards, or a shard's
+//! snapshot and its AOF, can be a few writes apart.
 //!
 //! Mechanics: the snapshot/AOF files are COPIED to a scratch dir
 //! first (the owner keeps appending to its AOF; we replay our copy to
-//! its tail = a consistent point-in-time view), then opened with AOF
+//! its tail), then opened with AOF
 //! writing disabled. Verbs are the embedded RESP listener's read-only
 //! whitelist, answered via `Store::dispatch_readonly`.
 
