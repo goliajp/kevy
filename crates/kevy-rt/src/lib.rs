@@ -103,6 +103,8 @@ mod block_xshard;
 mod block_xshard_confirm;
 mod port_claim;
 pub use block_xshard_confirm::counters as serve_counters;
+mod aof_fault;
+mod aof_worker;
 mod aof_writer;
 mod batch_ends;
 mod batch_lane;

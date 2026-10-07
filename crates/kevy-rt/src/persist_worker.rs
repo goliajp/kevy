@@ -396,9 +396,7 @@ impl<C: Commands> Shard<C> {
             }
         }
         self.drain_persist_on_shutdown();
-        if let Some(aof) = &mut self.aof {
-            let _ = aof.sync_now();
-        }
+        self.sync_aof_on_shutdown();
         self.write_feed_shutdown_marker();
     }
 

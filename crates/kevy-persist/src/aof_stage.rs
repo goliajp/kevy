@@ -223,6 +223,7 @@ impl Aof {
         };
         self.file.flush()?;
         let file = self.file.get_mut();
+        let before = file.metadata()?.len();
         let mut failed = None;
         let end = stage.ring.for_each_pending(|run| {
             if failed.is_none() {
@@ -230,6 +231,9 @@ impl Aof {
             }
         });
         if let Some(e) = failed {
+            // the ring still holds every run and the next drain writes them
+            // all again, so the part that did land must not stay
+            file.set_len(before)?;
             return Err(e);
         }
         let len = file.metadata()?.len();

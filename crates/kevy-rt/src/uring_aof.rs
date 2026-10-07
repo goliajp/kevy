@@ -20,13 +20,9 @@
 //! flight — [`Shard::uring_aof_restructure_ready`] gates them and the
 //! tick retries once the ring drains (write CQEs are µs-scale).
 
-// A discarded fsync. A transient failure self-heals — `dirty` stays
-// set and the next tick retries — but a persistent one (full disk,
-// read-only remount, EIO) means `appendfsync everysec` has quietly
-// become "never" with nothing saying so.
 #![expect(
     clippy::let_underscore_must_use,
-    reason = "a transient fsync failure is retried on the next tick"
+    reason = "the exit drain's wait result is read back through the completions it reaps"
 )]
 #![cfg(target_os = "linux")]
 
@@ -34,6 +30,7 @@ use std::collections::VecDeque;
 use std::time::Instant;
 
 use crate::Commands;
+use crate::aof_worker::RETRY_AFTER;
 use crate::aof_writer::queue_settled;
 use crate::shard::Shard;
 use crate::uring_ops::{OP_AOF, OP_SHIFT};
@@ -51,6 +48,9 @@ struct InflightChunk {
     /// The remainder still needs an SQE (fresh chunk, or a short write
     /// came back, or the SQ was full last attempt).
     needs_submit: bool,
+    /// Meant for a log a rewrite swap replaced, whose image holds these
+    /// records: dropped instead of written again if the write fails.
+    stale: bool,
 }
 
 /// Per-shard offload state. Lives on [`Shard`]; all methods are no-ops
@@ -72,6 +72,8 @@ pub(crate) struct AofOffload {
     /// A structural operation (BGREWRITEAOF, auto-rewrite) arrived while
     /// chunks were in flight; the tick retries it after the drain.
     pub(crate) want_restructure: bool,
+    /// The file refused a write: resubmit from then on.
+    retry_at: Option<Instant>,
 }
 
 impl Default for AofOffload {
@@ -86,6 +88,7 @@ impl Default for AofOffload {
             durable_watermark: 0,
             fsync_covers: 0,
             want_restructure: false,
+            retry_at: None,
         }
     }
 }
@@ -115,9 +118,7 @@ impl<C: Commands> Shard<C> {
     /// `maybe_sync` — byte-identical to the pre-offload reactor.
     pub(crate) fn uring_aof_tick(&mut self, ring: &mut IoUring) {
         if !self.aof_offload.enabled {
-            if let Some(aof) = &mut self.aof {
-                let _ = aof.maybe_sync();
-            }
+            self.aof_sync_tick();
             return;
         }
         // New queue contents become an in-flight chunk — except in a swap
@@ -134,6 +135,7 @@ impl<C: Commands> Shard<C> {
                 bytes,
                 written: 0,
                 needs_submit: true,
+                stale: false,
             });
         }
         self.uring_aof_submit_pending(ring);
@@ -146,6 +148,13 @@ impl<C: Commands> Shard<C> {
         let Some(fd) = self.aof.as_ref().and_then(kevy_persist::Aof::queued_fd) else {
             return;
         };
+        if let Some(at) = self.aof_offload.retry_at {
+            // a swap that needs the kernel clear of chunks holds the retry
+            if Instant::now() < at || self.aof_swap_pending() {
+                return;
+            }
+            self.aof_offload.retry_at = None;
+        }
         for c in self.aof_offload.inflight.iter_mut().filter(|c| c.needs_submit) {
             let rest = &c.bytes[c.written as usize..];
             let ud = OP_AOF | c.seq;
@@ -207,6 +216,26 @@ impl<C: Commands> Shard<C> {
         }
     }
 
+    /// The fsync's CQE: whether it moved the durable watermark.
+    fn uring_aof_on_fsync_cqe(&mut self, res: i32) -> bool {
+        self.aof_offload.fsync_inflight = false;
+        if res < 0 {
+            // the watermark stays put, so held replies stay held; the
+            // next try waits out the everysec window
+            self.aof_offload.last_sync = Instant::now();
+            self.aof_fsync_failed(&std::io::Error::from_raw_os_error(-res));
+            return false;
+        }
+        self.aof_fsync_ok();
+        self.aof_offload.dirty_since_sync = false;
+        self.aof_offload.last_sync = Instant::now();
+        let before = self.aof_offload.durable_watermark;
+        self.aof_offload.durable_watermark =
+            self.aof_offload.durable_watermark.max(self.aof_offload.fsync_covers);
+        self.flush_held_responses();
+        self.aof_offload.durable_watermark > before
+    }
+
     /// CQE for an offload SQE: `user_data` low bits carry the chunk seq
     /// (0 = the fsync). Errors mirror the synchronous path's
     /// best-effort contract (`Shard::log` eprintlns and carries on).
@@ -221,40 +250,35 @@ impl<C: Commands> Shard<C> {
     pub(crate) fn uring_aof_on_cqe(&mut self, user_data: u64, res: i32) -> bool {
         let seq = user_data & !(0xF << OP_SHIFT);
         if seq == 0 {
-            self.aof_offload.fsync_inflight = false;
-            if res < 0 {
-                // The Always gate keeps its held conns held (watermark
-                // unmoved) and the tick resubmits — no false ack.
-                eprintln!("kevy: shard {} aof offload fsync failed: errno {}", self.id, -res);
-                return false;
-            }
-            self.aof_offload.dirty_since_sync = false;
-            self.aof_offload.last_sync = Instant::now();
-            let before = self.aof_offload.durable_watermark;
-            self.aof_offload.durable_watermark =
-                self.aof_offload.durable_watermark.max(self.aof_offload.fsync_covers);
-            self.flush_held_responses();
-            return self.aof_offload.durable_watermark > before;
+            return self.uring_aof_on_fsync_cqe(res);
         }
         let Some(pos) = self.aof_offload.inflight.iter().position(|c| c.seq == seq) else {
             return false; // already reaped (defensive)
         };
+        let c = &mut self.aof_offload.inflight[pos];
         if res < 0 {
-            // Same contract as the synchronous append: report loudly,
-            // do not tear the shard down. The bytes stay queued for a
-            // retry next iteration.
-            eprintln!("kevy: shard {} aof offload write failed: errno {}", self.id, -res);
-            self.aof_offload.inflight[pos].needs_submit = true;
+            // the remainder stays in flight and goes again once the retry
+            // is due
+            if c.stale {
+                self.aof_offload.inflight.remove(pos);
+            } else {
+                c.needs_submit = true;
+                self.aof_offload.retry_at = Some(Instant::now() + RETRY_AFTER);
+                self.aof_write_failed(&std::io::Error::from_raw_os_error(-res));
+            }
             return false;
         }
-        let c = &mut self.aof_offload.inflight[pos];
         c.written += res as u32;
         if (c.written as usize) < c.bytes.len() {
             c.needs_submit = true; // short write: resubmit the remainder
+            if c.stale {
+                self.aof_offload.inflight.remove(pos);
+            }
             return false;
         }
         self.aof_offload.inflight.remove(pos);
         self.aof_offload.dirty_since_sync = true;
+        self.aof_write_ok();
         // An append completion does not release anything: the fsync it
         // leads to does. The reactor keeps treating this one as idle.
         false
@@ -309,9 +333,35 @@ impl<C: Commands> Shard<C> {
     /// sets `want_restructure` and the tick retries after the drain.
     /// During a swap hold the queue is not drained, so a write that
     /// arrives in the hold must not keep the swap from finishing.
+    /// While the file refuses writes, chunks it refused may wait outside
+    /// the kernel (see `epoll_aof_restructure_ready`).
     pub(crate) fn uring_aof_restructure_ready(&self) -> bool {
-        !self.aof_offload.enabled
-            || (self.aof_offload.inflight.is_empty() && self.aof.as_ref().is_none_or(queue_settled))
+        let o = &self.aof_offload;
+        !o.enabled
+            || (o.inflight.is_empty() && self.aof.as_ref().is_none_or(queue_settled))
+            || (self.aof_fault.write_failing() && o.inflight.iter().all(|c| c.needs_submit))
+    }
+
+    fn uring_aof_requeue_inflight(&mut self) {
+        let mut rest = Vec::new();
+        for c in self.aof_offload.inflight.drain(..).filter(|c| !c.stale) {
+            rest.extend_from_slice(&c.bytes[c.written as usize..]);
+        }
+        if !rest.is_empty()
+            && let Some(aof) = &mut self.aof
+        {
+            aof.requeue_front(rest);
+        }
+    }
+
+    /// A rewrite swap replaced the log: chunks still owed to the old one
+    /// are in the new one's image. Those not in the kernel go now; those
+    /// in it complete as they will, and are not written again.
+    pub(crate) fn uring_aof_on_swap(&mut self) {
+        let o = &mut self.aof_offload;
+        o.inflight.retain(|c| !c.needs_submit);
+        o.inflight.iter_mut().for_each(|c| c.stale = true);
+        o.retry_at = None;
     }
 
     /// Tick wrapper for the persistence trio under offload: structural
@@ -338,12 +388,20 @@ impl<C: Commands> Shard<C> {
         // (≤100 ms) retries. Stats/gauges skip one beat, nothing more.
     }
 
-    /// Reactor-exit drain: block until every in-flight chunk completes,
-    /// then hand the file back to the synchronous path (a final
-    /// `sync_now` runs in the shard's shutdown sequence).
+    /// Reactor-exit drain: block until no chunk is in the kernel, then
+    /// hand the file back to the synchronous path (a final `sync_now`
+    /// runs in the shard's shutdown sequence). Chunks the file refused go
+    /// back to the queue, in order, for that sequence's retries.
     pub(crate) fn uring_aof_drain_exit(&mut self, ring: &mut IoUring) {
         while !self.aof_offload.inflight.is_empty() {
             self.uring_aof_submit_pending(ring);
+            if self.aof_offload.inflight.iter().all(|c| c.needs_submit) {
+                if self.aof_offload.retry_at.is_some() {
+                    self.uring_aof_requeue_inflight();
+                    return;
+                }
+                continue;
+            }
             let _ = ring.submit_and_wait(1);
             let mut aof_cqes: Vec<(u64, i32)> = Vec::with_capacity(8);
             ring.for_each_completion(|c| {

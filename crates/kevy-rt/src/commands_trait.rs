@@ -121,6 +121,9 @@ pub trait Commands: Clone + Send + 'static {
     #[doc = include_str!("commands_docs/on_aof_format.md")]
     fn on_aof_format(&self, _format: u8) {}
 
+    #[doc = include_str!("commands_docs/on_aof_fault.md")]
+    fn on_aof_fault(&self, _fault: Option<&str>) {}
+
     #[doc = include_str!("commands_docs/on_replay_report.md")]
     fn on_replay_report(&self, _dropped_bytes: u64, _corrupt: bool) {}
 

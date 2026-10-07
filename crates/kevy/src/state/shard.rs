@@ -25,8 +25,8 @@ use crate::ops::replication::ReplicationView;
 // Bits answer "possibly gated" only — a set bit sends the command to
 // the precise (and slower) judge; a clear bit is a guaranteed pass.
 
-/// A client write could be denied (fence / quiesce / read-only
-/// replica / min-replicas configured).
+/// A client write could be denied (AOF refusing writes / fence /
+/// quiesce / read-only replica / min-replicas configured).
 pub(crate) const WRITE_GATED: u32 = 1 << 0;
 /// A client read could be denied (bounded-staleness replica). The
 /// staleness deadline itself is a time condition — never cached.
@@ -65,7 +65,7 @@ impl Default for GateCache {
 /// Cold-path recompute of every gate bit from the authority fields.
 fn rebuild_gate(state: &RuntimeState) -> u32 {
     let mut bits = 0;
-    if state.replication.write_possibly_gated() {
+    if state.replication.write_possibly_gated() || state.aof_faults.any() {
         bits |= WRITE_GATED;
     }
     if state.replication.read_possibly_gated() {

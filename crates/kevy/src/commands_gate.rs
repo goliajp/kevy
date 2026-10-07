@@ -11,7 +11,7 @@ impl KevyCommands {
     /// A raised write gate: the precise fence-ordering judge.
     #[cold]
     pub(crate) fn write_denied_gated(&self) -> Option<Vec<u8>> {
-        self.state().replication.write_denied_reply(|| {
+        self.state().write_refusal(|| {
             let max_lag_ms = self.state().config().replication.min_replicas_max_lag_ms;
             self.shard_ctx().healthy_replica_count(max_lag_ms)
         })

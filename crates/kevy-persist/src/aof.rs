@@ -1,7 +1,7 @@
 //! Append-only command log.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufWriter, Seek, SeekFrom, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -17,6 +17,7 @@ pub(crate) use crate::aof_stage::Stage;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use crate::aof_stage_off::{MapHandle, Mapped, Stage, sync_handles};
 use crate::estimate_multibulk_bytes;
+use crate::log_writer::LogWriter;
 pub use crate::modes::Fsync;
 use crate::modes::ReplayMode;
 use crate::record::RECORD_HEADER;
@@ -50,7 +51,7 @@ use crate::record_pieces::{record_header, write_frame};
 pub const AOF_MAGIC: &[u8; 9] = b"KEVYAOF1\n";
 
 /// AOF write buffer capacity: 256 KiB holds ~64 4 KiB appends per
-/// `write` syscall, where `BufWriter`'s 8 KiB default would pay one per
+/// `write` syscall, where an 8 KiB buffer would pay one per
 /// couple of appends. `No` and `EverySec` empty the buffer on every tick,
 /// so its size does not widen the loss window; per-shard cost is one such
 /// buffer.
@@ -85,7 +86,7 @@ pub(crate) const AOF_BUF_CAP: usize = 256 * 1024;
 /// ```
 #[derive(Debug)]
 pub struct Aof {
-    pub(crate) file: BufWriter<File>,
+    pub(crate) file: LogWriter,
     /// A begin marker has been written and its commit marker has not.
     pub(crate) in_txn: bool,
     pub(crate) path: PathBuf,
@@ -131,6 +132,10 @@ pub struct Aof {
     /// Off-thread swap window open: the driver holds queue drains and
     /// fsyncs while the worker renames over the live path.
     pub(crate) swap_hold: bool,
+    /// Queued bytes, at the queue's front, that only the log being
+    /// swapped away still needed: the file refused them before the swap
+    /// window opened, and the image the swap installs already holds them.
+    pub(crate) stale_front: usize,
     /// Where `open` quarantined a dropped tail, if it had to repair one —
     /// surfaced so the store's open report can name the file.
     open_quarantine: Option<PathBuf>,
@@ -221,7 +226,7 @@ impl Aof {
         let (file, size, format, quarantined) = Self::prepare_file(path, resync, settled)?;
         Ok(Aof {
             in_txn: false,
-            file: BufWriter::with_capacity(AOF_BUF_CAP, file),
+            file: LogWriter::with_capacity(AOF_BUF_CAP, file),
             path: path.to_path_buf(),
             fsync,
             dirty: false,
@@ -236,6 +241,7 @@ impl Aof {
             tee_spare: None,
             swap_trash: None,
             swap_hold: false,
+            stale_front: 0,
             open_quarantine: quarantined,
             last_rewrite_at: Instant::now(),
             format,
@@ -298,7 +304,7 @@ impl Aof {
 
     /// Switch the fsync policy at runtime (called by `CONFIG SET
     /// appendfsync`). When tightening to `Always`, also flushes + fsyncs
-    /// any bytes still in the BufWriter so the new "every write is on
+    /// any bytes still in the write buffer so the new "every write is on
     /// disk before reply" contract is honoured starting on the next
     /// append, not after the dirty backlog clears.
     pub fn set_fsync(&mut self, fsync: Fsync) -> io::Result<()> {
@@ -329,6 +335,9 @@ impl Aof {
         let head = (v2 || self.rewrite_tee.is_some()).then(|| record_header(args));
         let own = if v2 { head.as_ref() } else { None };
         self.ensure_mapped()?;
+        // a record that reached the write buffer is owed to the file even
+        // when the file refuses it now: account for it, then report
+        let mut rebased = Ok(());
         if let Some(q) = &mut self.queue {
             write_frame(q, own, args)?;
             self.queued_seq += 1;
@@ -341,7 +350,7 @@ impl Aof {
             })?;
             if !staged {
                 write_frame(&mut self.file, own, args)?;
-                self.stage_bypassed()?;
+                rebased = self.stage_bypassed();
             }
         } else {
             write_frame(&mut self.file, own, args)?;
@@ -355,6 +364,12 @@ impl Aof {
         };
         self.size_bytes =
             self.size_bytes.saturating_add(estimate_multibulk_bytes(args)).saturating_add(overhead);
+        self.sync_after_append()?;
+        rebased?;
+        self.file.take_error()
+    }
+
+    fn sync_after_append(&mut self) -> io::Result<()> {
         match self.fsync {
             // Inside a group-commit window, defer the fsync to `end_group`
             // (one per batch, still before the batch's replies). Outside
@@ -460,7 +475,7 @@ impl Aof {
         // go nowhere visible. Reopen against the new path.
         std::fs::rename(&tmp, &self.path)?;
         let f = OpenOptions::new().append(true).open(&self.path)?;
-        self.file = BufWriter::with_capacity(AOF_BUF_CAP, f);
+        self.file = LogWriter::with_capacity(AOF_BUF_CAP, f);
         self.format = crate::AofFormat::V2; // the rewrite output always is
         self.size_bytes = bytes;
         self.queued_offset = bytes;

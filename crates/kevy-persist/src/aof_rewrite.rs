@@ -4,7 +4,7 @@
 //! file owns the Aof-side state transitions.
 
 use std::fs::OpenOptions;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -164,7 +164,9 @@ impl Aof {
         &mut self,
         store: &S,
     ) -> io::Result<RewritePlan> {
-        self.flush_queued()?;
+        // queued bytes stay with the writer: the image holds their records,
+        // and the swap drops whatever of them the current log refuses
+        self.drain_stage()?;
         let (body, keys) = crate::try_dump_store_to_buf(store, crate::AofFormat::V2)?;
         self.rewrite_tee = Some(Vec::new());
         Ok(RewritePlan { body, tmp: crate::aof_util::rewrite_tmp_path(&self.path), keys })
@@ -270,7 +272,12 @@ impl Aof {
         std::fs::rename(tmp, &self.path)?;
         let f = OpenOptions::new().append(true).open(&self.path)?;
         let bytes = f.metadata().map_or(0, |m| m.len());
-        self.file = BufWriter::with_capacity(AOF_BUF_CAP, f);
+        self.file = crate::log_writer::LogWriter::with_capacity(AOF_BUF_CAP, f);
+        // the image and `tee` hold every record so far, including any the
+        // old log never took
+        if let Some(q) = &mut self.queue {
+            q.clear();
+        }
         self.format = crate::AofFormat::V2; // the rewrite output always is
         self.size_bytes = bytes;
         self.queued_offset = bytes;
@@ -309,6 +316,7 @@ impl Aof {
     /// bounded by the hold's duration) and must not fsync the old fd.
     pub fn begin_swap_hold(&mut self) {
         self.swap_hold = true;
+        self.stale_front = self.queue.as_ref().map_or(0, Vec::len);
     }
 
     /// Whether the swap-hold window is open (the driver's queue gate).
@@ -338,7 +346,11 @@ impl Aof {
         self.swap_trash = trash;
         let f = OpenOptions::new().append(true).open(&self.path)?;
         let bytes = f.metadata().map_or(0, |m| m.len());
-        self.file = BufWriter::with_capacity(AOF_BUF_CAP, f);
+        self.file = crate::log_writer::LogWriter::with_capacity(AOF_BUF_CAP, f);
+        if let Some(q) = &mut self.queue {
+            q.drain(..self.stale_front.min(q.len()));
+        }
+        self.stale_front = 0;
         self.format = crate::AofFormat::V2;
         self.size_bytes = bytes;
         self.queued_offset = bytes;
@@ -355,6 +367,7 @@ impl Aof {
     /// it unchanged.
     pub fn abort_swap_hold(&mut self) {
         self.swap_hold = false;
+        self.stale_front = 0;
     }
 
     /// The graveyard hardlink from the last swap, for the caller's
@@ -397,7 +410,9 @@ impl Aof {
     /// (tee started late) or replay twice (tee started early) — and
     /// commands like LPUSH are not idempotent.
     pub fn begin_view_rewrite(&mut self) -> io::Result<std::path::PathBuf> {
-        self.flush_queued()?;
+        // queued bytes stay with the writer: the image holds their records,
+        // and the swap drops whatever of them the current log refuses
+        self.drain_stage()?;
         self.file.flush()?;
         self.rewrite_tee = Some(Vec::new());
         Ok(crate::aof_util::rewrite_tmp_path(&self.path))

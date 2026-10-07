@@ -114,6 +114,12 @@ impl Commands for KevyCommands {
         self.shard_ctx().set_aof_format(format);
     }
 
+    fn on_aof_fault(&self, fault: Option<&str>) {
+        let state = self.state();
+        state.aof_faults.set(self.shard_ctx().shard_id(), fault);
+        state.bump_control_epoch();
+    }
+
     fn on_replay_report(&self, dropped_bytes: u64, corrupt: bool) {
         // Boot-replay verdict for `INFO persistence` — non-zero drops are
         // the operator's alert signal (the store holds less than the AOF
@@ -402,10 +408,20 @@ impl Commands for KevyCommands {
             return Some(format!("-ERR unknown command '{shown}'\r\n").into_bytes());
         };
         let min_args = i64::from(meta.arity.unsigned_abs());
-        ((args.len() as i64) < min_args).then(|| {
-            format!("-ERR wrong number of arguments for '{}' command\r\n", meta.name.to_lowercase())
-                .into_bytes()
-        })
+        if (args.len() as i64) < min_args {
+            return Some(
+                format!(
+                    "-ERR wrong number of arguments for '{}' command\r\n",
+                    meta.name.to_lowercase()
+                )
+                .into_bytes(),
+            );
+        }
+        // Redis weighs the role and disk gates before it queues a command
+        if upper == b"PING" {
+            return self.state().aof_faults.refusal();
+        }
+        if self.is_write(args) { self.write_denied_for(args) } else { self.read_denied(args) }
     }
 
     /// Freeze `$` IDs in an `XREAD BLOCK` argv at park time. Default

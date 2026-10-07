@@ -434,7 +434,7 @@ impl<C: Commands> Shard<C> {
             None => aof.append(args),
         };
         if let Err(e) = appended {
-            eprintln!("kevy: shard {} aof append failed: {e}", self.id);
+            self.aof_write_failed(&e);
         }
     }
 

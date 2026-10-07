@@ -12,6 +12,7 @@
 //! borrow of both halves — threaded down from the `Commands` trait
 //! impl in [`crate::commands`].
 
+mod aof_fault;
 mod catalogs;
 mod election;
 mod obs;
@@ -81,6 +82,9 @@ pub struct RuntimeState {
     pub(crate) obs: ObsState,
     /// What the memory guard found (see `crate::mem_guard`).
     pub(crate) mem: crate::mem_guard::MemGuard,
+    /// Shards whose AOF refuses writes or fsyncs: client writes get
+    /// `-MISCONF` until it takes them again.
+    pub(crate) aof_faults: aof_fault::AofFaults,
     /// Replication plane: inbox senders, runner fleet, upstream slot
     /// and the availability flags. `Arc` so narrow long-lived captures
     /// (the elect topology callback, the FAILOVER handover thread)
@@ -152,6 +156,7 @@ impl RuntimeState {
             catalogs: CatalogState::new(),
             obs: ObsState::new(&cfg.audit.log_path, nshards),
             mem: crate::mem_guard::MemGuard::default(),
+            aof_faults: aof_fault::AofFaults::new(nshards),
             control_epoch: replication.control_epoch_handle(),
             replication,
             config: RwLock::new(cfg),
@@ -259,6 +264,16 @@ impl RuntimeState {
     /// publish an authority change to every shard's gate cache.
     pub(crate) fn bump_control_epoch(&self) {
         self.control_epoch.fetch_add(1, Ordering::Release);
+    }
+
+    /// What a client write is told when a gate refuses it: the AOF
+    /// first, as Redis checks it before the replication gates.
+    /// `healthy_replicas` is asked only on the min-replicas check.
+    pub(crate) fn write_refusal(
+        &self,
+        healthy_replicas: impl FnOnce() -> usize,
+    ) -> Option<Vec<u8>> {
+        self.aof_faults.refusal().or_else(|| self.replication.write_denied_reply(healthy_replicas))
     }
 }
 

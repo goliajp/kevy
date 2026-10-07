@@ -169,7 +169,7 @@ impl<C: Commands> Shard<C> {
     #[inline]
     pub(crate) fn aof_end_group_logged(&mut self) {
         if let Err(e) = self.aof_end_group() {
-            eprintln!("kevy: shard {} aof group sync failed: {e}", self.id);
+            self.aof_write_failed(&e);
         }
     }
 

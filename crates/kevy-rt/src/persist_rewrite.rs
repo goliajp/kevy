@@ -283,8 +283,12 @@ impl<C: Commands> Shard<C> {
     /// there would be lost at the next boot.
     pub(crate) fn on_aof_reopened(&mut self) {
         #[cfg(target_os = "linux")]
-        self.uring_aof_mark_all_durable();
+        {
+            self.uring_aof_on_swap();
+            self.uring_aof_mark_all_durable();
+        }
         self.epoll_aof_on_swap_finalized();
+        self.aof_all_ok();
     }
 
     /// Best-effort teardown unlinks that failed — named for the log

@@ -407,10 +407,13 @@ fn dispatch_conn<A: ArgvView + ?Sized>(
     out: &mut Vec<u8>,
 ) -> bool {
     match cmd {
-        b"PING" => match args.len() {
-            1 => encode_simple_string(out, "PONG"),
-            2 => encode_bulk(out, &args[1]),
-            _ => wrong_args(out, "ping"),
+        b"PING" => match ctx.state.aof_faults.refusal() {
+            Some(r) => out.extend_from_slice(&r),
+            None => match args.len() {
+                1 => encode_simple_string(out, "PONG"),
+                2 => encode_bulk(out, &args[1]),
+                _ => wrong_args(out, "ping"),
+            },
         },
         b"TIME" => cmd_time(out),
         b"IDX.CREATE" | b"IDX.DROP" | b"VIEW.CREATE" | b"VIEW.DROP" | b"TABLE.DECLARE"

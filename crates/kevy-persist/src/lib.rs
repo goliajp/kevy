@@ -58,6 +58,7 @@ mod dump_cache;
 pub mod feed_meta;
 pub mod layout;
 mod log_base;
+mod log_writer;
 mod modes;
 mod record;
 mod record_pieces;

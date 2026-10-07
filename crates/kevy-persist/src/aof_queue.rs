@@ -77,6 +77,9 @@ impl Aof {
             // Undo the take's offset advance — the next take (or
             // flush_queued) re-counts these bytes.
             self.queued_offset = self.queued_offset.saturating_sub(bytes.len() as u64);
+            if self.swap_hold {
+                self.stale_front += bytes.len();
+            }
             if q.is_empty() {
                 *q = bytes;
             } else {
@@ -111,9 +114,20 @@ impl Aof {
             return Ok(());
         }
         let chunk = std::mem::take(q);
-        self.queued_offset += chunk.len() as u64;
-        self.file.write_all(&chunk)?;
-        Ok(())
+        let (n, err) = crate::log_writer::write_prefix(self.file.get_mut(), &chunk);
+        self.queued_offset += n as u64;
+        match err {
+            None => Ok(()),
+            Some(e) => {
+                // the queue now starts where the file stopped taking bytes
+                let rest = chunk[n..].to_vec();
+                let q = self.queue.as_mut().expect("queued mode");
+                let mut joined = rest;
+                joined.extend_from_slice(q);
+                *q = joined;
+                Err(e)
+            }
+        }
     }
 
     /// Durability barrier: flush + `fdatasync` NOW, regardless

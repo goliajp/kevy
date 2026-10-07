@@ -36,6 +36,7 @@ impl Aof {
 
     /// Append one of the transaction markers as a bare one-element frame.
     fn append_marker(&mut self, name: &'static [u8]) -> io::Result<()> {
+        let mut owed = Ok(());
         let mut frame = Vec::with_capacity(name.len() + 24);
         frame.extend_from_slice(b"*1\r\n$");
         frame.extend_from_slice(name.len().to_string().as_bytes());
@@ -60,7 +61,7 @@ impl Aof {
                     self.file.write_all(&(frame.len() as u32).to_le_bytes())?;
                     self.file.write_all(&crate::crc32c::crc32c(&frame).to_le_bytes())?;
                     self.file.write_all(&frame)?;
-                    self.stage_bypassed()?;
+                    owed = self.stage_bypassed().and_then(|()| self.file.take_error());
                 }
                 // A concurrent rewrite's diff buffer must carry the
                 // markers too, or the post-rewrite log would replay the
@@ -77,7 +78,7 @@ impl Aof {
             // first rewrite upgrades it to v2 and it gains this.
             crate::AofFormat::V1 => {}
         }
-        Ok(())
+        owed
     }
 
     /// Open a group-commit window (no-op unless the policy is `Always`):

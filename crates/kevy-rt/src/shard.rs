@@ -188,6 +188,7 @@ pub(crate) struct Shard<C: Commands> {
     /// The epoll/kqueue reactors' AOF writer lane; dormant unless
     /// that reactor's setup opts in (uring shards never enable it).
     pub(crate) aof_lane: crate::aof_writer::AofWriterLane,
+    pub(crate) aof_fault: crate::aof_fault::AofFault,
     /// A live-config fsync-policy switch waiting for the offload
     /// driver's in-flight appends to drain: `set_fsync`'s Always
     /// upgrade flushes the queue through the OWNER handle, which must

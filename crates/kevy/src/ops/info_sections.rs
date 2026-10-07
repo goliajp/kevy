@@ -173,6 +173,8 @@ pub(super) fn info_persistence(ctx: &Ctx<'_>, cfg: &Config, b: &mut String) {
         }
     ));
     b.push_str("aof_last_rewrite_time_sec:-1\r\n");
+    let status = if ctx.state.aof_faults.any() { "err" } else { "ok" };
+    b.push_str(&format!("aof_last_write_status:{status}\r\n"));
     info_replay_verdict(ctx, b);
     b.push_str("\r\n");
 }

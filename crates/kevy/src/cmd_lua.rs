@@ -227,14 +227,17 @@ fn written_upkeep(ctx: &Ctx<'_>, store: &mut Store, bits: u32) {
 /// each `None` when its gate is down, which is one atomic load.
 fn role_gates(ctx: &Ctx<'_>) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
     let bits = ctx.shard.gate_bits(ctx.state);
-    let repl = &ctx.state.replication;
     let write = if bits & crate::state::WRITE_GATED == 0 {
         None
     } else {
         let lag = ctx.state.config().replication.min_replicas_max_lag_ms;
-        repl.write_denied_reply(|| ctx.shard.healthy_replica_count(lag))
+        ctx.state.write_refusal(|| ctx.shard.healthy_replica_count(lag))
     };
-    let read = if bits & crate::state::READ_GATED == 0 { None } else { repl.read_denied_reply() };
+    let read = if bits & crate::state::READ_GATED == 0 {
+        None
+    } else {
+        ctx.state.replication.read_denied_reply()
+    };
     (write, read)
 }
 
