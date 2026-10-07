@@ -90,6 +90,15 @@ impl Aof {
         }
     }
 
+    /// Cut the live log back to `len` bytes. For a driver with several
+    /// chunks in flight: when one comes back short or refused, the later
+    /// ones may have landed after it, and those bytes go again, in order,
+    /// once the file ends where the in-order bytes do. Call it with nothing
+    /// in flight.
+    pub fn cut_queued_tail(&mut self, len: u64) -> io::Result<()> {
+        self.file.get_ref().set_len(len)
+    }
+
     /// A cloned handle to the live log file (the writer-thread lane's
     /// target). The clone shares the O_APPEND file description,
     /// so the thread's sequential `write_all`s land exactly where the
