@@ -403,6 +403,12 @@ impl SegListData {
     /// let kept: Vec<&[u8]> = list.iter().map(Vec::as_slice).collect();
     /// assert_eq!(kept, [&b"b"[..]]);
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// Never panics on a normalised range: the back segment it takes exists
+    /// while more elements remain than `stop - start + 1`. `stop` below
+    /// `start` is outside the contract and overflows that count.
     pub fn trim_to(&mut self, start: usize, stop: usize) -> i64 {
         let mut delta = 0i64;
         // Drop from the front: whole segments below `start`.

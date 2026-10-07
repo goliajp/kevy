@@ -144,6 +144,10 @@ impl StreamData {
     /// `XGROUP CREATE key group <id|$> [MKSTREAM]`. Returns `true` if
     /// a new group was created; `false` if the group already existed
     /// (caller should report Redis's `-BUSYGROUP` error in that case).
+    ///
+    /// # Errors
+    ///
+    /// Never returns an error; an existing group is `Ok(false)`.
     pub fn group_create(&mut self, name: &[u8], mode: GroupCreateMode) -> Result<bool, StoreError> {
         if self.groups.contains_key(name) {
             return Ok(false);
@@ -264,6 +268,10 @@ impl StreamData {
     /// "new entries since last_delivered_id" (updates last_delivered);
     /// ID `<x>` → "PEL entries for this consumer with id > x" (does
     /// NOT update last_delivered, used for replay).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::NoSuchKey`] if the stream has no group named `group`.
     pub fn readgroup(
         &mut self,
         group: &[u8],

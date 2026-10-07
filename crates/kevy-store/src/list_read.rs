@@ -9,6 +9,11 @@ use crate::{Store, StoreError};
 impl Store {
     /// Element count. A missing key is 0, matching LLEN; a wrong-typed
     /// key is an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a list.
     pub fn llen(&mut self, key: &[u8]) -> Result<usize, StoreError> {
         match self.read_entry(key, crate::value_cold::COLD_TAG_LIST)? {
             None => Ok(0),
@@ -23,6 +28,11 @@ impl Store {
 
     /// One element by index. Negative indices count from the back, as in
     /// LINDEX; out of range is `Ok(None)` rather than an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a list.
     pub fn lindex(&mut self, key: &[u8], idx: i64) -> Result<Option<Vec<u8>>, StoreError> {
         match self.read_entry(key, crate::value_cold::COLD_TAG_LIST)? {
             None => Ok(None),
@@ -42,6 +52,11 @@ impl Store {
     /// An inclusive range, as LRANGE defines it:
     /// negative bounds count from the back, a start past the end is empty,
     /// and an end past the last element is clamped rather than refused.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a list.
     pub fn lrange(
         &mut self,
         key: &[u8],

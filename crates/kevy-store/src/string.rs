@@ -100,6 +100,10 @@ impl Store {
     /// writev iovec) vs memcpy (`Value::Str` / `Value::Int` → encode bytes
     /// into the conn's output Vec). ONE keyspace lookup; the variant tag
     /// chooses the encoding without a second probe.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string.
     pub fn get_for_reply(&mut self, key: &[u8]) -> Result<Option<GetReply<'_>>, StoreError> {
         match self.tier_serve(key, crate::value::COLD_TAG_STRING)? {
             None => Ok(None),
@@ -124,6 +128,16 @@ impl Store {
     /// can take it under a SHARED shard lock — no LRU stamp, matching the
     /// `maxmemory == 0` fast path the mobile door runs on. Wrong type errors
     /// like [`Self::get_for_reply`].
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string.
+    ///
+    /// # Panics
+    ///
+    /// If a cold value cannot be read back from the tier's spill file or does
+    /// not decode: the file is written by this process, so that is a disk
+    /// failure or a bug, not a state a caller can produce.
     pub fn get_shared_owned(&self, key: &[u8]) -> Result<Option<GetShared>, StoreError> {
         match self.map.get(key) {
             None => Ok(None),
@@ -167,6 +181,16 @@ impl Store {
     /// assert_eq!(s.get_shared_with(b"k", |v| v.map(<[u8]>::len)), Ok(Some(1)));
     /// assert_eq!(s.get_shared_with(b"none", |v| v.is_none()), Ok(true));
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string;
+    /// `f` is not called then.
+    ///
+    /// # Panics
+    ///
+    /// If a cold value cannot be read back from the tier's spill file or does
+    /// not decode, as [`Self::get_shared_owned`]. A panic in `f` propagates.
     pub fn get_shared_with<R>(
         &self,
         key: &[u8],
@@ -202,6 +226,11 @@ impl Store {
     /// the key was found and emitted, `Ok(false)` if absent (the caller
     /// emits the `$-1` null bulk — preserves the existing inline-null
     /// semantics on the reactor side), `Err` for WRONGTYPE.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string;
+    /// nothing is written to `output` then.
     pub fn get_into_output(
         &mut self,
         key: &[u8],
@@ -242,6 +271,10 @@ impl Store {
     /// integer to ASCII without storing it. `Value::Str`
     /// returns `Cow::Borrowed` (zero copy); `Value::Int`
     /// formats to a small owned `Vec<u8>` (up to 20 bytes for `i64::MIN`).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string.
     pub fn get(&mut self, key: &[u8]) -> Result<Option<Cow<'_, [u8]>>, StoreError> {
         match self.tier_serve(key, crate::value::COLD_TAG_STRING)? {
             None => Ok(None),
@@ -270,6 +303,15 @@ impl Store {
     /// not touched, so this path is only used when eviction is off
     /// (`maxmemory == 0`); with eviction, the caller takes the mutating
     /// [`Self::get`] under an exclusive lock so access still stamps the LRU.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string.
+    ///
+    /// # Panics
+    ///
+    /// If a cold value cannot be read back from the tier's spill file or does
+    /// not decode, as [`Self::get_shared_owned`].
     pub fn get_shared(&self, key: &[u8]) -> Result<Option<Cow<'_, [u8]>>, StoreError> {
         match self.map.get(key) {
             None => Ok(None),
@@ -295,6 +337,10 @@ impl Store {
     /// Byte length of a string value. A missing key is 0, matching
     /// STRLEN; an integer-encoded value reports the length it would
     /// format to, not 8.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string.
     pub fn strlen(&mut self, key: &[u8]) -> Result<usize, StoreError> {
         Ok(self.get(key)?.map_or(0, |c| c.len()))
     }
@@ -306,6 +352,13 @@ impl Store {
     /// no format, no allocation. The `Value::Str` arm parses,
     /// increments, and **promotes** to `Value::Int(next)` so subsequent
     /// INCRs land on the fast path. Insert-new path also lands as `Int`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string;
+    /// [`StoreError::NotInteger`] if the string is not a base-10 `i64`;
+    /// [`StoreError::Overflow`] if the result does not fit an `i64`. The value
+    /// is unchanged on an error.
     pub fn incr_by(&mut self, key: &[u8], delta: i64) -> Result<i64, StoreError> {
         self.tier_resolve(key, crate::value::COLD_TAG_STRING)?; // cold string pages in
 

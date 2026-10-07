@@ -122,6 +122,10 @@ impl Store {
     /// assert_eq!(got, [(b"b".to_vec(), 0.0), (b"c".to_vec(), 0.0)]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrange_by_lex(
         &mut self,
         key: &[u8],
@@ -146,6 +150,10 @@ impl Store {
     /// assert_eq!(s.zlexcount(b"z", &LexBound::Inclusive(b"b".to_vec()), &LexBound::PosInf)?, 2);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zlexcount(
         &mut self,
         key: &[u8],
@@ -164,6 +172,10 @@ impl Store {
 
     /// `ZREMRANGEBYLEX` — remove the members within `[min, max]` by bytes;
     /// how many went.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zremrange_by_lex(
         &mut self,
         key: &[u8],
@@ -182,6 +194,10 @@ impl Store {
     /// assert_eq!(s.zremrange_by_lex_ends(b"z", LexEnd::Inclusive(b"b"), LexEnd::PosInf)?, 2);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zremrange_by_lex_ends(
         &mut self,
         key: &[u8],

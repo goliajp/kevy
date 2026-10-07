@@ -161,6 +161,11 @@ impl Store {
     /// Set per-field deadlines (absolute unix-ms). One code per field,
     /// request order. Due-or-past deadlines delete the field
     /// immediately (code `2`, Redis semantics).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hexpire_at(
         &mut self,
         key: &[u8],
@@ -184,6 +189,11 @@ impl Store {
     /// assert_eq!(codes, [1]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hexpire_as_of(
         &mut self,
         key: &[u8],
@@ -209,6 +219,11 @@ impl Store {
     /// assert_eq!(codes, [1, -2]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash; `f` is not called.
     pub fn hexpire_as_of_each(
         &mut self,
         key: &[u8],
@@ -267,6 +282,11 @@ impl Store {
     }
 
     /// Clear per-field TTLs: `-2` missing, `-1` had no TTL, `1` cleared.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hpersist(
         &mut self,
         key: &[u8],
@@ -288,6 +308,11 @@ impl Store {
     /// assert_eq!(codes, [-1]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash; `f` is not called.
     pub fn hpersist_each(
         &mut self,
         key: &[u8],

@@ -143,6 +143,11 @@ impl crate::Store {
     /// assert_eq!(t.removed, 2, "no group holds anything, so everything is acknowledged");
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`](crate::StoreError::WrongType) if `key` holds a value that is not a
+    /// stream.
     pub fn xtrim_refs(
         &mut self,
         key: &[u8],

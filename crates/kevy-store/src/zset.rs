@@ -90,6 +90,11 @@ impl Store {
     /// `ZADD` — returns the count of newly-added members. Borrowed
     /// argv: no per-member allocation; routes through the
     /// encoding-switch path.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a sorted
+    /// set.
     pub fn zadd(&mut self, key: &[u8], pairs: &[(f64, &[u8])]) -> Result<usize, StoreError> {
         let Some(((score0, m0), rest)) = pairs.split_first() else {
             return Ok(0);
@@ -119,6 +124,10 @@ impl Store {
 
     /// One member's score. `Ok(None)` for a missing key or a missing
     /// member — ZSCORE does not distinguish them.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zscore(&mut self, key: &[u8], member: &[u8]) -> Result<Option<f64>, StoreError> {
         match self.read_entry(key, crate::value_cold::COLD_TAG_ZSET)? {
             None => Ok(None),
@@ -132,6 +141,10 @@ impl Store {
     }
 
     /// Member count. A missing key is 0, matching ZCARD.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zcard(&mut self, key: &[u8]) -> Result<usize, StoreError> {
         match self.read_entry(key, crate::value_cold::COLD_TAG_ZSET)? {
             None => Ok(0),
@@ -145,6 +158,10 @@ impl Store {
     }
 
     /// `ZREM` — returns the count of members removed.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrem(&mut self, key: &[u8], members: &[&[u8]]) -> Result<usize, StoreError> {
         self.thaw(key, crate::value_cold::COLD_TAG_ZSET)?;
         let (removed, delta) = {
@@ -192,6 +209,10 @@ impl Store {
 
     /// `ZRANK` — 0-based position in ascending order. O(log N): a hash
     /// lookup for the score, then one order-statistic tree descent.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrank(&mut self, key: &[u8], member: &[u8]) -> Result<Option<usize>, StoreError> {
         match self.read_entry(key, crate::value_cold::COLD_TAG_ZSET)? {
             None => Ok(None),
@@ -214,6 +235,16 @@ impl Store {
 
     /// `ZINCRBY` — add `incr` to a member's score; returns the new score,
     /// or [`StoreError::ScoreIsNan`] with nothing written.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set;
+    /// [`StoreError::ScoreIsNan`] if the sum is NaN (an infinity added to its
+    /// opposite), with nothing written.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: the set it adds to has just been created when absent.
     pub fn zincrby(&mut self, key: &[u8], incr: f64, member: &[u8]) -> Result<f64, StoreError> {
         let mut z = self.zset_mut(key, true)?.expect("created");
         let cur = z.score_of(member).unwrap_or(0.0);

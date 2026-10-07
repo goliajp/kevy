@@ -176,6 +176,11 @@ impl Store {
     }
 
     /// `HSET` — returns the count of newly-added fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hset(&mut self, key: &[u8], pairs: &[(&[u8], &[u8])]) -> Result<usize, StoreError> {
         self.purge_hash_ttl(key);
         // Overwriting a field discards its TTL (Redis 7.4).
@@ -197,6 +202,11 @@ impl Store {
     /// assert_eq!(s.hset_keep_ttl(b"h", &[(b"f", b"w")]), Ok(0));
     /// assert_eq!(s.hash_field_deadlines(b"h", &[b"f"]), [Some(at)]);
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hset_keep_ttl(
         &mut self,
         key: &[u8],
@@ -241,6 +251,11 @@ impl Store {
     }
 
     /// `HSETNX` — set only if the field is absent; returns whether set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hsetnx(&mut self, key: &[u8], field: &[u8], val: &[u8]) -> Result<bool, StoreError> {
         self.purge_hash_ttl(key);
         self.tier_resolve(key, crate::value::COLD_TAG_HASH)?;
@@ -264,6 +279,15 @@ impl Store {
     /// `HDEL` — returns count removed; deletes the key if emptied. A
     /// removed field's TTL goes with it, so a field made again later
     /// starts without one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: the entry it looks up has just been found live.
     pub fn hdel(&mut self, key: &[u8], fields: &[&[u8]]) -> Result<usize, StoreError> {
         self.purge_hash_ttl(key);
         self.clear_hash_field_ttls(key, fields);
@@ -300,6 +324,16 @@ impl Store {
     }
 
     /// `HINCRBY` — preserves TTL; errors if the field isn't an integer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a hash,
+    /// [`StoreError::NotInteger`] when the field is not a base-10 integer, and
+    /// [`StoreError::Overflow`] when the sum overflows `i64`.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: the hash it asks for is created when absent.
     pub fn hincrby(&mut self, key: &[u8], field: &[u8], delta: i64) -> Result<i64, StoreError> {
         self.purge_hash_ttl(key);
         let (next, weight_delta) = {

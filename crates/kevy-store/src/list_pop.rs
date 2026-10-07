@@ -23,6 +23,11 @@ impl Store {
     /// assert_eq!(got, [b"c".to_vec(), b"b".to_vec()]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a list; `f` is not called.
     pub fn list_pop_each(
         &mut self,
         key: &[u8],
@@ -77,11 +82,21 @@ impl Store {
     }
 
     /// `LPOP` — pop up to `count` from the head (deleting emptied key).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a list.
     pub fn lpop(&mut self, key: &[u8], count: usize) -> Result<Vec<Vec<u8>>, StoreError> {
         self.list_pop(key, count, crate::ListEnd::Left)
     }
 
     /// `RPOP` — pop up to `count` from the tail.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a list.
     pub fn rpop(&mut self, key: &[u8], count: usize) -> Result<Vec<Vec<u8>>, StoreError> {
         self.list_pop(key, count, crate::ListEnd::Right)
     }

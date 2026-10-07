@@ -176,6 +176,10 @@ impl Store {
     /// assert!(!s.xgroup_set_entries_read(b"s", b"missing", None)?);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a stream.
     pub fn xgroup_set_entries_read(
         &mut self,
         key: &[u8],
@@ -207,6 +211,10 @@ impl Store {
     /// assert_eq!(g.pending_entry(StreamId::new(1, 0)).unwrap().delivery_count, 1 << 40);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a stream.
     pub fn xgroup_set_delivery_count(
         &mut self,
         key: &[u8],
@@ -238,6 +246,10 @@ impl Store {
     /// assert_eq!(g.consumer(b"c").unwrap().last_active_ms(), Some(40));
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a stream.
     pub fn xgroup_consumer_active(
         &mut self,
         key: &[u8],

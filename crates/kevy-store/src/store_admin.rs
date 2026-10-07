@@ -309,6 +309,12 @@ impl Store {
     /// budget is already over, AND the policy is `NoEviction` (Redis
     /// behaviour). All other policies let the write proceed and recover via
     /// [`Self::try_evict_after_write`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::OutOfMemory`] when writes are being refused, or
+    /// when `maxmemory` is set, already exceeded and the policy is
+    /// [`EvictionPolicy::NoEviction`].
     #[inline]
     pub fn precheck_for_write(&self) -> Result<(), StoreError> {
         if self.memory_refused {

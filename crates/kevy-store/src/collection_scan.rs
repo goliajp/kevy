@@ -47,6 +47,11 @@ impl Store {
     /// assert_eq!((next, got), (0, vec![(b"f".to_vec(), b"v".to_vec())]));
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hscan(
         &mut self,
         key: &[u8],
@@ -81,6 +86,11 @@ impl Store {
     /// assert_eq!(got, vec![b"a".to_vec()]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a set.
     pub fn sscan(
         &mut self,
         key: &[u8],
@@ -122,6 +132,11 @@ impl Store {
     /// assert_eq!(got, vec![(b"a".to_vec(), 1.5)]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a sorted set.
     pub fn zscan(
         &mut self,
         key: &[u8],

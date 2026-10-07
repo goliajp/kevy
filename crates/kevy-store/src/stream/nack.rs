@@ -69,6 +69,10 @@ impl crate::Store {
     /// assert_eq!(s.xnack(b"s", b"nope", &[id], NackMode::Fail, None, NackUnpending::Skip)?, None);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a stream.
     pub fn xnack(
         &mut self,
         key: &[u8],

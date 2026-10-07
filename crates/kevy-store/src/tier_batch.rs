@@ -166,6 +166,12 @@ pub trait ColdBatchReader {
     /// # std::fs::remove_dir_all(&dir)?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// An implementation returns the I/O error of any read it could not make.
+    /// The store treats that as fatal: the file is its own, written this
+    /// process lifetime, so [`Store::peek_hash_rows`] panics on it.
     fn read_batch(&mut self, reads: &[ColdRead]) -> std::io::Result<(Vec<Vec<u8>>, u64)>;
 }
 

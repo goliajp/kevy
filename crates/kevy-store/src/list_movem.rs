@@ -102,6 +102,11 @@ impl Store {
     /// assert_eq!(s.lmovem(b"s", b"d", ListEnd::Left, ListEnd::Left, exact)?, None);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `src` or `dst` holds a value that
+    /// is not a list; nothing moves.
     pub fn lmovem(
         &mut self,
         src: &[u8],

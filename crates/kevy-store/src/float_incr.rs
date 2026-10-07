@@ -43,6 +43,13 @@ impl Store {
     /// assert_eq!(s.incr_by_float_text(b"k", b"2.2").unwrap(), b"3.3");
     /// assert_eq!(s.incr_by_float_text(b"k", b"0x10").unwrap(), b"19.3");
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a string,
+    /// [`StoreError::NotFloat`] when its value or `delta` is not a number, and
+    /// [`StoreError::IncrNotFinite`] when the sum is infinite. Nothing is
+    /// written on an error.
     pub fn incr_by_float_text(&mut self, key: &[u8], delta: &[u8]) -> Result<Vec<u8>, StoreError> {
         self.incr_float(key, || read(delta, StoreError::NotFloat))
     }
@@ -56,6 +63,11 @@ impl Store {
     /// assert_eq!(s.incr_by_float(b"k", 0.1).unwrap(), b"0.1");
     /// assert_eq!(s.incr_by_float(b"k", 0.2).unwrap(), b"0.3");
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::incr_by_float_text`]; a NaN `delta` is
+    /// [`StoreError::NotFloat`].
     pub fn incr_by_float(&mut self, key: &[u8], delta: f64) -> Result<Vec<u8>, StoreError> {
         self.incr_by_float_text(key, alloc::format!("{delta}").as_bytes())
     }
@@ -106,6 +118,14 @@ impl Store {
     /// assert_eq!(s.hincrbyfloat_text(b"h", b"f", b"0.1").unwrap(), b"0.1");
     /// assert_eq!(s.hincrbyfloat_text(b"h", b"f", b"0.2").unwrap(), b"0.3");
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFloat`] when `delta` is not a number,
+    /// [`StoreError::ValueNotFinite`] when it is infinite,
+    /// [`StoreError::WrongType`] when `key` is not a hash,
+    /// [`StoreError::HashValueNotFloat`] when the field holds something that is
+    /// not a number, and [`StoreError::IncrNotFinite`] when the sum is infinite.
     pub fn hincrbyfloat_text(
         &mut self,
         key: &[u8],
@@ -126,6 +146,11 @@ impl Store {
     /// s.hincrbyfloat(b"h", b"g", 1e308).unwrap();
     /// assert_eq!(s.hincrbyfloat(b"h", b"g", 1e308).unwrap(), f64::INFINITY, "2e308 is a long double");
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::hincrbyfloat_text`]; a NaN `delta` is
+    /// [`StoreError::NotFloat`].
     pub fn hincrbyfloat(
         &mut self,
         key: &[u8],

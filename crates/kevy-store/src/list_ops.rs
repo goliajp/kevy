@@ -24,6 +24,11 @@ impl Store {
     /// assert!(s.pttl(b"q") > 0, "the rotation keeps the key and its TTL");
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `src` or `dst` holds a value that
+    /// is not a list; nothing moves.
     pub fn rpoplpush(&mut self, src: &[u8], dst: &[u8]) -> Result<Option<Vec<u8>>, StoreError> {
         self.lmove(src, dst, ListEnd::Right, ListEnd::Left)
     }
@@ -31,6 +36,11 @@ impl Store {
     /// `LMOVE source destination LEFT|RIGHT LEFT|RIGHT` — generalised
     /// `RPOPLPUSH`: pop from `from`'s end of `src`, push onto `to`'s end
     /// of `dst`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `src` or `dst` holds a value that
+    /// is not a list; nothing moves.
     pub fn lmove(
         &mut self,
         src: &[u8],
@@ -83,6 +93,12 @@ impl Store {
     ///
     /// Returns the matched indices in scan order. An empty result with
     /// `count == None` is the caller's signal to emit RESP nil.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::OutOfRange`] when `rank` is 0 or `count` is
+    /// negative, and [`StoreError::WrongType`] when `key` holds a value that is
+    /// not a list.
     pub fn lpos(
         &mut self,
         key: &[u8],

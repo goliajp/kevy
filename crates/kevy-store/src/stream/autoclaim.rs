@@ -33,6 +33,10 @@ impl StreamData {
     /// assert_eq!((cursor, taken.len(), gone), (StreamId::new(2, 0), 0, vec![StreamId::new(1, 0)]));
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::NoSuchKey`] if the stream has no group named `group`.
     #[allow(clippy::too_many_arguments)]
     pub fn autoclaim(
         &mut self,

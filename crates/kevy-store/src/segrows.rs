@@ -161,6 +161,12 @@ impl Store {
     /// every manifest-registered row segment from the previous run —
     /// they are truth, and the AOF's SEGMENTED frames (or a stub
     /// snapshot) will reference them by seq. Idempotent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegRowsError::Seg`] when the manifest in `dir` cannot be
+    /// read, [`SegRowsError::NoSeq`] when a row segment's name carries no
+    /// sequence number, and [`SegRowsError::Open`] when one will not open.
     pub fn enable_seg_rows(&mut self, dir: &Path) -> Result<(), SegRowsError> {
         if self.segrows.is_some() {
             return Ok(());
@@ -229,6 +235,17 @@ impl Store {
     /// BEFORE [`Store::commit_row_eviction`] phase-changes the rows —
     /// the frame lands after the durable copy and before the hot
     /// deletion, which makes every crash gap recoverable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegRowsError::Io`] when the segment directory cannot be
+    /// created, [`SegRowsError::Seg`] when writing the segment or recording
+    /// it in the manifest fails, and [`SegRowsError::Reopen`] when the new
+    /// segment will not reopen. No row changes phase on an error.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: row segments were checked to be enabled on entry.
     pub fn seal_rows_to_seg(
         &mut self,
         table: &[u8],

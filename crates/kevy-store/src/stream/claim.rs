@@ -336,6 +336,10 @@ impl StreamData {
     /// `XCLAIM key group consumer min-idle-ms id [id ...] [...]`.
     /// Returns the IDs successfully claimed (the dispatcher decides
     /// whether to emit JUSTID or full entries).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::NoSuchKey`] if the stream has no group named `group`.
     pub fn claim(
         &mut self,
         group: &[u8],

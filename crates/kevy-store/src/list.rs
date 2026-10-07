@@ -123,11 +123,19 @@ impl Store {
     }
 
     /// `LPUSH` — prepend each value in turn; returns the new length.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn lpush(&mut self, key: &[u8], values: &[&[u8]]) -> Result<usize, StoreError> {
         self.list_push(key, values, true, true)
     }
 
     /// `RPUSH` — append each value; returns the new length.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn rpush(&mut self, key: &[u8], values: &[&[u8]]) -> Result<usize, StoreError> {
         self.list_push(key, values, false, true)
     }
@@ -141,11 +149,19 @@ impl Store {
     /// assert_eq!(s.lpushx(b"q", &[b"b".as_slice()])?, 2);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn lpushx(&mut self, key: &[u8], values: &[&[u8]]) -> Result<usize, StoreError> {
         self.list_push(key, values, true, false)
     }
 
     /// `RPUSHX` — [`Self::rpush`] onto a list that exists; `0` otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn rpushx(&mut self, key: &[u8], values: &[&[u8]]) -> Result<usize, StoreError> {
         self.list_push(key, values, false, false)
     }
@@ -264,6 +280,12 @@ impl Store {
     }
 
     /// `LSET` — errors with `NoSuchKey` / `OutOfRange` like Redis.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list,
+    /// [`StoreError::NoSuchKey`] when it is absent, and
+    /// [`StoreError::OutOfRange`] when `idx` is outside the list.
     pub fn lset(&mut self, key: &[u8], idx: i64, val: &[u8]) -> Result<(), StoreError> {
         self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         self.promote_list_inline_to_heap(key);
@@ -291,6 +313,10 @@ impl Store {
     /// - `-1` when `pivot` was not found in the list.
     ///
     /// Matches Redis semantics.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn linsert(
         &mut self,
         key: &[u8],
@@ -331,6 +357,10 @@ impl Store {
     }
 
     /// `LREM` — remove `count` occurrences (>0 head, <0 tail, 0 all).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn lrem(&mut self, key: &[u8], count: i64, val: &[u8]) -> Result<usize, StoreError> {
         self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         self.promote_list_inline_to_heap(key);
@@ -348,6 +378,10 @@ impl Store {
     }
 
     /// `LTRIM` — keep only `[start, stop]` (deleting emptied key).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn ltrim(&mut self, key: &[u8], start: i64, stop: i64) -> Result<(), StoreError> {
         self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         self.promote_list_inline_to_heap(key);

@@ -57,6 +57,10 @@ impl crate::Store {
     /// assert_eq!(codes, [1, -1]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a stream.
     pub fn xdelex(
         &mut self,
         key: &[u8],
@@ -100,6 +104,10 @@ impl crate::Store {
     /// assert_eq!((codes, dropped), (vec![1, -1], vec![(b"g".to_vec(), id)]));
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a stream.
     pub fn xackdel(
         &mut self,
         key: &[u8],

@@ -26,6 +26,10 @@ impl Store {
     /// assert!(!s.xgroup_restore_pending(b"s", b"none", b"c", StreamId::new(5, 0), 40, 3)?);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a stream.
     pub fn xgroup_restore_pending(
         &mut self,
         key: &[u8],

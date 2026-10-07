@@ -9,6 +9,11 @@ use crate::{Store, StoreError};
 impl Store {
     /// Membership. A missing key is `false`, not an error; a
     /// wrong-typed key is an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a set.
     pub fn sismember(&mut self, key: &[u8], member: &[u8]) -> Result<bool, StoreError> {
         match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
             None => Ok(false),
@@ -22,6 +27,11 @@ impl Store {
     }
 
     /// Member count. A missing key is 0, matching SCARD.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a set.
     pub fn scard(&mut self, key: &[u8]) -> Result<usize, StoreError> {
         match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
             None => Ok(0),
@@ -36,6 +46,11 @@ impl Store {
 
     /// Every member, copied out. Unordered — a set has no order to
     /// preserve, and callers that need one must sort.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a set.
     pub fn smembers(&mut self, key: &[u8]) -> Result<Vec<Vec<u8>>, StoreError> {
         match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
             None => Ok(Vec::new()),
@@ -68,6 +83,11 @@ impl Store {
     /// assert_eq!(got.len(), 200);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a set.
     pub fn srandmember(&mut self, key: &[u8], count: usize) -> Result<Vec<Vec<u8>>, StoreError> {
         let mut rng = self.rng.clone();
         let picked = match self.read_entry(key, crate::value_cold::COLD_TAG_SET)? {
@@ -113,6 +133,11 @@ impl Store {
     }
 
     /// Snapshot of a set's members for cross-shard algebra (SINTER/etc.).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a set.
     pub fn set_snapshot(&mut self, key: &[u8]) -> Result<Vec<Vec<u8>>, StoreError> {
         self.smembers(key)
     }
@@ -134,6 +159,11 @@ impl Store {
     /// assert_eq!(s.sintercard(&[b"a", b"none"], 0)?, 0);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when any of `keys` holds a value that
+    /// is not a set.
     pub fn sintercard(&mut self, keys: &[&[u8]], limit: usize) -> Result<usize, StoreError> {
         let mut smallest = (usize::MAX, 0);
         // the members are walked in place, so a cold set comes back first
@@ -178,6 +208,11 @@ impl Store {
     /// assert_eq!(s.sunioncard(&[b"a", b"b", b"none"], 2)?, 2);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when any of `keys` holds a value that
+    /// is not a set.
     pub fn sunioncard(&mut self, keys: &[&[u8]], limit: usize) -> Result<usize, StoreError> {
         for k in keys {
             self.thaw(k, crate::value_cold::COLD_TAG_SET)?;
@@ -214,6 +249,11 @@ impl Store {
     /// assert_eq!(s.sdiffcard(&[b"none", b"a"], 0)?, 0);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when any of `keys` holds a value that
+    /// is not a set.
     pub fn sdiffcard(&mut self, keys: &[&[u8]], limit: usize) -> Result<usize, StoreError> {
         for k in keys {
             self.thaw(k, crate::value_cold::COLD_TAG_SET)?;

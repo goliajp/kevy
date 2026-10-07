@@ -147,6 +147,13 @@ impl Store {
     /// assert_eq!(step(&mut s, cap)?, (5, 1), "stopped at the bound");
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a string, and
+    /// [`StoreError::NotInteger`] when its value is not a base-10 integer. A
+    /// step that overflows or leaves the bounds is not an error: it is
+    /// reported as refused.
     pub fn increx_int(
         &mut self,
         key: &[u8],
@@ -186,6 +193,12 @@ impl Store {
     /// assert_eq!((r.value, r.step), (b"0.25".to_vec(), b"0.25".to_vec()));
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a string, and
+    /// [`StoreError::NotFloat`] when its value is not a number. A sum out of
+    /// range or outside the bounds is not an error: it is reported as refused.
     pub fn increx_float(
         &mut self,
         key: &[u8],

@@ -5,8 +5,7 @@
 
 use super::group::ReadGroupId;
 use super::{
-    AckMode, ClaimMode, GroupCreateMode, MissingStream, PendingExtended, PendingSummary,
-    StreamData, StreamId, XClaimOpts,
+    AckMode, GroupCreateMode, MissingStream, PendingExtended, PendingSummary, StreamData, StreamId,
 };
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -116,16 +115,25 @@ impl Store {
     /// to inspect entries / groups / consumers without going through
     /// the wrapper layer. Returns `Ok(None)` for a missing key,
     /// `WrongType` for a non-stream value at `key`.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn stream_view(&mut self, key: &[u8]) -> Result<Option<&StreamData>, StoreError> {
         self.stream_ref(key)
     }
 
     /// `XLEN key`. Returns 0 for a missing key.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xlen(&mut self, key: &[u8]) -> Result<u64, StoreError> {
         Ok(self.stream_ref(key)?.map_or(0, super::StreamData::length))
     }
 
     /// `XRANGE key start end [COUNT n]`.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xrange(
         &mut self,
         key: &[u8],
@@ -139,6 +147,9 @@ impl Store {
     }
 
     /// `XREVRANGE key end start [COUNT n]`.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xrevrange(
         &mut self,
         key: &[u8],
@@ -152,6 +163,9 @@ impl Store {
     }
 
     /// `XREAD ... STREAMS key last_seen [...]` — per-key part.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xread(
         &mut self,
         key: &[u8],
@@ -165,11 +179,17 @@ impl Store {
 
     /// Resolve `$` as XREAD's "last-seen" to the stream's current last
     /// ID. Returns `MIN` for a missing key.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xread_dollar_last_id(&mut self, key: &[u8]) -> Result<StreamId, StoreError> {
         Ok(self.stream_ref(key)?.map_or(StreamId::MIN, super::StreamData::last_id))
     }
 
     /// `XDEL key id [...]`. Returns count actually removed.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xdel(&mut self, key: &[u8], ids: &[StreamId]) -> Result<u64, StoreError> {
         let n;
         {
@@ -186,11 +206,17 @@ impl Store {
     }
 
     /// `XTRIM key MAXLEN n`. Returns number removed.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xtrim_maxlen(&mut self, key: &[u8], maxlen: u64) -> Result<u64, StoreError> {
         self.xtrim(key, super::TrimTo::MaxLen(maxlen), super::TrimMode::Exact)
     }
 
     /// `XTRIM key MINID id`. Returns number removed.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xtrim_minid(&mut self, key: &[u8], minid: StreamId) -> Result<u64, StoreError> {
         self.xtrim(key, super::TrimTo::MinId(minid), super::TrimMode::Exact)
     }
@@ -198,6 +224,10 @@ impl Store {
     /// `XSETID key last-id [ENTRIESADDED n] [MAXDELETEDID id]`. Returns
     /// `NoSuchKey` for a missing key (answered as `ERR no such key`),
     /// `OutOfRange` when `last_id` is below the stream's top entry.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream, besides the
+    /// `NoSuchKey` and `OutOfRange` described above.
     pub fn xsetid(
         &mut self,
         key: &[u8],
@@ -220,6 +250,13 @@ impl Store {
     /// existed (caller emits `-BUSYGROUP`). A missing key is created
     /// with [`MissingStream::Create`] (`MKSTREAM`) and refused with
     /// `NoSuchKey` otherwise.
+    ///
+    /// # Errors
+    /// [`StoreError::NoSuchKey`] for a missing key without `MKSTREAM`;
+    /// [`StoreError::WrongType`] if `key` is not a stream.
+    ///
+    /// # Panics
+    /// Never: the stream exists or has just been created.
     pub fn xgroup_create(
         &mut self,
         key: &[u8],
@@ -239,6 +276,9 @@ impl Store {
     }
 
     /// `XGROUP DESTROY key group`. Returns `true` if a group was dropped.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xgroup_destroy(&mut self, key: &[u8], group: &[u8]) -> Result<bool, StoreError> {
         let dropped;
         {
@@ -256,6 +296,9 @@ impl Store {
 
     /// `XGROUP SETID key group <id|$>`. `Ok(true)` when the group's
     /// position was set; `Ok(false)` when the key or the group is missing.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xgroup_setid(
         &mut self,
         key: &[u8],
@@ -278,6 +321,9 @@ impl Store {
     /// `XGROUP CREATECONSUMER key group consumer`. `Ok(true)` when a new
     /// consumer was added; `Ok(false)` when it already existed or the key
     /// or the group is missing.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xgroup_create_consumer(
         &mut self,
         key: &[u8],
@@ -298,6 +344,9 @@ impl Store {
     /// let mut s = kevy_store::Store::new();
     /// assert!(!s.xgroup_consumer_seen(b"missing", b"g", b"c", 1).unwrap());
     /// ```
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xgroup_consumer_seen(
         &mut self,
         key: &[u8],
@@ -312,6 +361,9 @@ impl Store {
     }
 
     /// `XGROUP DELCONSUMER key group consumer`. Returns dropped PEL count.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xgroup_del_consumer(
         &mut self,
         key: &[u8],
@@ -325,6 +377,10 @@ impl Store {
     }
 
     /// `XREADGROUP GROUP g c [COUNT n] [NOACK] STREAMS key id`.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream;
+    /// [`StoreError::NoSuchKey`] if the key or the group is missing.
     #[allow(clippy::too_many_arguments)]
     pub fn xreadgroup(
         &mut self,
@@ -354,6 +410,9 @@ impl Store {
     /// past the group's last-delivered id. Used by the cross-shard BLOCK
     /// arbiter's readiness peek — never advances the group cursor. False
     /// for a missing key / group.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xreadgroup_has_new(&mut self, key: &[u8], group: &[u8]) -> Result<bool, StoreError> {
         Ok(self
             .stream_ref(key)?
@@ -362,6 +421,9 @@ impl Store {
     }
 
     /// `XACK key group id [id ...]`. Returns count of PEL removals.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xack(&mut self, key: &[u8], group: &[u8], ids: &[StreamId]) -> Result<u64, StoreError> {
         let n;
         {
@@ -377,6 +439,9 @@ impl Store {
     }
 
     /// `XPENDING key group` — summary form.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     pub fn xpending_summary(
         &mut self,
         key: &[u8],
@@ -387,6 +452,9 @@ impl Store {
 
     /// `XPENDING key group [IDLE ms] start end count [consumer]` —
     /// extended form.
+    ///
+    /// # Errors
+    /// [`StoreError::WrongType`] if `key` is not a stream.
     #[allow(clippy::too_many_arguments)]
     pub fn xpending_extended(
         &mut self,
@@ -402,64 +470,5 @@ impl Store {
         Ok(self.stream_ref(key)?.and_then(|s| {
             s.pending_extended(group, idle_min_ms, start, end, count, consumer_filter, now_ms)
         }))
-    }
-
-    /// `XCLAIM key group consumer min-idle-ms id [id ...] [...]`.
-    /// Returns the (id, field-value) pairs successfully claimed —
-    /// dispatcher trims to ID-only when `JUSTID` is set.
-    pub fn xclaim(
-        &mut self,
-        key: &[u8],
-        group: &[u8],
-        new_owner: &[u8],
-        ids: &[StreamId],
-        opts: &XClaimOpts,
-        now_ms: u64,
-    ) -> Result<EntryBatch, StoreError> {
-        let claimed;
-        let payloads;
-        {
-            let Some(s) = self.stream_mut(key, false)? else {
-                return Err(StoreError::NoSuchKey);
-            };
-            claimed = s.claim(group, new_owner, ids, opts, now_ms)?;
-            payloads = s.payloads_for(&claimed);
-        }
-        if !claimed.is_empty() {
-            self.bump_if_watched(key);
-        }
-        Ok(payloads)
-    }
-
-    /// `XAUTOCLAIM key group consumer min-idle-ms start [COUNT n]
-    /// [JUSTID]`. Returns the cursor + claimed payloads + deleted IDs.
-    #[allow(clippy::too_many_arguments)]
-    pub fn xautoclaim(
-        &mut self,
-        key: &[u8],
-        group: &[u8],
-        new_owner: &[u8],
-        min_idle_ms: u64,
-        start: StreamId,
-        count: usize,
-        mode: ClaimMode,
-        now_ms: u64,
-    ) -> Result<(StreamId, EntryBatch, Vec<StreamId>), StoreError> {
-        let payloads;
-        let next_cursor;
-        let deleted_ids;
-        {
-            let Some(s) = self.stream_mut(key, false)? else {
-                return Err(StoreError::NoSuchKey);
-            };
-            let r = s.autoclaim(group, new_owner, min_idle_ms, start, count, mode, now_ms)?;
-            payloads = s.payloads_for(&r.claimed_ids);
-            next_cursor = r.next_cursor;
-            deleted_ids = r.deleted_ids;
-        }
-        if !payloads.is_empty() {
-            self.bump_if_watched(key);
-        }
-        Ok((next_cursor, payloads, deleted_ids))
     }
 }

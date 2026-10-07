@@ -52,6 +52,11 @@ mod enabled {
         /// Turn tiering on: open (wiping) the vlog under `dir` and set
         /// the RAM `budget` the demotion watermark works against.
         /// Callers own the dir choice (`<data>/tier/` by convention).
+        ///
+        /// # Errors
+        ///
+        /// The I/O error from creating `dir` or the first log file in it; tiering
+        /// stays off then.
         pub fn enable_tiering(&mut self, dir: &Path, budget: u64) -> io::Result<()> {
             let dir: PathBuf = dir.to_path_buf();
             let vlog = Vlog::open(&dir, kevy_vlog::DEFAULT_ROTATE_BYTES)?;

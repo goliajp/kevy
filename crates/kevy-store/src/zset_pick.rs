@@ -18,6 +18,11 @@ impl Store {
     /// assert_eq!(s.zcard(b"z")?, 1);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set, even for a
+    /// `count` of 0.
     pub fn zpopmax(&mut self, key: &[u8], count: usize) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
         let mut top = Vec::new();
         self.zpop_each(key, count, crate::ZOrder::Descending, |m, s| top.push((m.to_vec(), s)))?;
@@ -36,6 +41,11 @@ impl Store {
     /// assert_eq!(got, [(b"c".to_vec(), 3.0), (b"b".to_vec(), 2.0)]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set, even for a
+    /// `count` of 0.
     pub fn zpop_each(
         &mut self,
         key: &[u8],
@@ -66,6 +76,10 @@ impl Store {
     /// assert_eq!(s.zrevrank(b"z", b"x")?, None);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrevrank(&mut self, key: &[u8], member: &[u8]) -> Result<Option<usize>, StoreError> {
         let Some(rank) = self.zrank(key, member)? else {
             return Ok(None);
@@ -85,6 +99,10 @@ impl Store {
     /// assert!(s.zrandmember(b"none", 3)?.is_empty());
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::zrandmember_ranks`].
     pub fn zrandmember(
         &mut self,
         key: &[u8],
@@ -158,6 +176,10 @@ impl Store {
     /// assert_eq!(s.zrandmember_rank(b"none")?, None);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrandmember_rank(&mut self, key: &[u8]) -> Result<Option<usize>, StoreError> {
         Ok(match self.zcard(key)? {
             0 => None,

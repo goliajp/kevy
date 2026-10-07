@@ -123,6 +123,11 @@ pub enum XAddIdSpec {
 /// assert!(parse_xadd_id(b"9-x").is_err());
 /// # Ok::<(), kevy_store::StreamIdError>(())
 /// ```
+///
+/// # Errors
+///
+/// [`StreamIdError::Invalid`] if `s` is not `*`, `<ms>`, `<ms>-<seq>` or
+/// `<ms>-*` with each part a decimal `u64`.
 pub fn parse_xadd_id(s: &[u8]) -> Result<XAddIdSpec, StreamIdError> {
     if s == b"*" {
         return Ok(XAddIdSpec::AutoAll);
@@ -165,6 +170,11 @@ fn id_part(s: &[u8]) -> Result<u64, StreamIdError> {
 /// assert_eq!(parse_range_start(b"5")?, StreamId::new(5, 0));
 /// # Ok::<(), kevy_store::StreamIdError>(())
 /// ```
+///
+/// # Errors
+///
+/// [`StreamIdError::Invalid`] if `s` is not `-`, `+`, `<ms>` or
+/// `<ms>-<seq>` with each part a decimal `u64`.
 pub fn parse_range_start(s: &[u8]) -> Result<StreamId, StreamIdError> {
     match s {
         b"-" => Ok(StreamId::MIN),
@@ -184,6 +194,11 @@ pub fn parse_range_start(s: &[u8]) -> Result<StreamId, StreamIdError> {
 /// assert_eq!(parse_range_end(b"5")?, StreamId::new(5, u64::MAX));
 /// # Ok::<(), kevy_store::StreamIdError>(())
 /// ```
+///
+/// # Errors
+///
+/// [`StreamIdError::Invalid`] if `s` is not `-`, `+`, `<ms>` or
+/// `<ms>-<seq>` with each part a decimal `u64`.
 pub fn parse_range_end(s: &[u8]) -> Result<StreamId, StreamIdError> {
     match s {
         b"+" => Ok(StreamId::MAX),
@@ -204,6 +219,11 @@ pub fn parse_range_end(s: &[u8]) -> Result<StreamId, StreamIdError> {
 /// assert_eq!(parse_explicit_id(b"5-2"), Ok(StreamId::new(5, 2)));
 /// assert!(parse_explicit_id(b"$").is_err());
 /// ```
+///
+/// # Errors
+///
+/// [`StreamIdError::Invalid`] if `s` is not `<ms>` or `<ms>-<seq>` with
+/// each part a decimal `u64`.
 pub fn parse_explicit_id(s: &[u8]) -> Result<StreamId, StreamIdError> {
     parse_id(s, 0)
 }

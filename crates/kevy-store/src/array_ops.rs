@@ -24,6 +24,11 @@ impl Store {
     /// assert!(matches!(s.array(b"str"), Err(StoreError::WrongType)));
     /// # Ok::<(), StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// an array.
     pub fn array(&mut self, key: &[u8]) -> Result<Option<&ArrayData>, StoreError> {
         match self.read_entry(key, crate::value_cold::COLD_TAG_ARRAY)? {
             None => Ok(None),
@@ -76,6 +81,16 @@ impl Store {
     /// assert!(s.arset(b"a", kevy_store::ARRAY_MAX_INDEX, &[b"p".as_slice(), b"q".as_slice()]).is_err());
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::OutOfRange`] when the last index written would
+    /// pass [`ARRAY_MAX_INDEX`], and [`StoreError::WrongType`] when `key` holds
+    /// a value that is not an array.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: the array slot it asks for is created when absent.
     pub fn arset(&mut self, key: &[u8], start: u64, vals: &[&[u8]]) -> Result<u64, StoreError> {
         let Some(n) = (vals.len() as u64).checked_sub(1) else { return Ok(0) };
         if start.checked_add(n).is_none_or(|end| end > ARRAY_MAX_INDEX) {
@@ -96,6 +111,16 @@ impl Store {
     /// assert_eq!(s.array(b"a")?.expect("created").get(0), Some(kevy_store::ArrayValue::Bytes(b"c")));
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::OutOfRange`] when an index is past
+    /// [`ARRAY_MAX_INDEX`], and [`StoreError::WrongType`] when `key` holds a
+    /// value that is not an array. Nothing is written on an error.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: the array slot it asks for is created when absent.
     pub fn armset(&mut self, key: &[u8], pairs: &[(u64, &[u8])]) -> Result<u64, StoreError> {
         if pairs.is_empty() {
             return Ok(0);
@@ -118,6 +143,11 @@ impl Store {
     /// assert!(s.array(b"a")?.is_none());
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// an array.
     pub fn ardel(&mut self, key: &[u8], indices: &[u64]) -> Result<u64, StoreError> {
         let Some(slot) = self.array_slot(key, false)? else { return Ok(0) };
         Ok(self.with_array(key, slot, |a| indices.iter().map(|&i| u64::from(a.clear(i))).sum()))
@@ -133,6 +163,11 @@ impl Store {
     /// assert!(s.array(b"a")?.is_none());
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// an array.
     pub fn ardelrange(&mut self, key: &[u8], spans: &[(u64, u64)]) -> Result<u64, StoreError> {
         let Some(slot) = self.array_slot(key, false)? else { return Ok(0) };
         Ok(self.with_array(key, slot, |a| {
@@ -149,6 +184,16 @@ impl Store {
     /// assert_eq!(s.arinsert(b"a", &[b"z".as_slice()])?, 2);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::OutOfRange`] when `vals` is empty or the last
+    /// index written would pass [`ARRAY_MAX_INDEX`], and
+    /// [`StoreError::WrongType`] when `key` holds a value that is not an array.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: the array slot it asks for is created when absent.
     pub fn arinsert(&mut self, key: &[u8], vals: &[&[u8]]) -> Result<u64, StoreError> {
         let Some(n) = (vals.len() as u64).checked_sub(1) else {
             return Err(StoreError::OutOfRange);
@@ -177,6 +222,16 @@ impl Store {
     /// assert_eq!((a.get(0), a.get(1), a.cursor()), (Some(kevy_store::ArrayValue::Bytes(b"z")), Some(kevy_store::ArrayValue::Bytes(b"y")), 1));
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::OutOfRange`] when `size` is 0 or `vals` is empty,
+    /// and [`StoreError::WrongType`] when `key` holds a value that is not an
+    /// array.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: the array slot it asks for is created when absent.
     pub fn arring(&mut self, key: &[u8], size: u64, vals: &[&[u8]]) -> Result<u64, StoreError> {
         if size == 0 || vals.is_empty() {
             return Err(StoreError::OutOfRange);
@@ -226,6 +281,11 @@ impl Store {
     /// assert_eq!(s.array(b"a")?.expect("kept").cursor(), 4);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// an array.
     pub fn arseek(&mut self, key: &[u8], at: u64) -> Result<bool, StoreError> {
         let Some(slot) = self.array_slot(key, false)? else { return Ok(false) };
         self.with_array(key, slot, |a| a.set_cursor(at));

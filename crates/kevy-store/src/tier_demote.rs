@@ -107,6 +107,11 @@ impl Store {
     /// is one decrement: the sampler does not run, so an over-target
     /// store with nothing left to spill does not re-walk the sample
     /// window every tick.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: tiering is checked on entry, and nothing in the step
+    /// turns it off.
     #[inline]
     pub fn demote_step(&mut self) -> usize {
         let Some(t) = self.tier.as_mut() else { return 0 };

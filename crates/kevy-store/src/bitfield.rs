@@ -240,6 +240,11 @@ impl Store {
     /// assert!(wrote);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a string.
     pub fn bitfield(
         &mut self,
         key: &[u8],
@@ -264,6 +269,11 @@ impl Store {
     /// assert_eq!(got, [Some(5), Some(5)]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a string; `f` is not called.
     pub fn bitfield_each(
         &mut self,
         key: &[u8],

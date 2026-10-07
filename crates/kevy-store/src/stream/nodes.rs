@@ -261,6 +261,11 @@ impl crate::Store {
     /// assert_eq!(s.xtrim(b"s", TrimTo::MaxLen(120), TrimMode::Exact)?, 30);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`](crate::StoreError::WrongType) if `key` holds a value that is not a
+    /// stream.
     pub fn xtrim(
         &mut self,
         key: &[u8],

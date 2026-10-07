@@ -265,6 +265,11 @@ impl StreamData {
     /// `XSETID key last-id [ENTRIESADDED n] [MAXDELETEDID id]` — overwrite
     /// the stream's scalar state. Rejects a `last_id` below the current
     /// top entry (Redis: "smaller than the target stream top item").
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::OutOfRange`] if `last_id` is below the stream's top
+    /// entry; nothing changes then.
     pub fn xsetid(
         &mut self,
         last_id: StreamId,

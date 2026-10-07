@@ -153,6 +153,12 @@ impl StreamData {
     /// Translate XADD's `XAddIdSpec` into a concrete `StreamId`,
     /// rejecting any spec that would not be strictly greater than
     /// `self.last_id`. `now_ms` is injected so tests can pin wall-clock.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::StreamExhausted`] if the last ID is already the largest;
+    /// [`StoreError::OutOfRange`] if the ID `spec` gives is not above the last
+    /// one (or is `0-0`), or `<ms>-*` names an earlier or exhausted millisecond.
     pub fn resolve_xadd_id(&self, spec: XAddIdSpec, now_ms: u64) -> Result<StreamId, StoreError> {
         let last = self.last_id;
         if last == StreamId::MAX {
@@ -266,6 +272,7 @@ mod pending;
 mod restore;
 mod store;
 mod store_add;
+mod store_claim;
 mod trim_refs;
 pub use claim::{AutoclaimResult, XClaimOpts};
 pub use delex::DroppedRef;

@@ -14,6 +14,10 @@ impl Store {
     /// Append to a string, creating it if absent, and return the new
     /// length. An integer-encoded value is formatted back to bytes first —
     /// APPEND leaves nothing integer-encoded.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string.
     pub fn append(&mut self, key: &[u8], data: &[u8]) -> Result<usize, StoreError> {
         self.tier_resolve(key, crate::value::COLD_TAG_STRING)?; // cold string pages in
         let outcome = match self.live_entry_mut(key) {
@@ -66,6 +70,11 @@ impl Store {
     }
     /// `GETSET` — set to `val`, return the previous string (WRONGTYPE if the old
     /// value isn't a string). Clears any TTL, like SET.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string;
+    /// nothing is written then.
     pub fn getset(&mut self, key: &[u8], val: Vec<u8>) -> Result<Option<Vec<u8>>, StoreError> {
         self.tier_resolve(key, crate::value::COLD_TAG_STRING)?;
         let old = match self.live_entry(key) {
@@ -90,6 +99,11 @@ impl Store {
     }
 
     /// `GETDEL` — get then delete (WRONGTYPE if non-string).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string;
+    /// the key is kept then.
     pub fn getdel(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, StoreError> {
         self.tier_resolve(key, crate::value::COLD_TAG_STRING)?;
         match self.live_entry(key) {

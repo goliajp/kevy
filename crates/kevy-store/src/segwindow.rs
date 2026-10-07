@@ -17,6 +17,13 @@ impl Store {
     /// logged — a frame naming a segment it does not hold means the truth
     /// set was damaged afterwards, and the error is a startup refusal (the
     /// rows' only durable copy is unreachable; silence would drop them).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegRowsError::NonUtf8Name`] when `file` is not UTF-8, the
+    /// errors of [`Store::enable_seg_rows`], [`SegRowsError::NotInManifest`]
+    /// when the manifest does not list the segment, and
+    /// [`SegRowsError::Record`] when one of its records does not decode.
     pub fn apply_segmented(
         &mut self,
         segs_dir: &std::path::Path,

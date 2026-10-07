@@ -143,6 +143,10 @@ impl Store {
     /// assert_eq!(r.len(), 1, "sized before walking");
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrange_select(
         &mut self,
         key: &[u8],
@@ -175,6 +179,11 @@ impl Store {
     /// assert_eq!(got, [&b"a"[..], b"c"]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set; `f` is not
+    /// called then.
     pub fn zrange_each_span<'s>(
         &'s mut self,
         key: &[u8],

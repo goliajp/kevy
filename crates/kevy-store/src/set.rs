@@ -46,6 +46,11 @@ impl Store {
     }
 
     /// `SADD` — returns the count of newly-added members.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a set.
     pub fn sadd(&mut self, key: &[u8], members: &[&[u8]]) -> Result<usize, StoreError> {
         let Some((first, rest)) = members.split_first() else {
             return Ok(0);
@@ -136,6 +141,11 @@ impl Store {
     }
 
     /// `SREM` — returns the count removed (deleting an emptied key).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a set.
     pub fn srem(&mut self, key: &[u8], members: &[&[u8]]) -> Result<usize, StoreError> {
         let (removed, delta) = {
             let mut r = 0usize;
@@ -182,6 +192,11 @@ impl Store {
     /// members. Each draw starts at a random slot and takes the first
     /// occupied one — O(1) expected, Redis's `dictGetRandomKey` shape
     /// (sharded sets weight the bucket pick by length first).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a set.
     pub fn spop(&mut self, key: &[u8], count: usize) -> Result<Vec<Vec<u8>>, StoreError> {
         let mut rng = self.rng.clone();
         let (out, delta) = {

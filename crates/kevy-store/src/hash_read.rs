@@ -51,6 +51,11 @@ impl Store {
     /// missing key or a missing field — the two are indistinguishable to
     /// HGET by design; `Err` only when `key` holds something that is not a
     /// hash.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hget(&mut self, key: &[u8], field: &[u8]) -> Result<Option<&[u8]>, StoreError> {
         self.purge_hash_ttl(key);
         match self.tier_serve(key, crate::value::COLD_TAG_HASH)? {
@@ -67,6 +72,11 @@ impl Store {
 
     /// Whether `field` is present. A missing key is `false`, not an
     /// error; a wrong-typed key is an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hexists(&mut self, key: &[u8], field: &[u8]) -> Result<bool, StoreError> {
         self.purge_hash_ttl(key);
         match self.tier_serve(key, crate::value::COLD_TAG_HASH)? {
@@ -82,6 +92,11 @@ impl Store {
     }
 
     /// Field count. A missing key is 0, matching HLEN.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hlen(&mut self, key: &[u8]) -> Result<usize, StoreError> {
         self.purge_hash_ttl(key);
         match self.tier_serve(key, crate::value::COLD_TAG_HASH)? {
@@ -97,6 +112,11 @@ impl Store {
     }
 
     /// `HMGET` — one `Option` per requested field, in input order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hmget(
         &mut self,
         key: &[u8],
@@ -124,6 +144,11 @@ impl Store {
     }
 
     /// `HGETALL` — flat `[field, value, field, value, ...]`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hgetall(&mut self, key: &[u8]) -> Result<Vec<Vec<u8>>, StoreError> {
         self.purge_hash_ttl(key);
         match self.hash_pairs(key)? {
@@ -183,6 +208,12 @@ impl Store {
     /// s.hset(b"h", &[(b"f1".as_slice(), b"v1".as_slice())]).unwrap();
     /// assert_eq!(s.hrandfield_with_values(b"h", 1).unwrap(), [(b"f1".to_vec(), b"v1".to_vec())]);
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash, and [`StoreError::TooManyPicks`] when a negative `count` asks
+    /// for more than [`crate::RANDOM_REPEATS_MAX`] picks from a non-empty hash.
     pub fn hrandfield_with_values(
         &mut self,
         key: &[u8],
@@ -240,6 +271,11 @@ impl Store {
 
     /// Every field name, copied out. Unordered: a hash has no field
     /// order to preserve, so two calls may differ in sequence.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hkeys(&mut self, key: &[u8]) -> Result<Vec<Vec<u8>>, StoreError> {
         self.purge_hash_ttl(key);
         match self.tier_serve(key, crate::value::COLD_TAG_HASH)? {
@@ -256,6 +292,11 @@ impl Store {
 
     /// Every value, copied out, in the same unordered sequence `hkeys`
     /// would return its fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hvals(&mut self, key: &[u8]) -> Result<Vec<Vec<u8>>, StoreError> {
         self.purge_hash_ttl(key);
         match self.tier_serve(key, crate::value::COLD_TAG_HASH)? {

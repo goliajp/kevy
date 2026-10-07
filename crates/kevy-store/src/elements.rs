@@ -18,6 +18,11 @@ impl Store {
     /// assert_eq!(seen, [&b"a"[..], b"b"]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a list, a set or a sorted set.
     pub fn each_element<'s>(
         &'s mut self,
         key: &[u8],

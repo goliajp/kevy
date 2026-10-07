@@ -16,6 +16,13 @@ impl Store {
     /// assert!(!s.pfadd(b"h", &[b"a"]).unwrap());
     /// assert_eq!(s.pfcount(&[b"h"]).unwrap().0, 2);
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a string,
+    /// [`StoreError::NotHll`] when it is a string that is not a HyperLogLog,
+    /// and [`StoreError::HllCorrupt`] when its sparse runs do not cover its
+    /// registers.
     pub fn pfadd(&mut self, key: &[u8], elements: &[&[u8]]) -> Result<bool, StoreError> {
         // a dense sketch only this key holds takes its registers in place
         if let Some(b) = self.bytes_in_place(key, DENSE_LEN)
@@ -67,6 +74,13 @@ impl Store {
     /// assert_eq!(s.pfcount(&[b"h"]).unwrap(), (1, true));
     /// assert_eq!(s.pfcount(&[b"h"]).unwrap(), (1, false), "read from the cache");
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when a key is not a string,
+    /// [`StoreError::NotHll`] when one is a string that is not a HyperLogLog,
+    /// and [`StoreError::HllCorrupt`] when one's sparse runs do not cover its
+    /// registers.
     pub fn pfcount(&mut self, keys: &[&[u8]]) -> Result<(u64, bool), StoreError> {
         if let [key] = keys {
             let Some(b) = self.hll_bytes(key)? else { return Ok((0, false)) };
@@ -100,6 +114,13 @@ impl Store {
     /// s.pfmerge(b"d", &[b"a", b"b"]).unwrap();
     /// assert_eq!(s.pfcount(&[b"d"]).unwrap().0, 2);
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `dst` or a source is not a
+    /// string, [`StoreError::NotHll`] when one is a string that is not a
+    /// HyperLogLog, and [`StoreError::HllCorrupt`] when one is corrupt.
+    /// Nothing is written on an error.
     pub fn pfmerge(&mut self, dst: &[u8], srcs: &[&[u8]]) -> Result<(), StoreError> {
         let mut max = alloc::vec![0u8; REGISTERS];
         let mut dense = false;
