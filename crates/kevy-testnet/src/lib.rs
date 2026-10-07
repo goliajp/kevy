@@ -103,6 +103,12 @@ static NEXT: AtomicU16 = AtomicU16::new(1); // 0 is the anchor
 /// # drop(server);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Panics
+///
+/// Panics when every port block in the range is claimed by other
+/// processes, or when none of the ports in this process's block is free
+/// after four passes over it.
 pub fn free_port() -> u16 {
     let base = block_base();
     for _ in 0..BLOCK * 4 {
@@ -195,6 +201,11 @@ pub fn patience(base: Duration) -> Duration {
 /// let port = kevy_testnet::free_port();
 /// kevy_testnet::assert_listening_within(port, "nobody", std::time::Duration::from_millis(50));
 /// ```
+///
+/// # Panics
+///
+/// Panics when nothing accepts a connection on `port` within `budget`;
+/// that is the assertion.
 pub fn assert_listening_within(port: u16, what: &str, budget: Duration) {
     if !wait_listening(port, budget) {
         panic!(
@@ -238,6 +249,12 @@ pub fn free_ports(n: usize) -> Vec<u16> {
 /// assert_eq!(held.len(), 3);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Panics
+///
+/// Panics when `width` is not smaller than the block size, when every
+/// port block in the range is claimed by other processes, or when no run
+/// of `width + 1` free ports is found in this process's block.
 pub fn free_port_block(width: usize) -> u16 {
     assert!(
         width < BLOCK as usize,
