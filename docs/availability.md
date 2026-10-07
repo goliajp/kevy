@@ -156,7 +156,7 @@ Two rules of thumb: every one of these is **retryable by design** (nothing was a
 | plane | port | notes |
 |---|---|---|
 | client RESP | `server.port` (e.g. 6004) | the address clients and `peers` client-ports refer to |
-| replication | `listen_port_base + shard_i`; default base = client port + 10000 | `nshards` consecutive ports; since v3.15 **replicas bind this listener too** (promotion symmetry) |
+| replication | `listen_port_base + shard_i`; default base = client port + 10000 | `nshards` consecutive ports; **replicas bind this listener too** (promotion symmetry) |
 | election | `elect_port_base`; default = client port + 200 | one control-plane listener per node |
 
 `FAILOVER` learns the target's replication base from the target itself; automatic retarget after an election takes it from the peer's fourth field, and assumes client port + 10000 when that field is absent. Running several instances on one host: keep client ports at least `nshards` apart, or the instances' replication port ranges collide.
@@ -178,7 +178,7 @@ Two rules of thumb: every one of these is **retryable by design** (nothing was a
 | `min_replicas_max_lag_ms` | `10000` | rung 4's freshness window: a replica counts as healthy only if its latest ACK is younger than this bound — a stalled replica no longer satisfies `min_replicas_to_write` |
 | `single_source` | `false` | one-stream upstream (embedded writer) instead of the per-shard fleet |
 
-`[cluster]` election keys (see [`crates/kevy-config/src/cluster.rs`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-config/src/cluster.rs)): `node_id` (≤ 32 B ASCII, unique), `elect_port_base`, and `peers` (`id@host:elect_port[:client_port],...`). The elector stays dormant unless both `node_id` and `peers` are set.
+`[cluster]` election keys (see [`crates/kevy-config/src/cluster.rs`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-config/src/cluster.rs)): `node_id` (≤ 32 B ASCII, unique), `elect_port_base`, and `peers` (`id@host:elect_port[:client_port[:repl_port_base]],...`). The elector stays dormant unless both `node_id` and `peers` are set.
 
 ### Observability
 
@@ -206,9 +206,10 @@ The cross-process comparables are the replica's own `slave_lag_frames` gauge and
 
 `ROLE` gives the same truths in Redis's array shape (`master` + offset + per-replica `[ip, port, acked-offset]`, or `slave` + upstream); with an elect quorum configured, the live election role wins over both `REPLICAOF` state and config. Watching lag in practice: poll `slave_lag_frames` on replicas (alert on non-zero sustained past your staleness budget), and `WAIT 1 <small-timeout>` on the primary as a cheap end-to-end "is at least one replica keeping up" probe.
 
-### The gate
+### How it is tested
 
-Everything this doc promises is executable: [`bench/availgate.sh`](https://github.com/goliajp/kevy/blob/develop/bench/availgate.sh) runs 13 clamps against real processes — phase 1 (READONLY-while-applying, offset/lag truth, link-down/up detection, per-replica ack truth, min-replicas), phase 2 (3-node crash failover with MTTR bound, restart-role clamp + fork-discard rejoin), phase 3 (WAIT truth, 20/20 read-your-writes rounds + future-token MISDIRECT, `-STALE` on a SIGSTOP'd primary, quorum-lease fence and reopen), phase 4 (the `-LOADING` contract across a full-resync ship window, `PING` exempt). If a claim here and the gate ever disagree, the gate wins — file the doc bug.
+Every promise on this page is tested against real processes by [`bench/availgate.sh`](https://github.com/goliajp/kevy/blob/develop/bench/availgate.sh): a replica's read-only answers, offset and lag reporting, link loss, crash failover within its time bound, `WAIT`, read-your-writes tokens, `-STALE`, the quorum lease, and the `-LOADING` window of a full resync.
+
 
 ## See also
 

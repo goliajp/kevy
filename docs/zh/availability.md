@@ -156,7 +156,7 @@ FAILOVER ABORT
 | 平面 | 端口 | 备注 |
 |---|---|---|
 | 客户端 RESP | `server.port`（如 6004） | 客户端以及 `peers` 中 client-port 指向的地址 |
-| 复制 | `listen_port_base + shard_i`；默认 base = 客户端端口 + 10000 | `nshards` 个连续端口；自 v3.15 起**副本也绑定这个监听**（提升对称性） |
+| 复制 | `listen_port_base + shard_i`；默认 base = 客户端端口 + 10000 | `nshards` 个连续端口；**副本也绑定这个监听**（提升对称性） |
 | 选举 | `elect_port_base`；默认 = 客户端端口 + 200 | 每节点一个控制面监听 |
 
 `FAILOVER` 直接向目标要它的复制端口基址；选举后的自动切换从 peer 的第四段读取，没写第四段时按“客户端端口 + 10000”推算。同一台主机跑多个实例时，客户端端口至少间隔 `nshards`，否则实例之间的复制端口段会冲突。
@@ -178,7 +178,7 @@ FAILOVER ABORT
 | `min_replicas_max_lag_ms` | `10000` | 第 4 级的新鲜度窗口：副本只有在最近一次 ACK 比这个界限新时才算健康——停摆副本不再满足 `min_replicas_to_write` |
 | `single_source` | `false` | 单流上游（embedded writer），不走 per-shard 端口群 |
 
-`[cluster]` 选举键（见 [`crates/kevy-config/src/cluster.rs`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-config/src/cluster.rs)）：`node_id`（≤ 32 B ASCII，全局唯一）、`elect_port_base`、`peers`（`id@host:elect_port[:client_port],...`）。`node_id` 和 `peers` 缺一个，选举器就保持休眠。
+`[cluster]` 选举键（见 [`crates/kevy-config/src/cluster.rs`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-config/src/cluster.rs)）：`node_id`（≤ 32 B ASCII，全局唯一）、`elect_port_base`、`peers`（`id@host:elect_port[:client_port[:repl_port_base]],...`）。`node_id` 和 `peers` 缺一个，选举器就保持休眠。
 
 ### 可观测性
 
@@ -206,9 +206,10 @@ FAILOVER ABORT
 
 `ROLE` 以 Redis 的数组形状给出同样的真相（`master` + offset + 逐副本 `[ip, port, acked-offset]`，或 `slave` + 上游）；配置了 elect 多数派时，实时选举角色优先于 `REPLICAOF` 状态和配置两者。实践中主要盯滞后：在副本上轮询 `slave_lag_frames`（持续非零、超过你的陈旧度预算就告警）；在主节点上用 `WAIT 1 <小超时>` 当廉价的端到端探针，回答“至少有一个副本跟得上吗”。
 
-### Gate
+### 怎么测的
 
-本文承诺的一切都可执行验证：[`bench/availgate.sh`](https://github.com/goliajp/kevy/blob/develop/bench/availgate.sh) 对真实进程跑 13 道钳制——阶段 1（应用期间的 READONLY、offset/滞后真值、链路断/通检测、逐副本 ack 真值、min-replicas），阶段 2（3 节点崩溃切主含 MTTR 上界、重启角色钳制 + 丢弃分叉的重新加入），阶段 3（WAIT 真值、20/20 轮读己之写 + 未来 token 的 MISDIRECT、SIGSTOP 主节点下的 `-STALE`、多数派租约的围栏与解除），阶段 4（横跨一整个 full-resync 传送窗口的 `-LOADING` 契约，`PING` 豁免）。哪天本文的断言和 gate 冲突了，以 gate 为准——请给文档提 bug。
+本页的每一条承诺都由 [`bench/availgate.sh`](https://github.com/goliajp/kevy/blob/develop/bench/availgate.sh) 对真实进程测试：副本的只读应答、offset 和滞后的报告、链路断开、在时限内完成的崩溃切主、`WAIT`、读己之写的令牌、`-STALE`、多数派租约，以及全量重同步期间的 `-LOADING` 窗口。
+
 
 ## 参见
 

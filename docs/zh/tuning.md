@@ -42,7 +42,7 @@ taskset -c 0-9 kevy --port 6004 --threads 10
 
 | 平台 | 默认 | 覆盖 |
 |------|------|------|
-| Linux ≥ 5.19 | io_uring（自动检测） | `KEVY_IO_URING=0` 强制 epoll；`KEVY_IO_URING=1` 强制要求 io_uring，若 `io_uring_setup` 被 seccomp 拦截则高调报错退出 |
+| Linux ≥ 5.19 | io_uring（自动检测） | `KEVY_IO_URING=0`（或 `off`、`no`、`false`）强制 epoll；其他任何值，比如 `1`，强制要求 io_uring，若 `io_uring_setup` 被 seccomp 拦截则高调报错退出 |
 | macOS / *BSD | kqueue | 不可配置 |
 | 较老的 Linux | epoll | 不适用 |
 
@@ -115,10 +115,10 @@ redis-cli -s /tmp/kevy.sock SET foo bar
 | 平面 | 端口 | 备注 |
 |------|------|------|
 | 客户端 RESP | `port`（如 6004） | 客户端连的端口，`peers` 里的 client-port 指的也是它 |
-| 复制 | `listen_port_base + shard_i`；默认 base = `port` + 10000 | 连续 `nshards` 个端口；副本也绑定同一段（v3.15） |
+| 复制 | `listen_port_base + shard_i`；默认 base = `port` + 10000 | 连续 `nshards` 个端口；副本也绑定同一段 |
 | 选举 | `elect_port_base`；默认 = `port` + 200 | 每个节点一个控制面监听 |
 
-一台机器上部署多个实例时，客户端端口之间至少要隔开 `nshards`，否则默认的复制端口段会互相冲突。`FAILOVER` 和自动重挂上游都建立在 `port + 10000` 这一约定上——启用切主的部署，请把 `listen_port_base` 留在默认值。
+一台机器上部署多个实例时，客户端端口之间至少要隔开 `nshards`，否则默认的复制端口段会互相冲突。`FAILOVER` 直接向目标节点要它的复制端口起点；选举后的自动重挂上游从 `peers` 条目的第四个字段（`id@host:elect_port:client_port:repl_port_base`）读取，没有这个字段时按 `port` + 10000 算——所以 `listen_port_base` 不是默认值的节点，必须带上第四个字段。
 
 **一致性旋钮。** `[replication]` 下有两个键，用可用性换更强的保证（完整的层级见 [docs/availability.md](availability.md)）：
 
@@ -143,7 +143,7 @@ cat /proc/cmdline | grep mitigations
 
 只有在不跑任何不可信代码的单租户机器上才可以这么做（没有来自网络的 Lua、没有第三方插件、没有多租户容器）。多租户主机、共享 CI runner，或任何处理不可信用户代码的机器，都不要关。`-c 1` 下的收益在 +10–15% 左右，负载的 pipeline 程度越高，收益越小。
 
-**给 `.text` 段上 hugepages。** kevy 可以对自己的代码段调用 `madvise(MADV_HUGEPAGE)`，让内核用 2 MiB 页而不是 4 KiB 页承载 kevy 二进制的指令，好处是热点分发循环的 iTLB 足迹更小。这在运行时几乎零成本，只要主机的 `/sys/kernel/mm/transparent_hugepage/enabled` 是 `always` 或 `madvise`，就值得开着。代价只有启动时那一次小小的 `madvise` 调用；和 `mitigations=off` 不同，它没有任何安全上的让步。
+**大哈希表使用透明大页。** 在 Linux 上，kevy 会对大到能容纳一整个 2 MiB 页的哈希表调用 `madvise(MADV_HUGEPAGE)`，请内核用大页承载，从而减少大键空间和大集合查找时的 TLB 开销。不需要任何配置：`/sys/kernel/mm/transparent_hugepage/enabled` 为 `always` 或 `madvise` 时生效，为 `never` 时什么都不做。kevy 不对自己的代码段做这件事。
 
 ## Profiling
 
@@ -172,7 +172,7 @@ addr2line -e ./target/release-perf/kevy -f -i 0x<addr>
 | `--threads N`（调高） | N 超过负载并行度时，空闲的忙轮询 shard 白烧 CPU | 更高的并发客户端容量 |
 | `--threads N`（调低） | 省下一个 shard 份额的跨 shard 转发税 | 稀疏连接负载下少烧 CPU |
 | `--accept-shards K` | 监听集中；客户端裸 `connect` 直连时入口更少 | 每轮迭代的开销由每个 accept shard 上更多的连接摊薄 |
-| `KEVY_IO_URING=1`（强制） | seccomp 拦截 io_uring 时服务器拒绝启动 | 加固主机上不会静默降级到 epoll |
+| `KEVY_IO_URING=1` 或 `0`/`off`/`no`/`false` 以外的任何值（强制） | seccomp 拦截 io_uring 时服务器拒绝启动 | 加固主机上不会静默降级到 epoll |
 | `KEVY_IO_URING=0`（强制 epoll） | 放弃 io_uring 的单操作节省 | 可复现的 epoll 基线；可绕开内核回归 |
 | `appendfsync always` | 每次写入都阻塞在 `fsync` 上 | 零数据丢失的耐久性 |
 | `appendfsync no` | 数据丢失窗口 = page-cache 刷盘间隔 | 最快的写路径 |
@@ -183,7 +183,6 @@ addr2line -e ./target/release-perf/kevy -f -i 0x<addr>
 | 设置 `replica_max_staleness_ms` | 落后的副本在追上之前读会失败（`-STALE`） | 读的陈旧度有上界 |
 | 设置 `min_replicas_to_write` | 写可用性和副本健康绑在一起（`-NOREPLICAS`） | 不会把数据写进虚空 |
 | `mitigations=off` | Spectre / Meltdown / MDS 等缓解全部关闭 | 收回 syscall 路径上的那笔税 |
-| 给 `.text` 上 `MADV_HUGEPAGE` | 没有实质成本 | 分发循环的 iTLB 足迹更小 |
 | `release-perf` 构建 | 二进制更大（带调试行表） | `perf` 能解析出符号 |
 
 ## FAQ
@@ -200,9 +199,9 @@ addr2line -e ./target/release-perf/kevy -f -i 0x<addr>
 
 对绝大多数人都是 `everysec`。它把数据丢失限制在约一秒加一次 `fsync` 之内，把 `fsync` 挪出热路径，对尾延迟几乎没有影响。只有当你的耐久性要求真的是零数据丢失时才用 `always`（并接受尾延迟从此受 NVMe `fsync` 延迟托底）。`no` 只用于纯缓存——那里 AOF 存在的意义只是加快热重启。
 
-**什么时候需要 `MADV_HUGEPAGE`？**
+**kevy 用大页吗？**
 
-当 `perf` 显示热点分发循环上有 iTLB miss，或者主机的 `/sys/kernel/mm/transparent_hugepage/enabled` 设为 `madvise` 时（这种模式下，除了 kevy 自己没有别的机制会替它开启大页）。在启用了 THP 的 Linux 主机上，这个旋钮没有成本，所以默认立场就是“开着别动”。macOS / BSD 上没有对应机制。
+大哈希表会自动用，前提是主机的 `/sys/kernel/mm/transparent_hugepage/enabled` 为 `always` 或 `madvise`（见上文「大哈希表使用透明大页」）。没有开关，macOS 和 BSD 上也没有对应的机制。
 
 **我的 `perf` 报告全是裸地址，哪里做错了？**
 

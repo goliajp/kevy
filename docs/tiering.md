@@ -433,10 +433,9 @@ Stated honestly, with the measured/pending status of each number:
   budgeted per call with tick continuation; the stall clamp
   (spill-induced p99 ≤ 1 ms) is its own gate line, also pending its
   bench-box measurement.
-- **Idle costs converge to nearly nothing** (v4.1). Two mechanisms,
-  both required — "idempotent is not convergent" was the lesson of a
-  consumer measuring 300–500× idle CPU with tiering on and turning
-  the feature off:
+- **Idle costs converge to nearly nothing.** Two mechanisms, both
+  required — an idempotent tick that repeats its work is not one that
+  converges:
   - The per-tick index/view floor feed is served from a
     **generation cache**: an idle store recomputes nothing, and under
     write load every segment statistic is a running counter (O(1))
@@ -468,14 +467,12 @@ Stated honestly, with the measured/pending status of each number:
   replays clean, all 300 000 rows present, `used_memory` settling at
   35 MB, comfortably inside the bound.
 
-  **RSS is another matter, and this page used to overstate it.** It
-  claimed RSS stays ≤ budget × 1.05 throughout boot and called that
-  gated; neither was true. Measured peak RSS during that replay was
-  **137 MB — 2.15× the budget** — the same allocator overhead the
-  capacity sweep measures in steady state, and `tiergate`'s L11 line
-  has no measurement body yet (it reads `PENDING`). What holds through
-  boot is the **logical** bound, which is what the tier accounts for;
-  size the machine from RSS, not from the budget.
+  Peak RSS during that replay was **137 MB — 2.15× the budget**. That
+  measurement predates kevy-alloc and the process bound above, and
+  replay runs before the server accepts writes, so the bound's write
+  refusal does not apply during boot: what holds through boot is the
+  **logical** bound. `tiergate`'s L11 line measures boot RSS when run
+  with `TIERGATE_RUN_L11=1` on a dedicated machine.
 - Snapshot / `BGREWRITEAOF` / replication full-sync on a mostly-cold
   store stream cold values from the pinned log **without promoting
   anything** — peak extra RAM is one value, and zero cold values are
@@ -489,26 +486,15 @@ Stated honestly, with the measured/pending status of each number:
   cgroup container and on bare metal. It is the *logical* bound — the
   gate reports RSS beside it rather than clamping it. Measured
   2026-08-05: `used_memory` 253 MB against a 281 MB cap, with RSS
-  488 MB (1.93× the budget) reported. Reading that line as an RSS
-  guarantee is the mistake this page made two bullets up.
+  488 MB (1.93× the budget) reported — measured before kevy-alloc and
+  the process bound above existed.
 
-## Gate status (honesty ledger)
+## How the numbers are measured
 
-Everything above that is a mechanism claim is covered by tests and
-gates that run in this tree (the transparency suite, the tiered
-persistence suite, `bench/memgate.sh`, `bench/tiergate.sh`). The **envelope numbers** are measured on the dedicated bench box by
-`bench/capacity-envelope.sh`: cold-read p99, vlog space amplification
-under churn, and the capacity ratio all have numbers on this page.
-
-`bench/tiergate.sh` **in a fresh checkout still shows those lines
-pending**, and that is the design rather than a contradiction: the gate
-consumes a results file the bench box produces, so a tree that has not
-been handed one has not verified anything. Run the envelope, carry
-`bench/.capacity-envelope-results` back, and
-`TIERGATE_RUN_ENVELOPE=1 bash bench/tiergate.sh` turns the lines on the
-evidence rather than on this paragraph. A partial run writes to its own
-file for the same reason — the gate must never be handed a results file
-with lines silently missing.
+The mechanisms on this page are covered by tests that run in this
+tree. The envelope numbers (cold-read p99, value-log space
+amplification under churn, the capacity ratio) are measured on a
+dedicated machine by `bench/capacity-envelope.sh`.
 
 ## See also
 

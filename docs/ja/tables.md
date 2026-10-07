@@ -75,7 +75,7 @@ TABLE.VERIFY name [SINCE unix-ms]  # component fsck + a bounded column spot chec
 - `PK` は宣言済みカラムを指します。これはドキュメントであり、`VERIFY` の面です——行はこれまでどおりキーで指されます。`serial` 式の id 割り当てはレシピ（[シーケンスのレシピ](cookbook.md#3-シーケンス)）であって、エンジンの機能ではありません。
 - テーブルは最大 64 個。構造上の拒否はすべて名前つきです（重複カラム、未知の `VALUES` カラム、名前衝突、……）。黙って通ることはありません。
 
-`TABLE.VERIFY` は**すべてのカウンタを、呼び出しの瞬間に、双方向で**再計算します（4.1——以前の `coerce_failures` は累積値で、しかも欠落カラムまで呑み込んでいたため、隣の新鮮な `drift` と読み合わせられませんでした）。
+`TABLE.VERIFY` は**すべてのカウンタを、呼び出しの瞬間に、双方向で**再計算します。
 
 - **index→row**：`entries` / `bytes` / `duplicates` / `drift` / `checked`——保持している全エントリを行から再導出。
 - **row→index**：プレフィックス配下の全行を原因つきで分類——歩いた `rows`、`coerce_failures`（存在するのに型変換に失敗）、`excluded`（複合の `str` 成分が 255 バイト超）、`absent`（成分カラムの欠落：設計上の NULL であってエラーではない）、そして **`missing`**（値を導出できるのにエントリがない行——このテーブルの存在を忘れた writer。ドリフト走査には構造的に見えない唯一のクラス）。

@@ -151,9 +151,7 @@ migrations, `declare` when a duplicate name means a bug.
   silent.
 
 `TABLE.VERIFY` recomputes **every counter fresh, at the moment of the
-call, in both directions** (4.1 — before, `coerce_failures` was a
-lifetime tally that also swallowed absent columns, so it could not be
-read against the fresh `drift` beside it):
+call, in both directions**:
 
 - **index→row**: `entries` / `bytes` / `duplicates` / `drift` /
   `checked` — every held entry re-derived from its row.

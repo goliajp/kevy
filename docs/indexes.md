@@ -30,14 +30,9 @@ range|unique [MAXMEM <bytes>]`
 - **MAXMEM** caps the index's memory: a build that crosses the budget
   fails declaratively (`-INDEXOVERBUDGET` on queries) instead of
   growing unbounded.
-- Up to 64 indexes — a **global budget**, and one worth planning
-  against rather than discovering. The rule that makes 64 generous:
-  parent-child access paths belong in link keys and sorted sets, which
-  cost no index slots. Spend slots only on **global value ranges, text
-  and aggregates**. A 58-table schema converted this way needed roughly
-  19. Read naively, "58 tables vs 64 indexes" looks nearly blocked; it
-  is not, but only if the modelling rule is applied.
-- Up to 64 indexes. The catalog is recorded in the log and every
+- Up to 64 indexes in the whole store — see
+  [The index budget](#the-index-budget) for how far that goes.
+- The catalog is recorded in the log and every
   snapshot, and replicates; the index CONTENT is derived state — it is never snapshotted or
   AOF-logged, and rebuilds in the background after a restart
   (`-INDEXBUILDING` until ready; data availability never waits).
@@ -64,10 +59,7 @@ range|unique [MAXMEM <bytes>]`
   `vectors / bytes / tombstones / links / rebuild_recommended`. None of
   them print `drift` / `missing`, because the audit's question — does
   this entry's row still derive this value — applies to a row-keyed
-  entry and their entries are groups, postings and graph nodes. (These
-  numbers used to be printed under the scalar labels: a healthy 3-doc
-  text index answered `coerce_failures 7, duplicates 7` — its postings
-  and token counts wearing an integrity warning's names.)
+  entry and their entries are groups, postings and graph nodes.
 - **What that means for the aggregate's counters**: the running totals
   are never recomputed against the keyspace at runtime, so their
   agreement with reality rests on every write path maintaining them —
@@ -115,10 +107,6 @@ optimistically. Use a **claim key** instead: `u:<constraint>:<value>`
 holding the owner's id, read with `get` and written with `set` inside
 the transaction. The transaction makes the check-and-claim atomic,
 which is the guarantee a `unique` index deliberately does not provide.
-
-A consumer implemented 22 uniqueness constraints this way and used
-`KIND unique` for none of them; the pattern works, but they arrived at
-it by discovering the omission rather than reading it here.
 
 ## Embedded
 
@@ -278,10 +266,6 @@ group key**: materialise a composite field at write time
 (`ym_dir = "2026-07:in"`), group on it, and split the key in the
 application. Conditional aggregates work the same way — the condition
 becomes part of what you are grouping by, not part of the aggregate.
-
-That idiom is obvious in hindsight and invisible on first contact:
-`KIND agg` looks like it answers `GROUP BY` and then does not answer
-the shape people actually write.
 
 The engine answer to `SELECT g, COUNT(*), SUM(v) … GROUP BY g`:
 aggregates are maintained IN THE WRITE PATH (a declared access path —

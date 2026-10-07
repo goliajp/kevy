@@ -42,7 +42,7 @@ taskset -c 0-9 kevy --port 6004 --threads 10
 
 | プラットフォーム | デフォルト | 上書き |
 |----------|---------|----------|
-| Linux ≥ 5.19 | io_uring（自動検出） | `KEVY_IO_URING=0`でepollを強制。`KEVY_IO_URING=1`でio_uringを必須にし、seccompで`io_uring_setup`がブロックされていれば大きな音を立てて終了 |
+| Linux ≥ 5.19 | io_uring（自動検出） | `KEVY_IO_URING=0`（または`off`、`no`、`false`）でepollを強制。それ以外の値（たとえば`1`）でio_uringを必須にし、seccompで`io_uring_setup`がブロックされていれば大きな音を立てて終了 |
 | macOS / *BSD | kqueue | 設定不可 |
 | 旧Linux | epoll | n/a |
 
@@ -115,10 +115,10 @@ redis-cli -s /tmp/kevy.sock SET foo bar
 | プレーン | ポート | 備考 |
 |-------|------|-------|
 | クライアントRESP | `port`（例：6004） | クライアントと`peers`のclient-portが指すもの |
-| レプリケーション | `listen_port_base + shard_i`。デフォルトのbase = `port` + 10000 | `nshards`個の連続ポート。レプリカもこのレンジをbindする（v3.15） |
+| レプリケーション | `listen_port_base + shard_i`。デフォルトのbase = `port` + 10000 | `nshards`個の連続ポート。レプリカもこのレンジをbindする |
 | 選挙 | `elect_port_base`。デフォルト = `port` + 200 | ノードごとに1本のコントロールプレーンリスナー |
 
-1台のマシンに複数インスタンスを同居させる場合は、クライアントポートを最低`nshards`離してください。そうしないとデフォルトのレプリケーションレンジが衝突します。`FAILOVER`と自動再ターゲットは`port + 10000`の慣習を前提にしているため、フェイルオーバーを使うデプロイでは`listen_port_base`をデフォルトのままにしてください。
+1台のマシンに複数インスタンスを同居させる場合は、クライアントポートを最低`nshards`離してください。そうしないとデフォルトのレプリケーションレンジが衝突します。`FAILOVER`はターゲット自身からレプリケーションのベースポートを取得します。選挙後の自動再ターゲットは`peers`エントリの4番目のフィールド（`id@host:elect_port:client_port:repl_port_base`）から読み、このフィールドがなければ`port` + 10000とみなします。したがって`listen_port_base`がデフォルトでないノードには4番目のフィールドが必要です。
 
 **整合性ノブ。** 2つの`[replication]`キーで、可用性とより強い保証を交換できます（ラダーの全体像は[docs/availability.md](availability.md)）:
 
@@ -143,7 +143,7 @@ cat /proc/cmdline | grep mitigations
 
 これが許されるのは、untrustedなコードが一切走らない単一テナントマシンだけです（ワイヤから来るLuaなし、サードパーティプラグインなし、マルチテナントコンテナなし）。マルチテナントホスト、共有CIランナー、untrustedなユーザーコードを処理するものには適用しないでください。利得は`-c 1`で+10〜15%程度で、ワークロードがパイプライニングするほど縮みます。
 
-**`.text`セグメントのヒュージページ。** kevyは自分のコードセグメントに`madvise(MADV_HUGEPAGE)`を呼べます。これによりカーネルはkevyバイナリの命令を4KiBではなく2MiBページで裏付けます。利得は、ホットなdispatchループのiTLBフットプリントが小さくなることです。ランタイムコストは実質ゼロなので、`/sys/kernel/mm/transparent_hugepage/enabled`が`always`か`madvise`のLinuxホストでは有効にする価値があります。トレードオフは起動時の`madvise`呼び出し1回分の小さなコストだけで、`mitigations=off`と違ってセキュリティ上の代償はありません。
+**大きなハッシュテーブルの透過的ヒュージページ。** Linuxでは、2 MiBページを丸ごと収められる大きさのハッシュテーブルについて、kevyがカーネルに`madvise(MADV_HUGEPAGE)`でヒュージページでの裏付けを求めます。大きなキー空間やコレクションの検索でTLBの負担が減ります。設定は不要です：`/sys/kernel/mm/transparent_hugepage/enabled`が`always`か`madvise`なら効き、`never`なら何もしません。kevyは自分のコードセグメントにはこれを行いません。
 
 ## プロファイリング
 
@@ -172,7 +172,7 @@ addr2line -e ./target/release-perf/kevy -f -i 0x<addr>
 | `--threads N`（上げる） | Nがワークロードの並列性を超えると、遊休busy-pollシャードにCPUを浪費 | 同時クライアント容量の増加 |
 | `--threads N`（下げる） | クロスシャードホップの税を1シャード分回避 | スパースコネクションでのCPU浪費の削減 |
 | `--accept-shards K` | リスナーの集中。クライアントが生の`connect`をするならエントリポイントが減る | acceptする各シャード上で、イテレーションごとのオーバーヘッドがより多くのコネクションに償却される |
-| `KEVY_IO_URING=1`（強制） | seccompがio_uringをブロックしているとサーバーが起動拒否 | 硬化ホストでepollへ黙って劣化しない |
+| `KEVY_IO_URING=1`、または`0`/`off`/`no`/`false`以外の値（強制） | seccompがio_uringをブロックしているとサーバーが起動拒否 | 硬化ホストでepollへ黙って劣化しない |
 | `KEVY_IO_URING=0`（epoll強制） | io_uringのopあたりの節約を諦める | 再現可能なepollベースライン。カーネルリグレッションの回避 |
 | `appendfsync always` | 全書き込みが`fsync`でブロック | データロスゼロの耐久性 |
 | `appendfsync no` | データロス窓 = ページキャッシュのflush間隔 | 最速の書き込みパス |
@@ -183,7 +183,6 @@ addr2line -e ./target/release-perf/kevy -f -i 0x<addr>
 | `replica_max_staleness_ms`設定 | 遅れているレプリカでの読み出しは追いつくまで失敗（`-STALE`） | 読み出しステイルネスの有界化 |
 | `min_replicas_to_write`設定 | 書き込み可用性がレプリカの健全性と結合（`-NOREPLICAS`） | 虚空への書き込みをしない |
 | `mitigations=off` | Spectre / Meltdown / MDSなどのミティゲーションが全オフ | syscallパスの税を取り戻す |
-| `.text`への`MADV_HUGEPAGE` | 意味のあるコストなし | dispatchループのiTLBフットプリント縮小 |
 | `release-perf`ビルド | バイナリが大きくなる（デバッグ行テーブル） | `perf`がシンボル解決できる |
 
 ## FAQ
@@ -200,9 +199,9 @@ Linux ≥ 5.19で投入（submission）をバッチできるワークロード�
 
 ほぼ全員にとって`everysec`です。データロスを約1秒と`fsync` 1回分に有界化し、`fsync`をホットパスから外し、テール遅延への影響はほぼゼロです。`always`を使うのは、耐久性の要件が本当にゼロデータロスを求めるときだけです（その場合、NVMeの`fsync`遅延がテール遅延を律速するのは受け入れることになります）。`no`は、AOFがウォームリスタートの高速化のためだけに存在する純粋キャッシュに限ってください。
 
-**`MADV_HUGEPAGE`はいつ必要ですか？**
+**kevyはヒュージページを使いますか？**
 
-`perf`がホットなdispatchループ上のiTLBミスを示すとき、あるいはホストの`/sys/kernel/mm/transparent_hugepage/enabled`が`madvise`のとき（この場合、ほかにkevyをオプトインさせるものがありません）です。THPが有効なLinuxホストではコストのかからないノブなので、デフォルトの姿勢は「オンのままにしておく」です。macOS / BSDに等価物はありません。
+ホストの`/sys/kernel/mm/transparent_hugepage/enabled`が`always`か`madvise`なら、大きなハッシュテーブルに自動で使います（上の「大きなハッシュテーブルの透過的ヒュージページ」参照）。スイッチはなく、macOSとBSDには対応する仕組みがありません。
 
 **`perf`レポートが生アドレスばかりです。何を間違えましたか？**
 

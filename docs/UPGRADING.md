@@ -7,10 +7,20 @@ frozen) and **2.x → 3.x** (a capability major: everything carried
 over). Each chapter is explicit about what upgrades automatically,
 what needs a code change, and how to go back.
 
-**Coming from 6.4, 6.3 or 6.2?** Those hops are
+**Coming from 4.x or later?** Those hops have their own guides, not
+this page:
 [upgrading-6.4-to-7.0.md](upgrading-6.4-to-7.0.md),
-[upgrading-6.3-to-6.4.md](upgrading-6.3-to-6.4.md) and
-[upgrading-6.2-to-6.3.md](upgrading-6.2-to-6.3.md), not this page.
+[upgrading-6.3-to-6.4.md](upgrading-6.3-to-6.4.md),
+[upgrading-6.2-to-6.3.md](upgrading-6.2-to-6.3.md),
+[upgrading-6.2.0-to-6.2.1.md](upgrading-6.2.0-to-6.2.1.md),
+[upgrading-5.1-to-5.2.md](upgrading-5.1-to-5.2.md),
+[upgrading-5.0-to-5.1.md](upgrading-5.0-to-5.1.md) and
+[upgrading-4-to-5.md](upgrading-4-to-5.md). 5.2 → 6.0 needs no guide:
+6.0.0 breaks nothing (its entry in the CHANGELOG lists what it adds).
+
+The `kevy-cli` tools named on this page are written the way kevy-cli
+7.0 and later spells them, `kevy-cli [connection options] --kevy <tool>`;
+an older kevy-cli took the tool name as its first word.
 
 ---
 
@@ -454,7 +464,7 @@ with defaults that reproduce 2.x behavior.
    backup), and keep a copy — see “Downgrading” below for why.
 2. Stop 2.x, start the 3.x binary with the same flags and data dir.
 3. Verify: `DBSIZE` matches, and if you want cryptographic-grade
-   assurance run `kevy-cli digest -p <port> <prefix>` before and
+   assurance run `kevy-cli -p <port> --kevy digest <prefix>` before and
    after — equal digests mean an identical keyspace.
 
 Rolling a replica pair: upgrade the replica first, let it re-sync,
@@ -495,7 +505,7 @@ embedded-as-primary replication, the machine-readable contract
 the availability arc (replication lag truth, `FAILOVER`, quorum crash
 elections, the `WAIT` / `REPL.TOKEN` / `REPL.WAIT` consistency
 ladder — [docs/availability.md](availability.md)), and the migration
-toolchain (`kevy-cli import/export/--verify/diff/
+toolchain (`kevy-cli --kevy import/export/diff/
 inspect/digest`). Start at [docs/designing-on-kevy.md](designing-on-kevy.md)
 and [docs/cookbook.md](cookbook.md); performance receipts live in
 [PERFORMANCE.md](https://github.com/goliajp/kevy/blob/develop/PERFORMANCE.md).
@@ -511,7 +521,7 @@ cursor exists. A 2.x binary reads at most v4:
 
 - If you never enabled feeds, a 3.x snapshot loads on 2.x.
 - If feeds were active (v5), 2.x refuses the file. Downgrade path:
-  `kevy-cli export` on 3.x → `kevy-cli import` into a fresh 2.x —
+  `kevy-cli --kevy export` on 3.x → `kevy-cli --kevy import` into a fresh 2.x —
   or restore the pre-upgrade backup from step 1 and accept the gap.
 
 Verbs introduced in 3.x (`IDX.*`, `VIEW.*`, `FEED.*`, …) naturally
@@ -527,8 +537,8 @@ path is the correct downgrade, not AOF replay.
   ahead at recall 1.000, FTS single common term 93×;
   embedded-as-primary replication). No releases
   were cut between 3.0.0 and 3.8.0; 3.8.0 contains trains v3.1–v3.8.
-- **3.17.0** — the availability release: the AI-native serving faces
-  (machine-readable verb contract, generated docs, `kevy-mcp`, hybrid
+- **3.17.0** — the availability release: the machine-readable faces
+  (verb contract, generated docs, `kevy-mcp`, hybrid
   retrieval) and the availability arc (replication heartbeat/ACK
   truth, `FAILOVER` + quorum crash elections, the consistency
   ladder, contract gates in CI). Contains trains v3.9–v3.17; no
