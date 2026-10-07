@@ -79,6 +79,12 @@ pub fn seal(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], buf: &mut [u8]) -> [u8
 /// assert_eq!(aead::open(&key, &nonce, b"", &mut buf, &tag), Err(AuthError));
 /// assert_eq!(buf, tampered);
 /// ```
+///
+/// # Errors
+///
+/// Returns [`AuthError`] when `tag_in` does not match the tag computed
+/// over `aad` and `buf` under `key` and `nonce`; `buf` is then left
+/// unchanged.
 pub fn open(
     key: &[u8; 32],
     nonce: &[u8; 12],
