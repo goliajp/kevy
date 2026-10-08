@@ -97,10 +97,15 @@ fn a_single_source_replica_answers_every_key_it_holds() {
     for i in 0..KEYS {
         assert_eq!(primary.line(&format!("SET before:{i} v{i}")), "+OK\r\n");
     }
+    // a replica listens for its own replicas too; left at the default,
+    // client port + 10000, a test port lands in the kernel's ephemeral range
+    let rbase = kevy_testnet::free_port_block(4);
     let replica = Node::start(
         rdir.path(),
         4,
-        &format!("role = \"replica\"\nupstream = \"127.0.0.1:{base}\"\nsingle_source = true\n"),
+        &format!(
+            "role = \"replica\"\nupstream = \"127.0.0.1:{base}\"\nsingle_source = true\nlisten_port_base = {rbase}\n"
+        ),
     );
     until("the full sync", || replica.line("DBSIZE") == format!(":{KEYS}\r\n"));
     for i in 0..KEYS {

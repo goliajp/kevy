@@ -143,7 +143,7 @@ impl Scalar {
             return Scalar { inline: Inline { data, tag: b.len() as u8 } };
         }
         let len = b.len();
-        assert!(len < 1 << 56, "a string past 2^56 bytes does not fit the length field");
+        assert!((len as u64) < 1 << 56, "a string past 2^56 bytes does not fit the length field");
         let owned: Box<[u8]> = b.into();
         // a non-empty boxed slice's pointer is never null
         let ptr = NonNull::new(Box::into_raw(owned).cast::<u8>()).expect("non-null box");

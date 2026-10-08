@@ -32,23 +32,21 @@ fn the_client_past_maxclients_is_refused_whichever_shard_takes_it() {
         rt.run(stop_t).unwrap();
     });
     kevy_testnet::assert_listening(port, "the server under test");
-    // the listening probe's connection may still count; wait for its close
+    // the listening probe's connection may still count until its close is
+    // seen, so a refused place is dropped and taken again
     let connect = || {
         let c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         c.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
         c
     };
     let mut held = Vec::new();
-    common::until("every place but one taken", || {
+    common::until("every place taken", || {
         held.retain_mut(|c| ping(c) == b"+PONG\r\n");
-        while held.len() < MAX - 1 {
+        while held.len() < MAX {
             held.push(connect());
         }
         held.iter_mut().all(|c| ping(c) == b"+PONG\r\n")
     });
-    let mut last = connect();
-    assert_eq!(ping(&mut last), b"+PONG\r\n");
-    held.push(last);
     let mut extra = connect();
     let mut reply = Vec::new();
     extra.read_to_end(&mut reply).unwrap();

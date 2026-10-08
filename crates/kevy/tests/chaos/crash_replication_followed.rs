@@ -41,6 +41,9 @@ fn crash_replication_followed_no_corruption() {
     let primary_port = pick_free_port();
     let replica_port = pick_free_port();
     let primary_replication_base = pick_free_port();
+    // left at the default, client port + 10000, a test port lands in the
+    // kernel's ephemeral range
+    let replica_replication_base = pick_free_port();
     let primary_tmp = std::env::temp_dir().join(format!("kevy-chaos-primary-{primary_port}"));
     let replica_tmp = std::env::temp_dir().join(format!("kevy-chaos-replica-{replica_port}"));
     let _ = std::fs::remove_dir_all(&primary_tmp);
@@ -70,7 +73,7 @@ fn crash_replication_followed_no_corruption() {
                 // `upstream` points at the primary's REPLICATION listener
                 // base, not its CLIENT port. Shard-aware replica client
                 // connects to {base, base+1, ..., base+nshards-1}.
-                "[replication]\nrole = \"replica\"\nupstream = \"127.0.0.1:{primary_replication_base}\"\n"
+                "[replication]\nrole = \"replica\"\nupstream = \"127.0.0.1:{primary_replication_base}\"\nlisten_port_base = {replica_replication_base}\n"
             ))
     };
     let replica = Harness::spawn(replica_cfg).expect("spawn replica");
