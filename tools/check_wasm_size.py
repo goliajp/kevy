@@ -61,7 +61,9 @@ SOURCES = [
 # on it — "(496 KB packed, 218 KB gzipped)" reported one claim, and a stale
 # second number was invisible. The context window is taken from the line
 # below instead, where it cannot eat the next match.
-CLAIM = re.compile(r"(?P<size>\d{2,4})\s*KB\b", re.I)
+# not `\b`: Python's word boundary is Unicode-aware, so "688 KBです" has
+# none after the B and a Japanese claim went unchecked
+CLAIM = re.compile(r"(?P<size>\d{2,4})\s*KB(?![A-Za-z0-9])", re.I)
 NEAR = re.compile(r"wasm|WebAssembly|gzip|gzipped|packed|回線|ブラウザ|浏览器|browser", re.I)
 # The IoT/core-tier binary is quoted in the same sentences as the browser
 # build ("655 KB IoT" sits on a line that also says "the browser"), and it
