@@ -374,6 +374,7 @@ const CORPUS: &[&str] = &[
     "SCAN 0 COUNT 100",
     "TABLE.LIST",
     "VIEW.QUERY nosuch",
+    "VIEW.COUNT nosuch",
     "HPEXPIRE h2 100000 FIELDS 1 f2",
     "HPEXPIREAT h2 99999999999000 FIELDS 1 f2",
     "HPERSIST h2 FIELDS 1 f2",
@@ -444,6 +445,7 @@ const CORPUS: &[&str] = &[
     "VIEW.CREATE wv QUERY wt.city EQ tokyo ORDER BY wt.city",
     "VIEW.LIST",
     "VIEW.INFO wv",
+    "VIEW.COUNT wv",
     "TABLE.DESCRIBE wt",
     "IDX.DESCRIBE wt.city",
     "VIEW.DESCRIBE wv",
@@ -798,6 +800,13 @@ const EXPECTED: &[(&str, &str)] = &[
          with the stats. Both answers are correct for the surface that \
          gave them; the corpus cannot wait, so this is named rather than \
          driven differently.",
+    ),
+    (
+        "VIEW.COUNT wv",
+        "The same difference of WHEN as TABLE.VERIFY: the view's base \
+         index is still being backfilled on the server, which answers \
+         -INDEXBUILDING, while the facade's index is ready when declared \
+         and it counts.",
     ),
 ];
 
