@@ -465,8 +465,9 @@ note "quorum lease: writes reopen on heal"
 # ============ phase 4: -LOADING during full-resync ship ==============
 # clamp 13: a replica that reconnects outside the primary's backlog
 #           receives a full snapshot ship; reads answered inside that
-#           window return -LOADING while PING stays +PONG and INFO
-#           reports loading:1. Window technique: a tiny primary
+#           window return -LOADING, and so does PING (as in Redis,
+#           where PING is not flagged to run while loading), while
+#           INFO still answers and reports loading:1. Window technique: a tiny primary
 #           backlog (64kb) + an 80MB keyspace makes the ship
 #           unavoidable and wide; the probe SIGSTOPs the primary the
 #           moment it observes the first -LOADING, freezing the
@@ -585,12 +586,12 @@ try:
     r = one(s, b"GET", b"big:0")
     assert r.startswith(b"-LOADING"), f"window not stable: {r!r}"
     r = one(s, b"PING")
-    assert r == b"+PONG\r\n", f"PING gated during loading: {r!r}"
+    assert r.startswith(b"-LOADING"), f"PING answered during loading: {r!r}"
     r = one(s, b"INFO", b"persistence")
     assert b"loading:1" in r, f"INFO loading gauge not raised: {r[:120]!r}"
 finally:
     os.kill(ppid, signal.SIGCONT)
-print("availgate: ok — -LOADING held, PING exempt, INFO loading:1", flush=True)
+print("availgate: ok — -LOADING held, PING gated, INFO loading:1", flush=True)
 deadline = time.time() + 60
 while time.time() < deadline:
     try:

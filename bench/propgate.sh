@@ -48,7 +48,9 @@ NAMED = {
 }
 
 CALL = re.compile(r"self\.(log|log_write)\s*\(")
-PUSH = re.compile(r"push_mutation\s*\(")
+# `push_replicated` is the runtime's wrapper: it stamps the replica clock
+# when it moved, then calls `push_mutation`.
+PUSH = re.compile(r"push_(mutation|replicated)\s*\(")
 # How far to look for the pairing, counted in **code** lines. Comments do
 # not count: the push beside the main dispatch path sits fifteen lines
 # below its log_write, thirteen of which explain why the push is
