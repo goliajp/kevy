@@ -266,6 +266,7 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("UNLINK", -2),
     ("UNSUBSCRIBE", -1),
     ("UNWATCH", 1),
+    ("VIEW.COUNT", -2),
     ("VIEW.CREATE", -8),
     ("VIEW.DESCRIBE", 2),
     ("VIEW.DROP", 2),

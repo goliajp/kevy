@@ -381,7 +381,8 @@ typed helpers). The server surface (from `docs/verb-reference.md`):
   'index RANGE min max' | 'index EQ value'`
 - `VIEW.DROP name`
 - `VIEW.LIST`
-- `VIEW.QUERY name [LIMIT n] [CURSOR c] [FIELDS field …]`
+- `VIEW.QUERY name [FILTER field RANGE min max | FILTER field EQ value …] [LIMIT n] [CURSOR c] [FIELDS field …]`
+- `VIEW.COUNT name [FILTER field RANGE min max | FILTER field EQ value …]`
 - `VIEW.EXPLAIN name`
 - `VIEW.REBUILD name` (materialized only)
 - `VIEW.VERIFY name`

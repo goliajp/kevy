@@ -367,6 +367,7 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "IDX.DROP",
     "IDX.LIST",
     "IDX.QUERY",
+    "VIEW.COUNT",
     "VIEW.CREATE",
     "VIEW.DESCRIBE",
     "VIEW.DROP",

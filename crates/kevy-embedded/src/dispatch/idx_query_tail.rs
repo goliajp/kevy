@@ -31,7 +31,7 @@ pub(super) struct Tail {
 }
 
 /// One parsed `FILTER <field> RANGE <min> <max>` / `EQ <v>`.
-pub(super) struct FilterClause {
+pub(in crate::dispatch) struct FilterClause {
     pub(super) field: Vec<u8>,
     pub(super) shape: FilterShape,
 }
@@ -43,7 +43,7 @@ pub(super) enum FilterShape {
 
 impl FilterClause {
     /// The borrowed form [`crate::MatchOpts`] takes.
-    pub(super) fn as_value_filter(&self) -> crate::ValueFilter<'_> {
+    pub(in crate::dispatch) fn as_value_filter(&self) -> crate::ValueFilter<'_> {
         match &self.shape {
             FilterShape::Range(min, max) => {
                 crate::ValueFilter::Range { field: &self.field, min, max }
@@ -128,15 +128,24 @@ fn apply_distinct(argv: &[Vec<u8>], i: usize, t: &mut Tail) -> Option<usize> {
 }
 
 fn apply_filter(argv: &[Vec<u8>], i: usize, t: &mut Tail) -> Option<usize> {
+    let (clause, next) = parse_filter(argv, i)?;
+    t.filters.push(clause);
+    Some(next)
+}
+
+/// `FILTER <field> RANGE <min> <max>` or `FILTER <field> EQ <v>` at `i`
+/// (the `FILTER` keyword), and the index past it.
+pub(in crate::dispatch) fn parse_filter(
+    argv: &[Vec<u8>],
+    i: usize,
+) -> Option<(FilterClause, usize)> {
     let field = argv.get(i + 1)?.clone();
     let mode = argv.get(i + 2)?;
     if mode.eq_ignore_ascii_case(b"RANGE") {
         let shape = FilterShape::Range(argv.get(i + 3)?.clone(), argv.get(i + 4)?.clone());
-        t.filters.push(FilterClause { field, shape });
-        Some(i + 5)
+        Some((FilterClause { field, shape }, i + 5))
     } else if mode.eq_ignore_ascii_case(b"EQ") {
-        t.filters.push(FilterClause { field, shape: FilterShape::Eq(argv.get(i + 3)?.clone()) });
-        Some(i + 4)
+        Some((FilterClause { field, shape: FilterShape::Eq(argv.get(i + 3)?.clone()) }, i + 4))
     } else {
         None
     }

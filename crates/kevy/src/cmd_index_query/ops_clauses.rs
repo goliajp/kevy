@@ -92,7 +92,7 @@ pub(super) fn boxed_preds(
 ///
 /// The comparison itself lives with the spec (`ValueTest`), so the server
 /// and the embedded store cannot disagree about what a bound means.
-pub(super) fn filter_tests(
+pub(crate) fn filter_tests(
     spec: &kevy_index::IndexSpec,
     filters: &[super::args::FilterArg],
     now: i64,

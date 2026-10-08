@@ -73,6 +73,7 @@ mod cmd_table;
 mod cmd_table_global;
 mod cmd_table_verify;
 mod cmd_view;
+mod cmd_view_args;
 mod cmd_view_reduce;
 mod commands;
 mod commands_ext;

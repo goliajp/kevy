@@ -59,9 +59,20 @@ leaf     = <index> RANGE <min> <max> | <index> EQ <value>
 
 ## 三条结构规则
 
-1. **组件是具名索引。** 叶子携带一个形状（`RANGE min max` 或 `EQ v`，在 CREATE 时强制转换成被引用索引的类型）；视图层自己不持有任何谓词。树深 ≤ 3、叶子 ≤ 4 个；`AND` / `OR` 可能被引擎重排，`DIFF` 固定是左减右。
+1. **组件是具名索引。** 叶子携带一个形状（`RANGE min max` 或 `EQ v`，在 CREATE 时强制转换成被引用索引的类型）；视图的定义里不带任何谓词。树深 ≤ 3、叶子 ≤ 4 个；`AND` / `OR` 可能被引擎重排，`DIFF` 固定是左减右。
 2. **视图只存成员关系和顺序**——绝不存字段值。`ORDER BY <index>` 提供排序键；不在排序索引里的行被排除（有计数，`VIEW.VERIFY` 可见）。
 3. **补水是解引用，不是查询。** `VIA <template>`（例如 `user:{key.1}`；`{key}` = 成员键，`{key.N}` = 它按 `:` 切分后的第 N 段）把每个成员映射到一个目标键；`VIEW.QUERY … FIELDS f…` 在目标所属的 shard 上、通过第二次内部扇出读取那些字段。目标不存在 = 行字段为 nil。目标不接受任何谓词。
+
+### 缩小一页的结果：FILTER 和 VIEW.COUNT
+
+`VIEW.QUERY name FILTER field RANGE min max | FILTER field EQ value …` 只留下这样的成员：它在视图 `ORDER BY` 索引里的条目通过每一个子句（多个子句同时满足）。`field` 必须是这个索引声明的 `VALUES` 之一：测试读的是和索引条目存在一起的值，走的是 `IDX.QUERY … FILTER` 同一条路径，不读行。谓词写在查询里，不写进视图，所以第 1 条规则不变。ORDER BY 索引没有存的字段会按名拒绝，不是该字段声明类型的值的边界也会被拒绝。游标仍是 `(order, key)` 位置，所以带 FILTER 的翻页会接着带 FILTER 往下走。
+
+`VIEW.COUNT name [FILTER …]` 返回带同样子句的 `VIEW.QUERY` 会翻过的成员数，精确值，所有 shard 相加。没有 FILTER 的 materialized 视图直接用集合大小回答，其余情况把 ORDER BY 索引走一遍。
+
+```
+VIEW.QUERY ready_jobs FILTER owner EQ ana LIMIT 10
+VIEW.COUNT ready_jobs FILTER owner EQ ana
+```
 
 ## 模式与成本模型
 
@@ -141,7 +152,7 @@ fn main() -> kevy_embedded::KevyResult<()> {
 ```
 
 - `view_create(name, tree, order_by, order, mode)` 同步构建；每一个被引用的索引（叶子 + ORDER BY）都必须已经声明过（否则是 `KevyError::InvalidInput`）。
-- `view_query(name, after, limit)` 分页给出 `(key, order_value)` 行；返回的游标以排他方式续读（DESC 视图从大的那一端开始翻）。`view_count` / `view_list` / `view_drop` 补齐整个接口面。
+- `view_query(name, after, limit)` 分页给出 `(key, order_value)` 行；返回的游标以排他方式续读（DESC 视图从大的那一端开始翻）。`view_query_filtered` / `view_count_filtered` 接受 `ValueFilter`，是进程内的 FILTER。`view_count` / `view_list` / `view_drop` 补齐整个接口面。
 - 没有 `VIA` / `FIELDS`——进程内的调用方自己解引用，用 `hget` 直接读字段。
 
 ## 性能

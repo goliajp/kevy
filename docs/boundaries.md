@@ -42,7 +42,7 @@ replication and elections, each authenticated by keys
 
 | Area | Refused | Why, and what to use instead |
 |---|---|---|
-| Query | SQL as a query language, joins, cost-based planner, ad-hoc predicates in views | line 2 — declare an index or a view; `IDX.QUERY` / `VIEW.QUERY` name the access path explicitly |
+| Query | SQL as a query language, joins, cost-based planner, ad-hoc predicates on row fields in views (a query's FILTER reads only the VALUES its index stores) | line 2 — declare an index or a view; `IDX.QUERY` / `VIEW.QUERY` name the access path explicitly |
 | Query | Write-path callbacks / triggers | your writer already knows what it wrote; a callback hides latency inside the write |
 | Security | AUTH, TLS, ACLs, multi-user for clients | line 4 — terminate them in a proxy; kevy's own encryption, for `kevys://` clients and between nodes, is optional |
 | Cluster | Several writers for the same key (multi-master with overlapping ownership; each prefix has one writer at a time — see [cluster.md](cluster.md)), cross-DC active-active, CRDTs | single-DC, single-partition-tolerant by design; conflict-free merge is an application-level model |

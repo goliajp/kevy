@@ -36,7 +36,7 @@ quicklist is O(N), while SINTER has no smallest-set-first ordering.
 - [WASM / browser](docs/wasm.md) · [Electron apps](docs/electron.md) · [Tauri apps](docs/tauri.md) · [IoT / embedded tiers](docs/iot.md)
 - [Error contract](docs/error-replies.md) · [Tuning](docs/tuning.md)
 
-## Verbs (286 total)
+## Verbs (287 total)
 
 ### scan
 
@@ -931,9 +931,12 @@ quicklist is O(N), while SINTER has no smallest-set-first ordering.
 - `VIEW.LIST` [readonly,extension] — List declared views with their mode and shape.
   - complexity: O(views) at the origin — the catalog is process-global
   - compat: kevy-only
-- `VIEW.QUERY name [LIMIT n] [CURSOR c] [FIELDS field ...]` [readonly,extension] — Page through a view's ordered members, optionally hydrating fields via the VIA template.
-  - complexity: virtual: O(log N_order + candidates * leaves) — it streams the ORDER index and probes membership per candidate, stopping at the limit, so it never materialises the member set. materialized: O(log M + limit). Adding FIELDS with VIA costs a SECOND fan-out to hydrate the rows
-  - compat: kevy-only: no Redis analogue. Absent by construction: no joins, no predicates at the view layer, no projection from the view itself, no HAVING, no aggregation
+- `VIEW.QUERY name [FILTER field RANGE min max | FILTER field EQ value ...] [LIMIT n] [CURSOR c] [FIELDS field ...]` [readonly,extension] — Page through a view's ordered members, optionally keeping only those whose ORDER BY entry passes FILTER clauses, and optionally hydrating fields via the VIA template.
+  - complexity: virtual: O(log N_order + candidates * leaves) — it streams the ORDER index and probes membership per candidate, stopping at the limit, so it never materialises the member set. materialized: O(log M + limit). FILTER tests the VALUES stored with each ORDER BY entry and reads no row; it only lengthens the walk by the members it rejects. Adding FIELDS with VIA costs a SECOND fan-out to hydrate the rows
+  - compat: kevy-only: no Redis analogue. FILTER names only VALUES fields the view's ORDER BY index declares, and lives in the query, never in the view. Absent by construction: no joins, no predicates in the view definition, no projection from the view itself, no HAVING, no aggregation
+- `VIEW.COUNT name [FILTER field RANGE min max | FILTER field EQ value ...]` [readonly,extension] — Count a view's members, or those whose ORDER BY entry passes FILTER clauses.
+  - complexity: materialized without FILTER: O(1) per shard. materialized with FILTER: O(M) lookups of the ORDER BY entry. virtual: O(N_order + candidates * leaves) — every ORDER BY entry is walked, since counting cannot stop at a limit. Reads no row
+  - compat: kevy-only: the exact count VIEW.QUERY with the same FILTER clauses would page through
 - `VIEW.REBUILD name` [write,extension] — Force a rebuild of a materialized view.
   - complexity: Materialized only. A full eval_tree over the whole tree plus an O(M log M) sort and re-insert, on every shard, now (not deferred to a tick)
   - compat: kevy-only

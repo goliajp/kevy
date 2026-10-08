@@ -80,7 +80,7 @@ pub(super) fn emit_row(
 }
 
 #[path = "idx_query_tail.rs"]
-mod tail;
+pub(super) mod tail;
 use tail::parse_tail;
 
 #[path = "idx_query_claused.rs"]

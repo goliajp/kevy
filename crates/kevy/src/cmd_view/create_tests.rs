@@ -44,7 +44,7 @@ fn dropping_a_view_that_is_not_there_answers_zero() {
 /// The keys a view holds, in its order.
 fn members(s: &mut Shard, view: &[u8]) -> Vec<String> {
     s.settle();
-    let page = crate::view_runtime::shard_page(&s.cmds.ctx(), view, None, usize::MAX).unwrap();
+    let page = crate::view_runtime::shard_page(&s.cmds.ctx(), view, &[], None, usize::MAX).unwrap();
     page.into_iter().map(|(_, k)| String::from_utf8(k).unwrap()).collect()
 }
 

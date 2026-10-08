@@ -12,7 +12,8 @@ use std::io;
 use std::sync::RwLock;
 
 use kevy_index::{
-    IndexValue, MaterializedSet, Membership, SortOrder, Tree, ViewCatalog, ViewMode, ViewSpec,
+    IndexValue, MaterializedSet, Membership, SortOrder, Tree, ValueTest, ViewCatalog, ViewMode,
+    ViewSpec,
 };
 
 use crate::ops_index::ShardSegs;
@@ -194,40 +195,7 @@ impl Store {
         after: Option<&(IndexValue, Vec<u8>)>,
         limit: usize,
     ) -> KevyResult<ViewPage> {
-        let limit = limit.clamp(1, 100_000);
-        let mut desc = false;
-        let mut all: Vec<(IndexValue, Vec<u8>)> = Vec::new();
-        let mut found = false;
-        for shard in self.shards.iter() {
-            let mut g = lock_write(shard);
-            let inner = &mut *g;
-            crate::ops_index::sync_segs(&self.indexes, &mut inner.idx_segs, &mut inner.store);
-            sync_views(&self.views, &mut inner.view_segs, &mut inner.idx_segs);
-            let Some(i) = inner.view_segs.views.iter().position(|v| v.spec.name == name) else {
-                continue;
-            };
-            found = true;
-            if inner.view_segs.views[i].needs_rebuild {
-                inner.view_segs.mark_stats_dirty();
-                rebuild(&mut inner.view_segs.views[i], &inner.idx_segs);
-            }
-            let vs = &inner.view_segs.views[i];
-            desc = vs.spec.order == SortOrder::Desc;
-            match &vs.mat {
-                Some(m) => all.extend(m.page(after, limit)),
-                None => stream_virtual(&vs.spec, &inner.idx_segs, after, limit, &mut all),
-            }
-        }
-        if !found {
-            return Err(KevyError::NotFound("no such view".into()));
-        }
-        all.sort();
-        if desc {
-            all.reverse();
-        }
-        all.truncate(limit);
-        let next = if all.len() == limit { all.last().cloned() } else { None };
-        Ok((all.into_iter().map(|(v, k)| (k, v)).collect(), next))
+        self.view_query_filtered(name, &[], after, limit)
     }
 
     /// Declared views (name, mode, leaves).
@@ -248,7 +216,7 @@ impl Store {
     ///
     /// Returns `KevyError::NotFound` when no view named `name` is declared.
     pub fn view_count(&self, name: &[u8]) -> KevyResult<u64> {
-        Ok(self.view_query(name, None, 100_000)?.0.len() as u64)
+        self.view_count_filtered(name, &[])
     }
 }
 
@@ -271,6 +239,7 @@ fn eval_shard(spec: &ViewSpec, segs: &ShardSegs) -> Vec<(IndexValue, Vec<u8>)> {
 fn stream_virtual(
     spec: &ViewSpec,
     segs: &ShardSegs,
+    tests: &[(usize, ValueTest)],
     after: Option<&(IndexValue, Vec<u8>)>,
     limit: usize,
     all: &mut Vec<(IndexValue, Vec<u8>)>,
@@ -280,7 +249,7 @@ fn stream_virtual(
         let cursor = after.map(|(v, k)| kevy_index::Cursor::new(v.clone(), k.clone()));
         let mut got = 0usize;
         let mut scan = order_seg.scan(cursor.as_ref(), spec.order);
-        while let Some((v, k)) = scan.next_entry() {
+        while let Some((v, k)) = scan.next_entry_where(tests) {
             if spec.tree.contains(k, &&r) {
                 all.push((v.clone(), k.to_vec()));
                 got += 1;
@@ -402,3 +371,6 @@ pub(crate) fn on_commit(reg: &ViewReg, sv: &mut ShardViews, segs: &mut ShardSegs
         sv.mark_stats_dirty();
     }
 }
+
+#[path = "ops_view_filter.rs"]
+mod filter;

@@ -196,6 +196,7 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         b"IDX.VERIFY" if args.len() == 2 => Route::Extension,
         b"IDX.LIST" if args.len() == 1 => Route::Extension,
         b"VIEW.QUERY" if args.len() >= 2 => Route::Extension,
+        b"VIEW.COUNT" if args.len() >= 2 => Route::Extension,
         b"VIEW.LIST" if args.len() == 1 => Route::Extension,
         b"VIEW.VERIFY" if args.len() == 2 => Route::Extension,
         b"VIEW.REBUILD" if args.len() == 2 => Route::Extension,

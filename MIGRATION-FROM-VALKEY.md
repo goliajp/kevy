@@ -174,7 +174,7 @@ the verbs your application uses before you switch.
 
 ### What kevy serves
 
-[docs/verb-reference.md](docs/verb-reference.md) lists the 286 verbs
+[docs/verb-reference.md](docs/verb-reference.md) lists the 287 verbs
 the server answers, generated from the same table `COMMAND DOCS`
 answers from. Of those, 170 are marked `full` (behave as Redis), 83
 `differs` (each with the difference written out), and 33 `kevy-only`.

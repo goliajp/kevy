@@ -382,8 +382,8 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("TABLE.VERIFY", RD, NG,   None,            None,    SERVER | ESTORE),
     op("TABLE.DESCRIBE", RD, NG, None,            None,    SERVER | ESTORE),
     // Views (VIEW.* namespace; catalog ops are recorded like IDX.*).
-    // VERIFY/REBUILD/EXPLAIN are server-only (embedded rebuilds inline
-    // and exposes view_count instead).
+    // VERIFY/REBUILD/EXPLAIN are server-only (embedded rebuilds inline).
+    op("VIEW.COUNT",   RD, NG,   None,            None,    SERVER | ESTORE),
     op("VIEW.CREATE",  WR, NG,   None,            None,    SERVER | ESTORE),
     op("VIEW.DROP",    WR, NG,   None,            None,    SERVER | ESTORE),
     op("VIEW.LIST",    RD, NG,   None,            None,    SERVER | ESTORE),

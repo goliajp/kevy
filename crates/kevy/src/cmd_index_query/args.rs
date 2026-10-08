@@ -178,7 +178,7 @@ impl MatchArgs {
 
 #[path = "args_filter.rs"]
 mod filter;
-pub(crate) use filter::{FilterArg, FilterShape};
+pub(crate) use filter::{FilterArg, FilterShape, parse_filter};
 use filter::{apply_filter, apply_value_clause};
 
 #[path = "args_scalar.rs"]

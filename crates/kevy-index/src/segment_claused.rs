@@ -423,9 +423,41 @@ impl Segment {
     }
 }
 
+impl Segment {
+    /// Whether the row held under `value` passes every test (ANDed), as
+    /// [`crate::Scan::next_entry_where`] does for a walk; `false` when the row is
+    /// not held.
+    ///
+    /// ```
+    /// use kevy_index::{IndexValue, Segment, ValType, ValueTest};
+    /// let mut s = Segment::with_values(1);
+    /// s.apply_with_values(b"k", None, Some(IndexValue::I64(1)), &[Some(b"12")]);
+    /// let big = [(0, ValueTest::range(ValType::I64, b"10", b"99").unwrap())];
+    /// assert!(s.passes(&IndexValue::I64(1), b"k", &big));
+    /// assert!(!s.passes(&IndexValue::I64(1), b"other", &big));
+    /// ```
+    pub fn passes(
+        &self,
+        value: &IndexValue,
+        key: &[u8],
+        tests: &[(usize, crate::ValueTest)],
+    ) -> bool {
+        let Some(pos) = self.find(value, key) else { return false };
+        let payload = self.tree.leaf(pos.leaf).tail(pos.slot, &self.tree.ov).payload;
+        let mut buf = Vec::new();
+        tests.iter().all(|(f, t)| {
+            *f < self.codec.arity
+                && crate::seg_codec::nth_column(payload, *f)
+                    .bytes(&mut buf)
+                    .is_some_and(|raw| t.passes(raw))
+        })
+    }
+}
+
 #[path = "segment_claused_select.rs"]
 mod select;
-use select::{count_facets, filter_cursor, passes, select_hit};
+pub(crate) use select::passes;
+use select::{count_facets, filter_cursor, select_hit};
 
 #[cfg(test)]
 #[path = "segment_claused_tests.rs"]

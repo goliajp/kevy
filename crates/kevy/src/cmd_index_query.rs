@@ -13,12 +13,13 @@ mod query_claused;
 mod wire;
 
 pub(crate) use args::{
-    ComposeQuery, FilterArg, FilterShape, HybridArgs, KnnArgs, MatchArgs, Query, parse_groups_args,
-    parse_match_score,
+    ComposeQuery, FilterArg, FilterShape, HybridArgs, KnnArgs, MatchArgs, Query, parse_filter,
+    parse_groups_args, parse_match_score,
 };
 pub(crate) use global::{
     PART_ORIG, PART_VERB, REBUILD_TAG, targets as global_targets, walk as global_walk,
 };
+pub(crate) use ops_clauses::filter_tests;
 pub(crate) use wire::{decode_value, decode_view_cursor, encode_value, hex, peek_hydration};
 
 use kevy_store::Store;

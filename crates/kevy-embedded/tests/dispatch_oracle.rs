@@ -1221,3 +1221,137 @@ fn dispatch_matches_the_real_server() {
     }
     assert!(checked >= 150, "oracle sequence unexpectedly short: {checked}");
 }
+
+/// VIEW.QUERY … FILTER and VIEW.COUNT, byte-compared: both modes, both
+/// directions, the cursor under a filter, and every refusal.
+#[test]
+fn view_filters_and_counts_match_the_real_server() {
+    let _slot = server_slot();
+    const PORT2: u16 = 6098;
+    let server_dir = kevy_tmpdir::TmpDir::new("dispatch-oracle-view-filter");
+    let child = Command::new(server_binary())
+        .args(["--threads", "1", "--port", &PORT2.to_string(), "--dir"])
+        .arg(server_dir.path())
+        .current_dir(server_dir.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn kevy server");
+    let _guard = ServerGuard(child);
+    let mut sock = connect_with_retry_on(PORT2);
+    let mut buf = Vec::new();
+    let store =
+        Store::open(Config::default().with_ttl_reaper_manual()).expect("open embedded store");
+    let words =
+        |s: &'static str| -> Vec<&'static [u8]> { s.split(' ').map(str::as_bytes).collect() };
+    let setup = [
+        "IDX.CREATE vals ON PREFIX v: FIELD age TYPE i64 KIND range VALUES city price TYPES str i64",
+        "IDX.CREATE plain ON PREFIX v: FIELD age TYPE i64 KIND range",
+    ];
+    for s in setup {
+        let argv = words(s);
+        assert_eq!(server_reply(&mut sock, &mut buf, &argv), b"+OK\r\n", "{s}");
+        assert_eq!(embedded_reply(&store, &argv), b"+OK\r\n", "{s}");
+    }
+    for idx in [&b"vals"[..], b"plain"] {
+        for _ in 0..200 {
+            let r = server_reply(&mut sock, &mut buf, &[b"IDX.QUERY", idx, b"RANGE", b"0", b"0"]);
+            if !r.starts_with(b"-INDEXBUILDING") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let cases = [
+        "HSET v:1 age 10 city tokyo price 5",
+        "HSET v:2 age 20 city osaka price 3",
+        "HSET v:3 age 30 price 8",
+        "HSET v:4 age 40 city tokyo",
+        "HSET v:5 age 50 city kyoto price 3",
+        "HSET v:6 age 60 city tokyo price 1",
+        "VIEW.CREATE vv QUERY vals RANGE 0 100 ORDER BY vals MODE virtual",
+        "VIEW.CREATE vd QUERY vals RANGE 0 100 ORDER BY vals DESC MODE virtual",
+        "VIEW.CREATE vm QUERY vals RANGE 0 100 ORDER BY vals MODE materialized",
+        "VIEW.CREATE vt QUERY vals RANGE 0 100 ORDER BY vals DESC MODE materialized TOPK 4",
+        "VIEW.CREATE vp QUERY plain RANGE 0 100 ORDER BY plain MODE virtual",
+        "VIEW.QUERY vv FILTER city EQ tokyo",
+        "VIEW.QUERY vd FILTER city EQ tokyo",
+        "VIEW.QUERY vm FILTER city EQ tokyo",
+        "VIEW.QUERY vt FILTER city EQ tokyo",
+        "VIEW.QUERY vv FILTER price RANGE 0 4",
+        "VIEW.QUERY vv FILTER city EQ tokyo FILTER price RANGE 0 4",
+        "VIEW.QUERY vv FILTER city EQ tokyo LIMIT 1",
+        "VIEW.QUERY vm FILTER city EQ tokyo LIMIT 2",
+        "VIEW.QUERY vv FILTER city EQ nowhere",
+        "VIEW.COUNT vv",
+        "VIEW.COUNT vm",
+        "VIEW.COUNT vt",
+        "VIEW.COUNT vv FILTER city EQ tokyo",
+        "VIEW.COUNT vd FILTER price RANGE 0 4",
+        "VIEW.COUNT vm FILTER city EQ tokyo FILTER price RANGE 0 4",
+        "VIEW.COUNT vt FILTER city EQ tokyo",
+        "VIEW.QUERY vv FILTER nope EQ 1",
+        "VIEW.QUERY vm FILTER price EQ abc",
+        "VIEW.QUERY vp FILTER city EQ tokyo",
+        "VIEW.COUNT vv FILTER nope EQ 1",
+        "VIEW.COUNT vp FILTER city EQ tokyo",
+        "VIEW.QUERY vv FILTER city",
+        "VIEW.QUERY vv FILTER city SIDEWAYS x",
+        "VIEW.COUNT vv LIMIT 2",
+        "VIEW.COUNT vv FILTER city EQ",
+        "VIEW.COUNT noview",
+        "VIEW.COUNT noview FILTER city EQ tokyo",
+        "VIEW.COUNT",
+    ];
+    for s in cases {
+        let argv = words(s);
+        let srv = server_reply(&mut sock, &mut buf, &argv);
+        let emb = embedded_reply(&store, &argv);
+        assert_match(&argv, &Cmp::Exact, &srv, &emb);
+    }
+    // expected values, not only agreement: a defect both share agrees
+    // with itself
+    let mut members = |s: &'static str| -> Vec<String> {
+        let r = String::from_utf8_lossy(&server_reply(&mut sock, &mut buf, &words(s))).into_owned();
+        r.split("\r\n").filter(|m| m.starts_with("v:")).map(str::to_owned).collect()
+    };
+    assert_eq!(members("VIEW.QUERY vv FILTER city EQ tokyo"), ["v:1", "v:4", "v:6"]);
+    assert_eq!(members("VIEW.QUERY vd FILTER price RANGE 0 4"), ["v:6", "v:5", "v:2"]);
+    assert_eq!(members("VIEW.QUERY vm FILTER city EQ tokyo FILTER price RANGE 0 4"), ["v:6"]);
+    let mut count = |s: &'static str| server_reply(&mut sock, &mut buf, &words(s));
+    assert_eq!(count("VIEW.COUNT vv FILTER city EQ tokyo"), b":3\r\n");
+    assert_eq!(count("VIEW.COUNT vm FILTER price RANGE 0 4"), b":3\r\n");
+    assert_eq!(count("VIEW.COUNT vv"), b":6\r\n");
+    // the cursor a filtered page hands back resumes the filtered walk
+    for view in [&b"vv"[..], b"vm", b"vd"] {
+        let mut seen = Vec::new();
+        let mut cursor = b"0".to_vec();
+        loop {
+            let argv: Vec<&[u8]> = vec![
+                b"VIEW.QUERY",
+                view,
+                b"FILTER",
+                b"city",
+                b"EQ",
+                b"tokyo",
+                b"LIMIT",
+                b"1",
+                b"CURSOR",
+                &cursor,
+            ];
+            let srv = server_reply(&mut sock, &mut buf, &argv);
+            assert_match(&argv, &Cmp::Exact, &srv, &embedded_reply(&store, &argv));
+            let text = String::from_utf8_lossy(&srv).into_owned();
+            let parts: Vec<&str> = text.split("\r\n").collect();
+            cursor = parts[2].as_bytes().to_vec();
+            if parts.len() > 7 {
+                seen.push(parts[5].to_owned());
+            }
+            if cursor == b"0" {
+                break;
+            }
+        }
+        let want = if view == b"vd" { ["v:6", "v:4", "v:1"] } else { ["v:1", "v:4", "v:6"] };
+        assert_eq!(seen, want, "{}", String::from_utf8_lossy(view));
+    }
+}

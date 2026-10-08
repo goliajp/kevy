@@ -1,4 +1,4 @@
-*572
+*574
 $4
 KEYS
 *14
@@ -9020,8 +9020,8 @@ VIEW.QUERY
 *14
 $7
 summary
-$88
-Page through a view's ordered members, optionally hydrating fields via the VIA template.
+$166
+Page through a view's ordered members, optionally keeping only those whose ORDER BY entry passes FILTER clauses, and optionally hydrating fields via the VIA template.
 $5
 since
 $5
@@ -9032,16 +9032,50 @@ $4
 view
 $6
 syntax
-$55
-VIEW.QUERY name [LIMIT n] [CURSOR c] [FIELDS field ...]
+$112
+VIEW.QUERY name [FILTER field RANGE min max | FILTER field EQ value ...] [LIMIT n] [CURSOR c] [FIELDS field ...]
 $10
 complexity
-$275
-virtual: O(log N_order + candidates * leaves) — it streams the ORDER index and probes membership per candidate, stopping at the limit, so it never materialises the member set. materialized: O(log M + limit). Adding FIELDS with VIA costs a SECOND fan-out to hydrate the rows
+$403
+virtual: O(log N_order + candidates * leaves) — it streams the ORDER index and probes membership per candidate, stopping at the limit, so it never materialises the member set. materialized: O(log M + limit). FILTER tests the VALUES stored with each ORDER BY entry and reads no row; it only lengthens the walk by the members it rejects. Adding FIELDS with VIA costs a SECOND fan-out to hydrate the rows
 $6
 compat
-$158
-kevy-only: no Redis analogue. Absent by construction: no joins, no predicates at the view layer, no projection from the view itself, no HAVING, no aggregation
+$274
+kevy-only: no Redis analogue. FILTER names only VALUES fields the view's ORDER BY index declares, and lives in the query, never in the view. Absent by construction: no joins, no predicates in the view definition, no projection from the view itself, no HAVING, no aggregation
+$5
+flags
+*2
+$8
+readonly
+$9
+extension
+$10
+VIEW.COUNT
+*14
+$7
+summary
+$76
+Count a view's members, or those whose ORDER BY entry passes FILTER clauses.
+$5
+since
+$5
+7.6.0
+$5
+group
+$4
+view
+$6
+syntax
+$72
+VIEW.COUNT name [FILTER field RANGE min max | FILTER field EQ value ...]
+$10
+complexity
+$236
+materialized without FILTER: O(1) per shard. materialized with FILTER: O(M) lookups of the ORDER BY entry. virtual: O(N_order + candidates * leaves) — every ORDER BY entry is walked, since counting cannot stop at a limit. Reads no row
+$6
+compat
+$85
+kevy-only: the exact count VIEW.QUERY with the same FILTER clauses would page through
 $5
 flags
 *2

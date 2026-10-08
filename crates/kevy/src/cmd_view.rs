@@ -233,6 +233,9 @@ pub(crate) fn extension_op(ctx: &Ctx<'_>, store: &mut Store, argv: &[Vec<u8>]) -
     if verb.eq_ignore_ascii_case(b"VIEW.QUERY") {
         return op_query(ctx, argv);
     }
+    if verb.eq_ignore_ascii_case(b"VIEW.COUNT") {
+        return op_count(ctx, argv);
+    }
     if verb.eq_ignore_ascii_case(b"VIEW.LIST") {
         return vec![ST_OK]; // catalog is shared — the reduce renders it
     }
@@ -311,7 +314,12 @@ fn op_query(ctx: &Ctx<'_>, argv: &[Vec<u8>]) -> Vec<u8> {
     let Some(q) = QueryArgs::parse(argv) else {
         return vec![crate::cmd_index_query::ST_BADARGS];
     };
-    match view_runtime::shard_page(ctx, &q.name, q.after.as_ref(), q.limit) {
+    let tests = match crate::cmd_view_args::order_tests(ctx, &q.name, &q.filters) {
+        Some(Ok(t)) => t,
+        Some(Err(chunk)) => return chunk,
+        None => return vec![ST_NOINDEX],
+    };
+    match view_runtime::shard_page(ctx, &q.name, &tests, q.after.as_ref(), q.limit) {
         Ok(rows) => {
             let mut chunk = vec![ST_OK];
             chunk.extend_from_slice(&(rows.len() as u32).to_le_bytes());
@@ -321,6 +329,27 @@ fn op_query(ctx: &Ctx<'_>, argv: &[Vec<u8>]) -> Vec<u8> {
                 encode_value(&mut chunk, v);
                 chunk.push(0); // no hydration fields at the shard level (VIA = step 3)
             }
+            chunk
+        }
+        Err(e) if e.as_wire().starts_with("INDEXBUILDING") => vec![ST_BUILDING],
+        Err(_) => vec![ST_NOINDEX],
+    }
+}
+
+/// `[ST_OK][u64 members]`, summed at the origin.
+fn op_count(ctx: &Ctx<'_>, argv: &[Vec<u8>]) -> Vec<u8> {
+    let Some(q) = QueryArgs::parse(argv) else {
+        return vec![crate::cmd_index_query::ST_BADARGS];
+    };
+    let tests = match crate::cmd_view_args::order_tests(ctx, &q.name, &q.filters) {
+        Some(Ok(t)) => t,
+        Some(Err(chunk)) => return chunk,
+        None => return vec![ST_NOINDEX],
+    };
+    match view_runtime::shard_count(ctx, &q.name, &tests) {
+        Ok(n) => {
+            let mut chunk = vec![ST_OK];
+            chunk.extend_from_slice(&n.to_le_bytes());
             chunk
         }
         Err(e) if e.as_wire().starts_with("INDEXBUILDING") => vec![ST_BUILDING],
@@ -369,47 +398,7 @@ fn op_explain(ctx: &Ctx<'_>, argv: &[Vec<u8>]) -> Vec<u8> {
     chunk
 }
 
-/// `VIEW.QUERY <name> [LIMIT n] [CURSOR c] [FIELDS f…]` — FIELDS
-/// requires the view to declare VIA (targets are template-derived).
-pub(crate) struct QueryArgs {
-    pub name: Vec<u8>,
-    pub limit: usize,
-    pub after: Option<(IndexValue, Vec<u8>)>,
-    pub fields: Vec<Vec<u8>>,
-}
-
-impl QueryArgs {
-    pub(crate) fn parse(argv: &[Vec<u8>]) -> Option<QueryArgs> {
-        let name = argv.get(1)?.clone();
-        let mut limit = 100usize;
-        let mut after = None;
-        let mut fields = Vec::new();
-        let mut i = 2;
-        while i < argv.len() {
-            let t = &argv[i];
-            if t.eq_ignore_ascii_case(b"LIMIT") {
-                limit = std::str::from_utf8(argv.get(i + 1)?).ok()?.parse().ok()?;
-                i += 2;
-            } else if t.eq_ignore_ascii_case(b"CURSOR") {
-                let raw = argv.get(i + 1)?;
-                if raw != b"0" {
-                    after = crate::cmd_index_query::decode_view_cursor(raw);
-                    after.as_ref()?;
-                }
-                i += 2;
-            } else if t.eq_ignore_ascii_case(b"FIELDS") {
-                fields = argv[i + 1..].to_vec();
-                if fields.is_empty() {
-                    return None;
-                }
-                break;
-            } else {
-                return None;
-            }
-        }
-        Some(QueryArgs { name, limit: limit.clamp(1, 10_000), after, fields })
-    }
-}
+pub(crate) use crate::cmd_view_args::QueryArgs;
 
 /// Origin reduce for VIEW.* verbs lives in [`crate::cmd_view_reduce`];
 /// re-exported so callers keep the `cmd_view::extension_reduce` path.

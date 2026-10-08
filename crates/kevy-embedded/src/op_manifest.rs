@@ -184,6 +184,7 @@ pub(crate) const ESTORE_OPS: &[&str] = &[
     "TABLE.LIST",
     "TABLE.VERIFY",
     "TABLE.DESCRIBE",
+    "VIEW.COUNT",
     "VIEW.CREATE",
     "VIEW.DESCRIBE",
     "VIEW.DROP",

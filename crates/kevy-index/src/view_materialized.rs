@@ -205,24 +205,50 @@ impl MaterializedSet {
         after: Option<&(IndexValue, Vec<u8>)>,
         limit: usize,
     ) -> Vec<(IndexValue, Vec<u8>)> {
-        if self.order == SortOrder::Desc {
-            let iter: Box<dyn Iterator<Item = &(IndexValue, Vec<u8>)>> = match after {
-                Some(c) => Box::new(
-                    self.set
-                        .range((std::ops::Bound::Unbounded, std::ops::Bound::Excluded(c.clone())))
-                        .rev(),
-                ),
-                None => Box::new(self.set.iter().rev()),
-            };
-            return iter.take(limit).cloned().collect();
+        self.page_where(after, limit, |_, _| true)
+    }
+
+    /// [`Self::page`] over the members `keep` accepts: the page fills
+    /// with `limit` of those, walking past the rest.
+    ///
+    /// ```
+    /// use kevy_index::{IndexValue, MaterializedSet, Membership, SortOrder};
+    /// let mut m = MaterializedSet::new(0, SortOrder::Asc);
+    /// for (k, v) in [(b"a", 1), (b"b", 2), (b"c", 3)] {
+    ///     m.apply(k, Membership::Member(Some(IndexValue::I64(v))));
+    /// }
+    /// let odd = |v: &IndexValue, _: &[u8]| matches!(v, IndexValue::I64(n) if n % 2 == 1);
+    /// assert_eq!(m.page_where(None, 2, odd).len(), 2);
+    /// assert_eq!(m.count_where(odd), 2);
+    /// ```
+    pub fn page_where(
+        &self,
+        after: Option<&(IndexValue, Vec<u8>)>,
+        limit: usize,
+        mut keep: impl FnMut(&IndexValue, &[u8]) -> bool,
+    ) -> Vec<(IndexValue, Vec<u8>)> {
+        self.walk(after).filter(|(v, k)| keep(v, k)).take(limit).cloned().collect()
+    }
+
+    /// How many members `keep` accepts.
+    pub fn count_where(&self, mut keep: impl FnMut(&IndexValue, &[u8]) -> bool) -> usize {
+        self.set.iter().filter(|(v, k)| keep(v, k)).count()
+    }
+
+    /// The members in the set's own direction from just past `after`.
+    fn walk<'a>(
+        &'a self,
+        after: Option<&(IndexValue, Vec<u8>)>,
+    ) -> Box<dyn Iterator<Item = &'a (IndexValue, Vec<u8>)> + 'a> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        match (self.order, after) {
+            (SortOrder::Desc, Some(c)) => {
+                Box::new(self.set.range((Unbounded, Excluded(c.clone()))).rev())
+            }
+            (SortOrder::Desc, None) => Box::new(self.set.iter().rev()),
+            (_, Some(c)) => Box::new(self.set.range((Excluded(c.clone()), Unbounded))),
+            (_, None) => Box::new(self.set.iter()),
         }
-        let iter: Box<dyn Iterator<Item = &(IndexValue, Vec<u8>)>> = match after {
-            Some(c) => Box::new(
-                self.set.range((std::ops::Bound::Excluded(c.clone()), std::ops::Bound::Unbounded)),
-            ),
-            None => Box::new(self.set.iter()),
-        };
-        iter.take(limit).cloned().collect()
     }
 
     /// Member count.

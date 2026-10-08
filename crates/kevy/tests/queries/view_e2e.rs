@@ -395,3 +395,104 @@ fn via_hydration_two_phase() {
         String::from_utf8_lossy(&r)
     );
 }
+
+/// Every member `VIEW.QUERY` returns, following its cursor `per` at a time.
+fn walk(c: &mut std::net::TcpStream, head: &[&[u8]], per: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cursor = b"0".to_vec();
+    loop {
+        let mut argv = head.to_vec();
+        argv.extend_from_slice(&[b"LIMIT", per, b"CURSOR", &cursor]);
+        let r = String::from_utf8_lossy(&ready(c, &argv)).into_owned();
+        let parts: Vec<&str> = r.split("\r\n").collect();
+        assert!(parts[0] == "*2", "{r}");
+        out.extend(parts.iter().filter(|p| p.starts_with("job:")).map(|p| (*p).to_owned()));
+        cursor = parts[2].as_bytes().to_vec();
+        if cursor == b"0" {
+            return out;
+        }
+    }
+}
+
+fn jobs(ids: impl IntoIterator<Item = usize>) -> Vec<String> {
+    ids.into_iter().map(|i| format!("job:{i}")).collect()
+}
+
+#[test]
+fn filter_and_count_read_the_order_index_values_across_shards() {
+    let (srv, _gate) = Server::start();
+    let mut c = srv.connect();
+    for i in 0..30 {
+        let (state, owner) =
+            (if i % 3 == 0 { "ready" } else { "done" }, if i % 2 == 0 { "a" } else { "b" });
+        let (key, pri) = (format!("job:{i}"), i.to_string());
+        let argv: [&[u8]; 8] = [
+            b"HSET",
+            key.as_bytes(),
+            b"pri",
+            pri.as_bytes(),
+            b"state",
+            state.as_bytes(),
+            b"owner",
+            owner.as_bytes(),
+        ];
+        cmd(&mut c, &argv);
+    }
+    let create = "IDX.CREATE j_pv ON PREFIX job: FIELD pri TYPE i64 KIND range VALUES state owner TYPES str str";
+    let words = |s: &str| -> Vec<Vec<u8>> { s.split(' ').map(|w| w.as_bytes().to_vec()).collect() };
+    let run = |c: &mut std::net::TcpStream, s: &str| {
+        let w = words(s);
+        let argv: Vec<&[u8]> = w.iter().map(Vec::as_slice).collect();
+        ready(c, &argv)
+    };
+    assert_eq!(run(&mut c, create), b"+OK\r\n");
+    assert_eq!(
+        run(&mut c, "VIEW.CREATE va QUERY j_pv RANGE 0 99 ORDER BY j_pv MODE virtual"),
+        b"+OK\r\n"
+    );
+    assert_eq!(
+        run(&mut c, "VIEW.CREATE vm QUERY j_pv RANGE 0 99 ORDER BY j_pv DESC MODE materialized"),
+        b"+OK\r\n"
+    );
+    let ready_ids: Vec<usize> = (0..30).step_by(3).collect();
+    let both: Vec<usize> = (0..30).step_by(6).collect();
+    let rev = |v: &[usize]| v.iter().rev().copied().collect::<Vec<_>>();
+    for per in [&b"2"[..], b"100"] {
+        assert_eq!(
+            walk(&mut c, &[b"VIEW.QUERY", b"va", b"FILTER", b"state", b"EQ", b"ready"], per),
+            jobs(ready_ids.clone())
+        );
+        assert_eq!(
+            walk(&mut c, &[b"VIEW.QUERY", b"vm", b"FILTER", b"state", b"EQ", b"ready"], per),
+            jobs(rev(&ready_ids))
+        );
+        let head: [&[u8]; 10] = [
+            b"VIEW.QUERY",
+            b"va",
+            b"FILTER",
+            b"state",
+            b"EQ",
+            b"ready",
+            b"FILTER",
+            b"owner",
+            b"EQ",
+            b"a",
+        ];
+        assert_eq!(walk(&mut c, &head, per), jobs(both.clone()));
+    }
+    assert_eq!(run(&mut c, "VIEW.COUNT va"), b":30\r\n");
+    assert_eq!(run(&mut c, "VIEW.COUNT vm"), b":30\r\n");
+    assert_eq!(run(&mut c, "VIEW.COUNT va FILTER state EQ ready"), b":10\r\n");
+    assert_eq!(run(&mut c, "VIEW.COUNT vm FILTER state EQ ready FILTER owner EQ a"), b":5\r\n");
+    assert_eq!(run(&mut c, "VIEW.COUNT vm FILTER owner RANGE a a"), b":15\r\n");
+    // a write moves a member into the filter on both modes
+    cmd(&mut c, &[b"HSET", b"job:1", b"state", b"ready"]);
+    assert_eq!(run(&mut c, "VIEW.COUNT va FILTER state EQ ready"), b":11\r\n");
+    assert_eq!(run(&mut c, "VIEW.COUNT vm FILTER state EQ ready"), b":11\r\n");
+    let r = run(&mut c, "VIEW.QUERY va FILTER bogus EQ 1");
+    assert!(
+        r.starts_with(b"-ERR VIEW.QUERY 'va': FILTER names field 'bogus'"),
+        "{}",
+        String::from_utf8_lossy(&r)
+    );
+}

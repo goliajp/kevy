@@ -410,7 +410,7 @@ native side of the language bindings), `kevy-chaos`,
 `kevy-pubsub-bench` and `kevy-testnet` are not published.
 
 **For AI agents & tools**: [`llms.txt`](llms.txt) (machine-first index) ·
-[verb reference](docs/verb-reference.md) (all 286 verbs, generated from the
+[verb reference](docs/verb-reference.md) (all 287 verbs, generated from the
 server's own metadata — the same rows `COMMAND DOCS` serves).
 
 ## Topic guides
