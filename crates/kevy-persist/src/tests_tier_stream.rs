@@ -175,3 +175,25 @@ fn snapshot_load_demotes_inline_when_over_budget() {
         assert_eq!(got.as_ref(), &vec![(i % 251) as u8; 1024][..], "key {i}");
     }
 }
+
+/// A cold value whose spill file lost its bytes fails the rewrite and the
+/// snapshot, instead of writing a file that silently lacks the key.
+#[test]
+fn a_lost_cold_value_fails_the_rewrite_and_the_snapshot() {
+    let (mut s, d) = tiered("tier-stream-lost", u64::MAX);
+    s.set(b"bulk", vec![b'x'; 5000], None, kevy_store::SetCondition::Always);
+    s.set(b"hot", b"v".to_vec(), None, kevy_store::SetCondition::Always);
+    assert!(s.debug_force_demote(b"bulk"));
+    for e in std::fs::read_dir(d.path().join("tier")).unwrap() {
+        let p = e.unwrap().path();
+        std::fs::OpenOptions::new().write(true).open(&p).unwrap().set_len(0).unwrap();
+    }
+    let aof = d.path().join("rewrite.aof");
+    assert!(dump_aof(&aof, &s).is_err());
+    let snap = d.path().join("dump.rdb");
+    assert!(save_snapshot(&s, &snap).is_err());
+    assert!(!snap.exists(), "no snapshot replaces the last good one");
+    assert!(write_snapshot_to(&s, Vec::new()).is_err());
+    assert!(crate::try_dump_store_to_buf(&s, AofFormat::V2).is_err());
+    assert_eq!(s.tier_stats().cold_read_errors_total, 4);
+}

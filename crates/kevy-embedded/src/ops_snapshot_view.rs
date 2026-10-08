@@ -84,19 +84,68 @@ impl Snapshot {
     /// assert_eq!(seen, [false]);
     /// # Ok::<(), kevy_embedded::KevyError>(())
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// If a value on disk cannot be read back;
+    /// [`Self::try_each_prefix`] reports that as an error instead.
     pub fn each_prefix<F: FnMut(&[u8], &kevy_store::Value, Option<u64>)>(
         &self,
         prefix: &[u8],
+        f: F,
+    ) {
+        self.try_each_prefix(prefix, f).expect("a cold value could not be read back");
+    }
+
+    /// [`Self::each_prefix`], reporting a value on disk it cannot read
+    /// back: every value it can read is visited, the rest are skipped.
+    ///
+    /// # Errors
+    ///
+    /// `StoreError::ColdUnreadable` when a value on disk could not be
+    /// read back; the callback did not see it.
+    pub fn try_each_prefix<F: FnMut(&[u8], &kevy_store::Value, Option<u64>)>(
+        &self,
+        prefix: &[u8],
         mut f: F,
+    ) -> crate::KevyResult<()> {
+        let mut failed = None;
+        self.each_prefix_read(prefix, |k, v, ttl| match v {
+            Ok(v) => f(k, v, ttl),
+            Err(e) => {
+                failed.get_or_insert(e);
+            }
+        });
+        failed.map_or(Ok(()), |e| Err(crate::store::store_err(e)))
+    }
+
+    /// Every entry under `prefix`, a value on disk read back, or the error
+    /// that stopped it.
+    pub(crate) fn each_prefix_read(
+        &self,
+        prefix: &[u8],
+        mut f: impl FnMut(&[u8], Result<&kevy_store::Value, kevy_store::StoreError>, Option<u64>),
     ) {
         for view in &self.views {
             view.each(|k, v, ttl| {
                 if !k.starts_with(prefix) {
                     return;
                 }
-                match view.materialize_cold(k, v) {
-                    Some(back) => f(k, &back, ttl),
-                    None => f(k, v, ttl),
+                match view.try_materialize_cold(k, v) {
+                    Ok(Some(back)) => f(k, Ok(&back), ttl),
+                    Ok(None) => f(k, Ok(v), ttl),
+                    Err(e) => f(k, Err(e), ttl),
+                }
+            });
+        }
+    }
+
+    /// Every key under `prefix` and its TTL, nothing read back from disk.
+    pub(crate) fn each_prefix_keys(&self, prefix: &[u8], mut f: impl FnMut(&[u8], Option<u64>)) {
+        for view in &self.views {
+            view.each(|k, _, ttl| {
+                if k.starts_with(prefix) {
+                    f(k, ttl);
                 }
             });
         }
@@ -106,7 +155,7 @@ impl Snapshot {
     /// shards.
     pub fn keys_prefix(&self, prefix: &[u8]) -> Vec<SnapshotEntry> {
         let mut out = Vec::new();
-        self.each_prefix(prefix, |k, _, ttl| {
+        self.each_prefix_keys(prefix, |k, ttl| {
             out.push(SnapshotEntry { key: k.to_vec(), ttl_ms: ttl });
         });
         out

@@ -80,6 +80,7 @@ impl<C: Commands> Shard<C> {
             dst_shard,
             taken: None,
             put_stored: None,
+            unreadable: false,
         };
         if let Some(c) = self.conns.get_mut(&conn_id) {
             let proto = c.proto;
@@ -115,11 +116,25 @@ impl<C: Commands> Shard<C> {
     /// race vs adding a third "restore-src" step — Redis cluster has
     /// the same trade-off via MIGRATE).
     pub(crate) fn finalize_rename_agg(&mut self, conn_id: u64, seq: u64, agg: Agg) {
-        let Agg::RenameOrchestrator { step, nx, src, dst, dst_shard, taken, put_stored } = agg
+        let Agg::RenameOrchestrator {
+            step,
+            nx,
+            src,
+            dst,
+            dst_shard,
+            taken,
+            put_stored,
+            unreadable,
+        } = agg
         else {
             return;
         };
         match step {
+            RenameStep::Take if unreadable => {
+                let mut err = Vec::new();
+                kevy_resp::encode_error(&mut err, kevy_store::StoreError::ColdUnreadable.as_wire());
+                self.fill_rename_slot(conn_id, seq, err)
+            }
             RenameStep::Take => {
                 self.advance_rename_to_put(conn_id, seq, nx, src, dst, dst_shard, taken)
             }
@@ -167,6 +182,7 @@ impl<C: Commands> Shard<C> {
                     dst_shard,
                     taken: None,
                     put_stored: None,
+                    unreadable: false,
                 });
             }
         }
@@ -244,6 +260,7 @@ impl<C: Commands> Shard<C> {
                     dst_shard: 0,
                     taken: None,
                     put_stored: None,
+                    unreadable: false,
                 });
             }
         }

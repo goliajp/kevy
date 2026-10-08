@@ -120,7 +120,7 @@ fn demote_promote_preserves_value_ttl_lru_watch_and_fires_no_events() {
     let ttl_cold = s.pttl(b"k");
     assert!(ttl_cold > 0 && ttl_cold <= ttl_before, "TTL rides the Entry, not the value");
 
-    assert!(s.promote_in_place(b"k"));
+    assert!(s.promote_in_place(b"k").unwrap());
     assert!(!is_cold(&s, b"k"));
     assert_eq!(s.key_version(b"k"), watch_v, "promote must not bump WATCH");
     assert!(!s.has_notify_events(), "promote emits zero events");
@@ -242,7 +242,7 @@ fn demote_and_promote_accounting_is_exact() {
     );
     assert_eq!(s.tier_stats().cold_bytes, w_hot);
 
-    s.promote_in_place(b"k");
+    s.promote_in_place(b"k").unwrap();
     assert_eq!(s.used_memory(), used_hot, "promote restores the exact weight");
     assert_eq!(s.weight_of(b"k").unwrap(), w_hot);
     assert_eq!(s.tier_stats().cold_bytes, 0);
@@ -674,7 +674,7 @@ fn a_packed_row_is_spillable_and_comes_back_packed() {
     assert!(s.debug_force_demote(b"row:1"), "a packed row must be spillable");
     assert!(is_cold(&s, b"row:1"));
 
-    s.promote_in_place(b"row:1");
+    s.promote_in_place(b"row:1").unwrap();
     assert_eq!(s.hget(b"row:1", b"name").unwrap(), Some(b"alice".as_slice()));
     assert_eq!(s.hlen(b"row:1").unwrap(), 3);
     // The point of the round trip: a promoted row that came back as a
@@ -713,7 +713,7 @@ fn packed_rows_share_their_tables_names_through_the_tier() {
     }
     for (key, _) in rows {
         assert!(s.debug_force_demote(key));
-        s.promote_in_place(key);
+        s.promote_in_place(key).unwrap();
         assert!(shares(&s, key), "a promoted row comes back on the table's names");
     }
     assert_eq!(s.hget(b"row:2", b"name").unwrap(), None);

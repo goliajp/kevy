@@ -231,8 +231,8 @@ pub(crate) enum Agg {
         dst: Vec<u8>,
         dst_shard: usize,
         /// Step 1's clone, populated by fold when `Part::CopyRead`
-        /// lands. `Some(None)` = the source was absent.
-        read: Option<Option<(kevy_store::Value, Option<u64>)>>,
+        /// lands. `Some(Ok(None))` = the source was absent.
+        read: Option<crate::message_part::CopyReadResult>,
         /// Step 2's result, populated when `Part::CopyPutDone` lands.
         stored: Option<bool>,
     },
@@ -257,6 +257,9 @@ pub(crate) enum Agg {
         /// `Some(false)` = NX-blocked, `None` = step 2 hasn't run yet
         /// (we're still in Take phase).
         put_stored: Option<bool>,
+        /// Step 1 found the source but could not read its value back
+        /// from the cold tier; the source stays where it was.
+        unreadable: bool,
     },
     /// Cross-shard `LMOVEM` orchestrator (see [`crate::exec_listmovem`]).
     ListMoveMany(Box<crate::exec_listmovem::ManyMove>),

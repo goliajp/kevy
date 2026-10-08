@@ -83,9 +83,12 @@ impl Store {
         {
             let Some(pending) = self.map.rows.as_deref().map(Journal::pending_cold) else { return };
             for (i, key, cref) in pending {
-                let v = self.tier_read_record(&key, cref);
-                if let Some(j) = self.map.rows.as_deref_mut() {
-                    j.resolve(i, &v);
+                let read = self.tier_read_record(&key, cref);
+                let Some(j) = self.map.rows.as_deref_mut() else { return };
+                match read {
+                    Ok(v) => j.resolve(i, &v),
+                    // the old row is unknown: the watchers rebuild instead
+                    Err(_) => return j.reset(),
                 }
             }
         }

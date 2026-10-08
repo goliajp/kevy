@@ -191,6 +191,34 @@ pub struct TierStats {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub batch_submissions_total: u64,
+    /// Cold values a read could not read back from the spill file or a
+    /// row segment; each such read answered
+    /// [`crate::StoreError::ColdUnreadable`] instead of a value.
+    ///
+    /// ```
+    /// use kevy_store::Store;
+    /// # let dir = std::env::temp_dir().join(format!("kevy-doc-coldfail-{}", std::process::id()));
+    /// let mut s = Store::new();
+    /// s.enable_tiering(&dir, 1 << 20)?;
+    /// assert_eq!(s.tier_stats().cold_read_errors_total, 0);
+    /// # std::fs::remove_dir_all(&dir)?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub cold_read_errors_total: u64,
+    /// Vlog compaction steps a failed write or read stopped; the step is
+    /// tried again on a later tick, and files it had not touched stay as
+    /// they were.
+    ///
+    /// ```
+    /// use kevy_store::Store;
+    /// # let dir = std::env::temp_dir().join(format!("kevy-doc-compactfail-{}", std::process::id()));
+    /// let mut s = Store::new();
+    /// s.enable_tiering(&dir, 1 << 20)?;
+    /// assert_eq!(s.tier_stats().compact_errors_total, 0);
+    /// # std::fs::remove_dir_all(&dir)?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub compact_errors_total: u64,
     /// Currently-cold keys.
     ///
     /// ```

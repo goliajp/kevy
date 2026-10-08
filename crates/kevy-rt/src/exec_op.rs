@@ -156,7 +156,10 @@ impl<C: Commands> Shard<C> {
                             Ok(pairs) => Gathered::Scored(pairs),
                             Err(_) => Gathered::WrongType,
                         },
-                        GatherKind::Value => Gathered::Value(self.store.clone_with_deadline(&k)),
+                        GatherKind::Value => match self.store.try_clone_with_deadline(&k) {
+                            Ok(v) => Gathered::Value(v),
+                            Err(_) => Gathered::Unreadable,
+                        },
                     };
                     results.push((k, g));
                 }
@@ -268,16 +271,21 @@ impl<C: Commands> Shard<C> {
                 // orchestrator instead).
                 use kevy_store::RenameOutcome;
                 let outcome = if nx {
-                    self.store.rename_nx(&src, &dst)
+                    self.store.try_rename_nx(&src, &dst)
                 } else {
-                    self.store.rename(&src, &dst)
+                    self.store.try_rename(&src, &dst)
                 };
-                let renamed = matches!(outcome, RenameOutcome::Renamed);
+                let renamed = matches!(outcome, Ok(RenameOutcome::Renamed));
                 let reply = match outcome {
-                    RenameOutcome::Renamed if nx => b":1\r\n".to_vec(),
-                    RenameOutcome::Renamed => b"+OK\r\n".to_vec(),
-                    RenameOutcome::DstExists => b":0\r\n".to_vec(),
-                    RenameOutcome::NoSuchSrc => b"-ERR no such key\r\n".to_vec(),
+                    Ok(RenameOutcome::Renamed) if nx => b":1\r\n".to_vec(),
+                    Ok(RenameOutcome::Renamed) => b"+OK\r\n".to_vec(),
+                    Ok(RenameOutcome::DstExists) => b":0\r\n".to_vec(),
+                    Ok(RenameOutcome::NoSuchSrc) => b"-ERR no such key\r\n".to_vec(),
+                    Err(e) => {
+                        let mut err = Vec::new();
+                        kevy_resp::encode_error(&mut err, e.as_wire());
+                        err
+                    }
                 };
                 if renamed {
                     // AOF + WATCH bump for both src (deleted) and dst (created).
@@ -337,7 +345,7 @@ impl<C: Commands> Shard<C> {
             }
             Op::BitOpResult { key, value } => self.op_bitop_result(key, &value),
             Op::Copy { src, dst, replace } => self.op_copy(&src, dst, replace),
-            Op::CopyRead(src) => Part::CopyRead(self.store.clone_with_deadline(&src)),
+            Op::CopyRead(src) => Part::CopyRead(self.store.try_clone_with_deadline(&src)),
             Op::CopyPut { dst, value, ttl_ms, replace } => {
                 self.op_copy_put(dst, value, ttl_ms, replace)
             }
@@ -346,12 +354,13 @@ impl<C: Commands> Shard<C> {
                 // entry out of this shard. The orchestrator on the
                 // origin shard chains the value into a follow-up
                 // `Op::RenamePut` on the destination shard.
-                match self.store.take_with_deadline(&src) {
-                    Some((value, ttl_ms)) => {
+                match self.store.try_take_with_deadline(&src) {
+                    Ok(Some((value, ttl_ms))) => {
                         self.note_key_mutated(&src);
                         Part::RenameTaken { value, ttl_ms }
                     }
-                    None => Part::RenameNoSuchSrc,
+                    Ok(None) => Part::RenameNoSuchSrc,
+                    Err(_) => Part::RenameUnreadable,
                 }
             }
             Op::RenamePut { dst, value, ttl_ms, nx } => {

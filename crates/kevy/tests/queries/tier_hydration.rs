@@ -252,10 +252,6 @@ fn cold_table_digest_backfill_and_hydration_match_the_hot_twin() {
     // byte-identical to the hot twin; one read per cold ROW (the page
     // hydrates every row once; 2 fields ≠ 2 reads), coalesced into at
     // most one batch per shard.
-    // BOTH ends of a delta have to be at rest. Resting only the second
-    // read swaps one error for another: a stale `pre` is too LOW, so the
-    // difference comes out too HIGH — 54 against 52 where the unrested
-    // version had read 26.
     // BOTH ends of a delta have to be at rest, and both gauges have to
     // come from the same snapshot: resting only the second read swaps one
     // error for another — a stale `pre` is too LOW, so the difference came

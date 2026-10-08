@@ -175,7 +175,8 @@ pub(crate) fn dispatch(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
                      stub_bytes:{}\r\nindex_reserved_bytes:{}\r\nvlog_size_bytes:{}\r\n\
                      vlog_live_bytes:{}\r\nvlog_files:{}\r\nvlog_epoch:{}\r\n\
                      demotions_total:{}\r\npromotions_total:{}\r\n\
-                     peek_preads_total:{}\r\nbatch_submissions_total:{}\r\n",
+                     peek_preads_total:{}\r\nbatch_submissions_total:{}\r\n\
+                     cold_read_errors_total:{}\r\ncompact_errors_total:{}\r\n",
                     t.tier_budget_bytes,
                     t.tier_effective_target,
                     t.cold_keys,
@@ -190,6 +191,8 @@ pub(crate) fn dispatch(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
                     t.promotions_total,
                     t.peek_preads_total,
                     t.batch_submissions_total,
+                    t.cold_read_errors_total,
+                    t.compact_errors_total,
                 ));
             }
             if let Some(c) = s.tier_compression() {

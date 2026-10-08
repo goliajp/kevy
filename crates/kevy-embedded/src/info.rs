@@ -340,6 +340,28 @@ pub struct KevyTierInfo {
     /// # Ok::<(), kevy_embedded::KevyError>(())
     /// ```
     pub batch_submissions_total: u64,
+    /// Cold values that could not be read back from their spill file; each
+    /// such read answered the command with an error.
+    ///
+    /// ```
+    /// # use kevy_embedded::{Config, Store};
+    /// # let dir = kevy_tmpdir::TmpDir::new("tier-info-doc");
+    /// # let s = Store::open(Config::default().with_persist(dir.path()).with_tier_budget(1 << 20))?;
+    /// assert_eq!(s.info().tiering.unwrap().cold_read_errors_total, 0);
+    /// # Ok::<(), kevy_embedded::KevyError>(())
+    /// ```
+    pub cold_read_errors_total: u64,
+    /// Value-log compaction passes that failed and were left for the next
+    /// pass.
+    ///
+    /// ```
+    /// # use kevy_embedded::{Config, Store};
+    /// # let dir = kevy_tmpdir::TmpDir::new("tier-info-doc");
+    /// # let s = Store::open(Config::default().with_persist(dir.path()).with_tier_budget(1 << 20))?;
+    /// assert_eq!(s.info().tiering.unwrap().compact_errors_total, 0);
+    /// # Ok::<(), kevy_embedded::KevyError>(())
+    /// ```
+    pub compact_errors_total: u64,
 }
 
 impl Store {
@@ -387,6 +409,8 @@ impl Store {
             t.peek_preads_total += s.peek_preads_total;
             t.staged_reads_total += s.staged_reads_total;
             t.batch_submissions_total += s.batch_submissions_total;
+            t.cold_read_errors_total += s.cold_read_errors_total;
+            t.compact_errors_total += s.compact_errors_total;
         }
         Some(t)
     }

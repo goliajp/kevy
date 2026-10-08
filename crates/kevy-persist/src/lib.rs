@@ -305,9 +305,10 @@ fn emit_hot(
     if is_seg_stub(v) {
         return f(k, v, t);
     }
-    match store.materialize_cold(k, v) {
-        Some(hot) => f(k, &hot, t),
-        None => f(k, v, t),
+    match store.try_materialize_cold(k, v) {
+        Ok(Some(hot)) => f(k, &hot, t),
+        Ok(None) => f(k, v, t),
+        Err(_) => COLD_UNREADABLE.set(true),
     }
 }
 
@@ -323,10 +324,30 @@ fn emit_view_hot(
     if is_seg_stub(v) {
         return f(k, v, t);
     }
-    match view.materialize_cold(k, v) {
-        Some(hot) => f(k, &hot, t),
-        None => f(k, v, t),
+    match view.try_materialize_cold(k, v) {
+        Ok(Some(hot)) => f(k, &hot, t),
+        Ok(None) => f(k, v, t),
+        Err(_) => COLD_UNREADABLE.set(true),
     }
+}
+
+std::thread_local! {
+    /// A cold value [`emit_hot`] or [`emit_view_hot`] could not read back
+    /// during the iteration running on this thread: the value was not
+    /// handed on, so the image being written is incomplete.
+    static COLD_UNREADABLE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// Run an iteration over a [`SnapshotSource`], failing it when a cold
+/// value could not be read back: a writer then writes no image that lacks
+/// a key.
+pub(crate) fn iterate_checked<R>(iterate: impl FnOnce() -> R) -> std::io::Result<R> {
+    COLD_UNREADABLE.set(false);
+    let r = iterate();
+    if COLD_UNREADABLE.replace(false) {
+        return Err(std::io::Error::other("a cold value could not be read back from the tier"));
+    }
+    Ok(r)
 }
 
 /// Whether `v` is a row-segment stub (persisted as a reference).

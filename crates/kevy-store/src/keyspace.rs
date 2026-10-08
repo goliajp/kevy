@@ -10,7 +10,7 @@ use core::time::Duration;
 
 use crate::value::{HashData, Value};
 use crate::{
-    Entry, RenameOutcome, SmallBytes, Store, deadline_at, glob_match, now_ns, pack_deadline,
+    Entry, SmallBytes, Store, StoreError, deadline_at, glob_match, now_ns, pack_deadline,
     remaining_ms,
 };
 
@@ -86,10 +86,27 @@ impl Store {
     /// follow-up [`Self::put_with_ttl`] on the destination shard.
     /// Lazy-reaps an expired entry before the take (so an expired
     /// key is observed as `None`, not silently rehomed).
+    ///
+    /// # Panics
+    ///
+    /// If the value is cold and cannot be read back from the tier;
+    /// [`Self::try_take_with_ttl`] reports that as an error instead.
     pub fn take_with_ttl(&mut self, key: &[u8]) -> Option<(Value, Option<u64>)> {
+        self.try_take_with_ttl(key).expect("a cold value could not be read back")
+    }
+
+    /// [`Self::take_with_ttl`], reporting a cold value it cannot read back.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::ColdUnreadable`] when the value is cold and cannot be
+    /// read back from the tier; the key is left as it was.
+    pub fn try_take_with_ttl(
+        &mut self,
+        key: &[u8],
+    ) -> Result<Option<(Value, Option<u64>)>, StoreError> {
         let now = now_ns();
-        let (value, at) = self.take_entry(key, now)?;
-        Some((value, at.map(|ns| remaining_ms(ns, now))))
+        Ok(self.take_entry(key, now)?.map(|(v, at)| (v, at.map(|ns| remaining_ms(ns, now)))))
     }
 
     /// Clone `key`'s whole entry — value plus remaining TTL — without
@@ -100,10 +117,27 @@ impl Store {
     /// Unlike [`Self::take_with_ttl`] this leaves the entry in place,
     /// so a transaction can record the prior state on first touch and
     /// still let the closure read its own writes afterwards.
+    ///
+    /// # Panics
+    ///
+    /// If the value is cold and cannot be read back from the tier;
+    /// [`Self::try_clone_with_ttl`] reports that as an error instead.
     pub fn clone_with_ttl(&mut self, key: &[u8]) -> Option<(Value, Option<u64>)> {
+        self.try_clone_with_ttl(key).expect("a cold value could not be read back")
+    }
+
+    /// [`Self::clone_with_ttl`], reporting a cold value it cannot read back.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::ColdUnreadable`] when the value is cold and cannot be
+    /// read back from the tier.
+    pub fn try_clone_with_ttl(
+        &mut self,
+        key: &[u8],
+    ) -> Result<Option<(Value, Option<u64>)>, StoreError> {
         let now = now_ns();
-        let (value, at) = self.clone_entry(key, now)?;
-        Some((value, at.map(|ns| remaining_ms(ns, now))))
+        Ok(self.clone_entry(key, now)?.map(|(v, at)| (v, at.map(|ns| remaining_ms(ns, now)))))
     }
 
     /// Cross-shard RENAME step 2: write `value` at `key` on this
@@ -139,72 +173,6 @@ impl Store {
     pub fn key_exists(&mut self, key: &[u8]) -> bool {
         let now = now_ns();
         self.reap(key, now) && self.map.contains_key(key)
-    }
-
-    /// `RENAME`: move `src`'s value and TTL to `dst`, replacing whatever
-    /// `dst` held. Atomic on this shard. Returns the outcome so the
-    /// dispatch layer can emit the right RESP frame (`+OK` or `-ERR no
-    /// such key`).
-    ///
-    /// Cross-shard rename is the runtime's job — by the time this is
-    /// called, both `src` and `dst` are guaranteed to live on the same
-    /// shard. See `kevy-rt::start_rename` for the cross-shard split.
-    pub fn rename(&mut self, src: &[u8], dst: &[u8]) -> RenameOutcome {
-        self.rename_if(src, dst, false)
-    }
-
-    /// `RENAMENX`: [`Self::rename`], except that a live `dst` refuses the
-    /// move with [`RenameOutcome::DstExists`] (`:0`), as does renaming a
-    /// key onto itself.
-    pub fn rename_nx(&mut self, src: &[u8], dst: &[u8]) -> RenameOutcome {
-        self.rename_if(src, dst, true)
-    }
-
-    fn rename_if(&mut self, src: &[u8], dst: &[u8], nx: bool) -> RenameOutcome {
-        let now = now_ns();
-        if !self.reap(src, now) {
-            return RenameOutcome::NoSuchSrc;
-        }
-        // A seg-backed stub is keyed by its row key inside the segment
-        // — the vlog's rename forward-pointer cannot express it.
-        // Materialize first; the segment record strands.
-        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-        if let Some(e) = self.map.get(src)
-            && matches!(&e.value, Value::Cold(c) if c.is_seg())
-        {
-            self.promote_in_place(src);
-        }
-        if src == dst {
-            // Redis 6+ semantics: same-key rename is a no-op `+OK`.
-            // (RENAMENX same-key returns `:0` per Redis since dst
-            // technically already exists at src's address.)
-            return if nx { RenameOutcome::DstExists } else { RenameOutcome::Renamed };
-        }
-        if nx {
-            // Reap dst before the existence test so a TTL-expired dst
-            // doesn't block the rename.
-            let dst_live = self.reap(dst, now) && self.map.contains_key(dst);
-            if dst_live {
-                return RenameOutcome::DstExists;
-            }
-        }
-        // Take src's entry out — keepalive form: the entry (and any
-        // cold stub inside it) is re-homed intact, so RENAME moves a
-        // cold key WITHOUT reading its value and without crediting its
-        // record dead. Preserves TTL across rename, matching Redis.
-        let Some(entry) = self.take_entry_keepalive(src) else {
-            return RenameOutcome::NoSuchSrc;
-        };
-        // Drop any pre-existing dst (overwrite semantics). reap above
-        // already handled TTL-expired dst, but the live-dst case still
-        // needs removal.
-        self.remove_entry(dst);
-        // The record's embedded key is stale now — register the
-        // forward pointer compaction resolves through (and re-account
-        // the stub cost for dst's key heap bytes).
-        self.tier_note_renamed(&entry.value, src, dst);
-        self.insert_entry(SmallBytes::from_vec(dst.to_vec()), entry);
-        RenameOutcome::Renamed
     }
 
     /// Drop `key`'s deadline, making it immortal. `false` if the key is

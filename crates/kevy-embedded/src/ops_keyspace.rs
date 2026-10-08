@@ -46,7 +46,8 @@ impl Store {
         ensure_writable(self)?;
         // the source's lock is released before the destination's is
         // taken: the two keys may live on one shard
-        let cloned = self.wshard(src).store.clone_with_deadline(src);
+        let cloned =
+            self.wshard(src).store.try_clone_with_deadline(src).map_err(crate::store::store_err)?;
         let Some((value, ttl_ms)) = cloned else {
             return Ok(false);
         };

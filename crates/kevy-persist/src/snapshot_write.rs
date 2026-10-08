@@ -117,14 +117,16 @@ pub fn write_snapshot_to_with_cursor<S: SnapshotSource, W: Write>(
     // Enumeration is infallible; capture the first write error to surface.
     let mut err: Option<io::Error> = None;
     let mut group_reads = Vec::new();
-    src.for_each_entry_at(|key, value, deadline| {
-        if err.is_none()
-            && let Err(e) = write_entry(&mut w, key, value, deadline)
-        {
-            err = Some(e);
-        }
-        crate::snapshot_group_reads::collect(key, value, &mut group_reads);
-    });
+    crate::iterate_checked(|| {
+        src.for_each_entry_at(|key, value, deadline| {
+            if err.is_none()
+                && let Err(e) = write_entry(&mut w, key, value, deadline)
+            {
+                err = Some(e);
+            }
+            crate::snapshot_group_reads::collect(key, value, &mut group_reads);
+        });
+    })?;
     if let Some(e) = err {
         return Err(e);
     }

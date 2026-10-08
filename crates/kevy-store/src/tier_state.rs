@@ -49,6 +49,11 @@ pub(crate) struct TierState {
     /// the reader's kernel submission count — the one-batch-per-page
     /// proof counter.
     pub(crate) batch_submissions_total: u64,
+    /// Cold values a read could not read back (see
+    /// [`crate::StoreError::ColdUnreadable`]); counted from `&self` reads too.
+    pub(crate) cold_read_errors: core::sync::atomic::AtomicU64,
+    /// Compaction steps a failed vlog write or read stopped.
+    pub(crate) compact_errors_total: u64,
     pub(crate) cold_keys: u64,
     pub(crate) cold_bytes: u64,
     /// Largest value weight demotion may spill (bytes; 0 =

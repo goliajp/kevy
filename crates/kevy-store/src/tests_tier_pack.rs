@@ -53,7 +53,7 @@ fn a_promoted_row_that_fits_its_table_comes_back_packed() {
     let names = table();
     declare_over(&mut s, b"row:1", &names);
 
-    assert!(s.promote_in_place(b"row:1"));
+    assert!(s.promote_in_place(b"row:1").unwrap());
     assert!(s.is_packed(b"row:1"), "a promoted row that fits its table takes the packed form");
     let Some(Value::PackedRow(r)) = s.map.get(b"row:1".as_slice()).map(|e| &e.value) else {
         unreachable!("checked packed above")
@@ -81,7 +81,7 @@ fn a_promoted_row_the_table_cannot_hold_stays_a_general_hash() {
     cold_row(&mut s, b"row:1", &pairs);
     declare_over(&mut s, b"row:1", &table());
 
-    assert!(s.promote_in_place(b"row:1"));
+    assert!(s.promote_in_place(b"row:1").unwrap());
     assert!(!s.is_packed(b"row:1"));
     assert_eq!(s.hget(b"row:1", b"note").unwrap(), Some(b"x".as_slice()));
     assert_eq!(s.hlen(b"row:1").unwrap(), 3);
@@ -96,7 +96,7 @@ fn with_packed_rows_off_a_promoted_row_stays_a_general_hash() {
     declare_over(&mut s, b"row:1", &table());
     s.set_packed_rows(false);
 
-    assert!(s.promote_in_place(b"row:1"));
+    assert!(s.promote_in_place(b"row:1").unwrap());
     assert!(!s.is_packed(b"row:1"));
     assert_eq!(s.hlen(b"row:1").unwrap(), 2);
 }
@@ -115,7 +115,7 @@ fn with_field_deadlines_set_a_cold_row_keeps_its_table_for_when_it_is_read() {
     let names = table();
     declare_over(&mut s, b"row:1", &names);
 
-    assert!(s.promote_in_place(b"row:1"));
+    assert!(s.promote_in_place(b"row:1").unwrap());
     assert!(s.is_packed(b"row:1"), "packed on the table kept while it was cold");
     assert_eq!(s.hget(b"row:1", b"id").unwrap(), Some(b"7".as_slice()));
 }

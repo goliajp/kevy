@@ -341,6 +341,8 @@ server and embedded listener.
 | `promotions_total` | values paged back in since boot |
 | `peek_preads_total` | no-promote cold reads (one per cold **row**) |
 | `batch_submissions_total` | batched cold-read submissions (hydration pages) |
+| `cold_read_errors_total` | cold values that could not be read back from their spill file (the command got an error reply; nonzero means a damaged or missing spill file) |
+| `compact_errors_total` | value-log compaction passes that failed (retried on the next pass) |
 | `staged_reads_total` | cold reads done before their command ran, off the shard thread (server on io_uring) or with the shard unlocked (embedded) |
 | `vlog_raw_bytes` | value bytes before compression, over the vlog files on disk |
 | `vlog_payload_bytes` | compressed payload bytes on disk |

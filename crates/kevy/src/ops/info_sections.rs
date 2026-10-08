@@ -91,6 +91,8 @@ pub(super) fn info_tiering(
     b.push_str(&format!("peek_preads_total:{}\r\n", t.peek_preads_total));
     b.push_str(&format!("staged_reads_total:{}\r\n", t.staged_reads_total));
     b.push_str(&format!("batch_submissions_total:{}\r\n", t.batch_submissions_total));
+    b.push_str(&format!("cold_read_errors_total:{}\r\n", t.cold_read_errors_total));
+    b.push_str(&format!("compact_errors_total:{}\r\n", t.compact_errors_total));
     b.push_str(&format!("vlog_raw_bytes:{}\r\n", t.vlog_raw_bytes));
     b.push_str(&format!("vlog_payload_bytes:{}\r\n", t.vlog_payload_bytes));
     b.push_str(&format!("vlog_frame_header_bytes:{}\r\n", t.vlog_frame_header_bytes));

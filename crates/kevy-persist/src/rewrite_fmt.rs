@@ -87,32 +87,34 @@ pub fn dump_aof<S: crate::SnapshotSource>(path: &Path, src: &S) -> io::Result<cr
     let mut err: Option<io::Error> = None;
     let mut cold_seqs: Vec<u32> = Vec::new();
     let mut since_drop: u64 = 0;
-    src.for_each_entry_at(|key, value, deadline| {
-        if err.is_some() {
-            return;
-        }
-        if noted_seg_stub(value, &mut cold_seqs) {
-            return;
-        }
-        if let Err(e) = write_value_as_commands(
-            &mut w,
-            key,
-            value,
-            deadline,
-            crate::AofFormat::V2,
-            &mut scratch,
-        ) {
-            err = Some(e);
-        } else {
-            keys += 1;
-            // scratch underestimates multi-frame values ⇒ drops only more often.
-            since_drop = since_drop.saturating_add(scratch.len() as u64);
-            if since_drop >= DROP_BEHIND {
-                since_drop = 0;
-                crate::dump_cache::drop_behind_step(&mut w);
+    crate::iterate_checked(|| {
+        src.for_each_entry_at(|key, value, deadline| {
+            if err.is_some() {
+                return;
             }
-        }
-    });
+            if noted_seg_stub(value, &mut cold_seqs) {
+                return;
+            }
+            if let Err(e) = write_value_as_commands(
+                &mut w,
+                key,
+                value,
+                deadline,
+                crate::AofFormat::V2,
+                &mut scratch,
+            ) {
+                err = Some(e);
+            } else {
+                keys += 1;
+                // scratch underestimates multi-frame values ⇒ drops only more often.
+                since_drop = since_drop.saturating_add(scratch.len() as u64);
+                if since_drop >= DROP_BEHIND {
+                    since_drop = 0;
+                    crate::dump_cache::drop_behind_step(&mut w);
+                }
+            }
+        })
+    })?;
     if let Some(e) = err {
         return Err(e);
     }

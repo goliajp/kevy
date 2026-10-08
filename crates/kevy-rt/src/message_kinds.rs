@@ -33,6 +33,9 @@ pub(crate) enum Gathered {
     Scored(Vec<(Vec<u8>, f64)>),
     /// [`GatherKind::Value`]'s payload; `None` for an absent key.
     Value(Option<(kevy_store::Value, Option<u64>)>),
+    /// The key exists but its value could not be read back from the
+    /// cold tier.
+    Unreadable,
     WrongType,
 }
 

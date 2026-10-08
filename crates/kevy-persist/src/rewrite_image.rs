@@ -13,7 +13,8 @@ use std::io;
 /// # Panics
 ///
 /// When `src` yields a cold stub instead of its value, which a
-/// [`crate::SnapshotSource`] must not: the image would lack that value.
+/// [`crate::SnapshotSource`] must not, or a cold value it cannot read back:
+/// the image would lack that value.
 /// [`try_dump_store_to_buf`] returns the error instead.
 ///
 /// ```
@@ -32,7 +33,7 @@ pub fn dump_store_to_buf<S: crate::SnapshotSource>(
     src: &S,
     fmt: crate::AofFormat,
 ) -> (Vec<u8>, u64) {
-    try_dump_store_to_buf(src, fmt).expect("a SnapshotSource yields values, never cold stubs")
+    try_dump_store_to_buf(src, fmt).expect("every value could be rendered")
 }
 
 /// [`dump_store_to_buf`], with the value a source could not render as
@@ -40,7 +41,8 @@ pub fn dump_store_to_buf<S: crate::SnapshotSource>(
 ///
 /// # Errors
 ///
-/// When `src` yields a cold stub instead of its value.
+/// When `src` yields a cold stub instead of its value, or a cold value it
+/// cannot read back.
 ///
 /// ```
 /// use kevy_persist::{AofFormat, try_dump_store_to_buf};
@@ -64,22 +66,24 @@ pub fn try_dump_store_to_buf<S: crate::SnapshotSource>(
     }
     let mut keys = 0u64;
     let mut failed = None;
-    src.for_each_entry_at(|key, value, deadline| {
-        if failed.is_some() {
-            return;
-        }
-        match crate::rewrite_frames::write_value_into_vec(
-            &mut buf,
-            key,
-            value,
-            deadline,
-            fmt,
-            &mut scratch,
-        ) {
-            Ok(()) => keys += 1,
-            Err(e) => failed = Some(e),
-        }
-    });
+    crate::iterate_checked(|| {
+        src.for_each_entry_at(|key, value, deadline| {
+            if failed.is_some() {
+                return;
+            }
+            match crate::rewrite_frames::write_value_into_vec(
+                &mut buf,
+                key,
+                value,
+                deadline,
+                fmt,
+                &mut scratch,
+            ) {
+                Ok(()) => keys += 1,
+                Err(e) => failed = Some(e),
+            }
+        })
+    })?;
     if let Some(e) = failed {
         return Err(e);
     }

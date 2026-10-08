@@ -157,6 +157,8 @@ cold key ≈ 96 B (entry overhead) + key heap bytes     # value fully reclaimed
 | `promotions_total` | 起動以来、ページインで戻された値の数 |
 | `peek_preads_total` | promote しないコールド読み取り（コールドな**行**につき 1 回） |
 | `batch_submissions_total` | バッチのコールド読み取り提出数（hydration ページ） |
+| `cold_read_errors_total` | スピルファイルからコールド値を読み戻せなかった回数（そのコマンドはエラー応答を受け取る。0 でなければスピルファイルの破損または欠落） |
+| `compact_errors_total` | 値ログのコンパクションが失敗した回数（次の回で再試行） |
 | `staged_reads_total` | コマンドの実行前に済ませたコールド読み取りの数：サーバーは io_uring で shard のスレッドの外で、組み込みは shard ロックを外して読む |
 | `vlog_raw_bytes` | ディスク上の vlog ファイルにある値の圧縮前のバイト数 |
 | `vlog_payload_bytes` | ディスク上の圧縮後ペイロードのバイト数 |

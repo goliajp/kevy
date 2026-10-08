@@ -125,6 +125,7 @@ mod keyspace;
 mod keyspace_deadline;
 mod keyspace_load;
 mod keyspace_map;
+mod keyspace_rename;
 mod list;
 mod list_pop;
 mod list_read;
@@ -479,6 +480,8 @@ mod tests_tier_pack;
 mod tests_tier_peek;
 #[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
 mod tests_tier_ticket;
+#[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
+mod tests_tier_unreadable;
 #[cfg(test)]
 mod tests_zadd_same_score;
 #[cfg(test)]

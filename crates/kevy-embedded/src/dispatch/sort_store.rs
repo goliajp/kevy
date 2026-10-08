@@ -5,13 +5,32 @@
 use super::Args;
 use crate::store::Store;
 
+/// A private store holding copies of `keys`, each with its deadline, taken
+/// from their shards; `None`, with the error written to `out`, when a value
+/// on disk could not be read back.
+pub(super) fn copies_of<'a>(
+    s: &Store,
+    keys: impl IntoIterator<Item = &'a Vec<u8>>,
+    out: &mut Vec<u8>,
+) -> Option<kevy_store::Store> {
+    let mut copies = kevy_store::Store::new();
+    for key in keys {
+        match s.wshard(key).store.try_clone_with_deadline(key) {
+            Ok(Some((value, ttl_ms))) => copies.put_with_deadline(key.clone(), value, ttl_ms),
+            Ok(None) => {}
+            Err(e) => {
+                super::kevy_err(out, &crate::store::store_err(e));
+                return None;
+            }
+        }
+    }
+    Some(copies)
+}
+
 pub(super) fn sort_store(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
     let args = Args::new(argv);
     let Some(at) = kevy_verbs::sort::store_destination(&args) else { return };
-    let mut copies = kevy_store::Store::new();
-    if let Some((value, ttl_ms)) = s.wshard(&argv[1]).store.clone_with_deadline(&argv[1]) {
-        copies.put_with_deadline(argv[1].clone(), value, ttl_ms);
-    }
+    let Some(mut copies) = copies_of(s, &argv[1..2], out) else { return };
     let mark = out.len();
     kevy_verbs::exec(&mut copies, b"SORT", &args, out);
     if out.get(mark) == Some(&b'-') {
@@ -44,12 +63,7 @@ pub(super) fn sort_store(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
 /// merged bytes and that deadline.
 pub(super) fn pfmerge(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
     let args = Args::new(argv);
-    let mut copies = kevy_store::Store::new();
-    for key in &argv[1..] {
-        if let Some((value, ttl_ms)) = s.wshard(key).store.clone_with_deadline(key) {
-            copies.put_with_deadline(key.clone(), value, ttl_ms);
-        }
-    }
+    let Some(mut copies) = copies_of(s, &argv[1..], out) else { return };
     let mark = out.len();
     kevy_verbs::exec(&mut copies, b"PFMERGE", &args, out);
     if out.get(mark) == Some(&b'-') {

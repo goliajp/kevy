@@ -175,6 +175,9 @@ impl<C: Commands> Shard<C> {
                 (Agg::RenameOrchestrator { taken, .. }, Part::RenameTaken { value, ttl_ms }) => {
                     *taken = Some((value, ttl_ms))
                 }
+                (Agg::RenameOrchestrator { unreadable, .. }, Part::RenameUnreadable) => {
+                    *unreadable = true
+                }
                 // Step 2's put result: `refused = None` → stored; `Some`
                 // → NX-blocked, and the handed-back value lands in `taken`
                 // so finalize can restore src before the `:0` reply.

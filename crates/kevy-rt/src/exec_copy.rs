@@ -91,8 +91,13 @@ impl<C: Commands> Shard<C> {
         let Agg::CopyOrchestrator { step, replace, dst, dst_shard, read, stored } = agg else {
             return;
         };
+        if let Some(Err(e)) = read {
+            let mut err = Vec::new();
+            kevy_resp::encode_error(&mut err, e.as_wire());
+            return self.fill_copy_slot(conn_id, seq, err);
+        }
         match step {
-            CopyStep::Read => match read.flatten() {
+            CopyStep::Read => match read.and_then(Result::ok).flatten() {
                 // No source, no copy — and nothing was disturbed to
                 // find that out.
                 None => self.fill_copy_slot(conn_id, seq, b":0\r\n".to_vec()),
@@ -120,8 +125,10 @@ impl<C: Commands> Shard<C> {
     /// Same-shard `COPY`: clone the source's value and remaining TTL,
     /// then place it. One op, so it is atomic exactly as Redis's is.
     pub(crate) fn op_copy(&mut self, src: &[u8], dst: Vec<u8>, replace: bool) -> Part {
-        let Some((value, ttl_ms)) = self.store.clone_with_deadline(src) else {
-            return Part::CopyPutDone { stored: false };
+        let (value, ttl_ms) = match self.store.try_clone_with_deadline(src) {
+            Ok(Some(found)) => found,
+            Ok(None) => return Part::CopyPutDone { stored: false },
+            Err(e) => return Part::CopyRead(Err(e)),
         };
         self.op_copy_put(dst, value, ttl_ms, replace)
     }

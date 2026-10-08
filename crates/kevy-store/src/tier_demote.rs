@@ -9,7 +9,7 @@
 use kevy_vlog::{CompactOwner, VlogRef};
 
 use crate::value::{ColdRef, Value};
-use crate::{Entry, SmallBytes, Store, key_heap_bytes_for, tier_codec};
+use crate::{Entry, SmallBytes, Store, StoreError, key_heap_bytes_for, tier_codec};
 
 /// 32 records per demotion call, continuation on the shard tick.
 const SPILL_BATCH: usize = 32;
@@ -294,11 +294,13 @@ impl Store {
     /// Materialize `key`'s cold value back into the map: pread +
     /// decode, swap the stub out, re-stamp weight from the decoded
     /// value, credit the record dead. Same nothing-else contract as
-    /// [`Store::demote_in_place`]. `false` when the value is not Cold.
-    pub(crate) fn promote_in_place(&mut self, key: &[u8]) -> bool {
+    /// [`Store::demote_in_place`]. `false` when the value is not Cold;
+    /// [`StoreError::ColdUnreadable`] when it cannot be read back, and the
+    /// stub stays.
+    pub(crate) fn promote_in_place(&mut self, key: &[u8]) -> Result<bool, StoreError> {
         let cref = match self.map.get(key).map(|e| &e.value) {
             Some(Value::Cold(c)) => *c,
-            _ => return false,
+            _ => return Ok(false),
         };
         // the row is installed, so a general hash its table could hold
         // takes the packed form here, built straight from the record
@@ -307,7 +309,7 @@ impl Store {
         } else {
             crate::tier_codec::RowForm::AsStored
         };
-        let value = self.tier_read_record_as(key, cref, form);
+        let value = self.tier_read_record_as(key, cref, form)?;
         if let Value::PackedRow(r) = &value {
             self.share_shape(r.names());
         }
@@ -329,7 +331,7 @@ impl Store {
             // The segment record is stranded now; the vlog's books
             // were never involved.
             self.segrow_note_dead(cref);
-            return true;
+            return Ok(true);
         }
         let t = self.tier.as_mut().expect("cold value ⇒ tiering on");
         t.vlog.note_dead(cref.vref());
@@ -338,7 +340,7 @@ impl Store {
         t.cold_keys = t.cold_keys.saturating_sub(1);
         t.cold_bytes = t.cold_bytes.saturating_sub(u64::from(cref.weight));
         t.stub_bytes = t.stub_bytes.saturating_sub(crate::value::ENTRY_OVERHEAD + key_heap);
-        true
+        Ok(true)
     }
 
     /// Deterministic demotion for tests: demote `key` now, ignoring the
@@ -368,11 +370,15 @@ impl Store {
         self.resolve_cold_rows();
         let Some(t) = self.tier.as_mut() else { return 0 };
         let mut owner = StoreOwner { map: self.map.quiet_table(), renames: &mut t.renames };
-        // An IO error mid-compaction leaves untouched files untouched;
-        // surfaced loudly (per-boot spill file — a failure is a bug).
-        t.vlog
-            .compact_step(COMPACT_LIVE_PCT, &mut owner, budget)
-            .expect("tier: vlog compaction failed — per-boot spill file, this is a process bug")
+        // an IO error mid-compaction leaves untouched files untouched: the
+        // step made no progress, and the next tick tries again
+        match t.vlog.compact_step(COMPACT_LIVE_PCT, &mut owner, budget) {
+            Ok(n) => n,
+            Err(_) => {
+                t.compact_errors_total += 1;
+                0
+            }
+        }
     }
 
     /// Reactor-tick compaction: one bounded step while a sealed file is

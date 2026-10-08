@@ -157,6 +157,8 @@ cold key ≈ 96 B (entry overhead) + key heap bytes     # value fully reclaimed
 | `promotions_total` | 启动以来换回的值数 |
 | `peek_preads_total` | 不 promote 的冷读次数（每个冷**行**一次） |
 | `batch_submissions_total` | 批量冷读提交次数（hydration 页） |
+| `cold_read_errors_total` | 冷值无法从溢出文件读回的次数（该命令收到错误回复；不为零说明溢出文件损坏或丢失） |
+| `compact_errors_total` | 值日志压实失败的次数（下一轮重试） |
 | `staged_reads_total` | 在命令执行前读好的冷读次数：服务端在 io_uring 上不占用 shard 线程读，嵌入式在不持有 shard 锁时读 |
 | `vlog_raw_bytes` | 磁盘上各 vlog 文件里的值在压缩前的字节数 |
 | `vlog_payload_bytes` | 磁盘上压缩后的负载字节数 |

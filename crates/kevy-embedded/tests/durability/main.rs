@@ -13,5 +13,6 @@ mod secure_replication;
 mod segmented_replay;
 mod tier_budget;
 mod tier_persistence;
+mod tier_unreadable;
 mod ttl_incident_repro;
 mod ttl_reanchor;

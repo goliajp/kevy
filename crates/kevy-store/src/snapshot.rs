@@ -120,51 +120,54 @@ impl SnapshotView {
     /// Decode a cold stub's record against the view's pinned vlog files
     /// into a fresh hot [`Value`] — the serializer-thread read path:
     /// no store access, no promotion, memory bound = this one value.
-    /// `None` when `v` is hot. A stub naming an unpinned file, a failed
-    /// read, or a bad decode is a process bug (the vlog is per-boot and
-    /// this process pinned every file at collect time) — surfaced
-    /// loudly, never healed silently.
+    /// `None` when `v` is hot.
     ///
     /// # Panics
     ///
     /// If the stub's record cannot be read from the pinned files or does
-    /// not decode.
-    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+    /// not decode; [`Self::try_materialize_cold`] reports that instead.
     pub fn materialize_cold(&self, key: &[u8], v: &Value) -> Option<Value> {
-        let Value::Cold(c) = v else { return None };
-        if c.is_seg() {
-            let payload = self
-                .seg_pins
-                .iter()
-                .find(|(q, _)| *q == c.seg_ix())
-                .expect("segrows: view stub references a segment pinned at collect time")
-                .1
-                .get(key)
-                .expect("segrows: pinned segment read failed — refused, not healed")
-                .expect("segrows: stub points at a record the segment does not hold");
-            return Some(
-                crate::tier_codec::decode(c.type_tag, payload, &[])
-                    .expect("segrows: cold row decode failed — process bug"),
-            );
-        }
-        let file = self
-            .pins
-            .iter()
-            .find(|f| f.id() == c.file_id)
-            .expect("tier: view stub references a file pinned at collect time");
-        let (_key, payload) = file
-            .read(c.vref())
-            .expect("tier: pinned vlog read failed — per-boot spill file, this is a process bug");
-        Some(
-            crate::tier_codec::decode(c.type_tag, payload, &[])
-                .expect("tier: cold record decode failed — process bug"),
-        )
+        self.try_materialize_cold(key, v).expect("a cold value could not be read back")
+    }
+
+    /// [`Self::materialize_cold`], reporting a record it cannot read back.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::StoreError::ColdUnreadable`] when the stub names a file or
+    /// segment the view did not pin, or its record cannot be read from it
+    /// or does not decode.
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+    pub fn try_materialize_cold(
+        &self,
+        key: &[u8],
+        v: &Value,
+    ) -> Result<Option<Value>, crate::StoreError> {
+        use crate::StoreError::ColdUnreadable;
+        let Value::Cold(c) = v else { return Ok(None) };
+        let payload = if c.is_seg() {
+            let (_, seg) =
+                self.seg_pins.iter().find(|(q, _)| *q == c.seg_ix()).ok_or(ColdUnreadable)?;
+            seg.get(key).ok().flatten().ok_or(ColdUnreadable)?
+        } else {
+            let file = self.pins.iter().find(|f| f.id() == c.file_id).ok_or(ColdUnreadable)?;
+            file.read(c.vref()).map_err(|_| ColdUnreadable)?.1
+        };
+        crate::tier_codec::decode(c.type_tag, payload, &[]).map(Some).map_err(|_| ColdUnreadable)
     }
 
     /// No tier backend on this target — `Value::Cold` cannot exist.
+    ///
+    /// # Errors
+    ///
+    /// Never.
     #[cfg(not(all(feature = "std", not(target_arch = "wasm32"))))]
-    pub fn materialize_cold(&self, _key: &[u8], _v: &Value) -> Option<Value> {
-        None
+    pub fn try_materialize_cold(
+        &self,
+        _key: &[u8],
+        _v: &Value,
+    ) -> Result<Option<Value>, crate::StoreError> {
+        Ok(None)
     }
 
     /// The frozen row segments' `(seq, file)` identities.

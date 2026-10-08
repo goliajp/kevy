@@ -26,11 +26,30 @@ impl Store {
     /// assert_eq!(s.pexpire_time(b"k2"), 4_102_444_800_123);
     /// assert_eq!(s.dbsize(), 1);
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// If the value is cold and cannot be read back from the tier;
+    /// [`Self::try_take_with_deadline`] reports that as an error instead.
     pub fn take_with_deadline(&mut self, key: &[u8]) -> Option<(Value, Option<u64>)> {
+        self.try_take_with_deadline(key).expect("a cold value could not be read back")
+    }
+
+    /// [`Self::take_with_deadline`], reporting a cold value it cannot read
+    /// back.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::StoreError::ColdUnreadable`] when the value is cold and
+    /// cannot be read back from the tier; the key is left as it was.
+    pub fn try_take_with_deadline(
+        &mut self,
+        key: &[u8],
+    ) -> Result<Option<(Value, Option<u64>)>, crate::StoreError> {
         let now = now_ns();
-        let (value, at) = self.take_entry(key, now)?;
+        let taken = self.take_entry(key, now)?;
         let wall = crate::stream::now_unix_ns();
-        Some((value, at.map(|d| deadline_unix_ms(d, now, wall))))
+        Ok(taken.map(|(v, at)| (v, at.map(|d| deadline_unix_ms(d, now, wall)))))
     }
 
     /// A copy of `key`'s value and its deadline (Unix ms), the key left in
@@ -45,11 +64,30 @@ impl Store {
     /// assert_eq!(s.pexpire_time(b"k2"), 99_999_999_999_999);
     /// assert_eq!(s.pexpire_time(b"k"), 99_999_999_999_999);
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// If the value is cold and cannot be read back from the tier;
+    /// [`Self::try_clone_with_deadline`] reports that as an error instead.
     pub fn clone_with_deadline(&mut self, key: &[u8]) -> Option<(Value, Option<u64>)> {
+        self.try_clone_with_deadline(key).expect("a cold value could not be read back")
+    }
+
+    /// [`Self::clone_with_deadline`], reporting a cold value it cannot read
+    /// back.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::StoreError::ColdUnreadable`] when the value is cold and
+    /// cannot be read back from the tier.
+    pub fn try_clone_with_deadline(
+        &mut self,
+        key: &[u8],
+    ) -> Result<Option<(Value, Option<u64>)>, crate::StoreError> {
         let now = now_ns();
-        let (value, at) = self.clone_entry(key, now)?;
+        let cloned = self.clone_entry(key, now)?;
         let wall = crate::stream::now_unix_ns();
-        Some((value, at.map(|d| deadline_unix_ms(d, now, wall))))
+        Ok(cloned.map(|(v, at)| (v, at.map(|d| deadline_unix_ms(d, now, wall)))))
     }
 
     /// Write `value` at `key` with the deadline `deadline_ms` (Unix ms,
@@ -92,18 +130,17 @@ impl Store {
         &mut self,
         key: &[u8],
         now: u64,
-    ) -> Option<(Value, Option<core::num::NonZeroU64>)> {
+    ) -> Result<Option<(Value, Option<core::num::NonZeroU64>)>, crate::StoreError> {
         if !self.reap(key, now) {
-            return None;
+            return Ok(None);
         }
         // A cold stub cannot leave this shard (its ColdRef names THIS
         // shard's vlog) — materialize before shipping. `remove_entry`
         // then credits nothing (the value is hot after promotion).
         if matches!(self.map.get(key).map(|e| &e.value), Some(Value::Cold(_))) {
-            self.promote_in_place(key);
+            self.promote_in_place(key)?;
         }
-        let entry = self.remove_entry(key)?;
-        Some((entry.value, entry.expire_at_ns))
+        Ok(self.remove_entry(key).map(|entry| (entry.value, entry.expire_at_ns)))
     }
 
     /// A copy of `key`'s value and its packed deadline.
@@ -111,18 +148,18 @@ impl Store {
         &mut self,
         key: &[u8],
         now: u64,
-    ) -> Option<(Value, Option<core::num::NonZeroU64>)> {
+    ) -> Result<Option<(Value, Option<core::num::NonZeroU64>)>, crate::StoreError> {
         if !self.reap(key, now) {
-            return None;
+            return Ok(None);
         }
-        let entry = self.map.get(key)?;
+        let Some(entry) = self.map.get(key) else { return Ok(None) };
         let at = entry.expire_at_ns;
         // Cloning a cold stub would alias its vlog record (two stubs,
         // one dead-note each — double credit). COPY-class callers get a
         // freshly materialized value instead; the original stays cold.
-        if let Some(fresh) = self.tier_peek_value(key, &entry.value) {
-            return Some((fresh, at));
+        if let Some(fresh) = self.tier_peek_value(key, &entry.value)? {
+            return Ok(Some((fresh, at)));
         }
-        Some((entry.value.clone(), at))
+        Ok(Some((entry.value.clone(), at)))
     }
 }

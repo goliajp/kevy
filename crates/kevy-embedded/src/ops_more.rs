@@ -261,7 +261,7 @@ impl Store {
             return self.rename_across(src, dst, false);
         }
         let mut g = self.wshard(src);
-        let outcome = g.store.rename(src, dst);
+        let outcome = g.store.try_rename(src, dst).map_err(store_err)?;
         match outcome {
             kevy_store::RenameOutcome::Renamed => {
                 commit_write(&mut g, &[b"RENAME", src, dst])?;
@@ -288,7 +288,7 @@ impl Store {
             return self.rename_across(src, dst, true);
         }
         let mut g = self.wshard(src);
-        let outcome = g.store.rename_nx(src, dst);
+        let outcome = g.store.try_rename_nx(src, dst).map_err(store_err)?;
         match outcome {
             kevy_store::RenameOutcome::Renamed => {
                 commit_write(&mut g, &[b"RENAMENX", src, dst])?;
@@ -319,7 +319,8 @@ impl Store {
         let mut lo = crate::store_glue::lock_write(&self.shards[first]);
         let mut hi = crate::store_glue::lock_write(&self.shards[second]);
         let (gs, gd) = if si < di { (&mut lo, &mut hi) } else { (&mut hi, &mut lo) };
-        let Some((value, deadline)) = gs.store.clone_with_deadline(src) else {
+        let Some((value, deadline)) = gs.store.try_clone_with_deadline(src).map_err(store_err)?
+        else {
             return Err(KevyError::Store(kevy_store::StoreError::NoSuchKey));
         };
         let replaced = gd.store.key_exists(dst);

@@ -77,6 +77,8 @@ pub(crate) struct TierGauges {
     pub peek_preads_total: AtomicU64,
     pub staged_reads_total: AtomicU64,
     pub batch_submissions_total: AtomicU64,
+    pub cold_read_errors_total: AtomicU64,
+    pub compact_errors_total: AtomicU64,
     pub vlog_files: AtomicU64,
     pub vlog_bytes: AtomicU64,
     pub vlog_live_bytes: AtomicU64,
@@ -163,6 +165,8 @@ pub(crate) struct TierTotals {
     pub peek_preads_total: u64,
     pub staged_reads_total: u64,
     pub batch_submissions_total: u64,
+    pub cold_read_errors_total: u64,
+    pub compact_errors_total: u64,
     pub vlog_files: u64,
     pub vlog_bytes: u64,
     pub vlog_live_bytes: u64,
@@ -317,6 +321,8 @@ impl ObsState {
             t.tier.peek_preads_total += s.tier.peek_preads_total.load(Relaxed);
             t.tier.staged_reads_total += s.tier.staged_reads_total.load(Relaxed);
             t.tier.batch_submissions_total += s.tier.batch_submissions_total.load(Relaxed);
+            t.tier.cold_read_errors_total += s.tier.cold_read_errors_total.load(Relaxed);
+            t.tier.compact_errors_total += s.tier.compact_errors_total.load(Relaxed);
             t.tier.vlog_files += s.tier.vlog_files.load(Relaxed);
             t.tier.vlog_bytes += s.tier.vlog_bytes.load(Relaxed);
             t.tier.vlog_live_bytes += s.tier.vlog_live_bytes.load(Relaxed);

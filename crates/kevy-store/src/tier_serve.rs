@@ -94,7 +94,7 @@ mod enabled {
             if tag != want {
                 return Err(StoreError::WrongType);
             }
-            self.promote_in_place(key);
+            self.promote_in_place(key)?;
             Ok(())
         }
 
@@ -154,7 +154,7 @@ mod enabled {
                 Some((tag, _)) if tag != want => Err(StoreError::WrongType),
                 Some(_) if self.tier_peek => self.tier_serve_cold(key, true),
                 Some((_, true)) => {
-                    self.promote_in_place(key);
+                    self.promote_in_place(key)?;
                     Ok(self.live_entry(key))
                 }
                 Some((_, false)) => self.tier_serve_cold(key, false),
@@ -180,7 +180,7 @@ mod enabled {
                 }
                 (*c, e.expire_at_ns)
             };
-            let value = self.tier_read_record(key, cref);
+            let value = self.tier_read_record(key, cref)?;
             if peek
                 && !cref.is_seg()
                 && let Some(t) = self.tier.as_mut()
@@ -193,10 +193,14 @@ mod enabled {
             Ok(self.tier_scratch.as_ref())
         }
 
-        /// Read + decode one cold record (bumps the pread counter). A
-        /// vlog read/decode failure is a process bug by the vlog's
-        /// per-boot doctrine — surfaced loudly, never healed silently.
-        pub(crate) fn tier_read_record(&mut self, key: &[u8], cref: ColdRef) -> Value {
+        /// Read + decode one cold record (bumps the pread counter). A read
+        /// or decode that fails is refused as
+        /// [`StoreError::ColdUnreadable`], never healed silently.
+        pub(crate) fn tier_read_record(
+            &mut self,
+            key: &[u8],
+            cref: ColdRef,
+        ) -> Result<Value, StoreError> {
             self.tier_read_record_as(key, cref, crate::tier_codec::RowForm::AsStored)
         }
 
@@ -207,7 +211,28 @@ mod enabled {
             key: &[u8],
             cref: ColdRef,
             form: crate::tier_codec::RowForm,
-        ) -> Value {
+        ) -> Result<Value, StoreError> {
+            let read = self.read_record(key, cref, form);
+            self.counted(read)
+        }
+
+        /// A read's result, a failure counted in
+        /// [`crate::TierStats::cold_read_errors_total`].
+        fn counted<T>(&self, r: Result<T, StoreError>) -> Result<T, StoreError> {
+            if r.is_err()
+                && let Some(t) = &self.tier
+            {
+                t.cold_read_errors.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            }
+            r
+        }
+
+        fn read_record(
+            &mut self,
+            key: &[u8],
+            cref: ColdRef,
+            form: crate::tier_codec::RowForm,
+        ) -> Result<Value, StoreError> {
             // read with the lock released and staged for this read
             if let Some(payload) = self.take_staged(key, cref) {
                 if !cref.is_seg()
@@ -222,19 +247,17 @@ mod enabled {
                     &self.row_shapes,
                     form,
                 )
-                .expect("tier: cold record decode failed — process bug");
+                .map_err(|_| StoreError::ColdUnreadable);
             }
             if cref.is_seg() {
                 return self.segrow_read_as(cref, key, form);
             }
-            let t = self.tier.as_mut().expect("tier enabled");
+            let t = self.tier.as_mut().ok_or(StoreError::ColdUnreadable)?;
             t.preads_total += 1;
-            let (_key, payload) = t
-                .vlog
-                .read(cref.vref())
-                .expect("tier: vlog read failed — per-boot spill file, this is a process bug");
+            let (_key, payload) =
+                t.vlog.read(cref.vref()).map_err(|_| StoreError::ColdUnreadable)?;
             crate::tier_codec::decode_as(cref.type_tag, payload, &self.row_shapes, form)
-                .expect("tier: cold record decode failed — process bug")
+                .map_err(|_| StoreError::ColdUnreadable)
         }
 
         /// `&self` peek for the zero-copy shared lane and COPY: decode
@@ -244,20 +267,21 @@ mod enabled {
         /// promotes). `None` when the value is not Cold. (Counter-free:
         /// the shared lane is `&self`; the `&mut` peeks carry the
         /// counters the gates assert on.)
-        pub(crate) fn tier_peek_value(&self, key: &[u8], v: &Value) -> Option<Value> {
-            let Value::Cold(c) = v else { return None };
-            if c.is_seg() {
-                return Some(self.segrow_read(*c, key));
-            }
-            let t = self.tier.as_ref().expect("cold value ⇒ tiering on");
-            let (_key, payload) = t
-                .vlog
-                .read(c.vref())
-                .expect("tier: vlog read failed — per-boot spill file, this is a process bug");
-            Some(
-                crate::tier_codec::decode(c.type_tag, payload, &self.row_shapes)
-                    .expect("tier: cold record decode failed — process bug"),
-            )
+        pub(crate) fn tier_peek_value(
+            &self,
+            key: &[u8],
+            v: &Value,
+        ) -> Result<Option<Value>, StoreError> {
+            let Value::Cold(c) = v else { return Ok(None) };
+            let read = if c.is_seg() { self.segrow_read(*c, key) } else { self.vlog_read(*c) };
+            self.counted(read).map(Some)
+        }
+
+        fn vlog_read(&self, c: ColdRef) -> Result<Value, StoreError> {
+            let t = self.tier.as_ref().ok_or(StoreError::ColdUnreadable)?;
+            let (_key, payload) = t.vlog.read(c.vref()).map_err(|_| StoreError::ColdUnreadable)?;
+            crate::tier_codec::decode(c.type_tag, payload, &self.row_shapes)
+                .map_err(|_| StoreError::ColdUnreadable)
         }
 
         /// Run `f` in bulk-read (no-promote peek) mode: every cold
@@ -284,9 +308,8 @@ mod enabled {
         ///
         /// [`StoreError::WrongType`] if `key` holds a value that is not a hash.
         ///
-        /// # Panics
-        ///
-        /// If a cold row cannot be read back from the spill file or does not decode.
+        /// A cold row that cannot be read back from its spill file, or does
+        /// not decode, comes back as [`StoreError::ColdUnreadable`].
         pub fn peek_hash_fields(&mut self, key: &[u8], fields: &[&[u8]]) -> PeekRow {
             self.purge_hash_ttl(key);
             match self.peek_probe(key) {
@@ -297,7 +320,7 @@ mod enabled {
                     Ok(Some(hot_hash_fields(e, fields)?))
                 }
                 Probe::ColdHash(cref) => {
-                    let value = self.tier_read_record(key, cref);
+                    let value = self.tier_read_record(key, cref)?;
                     if !cref.is_seg()
                         && let Some(t) = self.tier.as_mut()
                     {
@@ -324,8 +347,10 @@ mod enabled {
                     kept.push((row, c));
                     continue;
                 }
-                let value = self.segrow_read(c, keys[row]);
-                out[row] = Ok(Some(super::decoded_hash_fields(&value, fields)));
+                let read = self.segrow_read(c, keys[row]);
+                out[row] = self
+                    .counted(read)
+                    .map(|value| Some(super::decoded_hash_fields(&value, fields)));
             }
             kept
         }
@@ -355,10 +380,9 @@ mod enabled {
         /// [`Store::peek_hash_fields`]. No promotion, no gate
         /// advancement; hot rows read exactly as `hmget` does.
         ///
-        /// # Panics
-        ///
-        /// If `reader` returns an error or a different number of images than
-        /// reads, or a cold row read back does not verify or decode.
+        /// Every cold row comes back as [`StoreError::ColdUnreadable`] when
+        /// `reader` fails or returns a different number of images than
+        /// reads, and a single row does when it does not verify or decode.
         pub fn peek_hash_rows(
             &mut self,
             keys: &[&[u8]],
@@ -404,32 +428,53 @@ mod enabled {
                 return;
             }
             plan.sort_by_key(|(_, c)| (c.file_id, c.offset));
-            let t = self.tier.as_mut().expect("cold value ⇒ tiering on");
-            let reads: Vec<ColdRead> = plan
+            // every planned row fails alike when the batch cannot be read
+            let unreadable = |out: &mut [PeekRow], plan: &[(usize, ColdRef)]| {
+                plan.iter().for_each(|&(row, _)| out[row] = Err(StoreError::ColdUnreadable));
+                plan.len() as u64
+            };
+            let Some(t) = self.tier.as_mut() else {
+                unreadable(out, &plan);
+                return;
+            };
+            let reads: Option<Vec<ColdRead>> = plan
                 .iter()
-                .map(|(_, c)| ColdRead {
-                    file: t.vlog.pin(c.file_id).expect("live stub names a live file"),
-                    vref: c.vref(),
-                })
+                .map(|(_, c)| Some(ColdRead { file: t.vlog.pin(c.file_id)?, vref: c.vref() }))
                 .collect();
-            let (images, submissions) = reader.read_batch(&reads).expect(
-                "tier: vlog batch read failed — per-boot spill file, this is a process bug",
-            );
-            assert_eq!(images.len(), reads.len(), "reader must return one image per read");
+            let failed = |t: &mut crate::tier_state::TierState, n: u64| {
+                t.cold_read_errors.fetch_add(n, core::sync::atomic::Ordering::Relaxed);
+            };
+            let Some(reads) = reads else { return failed(t, unreadable(out, &plan)) };
+            let (images, submissions) = match reader.read_batch(&reads) {
+                Ok((images, n)) if images.len() == reads.len() => (images, n),
+                _ => return failed(t, unreadable(out, &plan)),
+            };
             t.preads_total += plan.len() as u64;
             t.peek_preads_total += plan.len() as u64;
             t.batch_submissions_total += submissions;
             for (((row, cref), image), read) in plan.into_iter().zip(images).zip(&reads) {
-                let (_key, frame) = verify_image(cref.vref(), image)
-                    .expect("tier: cold record image verify failed — process bug");
-                let payload = read
-                    .file
-                    .decompress(&frame)
-                    .expect("tier: cold record decompress failed — process bug");
-                let value = crate::tier_codec::decode(cref.type_tag, payload, &self.row_shapes)
-                    .expect("tier: cold record decode failed — process bug");
-                out[row] = Ok(Some(super::decoded_hash_fields(&value, fields)));
+                let row_read = self.peek_decode(cref, image, read, fields);
+                out[row] = self.counted(row_read);
             }
+        }
+
+        /// One row of a cold batch: verified, decompressed and decoded, or
+        /// refused when any step fails.
+        fn peek_decode(
+            &self,
+            cref: ColdRef,
+            image: Vec<u8>,
+            read: &ColdRead,
+            fields: &[&[u8]],
+        ) -> PeekRow {
+            fn refuse<E>(_: E) -> StoreError {
+                StoreError::ColdUnreadable
+            }
+            let (_key, frame) = verify_image(cref.vref(), image).map_err(refuse)?;
+            let payload = read.file.decompress(&frame).map_err(refuse)?;
+            let value = crate::tier_codec::decode(cref.type_tag, payload, &self.row_shapes)
+                .map_err(refuse)?;
+            Ok(Some(super::decoded_hash_fields(&value, fields)))
         }
     }
 }

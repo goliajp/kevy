@@ -74,6 +74,8 @@ mod enabled {
                 peek_preads_total: 0,
                 staged_reads_total: 0,
                 batch_submissions_total: 0,
+                cold_read_errors: core::sync::atomic::AtomicU64::new(0),
+                compact_errors_total: 0,
                 cold_keys: 0,
                 cold_bytes: 0,
                 max_spill: 0,
@@ -224,6 +226,10 @@ mod enabled {
                         peek_preads_total: t.peek_preads_total,
                         staged_reads_total: t.staged_reads_total,
                         batch_submissions_total: t.batch_submissions_total,
+                        cold_read_errors_total: t
+                            .cold_read_errors
+                            .load(core::sync::atomic::Ordering::Relaxed),
+                        compact_errors_total: t.compact_errors_total,
                         cold_keys: t.cold_keys,
                         cold_bytes: t.cold_bytes,
                         vlog_files: v.files as u64,
@@ -279,7 +285,26 @@ mod enabled {
         /// record into a fresh owned hot value WITHOUT installing,
         /// promoting, or setting the probation mark — persistence is a
         /// bulk path and never promotes. `None` when `v` is hot.
+        ///
+        /// # Panics
+        ///
+        /// If the value cannot be read back from the tier;
+        /// [`Self::try_materialize_cold`] reports that as an error instead.
         pub fn materialize_cold(&self, key: &[u8], v: &Value) -> Option<Value> {
+            self.try_materialize_cold(key, v).expect("a cold value could not be read back")
+        }
+
+        /// [`Self::materialize_cold`], reporting a value it cannot read back.
+        ///
+        /// # Errors
+        ///
+        /// [`crate::StoreError::ColdUnreadable`] when `v` is cold and its
+        /// record cannot be read back or decoded.
+        pub fn try_materialize_cold(
+            &self,
+            key: &[u8],
+            v: &Value,
+        ) -> Result<Option<Value>, crate::StoreError> {
             self.tier_peek_value(key, v)
         }
 
@@ -365,6 +390,20 @@ mod disabled {
             None
         }
 
+        /// No tier backend on this target — `Value::Cold` cannot exist.
+        ///
+        /// # Errors
+        ///
+        /// Never.
+        #[inline]
+        pub fn try_materialize_cold(
+            &self,
+            _key: &[u8],
+            _v: &Value,
+        ) -> Result<Option<Value>, crate::StoreError> {
+            Ok(None)
+        }
+
         /// No tier backend on this target — always 0.
         #[inline]
         pub fn demote_to_watermark(&mut self) -> usize {
@@ -408,8 +447,8 @@ mod disabled {
         }
 
         #[inline]
-        pub(crate) fn promote_in_place(&mut self, _key: &[u8]) -> bool {
-            false
+        pub(crate) fn promote_in_place(&mut self, _key: &[u8]) -> Result<bool, crate::StoreError> {
+            Ok(false)
         }
 
         /// No tier backend on this target — always 0.

@@ -20,7 +20,7 @@ fn an_image_with_a_cold_stub_is_refused() {
 }
 
 #[test]
-#[should_panic(expected = "never cold stubs")]
+#[should_panic(expected = "every value could be rendered")]
 fn the_infallible_form_panics_on_a_cold_stub() {
     let _ = dump_store_to_buf(&Stubbed, AofFormat::V2);
 }

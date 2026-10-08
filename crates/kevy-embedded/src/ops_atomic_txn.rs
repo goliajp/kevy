@@ -18,6 +18,7 @@ impl<'a> AtomicAllShards<'a> {
             log: Vec::new(),
             undo: Vec::new(),
             touched: std::collections::HashSet::new(),
+            unreadable: false,
             #[cfg(feature = "index")]
             indexes: std::sync::Arc::clone(&store.indexes),
         }
@@ -28,6 +29,12 @@ impl<'a> AtomicAllShards<'a> {
     pub(crate) fn finish<R>(mut self, outcome: KevyResult<R>) -> KevyResult<R> {
         let log = std::mem::take(&mut self.log);
         let undo = std::mem::take(&mut self.undo);
+        let outcome = match outcome {
+            Ok(_) if self.unreadable => {
+                Err(crate::store::store_err(kevy_store::StoreError::ColdUnreadable))
+            }
+            outcome => outcome,
+        };
         match outcome {
             Ok(r) => {
                 commit_group_all(&mut self.guards, log)?;

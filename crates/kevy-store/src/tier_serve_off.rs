@@ -27,8 +27,12 @@ impl Store {
     }
 
     #[inline]
-    pub(crate) fn tier_peek_value(&self, _key: &[u8], _v: &Value) -> Option<Value> {
-        None
+    pub(crate) fn tier_peek_value(
+        &self,
+        _key: &[u8],
+        _v: &Value,
+    ) -> Result<Option<Value>, StoreError> {
+        Ok(None)
     }
 
     /// No tier backend on this target — `f` runs with nothing to

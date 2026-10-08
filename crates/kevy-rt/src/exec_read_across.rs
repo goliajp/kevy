@@ -62,16 +62,14 @@ impl<C: Commands> Shard<C> {
         got: HashMap<Vec<u8>, Gathered>,
         dst: Option<Vec<u8>>,
     ) {
-        let mut copies = kevy_store::Store::new();
-        for (key, g) in got {
-            if let Gathered::Value(Some((value, ttl_ms))) = g {
-                copies.put_with_deadline(key, value, ttl_ms);
-            }
-        }
         let Some(c) = self.conns.get_mut(&conn_id) else { return };
         let idx = (seq - c.next_emit) as usize;
         let proto = c.pending.get(idx).map_or(kevy_resp::RespVersion::V2, |s| s.proto);
         let mut out = Vec::new();
+        let Some(mut copies) = copies_of(got) else {
+            kevy_resp::encode_error(&mut out, kevy_store::StoreError::ColdUnreadable.as_wire());
+            return self.fill_slot(conn_id, idx, out);
+        };
         let meta = crate::message::DispatchMeta {
             is_write: false,
             wake_idx: None,
@@ -94,6 +92,10 @@ impl<C: Commands> Shard<C> {
         {
             return self.place_result(conn_id, seq, argv, dst, &mut copies, out);
         }
+        self.fill_slot(conn_id, idx, out);
+    }
+
+    fn fill_slot(&mut self, conn_id: u64, idx: usize, out: Vec<u8>) {
         if let Some(c) = self.conns.get_mut(&conn_id) {
             if let Some(slot) = c.pending.get_mut(idx) {
                 slot.done = Some(SmallReply::from_vec(out));
@@ -162,4 +164,18 @@ impl<C: Commands> Shard<C> {
         }
         Part::Ok
     }
+}
+
+/// A private store holding the gathered values, or `None` when one of
+/// them could not be read back.
+fn copies_of(got: HashMap<Vec<u8>, Gathered>) -> Option<kevy_store::Store> {
+    let mut copies = kevy_store::Store::new();
+    for (key, g) in got {
+        match g {
+            Gathered::Value(Some((value, ttl_ms))) => copies.put_with_deadline(key, value, ttl_ms),
+            Gathered::Unreadable => return None,
+            _ => {}
+        }
+    }
+    Some(copies)
 }

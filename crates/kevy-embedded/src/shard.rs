@@ -322,7 +322,7 @@ fn reshard(
     #[cfg(not(target_arch = "wasm32"))]
     settle_stages(dir, config, src_n)?;
     let (temp, report) = merge_into_temp(dir, config, src_n, catalog)?;
-    redistribute(&temp, n, stores);
+    redistribute(&temp, n, stores)?;
     let target = ShardsMeta::new(n, Routing::KevyHash);
     commit_reshard(dir, src_n, target, stores, catalog.as_ref(), &lay)?;
     // The merge scratch vlog is dead once the temp keyspace is gone.
@@ -394,22 +394,36 @@ fn merge_into_temp(
 /// stub names the TEMP keyspace's vlog — a foreign log the target
 /// cannot read — so the source side materializes before shipping
 /// (`load_value`'s Cold arm is unreachable by this contract); the
-/// target demotes inline to stay under its own budget.
+/// target demotes inline to stay under its own budget. A cold value that
+/// cannot be read back fails the reshard, so no key is lost silently; the
+/// old shard files are left as they were.
 #[cfg(feature = "persist")]
-fn redistribute(temp: &Keyspace, n: usize, stores: &mut [Keyspace]) {
+fn redistribute(temp: &Keyspace, n: usize, stores: &mut [Keyspace]) -> io::Result<()> {
+    let mut unreadable = None;
     temp.snapshot_each(|key, value, ttl_ms| {
+        if unreadable.is_some() {
+            return;
+        }
         let hot;
-        let value = match temp.materialize_cold(key, value) {
-            Some(v) => {
+        let value = match temp.try_materialize_cold(key, value) {
+            Ok(Some(v)) => {
                 hot = v;
                 &hot
             }
-            None => value,
+            Ok(None) => value,
+            Err(e) => {
+                unreadable = Some(io::Error::other(format!(
+                    "reshard: {e} (key {:?})",
+                    String::from_utf8_lossy(key)
+                )));
+                return;
+            }
         };
         let target = &mut stores[shard_idx(key, n)];
         target.load_value(key, value, ttl_ms);
         target.try_demote_after_write();
     });
+    unreadable.map_or(Ok(()), Err)
 }
 
 #[cfg(feature = "persist")]
