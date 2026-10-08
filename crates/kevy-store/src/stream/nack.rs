@@ -18,10 +18,52 @@ use crate::value::SmallBytes;
 #[non_exhaustive]
 pub enum NackMode {
     /// The delivery did not count: one fewer, down to 0.
+    ///
+    /// ```
+    /// use kevy_store::*;
+    /// let mut s = Store::new();
+    /// let id = StreamId::new(1, 0);
+    /// s.xadd(b"s", XAddIdSpec::Explicit(id), vec![(b"f".to_vec(), b"v".to_vec())], MissingStream::Create, 0)?;
+    /// s.xgroup_create(b"s", b"g", GroupCreateMode::AtId(StreamId::MIN), MissingStream::Refuse)?;
+    /// s.xreadgroup(b"s", b"g", b"c", ReadGroupId::New, None, AckMode::Pending, 0)?;
+    /// let count = |s: &Store| s.stream_group_peek(b"s", b"g").unwrap().pending_entry(id).unwrap().delivery_count;
+    /// assert_eq!(count(&s), 1);
+    /// s.xnack(b"s", b"g", &[id], NackMode::Silent, None, NackUnpending::Skip)?;
+    /// assert_eq!(count(&s), 0);
+    /// s.xnack(b"s", b"g", &[id], NackMode::Silent, None, NackUnpending::Skip)?;
+    /// assert_eq!(count(&s), 0, "not below 0");
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Silent,
     /// The delivery failed: the count stays.
+    ///
+    /// ```
+    /// use kevy_store::*;
+    /// let mut s = Store::new();
+    /// let id = StreamId::new(1, 0);
+    /// s.xadd(b"s", XAddIdSpec::Explicit(id), vec![(b"f".to_vec(), b"v".to_vec())], MissingStream::Create, 0)?;
+    /// s.xgroup_create(b"s", b"g", GroupCreateMode::AtId(StreamId::MIN), MissingStream::Refuse)?;
+    /// s.xreadgroup(b"s", b"g", b"c", ReadGroupId::New, None, AckMode::Pending, 0)?;
+    /// let count = |s: &Store| s.stream_group_peek(b"s", b"g").unwrap().pending_entry(id).unwrap().delivery_count;
+    /// s.xnack(b"s", b"g", &[id], NackMode::Fail, None, NackUnpending::Skip)?;
+    /// assert_eq!(count(&s), 1);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Fail,
     /// The entry must not be tried again: the count goes to `i64::MAX`.
+    ///
+    /// ```
+    /// use kevy_store::*;
+    /// let mut s = Store::new();
+    /// let id = StreamId::new(1, 0);
+    /// s.xadd(b"s", XAddIdSpec::Explicit(id), vec![(b"f".to_vec(), b"v".to_vec())], MissingStream::Create, 0)?;
+    /// s.xgroup_create(b"s", b"g", GroupCreateMode::AtId(StreamId::MIN), MissingStream::Refuse)?;
+    /// s.xreadgroup(b"s", b"g", b"c", ReadGroupId::New, None, AckMode::Pending, 0)?;
+    /// let count = |s: &Store| s.stream_group_peek(b"s", b"g").unwrap().pending_entry(id).unwrap().delivery_count;
+    /// s.xnack(b"s", b"g", &[id], NackMode::Fatal, None, NackUnpending::Skip)?;
+    /// assert_eq!(count(&s), i64::MAX as u64);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Fatal,
 }
 
@@ -34,9 +76,34 @@ pub enum NackMode {
 #[non_exhaustive]
 pub enum NackUnpending {
     /// Leave it: only pending IDs are released.
+    ///
+    /// ```
+    /// use kevy_store::*;
+    /// let mut s = Store::new();
+    /// let id = StreamId::new(1, 0);
+    /// s.xadd(b"s", XAddIdSpec::Explicit(id), vec![(b"f".to_vec(), b"v".to_vec())], MissingStream::Create, 0)?;
+    /// s.xgroup_create(b"s", b"g", GroupCreateMode::AtId(StreamId::MIN), MissingStream::Refuse)?;
+    /// assert_eq!(s.xnack(b"s", b"g", &[id], NackMode::Fail, None, NackUnpending::Skip)?, Some(0));
+    /// assert!(s.stream_group_peek(b"s", b"g").unwrap().pending_entry(id).is_none());
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Skip,
     /// `FORCE`: an ID the stream holds is made a released entry, its
     /// delivery count starting at 0.
+    ///
+    /// ```
+    /// use kevy_store::*;
+    /// let mut s = Store::new();
+    /// let id = StreamId::new(1, 0);
+    /// s.xadd(b"s", XAddIdSpec::Explicit(id), vec![(b"f".to_vec(), b"v".to_vec())], MissingStream::Create, 0)?;
+    /// s.xgroup_create(b"s", b"g", GroupCreateMode::AtId(StreamId::MIN), MissingStream::Refuse)?;
+    /// let count = |s: &Store| s.stream_group_peek(b"s", b"g").unwrap().pending_entry(id).unwrap().delivery_count;
+    /// assert_eq!(s.xnack(b"s", b"g", &[id], NackMode::Fail, None, NackUnpending::Release)?, Some(1));
+    /// assert_eq!(count(&s), 0);
+    /// // an ID the stream does not hold is not made pending
+    /// assert_eq!(s.xnack(b"s", b"g", &[StreamId::new(9, 0)], NackMode::Fail, None, NackUnpending::Release)?, Some(0));
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Release,
 }
 

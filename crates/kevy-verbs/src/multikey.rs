@@ -4,6 +4,18 @@
 //! them under its own lock policy. Each parser answers where the keys
 //! are, not copies of them, so a caller borrows or copies as it needs.
 //! The caller has already checked the command's minimum arity.
+//!
+//! ```
+//! use kevy_resp::Argv;
+//! use kevy_verbs::multikey::parse_zstore;
+//! let a = |s: &str| Argv::from(s.split(' ').map(|w| w.as_bytes().to_vec()).collect::<Vec<_>>());
+//! let argv = a("ZUNIONSTORE dst 2 x y WEIGHTS 1 3");
+//! let z = parse_zstore(&argv)?;
+//! // the source keys are arguments 3..3 + numkeys
+//! let keys: Vec<&[u8]> = (3..3 + z.numkeys).map(|i| &argv[i]).collect();
+//! assert_eq!(keys, [&b"x"[..], &b"y"[..]]);
+//! # Ok::<(), kevy_resp::CmdError>(())
+//! ```
 
 use kevy_resp::{ArgvView, CmdError};
 use kevy_store::{BitOp, ZAggregate};
@@ -15,16 +27,62 @@ use crate::reply::ERR_NOT_INT;
 /// [AGGREGATE SUM|MIN|MAX] [WITHSCORES]`. The `*STORE` forms put the
 /// destination at argument 1 and the keys at `3..3 + numkeys`; the reply
 /// forms (`ZINTER` / `ZUNION` / `ZDIFF`) the keys at `2..2 + numkeys`.
+///
+/// ```
+/// use kevy_resp::Argv;
+/// use kevy_verbs::multikey::{parse_zcombine, parse_zstore};
+/// let a = |s: &str| Argv::from(s.split(' ').map(|w| w.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let z = parse_zstore(&a("ZINTERSTORE d 2 x y AGGREGATE MAX"))?;
+/// assert_eq!((z.numkeys, z.weights, z.aggregate, z.withscores), (2, None, kevy_store::ZAggregate::Max, false));
+/// # Ok::<(), kevy_resp::CmdError>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ZStoreArgs {
     /// How many source keys follow the count.
+    ///
+    /// ```
+    /// use kevy_resp::Argv;
+    /// use kevy_verbs::multikey::{parse_zcombine, parse_zstore};
+    /// let a = |s: &str| Argv::from(s.split(' ').map(|w| w.as_bytes().to_vec()).collect::<Vec<_>>());
+    /// assert_eq!(parse_zcombine(&a("ZUNION 3 x y z"))?.numkeys, 3);
+    /// assert!(parse_zcombine(&a("ZUNION 3 x y")).is_err(), "the keys run past the end");
+    /// # Ok::<(), kevy_resp::CmdError>(())
+    /// ```
     pub numkeys: usize,
     /// One weight per source key, when WEIGHTS was given.
+    ///
+    /// ```
+    /// use kevy_resp::Argv;
+    /// use kevy_verbs::multikey::{parse_zcombine, parse_zstore};
+    /// let a = |s: &str| Argv::from(s.split(' ').map(|w| w.as_bytes().to_vec()).collect::<Vec<_>>());
+    /// assert_eq!(parse_zcombine(&a("ZUNION 2 x y"))?.weights, None);
+    /// assert_eq!(parse_zcombine(&a("ZUNION 2 x y WEIGHTS 2 0.5"))?.weights, Some(vec![2.0, 0.5]));
+    /// # Ok::<(), kevy_resp::CmdError>(())
+    /// ```
     pub weights: Option<Vec<f64>>,
     /// How scores of one member combine across the sources.
+    ///
+    /// ```
+    /// use kevy_resp::Argv;
+    /// use kevy_verbs::multikey::{parse_zcombine, parse_zstore};
+    /// let a = |s: &str| Argv::from(s.split(' ').map(|w| w.as_bytes().to_vec()).collect::<Vec<_>>());
+    /// use kevy_store::ZAggregate;
+    /// assert_eq!(parse_zstore(&a("ZUNIONSTORE d 1 x"))?.aggregate, ZAggregate::Sum);
+    /// assert_eq!(parse_zstore(&a("ZUNIONSTORE d 1 x AGGREGATE min"))?.aggregate, ZAggregate::Min);
+    /// # Ok::<(), kevy_resp::CmdError>(())
+    /// ```
     pub aggregate: ZAggregate,
     /// A reply form asked for the scores too.
+    ///
+    /// ```
+    /// use kevy_resp::Argv;
+    /// use kevy_verbs::multikey::{parse_zcombine, parse_zstore};
+    /// let a = |s: &str| Argv::from(s.split(' ').map(|w| w.as_bytes().to_vec()).collect::<Vec<_>>());
+    /// assert!(parse_zcombine(&a("ZINTER 1 x WITHSCORES"))?.withscores);
+    /// assert!(!parse_zcombine(&a("ZINTER 1 x"))?.withscores);
+    /// # Ok::<(), kevy_resp::CmdError>(())
+    /// ```
     pub withscores: bool,
 }
 

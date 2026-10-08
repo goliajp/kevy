@@ -37,6 +37,21 @@ enum Source {
 
 /// A cold value located for reading outside the store's lock; the file it
 /// lives in stays readable until the ticket is dropped.
+///
+/// ```
+/// let mut s = kevy_store::Store::new();
+/// # let dir = kevy_tmpdir::TmpDir::new("doc-ticket");
+/// s.enable_tiering(dir.path(), 1 << 20)?;
+/// s.set(b"k", vec![b'x'; 4096], None, kevy_store::SetCondition::Always);
+/// assert!(s.debug_force_demote(b"k"));
+/// let ticket = s.cold_ticket(b"k").expect("cold");
+/// // the store's lock could be released here: the read needs only the ticket
+/// let read = ticket.read()?;
+/// s.stage_cold(read);
+/// assert!(s.staged_for(b"k"));
+/// assert_eq!(s.get(b"k")?.map(|v| v.len()), Some(4096));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct ColdTicket {
     key: Vec<u8>,
     loc: Loc,
@@ -50,6 +65,19 @@ impl std::fmt::Debug for ColdTicket {
 }
 
 /// A cold record read under a [`ColdTicket`], ready to stage.
+///
+/// ```
+/// let mut s = kevy_store::Store::new();
+/// # let dir = kevy_tmpdir::TmpDir::new("doc-bytes");
+/// s.enable_tiering(dir.path(), 1 << 20)?;
+/// s.set(b"k", vec![b'x'; 4096], None, kevy_store::SetCondition::Always);
+/// assert!(s.debug_force_demote(b"k"));
+/// let bytes: kevy_store::ColdBytes = s.cold_ticket(b"k").expect("cold").read()?;
+/// assert!(!s.staged_for(b"k"));
+/// s.stage_cold(bytes);
+/// assert!(s.staged_for(b"k"));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug)]
 pub struct ColdBytes {
     key: Vec<u8>,
@@ -59,6 +87,24 @@ pub struct ColdBytes {
 
 /// The most records staged at once: a batch of forwarded requests stages
 /// every cold key it names before it runs.
+///
+/// ```
+/// let mut s = kevy_store::Store::new();
+/// # let dir = kevy_tmpdir::TmpDir::new("doc-staged-max");
+/// s.enable_tiering(dir.path(), 1 << 20)?;
+/// s.set(b"k", vec![b'x'; 4096], None, kevy_store::SetCondition::Always);
+/// assert!(s.debug_force_demote(b"k"));
+/// let ticket = || s.cold_ticket(b"k").expect("cold");
+/// let first = ticket().read()?;
+/// let rest: Vec<_> = (0..kevy_store::STAGED_MAX).map(|_| ticket().read()).collect::<Result<_, _>>()?;
+/// s.stage_cold(first);
+/// for read in rest {
+///     s.stage_cold(read);
+/// }
+/// // the first stage was dropped to make room; the key still has one
+/// assert!(s.staged_for(b"k"));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub const STAGED_MAX: usize = 64;
 
 /// Bytes staged for the next read of one record.
@@ -73,14 +119,67 @@ pub(crate) struct Staged {
 /// submits it itself (an io_uring ring): read `len` bytes at `offset` of
 /// `fd`, then hand the bytes to [`ColdTicket::finish`]. The descriptor
 /// stays open while the ticket lives.
+///
+/// ```
+/// use std::os::unix::fs::FileExt;
+/// let mut s = kevy_store::Store::new();
+/// # let dir = kevy_tmpdir::TmpDir::new("doc-plan");
+/// s.enable_tiering(dir.path(), 1 << 20)?;
+/// s.set(b"k", vec![b'x'; 5000], None, kevy_store::SetCondition::Always);
+/// assert!(s.debug_force_demote(b"k"));
+/// let ticket = s.cold_ticket(b"k").expect("cold");
+/// let plan = ticket.plan().expect("a log record is one read");
+/// let file = std::fs::File::open(format!("/dev/fd/{}", plan.fd))?;
+/// let mut image = vec![0u8; plan.len];
+/// file.read_exact_at(&mut image, plan.offset)?;
+/// s.stage_cold(ticket.finish(image)?);
+/// assert_eq!(s.get(b"k")?.map(|v| v.len()), Some(5000));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ColdReadPlan {
     /// The file to read.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// # let dir = kevy_tmpdir::TmpDir::new("doc-plan-fd");
+    /// s.enable_tiering(dir.path(), 1 << 20)?;
+    /// s.set(b"k", vec![b'x'; 4096], None, kevy_store::SetCondition::Always);
+    /// assert!(s.debug_force_demote(b"k"));
+    /// let plan = s.cold_ticket(b"k").expect("cold").plan().expect("one read");
+    /// assert!(plan.fd >= 0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fd: std::os::fd::RawFd,
     /// Where the record starts.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// # let dir = kevy_tmpdir::TmpDir::new("doc-plan-offset");
+    /// s.enable_tiering(dir.path(), 1 << 20)?;
+    /// s.set(b"k", vec![b'x'; 4096], None, kevy_store::SetCondition::Always);
+    /// assert!(s.debug_force_demote(b"k"));
+    /// s.set(b"j", vec![b'y'; 4096], None, kevy_store::SetCondition::Always);
+    /// assert!(s.debug_force_demote(b"j"));
+    /// let k = s.cold_ticket(b"k").expect("cold").plan().expect("one read");
+    /// let j = s.cold_ticket(b"j").expect("cold").plan().expect("one read");
+    /// assert!(j.offset >= k.offset + k.len as u64, "the later record follows the earlier");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub offset: u64,
     /// The record's length on disk.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// # let dir = kevy_tmpdir::TmpDir::new("doc-plan-len");
+    /// s.enable_tiering(dir.path(), 1 << 20)?;
+    /// s.set(b"k", vec![b'x'; 4096], None, kevy_store::SetCondition::Always);
+    /// assert!(s.debug_force_demote(b"k"));
+    /// let plan = s.cold_ticket(b"k").expect("cold").plan().expect("one read");
+    /// assert!(plan.len > 0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub len: usize,
 }
 

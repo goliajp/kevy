@@ -36,6 +36,17 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
 
 /// `ZINTER` / `ZUNION` / `ZDIFF numkeys key… […] [WITHSCORES]`: the
 /// combination, ordered as a sorted set orders its members.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.zadd(b"x", &[(1.0, &b"a"[..]), (2.0, &b"b"[..])]).unwrap();
+/// store.zadd(b"y", &[(5.0, &b"b"[..])]).unwrap();
+/// let mut out = Vec::new();
+/// kevy_verbs::cmd::zcombine(&mut store, &argv("ZINTER 2 x y WITHSCORES"), &mut out, RespVersion::V2);
+/// assert_eq!(out, b"*2\r\n$1\r\nb\r\n$1\r\n7\r\n");
+/// ```
 pub fn zcombine<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,
@@ -110,6 +121,17 @@ fn card<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>, na
 }
 
 /// `LCS key1 key2 [LEN] [IDX] [MINMATCHLEN n] [WITHMATCHLEN]`.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.set(b"a", b"ohmytext".to_vec(), None, kevy_store::SetCondition::Always);
+/// store.set(b"b", b"mynewtext".to_vec(), None, kevy_store::SetCondition::Always);
+/// let mut out = Vec::new();
+/// kevy_verbs::cmd::lcs(&mut store, &argv("LCS a b"), &mut out, RespVersion::V2);
+/// assert_eq!(out, b"$6\r\nmytext\r\n");
+/// ```
 pub fn lcs<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,

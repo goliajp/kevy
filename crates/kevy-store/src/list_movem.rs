@@ -17,11 +17,40 @@ use crate::{ListEnd, Store, StoreError};
 #[non_exhaustive]
 pub struct ListMoveMany {
     /// At most this many (`COUNT`), or exactly this many (`EXACTLY`).
+    ///
+    /// ```
+    /// use kevy_store::{ListEnd, ListMoveMany, Store};
+    /// let mut s = Store::new();
+    /// s.rpush(b"src", &[b"a", b"b"])?;
+    /// assert_eq!(ListMoveMany::at_most(5).count, 5);
+    /// s.lmovem(b"src", b"dst", ListEnd::Left, ListEnd::Right, ListMoveMany::at_most(5))?;
+    /// assert_eq!(s.llen(b"dst")?, 2, "at most five: both moved");
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub count: usize,
     /// `EXACTLY`: none at all when the source holds fewer.
+    ///
+    /// ```
+    /// use kevy_store::{ListEnd, ListMoveMany, Store};
+    /// let mut s = Store::new();
+    /// s.rpush(b"src", &[b"a", b"b"])?;
+    /// s.lmovem(b"src", b"dst", ListEnd::Left, ListEnd::Right, ListMoveMany::exactly(3))?;
+    /// assert_eq!((s.llen(b"src")?, s.llen(b"dst")?), (2, 0));
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub exact: bool,
     /// `BULK`: the elements keep the order they had in the source;
     /// otherwise (`OBO`) each is pushed in the order it was taken.
+    ///
+    /// ```
+    /// use kevy_store::{ListEnd, ListMoveMany};
+    /// let taken = vec![b"a".to_vec(), b"b".to_vec()]; // taken from the left
+    /// let obo = ListMoveMany::at_most(2);
+    /// assert_eq!(obo.push_order(taken.clone(), ListEnd::Left, ListEnd::Left), taken);
+    /// let bulk = obo.in_bulk();
+    /// assert!(bulk.bulk);
+    /// assert_eq!(bulk.push_order(taken, ListEnd::Left, ListEnd::Left), [b"b".to_vec(), b"a".to_vec()]);
+    /// ```
     pub bulk: bool,
 }
 

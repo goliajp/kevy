@@ -21,8 +21,26 @@ use crate::{Store, StoreError, Value};
 #[non_exhaustive]
 pub enum ZOrder {
     /// Lowest score first.
+    ///
+    /// ```
+    /// use kevy_store::{ScoreBound, Store, ZOrder, ZSpan};
+    /// let mut s = Store::new();
+    /// s.zadd(b"z", &[(1.0, b"a".as_slice()), (2.0, b"b"), (3.0, b"c")])?;
+    /// let first = s.zrange_select(b"z", ZSpan::Rank(0, 0), ZOrder::Ascending, None)?.next();
+    /// assert_eq!(first, Some((&b"a"[..], 1.0)));
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Ascending,
     /// Highest score first: `ZREVRANGE`, `ZRANGE … REV`.
+    ///
+    /// ```
+    /// use kevy_store::{ScoreBound, Store, ZOrder, ZSpan};
+    /// let mut s = Store::new();
+    /// s.zadd(b"z", &[(1.0, b"a".as_slice()), (2.0, b"b"), (3.0, b"c")])?;
+    /// let first = s.zrange_select(b"z", ZSpan::Rank(0, 0), ZOrder::Descending, None)?.next();
+    /// assert_eq!(first, Some((&b"c"[..], 3.0)));
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Descending,
 }
 
@@ -38,16 +56,56 @@ pub enum ZOrder {
 pub enum ZSpan<'a> {
     /// Ranks `start..=stop` as `ZRANGE` indexes them: negative from the
     /// end, counted from the top when the read is reversed.
+    ///
+    /// ```
+    /// use kevy_store::{ScoreBound, Store, ZOrder, ZSpan};
+    /// let mut s = Store::new();
+    /// s.zadd(b"z", &[(1.0, b"a".as_slice()), (2.0, b"b"), (3.0, b"c")])?;
+    /// let last_two: Vec<_> = s.zrange_select(b"z", ZSpan::Rank(-2, -1), ZOrder::Ascending, None)?.map(|(m, _)| m).collect();
+    /// assert_eq!(last_two, [b"b", b"c"]);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Rank(i64, i64),
     /// Scores at or past the first bound and at or before the second.
+    ///
+    /// ```
+    /// use kevy_store::{ScoreBound, Store, ZOrder, ZSpan};
+    /// let mut s = Store::new();
+    /// s.zadd(b"z", &[(1.0, b"a".as_slice()), (2.0, b"b"), (3.0, b"c")])?;
+    /// let span = ZSpan::Score(ScoreBound::inclusive(2.0), ScoreBound::inclusive(3.0));
+    /// let m: Vec<_> = s.zrange_select(b"z", span, ZOrder::Descending, None)?.map(|(m, _)| m).collect();
+    /// assert_eq!(m, [b"c", b"b"]);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Score(ScoreBound, ScoreBound),
     /// Members at or past the first bound and at or before the second,
     /// by bytes — for a set whose members share one score.
+    ///
+    /// ```
+    /// use kevy_store::{LexEnd, Store, ZOrder, ZSpan};
+    /// let mut s = Store::new();
+    /// s.zadd(b"z", &[(0.0, b"a".as_slice()), (0.0, b"b"), (0.0, b"c")])?;
+    /// let span = ZSpan::Lex(LexEnd::Inclusive(b"b"), LexEnd::PosInf);
+    /// let m: Vec<_> = s.zrange_select(b"z", span, ZOrder::Ascending, None)?.map(|(m, _)| m).collect();
+    /// assert_eq!(m, [b"b", b"c"]);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Lex(LexEnd<'a>, LexEnd<'a>),
 }
 
 /// The entries a range read selected, in its direction; see
 /// [`Store::zrange_select`].
+///
+/// ```
+/// use kevy_store::{ScoreBound, Store, ZOrder, ZSpan};
+/// let mut s = Store::new();
+/// s.zadd(b"z", &[(1.0, b"a".as_slice()), (2.0, b"b"), (3.0, b"c")])?;
+/// let mut r = s.zrange_select(b"z", ZSpan::Rank(0, -1), ZOrder::Ascending, Some((1, 1)))?;
+/// assert_eq!(r.len(), 1);
+/// assert_eq!(r.next(), Some((&b"b"[..], 2.0)));
+/// assert_eq!(r.next(), None);
+/// # Ok::<(), kevy_store::StoreError>(())
+/// ```
 #[derive(Debug)]
 pub struct ZRange<'a> {
     walk: Walk<'a>,

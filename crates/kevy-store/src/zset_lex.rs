@@ -20,12 +20,46 @@ use crate::{Store, StoreError, ZSpan};
 #[non_exhaustive]
 pub enum LexBound {
     /// Below every member.
+    ///
+    /// ```
+    /// use kevy_store::{LexBound, Store};
+    /// let mut s = Store::new();
+    /// s.zadd(b"z", &[(0.0, b"a".as_slice()), (0.0, b"b"), (0.0, b"c")])?;
+    /// assert_eq!(s.zlexcount(b"z", &LexBound::NegInf, &LexBound::Inclusive(b"b".to_vec()))?, 2);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     NegInf,
     /// Above every member.
+    ///
+    /// ```
+    /// use kevy_store::{LexBound, Store};
+    /// let mut s = Store::new();
+    /// s.zadd(b"z", &[(0.0, b"a".as_slice()), (0.0, b"b"), (0.0, b"c")])?;
+    /// assert_eq!(s.zlexcount(b"z", &LexBound::Exclusive(b"a".to_vec()), &LexBound::PosInf)?, 2);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     PosInf,
     /// The member itself is in range.
+    ///
+    /// ```
+    /// use kevy_store::{LexBound, Store};
+    /// let mut s = Store::new();
+    /// s.zadd(b"z", &[(0.0, b"a".as_slice()), (0.0, b"b"), (0.0, b"c")])?;
+    /// let b = LexBound::Inclusive(b"b".to_vec());
+    /// assert_eq!(s.zlexcount(b"z", &b, &b)?, 1);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Inclusive(Vec<u8>),
     /// The member itself is not.
+    ///
+    /// ```
+    /// use kevy_store::{LexBound, Store};
+    /// let mut s = Store::new();
+    /// s.zadd(b"z", &[(0.0, b"a".as_slice()), (0.0, b"b"), (0.0, b"c")])?;
+    /// let b = LexBound::Exclusive(b"b".to_vec());
+    /// assert_eq!(s.zlexcount(b"z", &LexBound::NegInf, &b)?, 1);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Exclusive(Vec<u8>),
 }
 
@@ -69,12 +103,50 @@ impl LexBound {
 #[non_exhaustive]
 pub enum LexEnd<'a> {
     /// Below every member.
+    ///
+    /// ```
+    /// use kevy_store::{LexEnd, Store, ZOrder, ZSpan};
+    /// let mut s = Store::new();
+    /// s.zadd(b"z", &[(0.0, b"a".as_slice()), (0.0, b"b"), (0.0, b"c")])?;
+    /// let span = ZSpan::Lex(LexEnd::NegInf, LexEnd::Exclusive(b"c"));
+    /// let m: Vec<_> = s.zrange_select(b"z", span, ZOrder::Ascending, None)?.map(|(m, _)| m).collect();
+    /// assert_eq!(m, [b"a", b"b"]);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     NegInf,
     /// Above every member.
+    ///
+    /// ```
+    /// use kevy_store::{LexEnd, Store, ZOrder, ZSpan};
+    /// let mut s = Store::new();
+    /// s.zadd(b"z", &[(0.0, b"a".as_slice()), (0.0, b"b"), (0.0, b"c")])?;
+    /// let span = ZSpan::Lex(LexEnd::Inclusive(b"b"), LexEnd::PosInf);
+    /// assert_eq!(s.zrange_select(b"z", span, ZOrder::Ascending, None)?.len(), 2);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     PosInf,
     /// The member itself is in range.
+    ///
+    /// ```
+    /// use kevy_store::{LexEnd, Store, ZOrder, ZSpan};
+    /// let mut s = Store::new();
+    /// s.zadd(b"z", &[(0.0, b"a".as_slice()), (0.0, b"b"), (0.0, b"c")])?;
+    /// let span = ZSpan::Lex(LexEnd::Inclusive(b"a"), LexEnd::Inclusive(b"a"));
+    /// assert_eq!(s.zrange_select(b"z", span, ZOrder::Ascending, None)?.len(), 1);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Inclusive(&'a [u8]),
     /// The member itself is not.
+    ///
+    /// ```
+    /// use kevy_store::{LexEnd, Store, ZOrder, ZSpan};
+    /// let mut s = Store::new();
+    /// s.zadd(b"z", &[(0.0, b"a".as_slice()), (0.0, b"b"), (0.0, b"c")])?;
+    /// let span = ZSpan::Lex(LexEnd::Exclusive(b"a"), LexEnd::Exclusive(b"c"));
+    /// let m: Vec<_> = s.zrange_select(b"z", span, ZOrder::Ascending, None)?.map(|(m, _)| m).collect();
+    /// assert_eq!(m, [b"b"]);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Exclusive(&'a [u8]),
 }
 

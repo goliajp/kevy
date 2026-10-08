@@ -23,12 +23,55 @@ use crate::{Entry, Store, StoreError};
 #[non_exhaustive]
 pub enum IncrexTtl {
     /// Leave it as it is.
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+    /// let mut s = Store::new();
+    /// let free = IncrexBounds::new(None, None);
+    /// const LATER: u64 = 99_999_999_999_999;
+    /// s.increx_int(b"n", 1, free, IncrexTtl::At(LATER))?;
+    /// assert_eq!(s.increx_int(b"n", 1, free, IncrexTtl::Keep)?.write, IncrexWrite::Kept);
+    /// assert_eq!(s.deadline_unix_ms(b"n"), Some(LATER));
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Keep,
     /// Remove it.
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+    /// let mut s = Store::new();
+    /// let free = IncrexBounds::new(None, None);
+    /// const LATER: u64 = 99_999_999_999_999;
+    /// s.increx_int(b"n", 1, free, IncrexTtl::At(LATER))?;
+    /// assert_eq!(s.increx_int(b"n", 1, free, IncrexTtl::Persist)?.write, IncrexWrite::Cleared);
+    /// assert_eq!(s.deadline_unix_ms(b"n"), None);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Persist,
     /// Set it to this unix-ms instant; one already past deletes the key.
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+    /// let mut s = Store::new();
+    /// let free = IncrexBounds::new(None, None);
+    /// const LATER: u64 = 99_999_999_999_999;
+    /// assert_eq!(s.increx_int(b"n", 1, free, IncrexTtl::At(LATER))?.write, IncrexWrite::Set(LATER));
+    /// assert_eq!(s.increx_int(b"n", 1, free, IncrexTtl::At(1))?.write, IncrexWrite::Deleted);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     At(u64),
     /// [`IncrexTtl::At`], but only on a key with no deadline (`ENX`).
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+    /// let mut s = Store::new();
+    /// let free = IncrexBounds::new(None, None);
+    /// const LATER: u64 = 99_999_999_999_999;
+    /// assert_eq!(s.increx_int(b"n", 1, free, IncrexTtl::AtIfNone(LATER))?.write, IncrexWrite::Set(LATER));
+    /// // the key has a deadline now, so it stays
+    /// assert_eq!(s.increx_int(b"n", 1, free, IncrexTtl::AtIfNone(LATER + 1))?.write, IncrexWrite::Kept);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     AtIfNone(u64),
 }
 
@@ -42,10 +85,38 @@ pub enum IncrexTtl {
 #[non_exhaustive]
 pub struct IncrexBounds<T> {
     /// The lowest value allowed (`LBOUND`).
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+    /// let mut s = Store::new();
+    /// let floor = IncrexBounds::new(Some(-2), None);
+    /// assert_eq!(floor.low, Some(-2));
+    /// assert_eq!(s.increx_int(b"n", -3, floor, IncrexTtl::Keep)?.write, IncrexWrite::Refused);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub low: Option<T>,
     /// The highest value allowed (`UBOUND`).
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+    /// let mut s = Store::new();
+    /// let cap = IncrexBounds::new(None, Some(10));
+    /// assert_eq!(cap.high, Some(10));
+    /// assert_eq!(s.increx_int(b"n", 10, cap, IncrexTtl::Keep)?.value, 10);
+    /// assert_eq!(s.increx_int(b"n", 1, cap, IncrexTtl::Keep)?.write, IncrexWrite::Refused);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub high: Option<T>,
     /// Stop at a bound instead of refusing (`SATURATE`).
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, Store};
+    /// let mut s = Store::new();
+    /// let cap = IncrexBounds::new(None, Some(3)).saturating();
+    /// let r = s.increx_int(b"n", 7, cap, IncrexTtl::Keep)?;
+    /// assert_eq!((r.value, r.step), (3, 3));
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub saturate: bool,
 }
 
@@ -82,27 +153,106 @@ impl<T> IncrexBounds<T> {
 #[non_exhaustive]
 pub enum IncrexWrite {
     /// The step left the bounds: nothing was written.
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+    /// let mut s = Store::new();
+    /// let r = s.increx_int(b"n", 5, IncrexBounds::new(None, Some(4)), IncrexTtl::Keep)?;
+    /// assert_eq!((r.value, r.step, r.write), (0, 0, IncrexWrite::Refused));
+    /// assert_eq!(s.exists(&[&b"n"[..]]), 0);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Refused,
     /// The value was written; the deadline stayed as it was.
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+    /// let mut s = Store::new();
+    /// let free = IncrexBounds::new(None, None);
+    /// assert_eq!(s.increx_int(b"n", 2, free, IncrexTtl::Keep)?.write, IncrexWrite::Kept);
+    /// assert_eq!(s.deadline_unix_ms(b"n"), None);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Kept,
     /// The value was written and the deadline removed.
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+    /// let mut s = Store::new();
+    /// let free = IncrexBounds::new(None, None);
+    /// s.increx_int(b"n", 1, free, IncrexTtl::At(99_999_999_999_999))?;
+    /// assert_eq!(s.increx_int(b"n", 1, free, IncrexTtl::Persist)?.write, IncrexWrite::Cleared);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Cleared,
     /// The value was written with this unix-ms deadline.
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+    /// let mut s = Store::new();
+    /// let free = IncrexBounds::new(None, None);
+    /// let w = s.increx_int(b"n", 1, free, IncrexTtl::At(99_999_999_999_999))?.write;
+    /// assert_eq!(w, IncrexWrite::Set(99_999_999_999_999));
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Set(u64),
     /// The value was written under a deadline already past: the key is gone.
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+    /// let mut s = Store::new();
+    /// let free = IncrexBounds::new(None, None);
+    /// assert_eq!(s.increx_int(b"n", 1, free, IncrexTtl::At(1))?.write, IncrexWrite::Deleted);
+    /// assert_eq!(s.exists(&[&b"n"[..]]), 0);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     Deleted,
 }
 
 /// An `INCREX` result: the value after the call, the step taken, and what
 /// was written.
+///
+/// ```
+/// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+/// let mut s = Store::new();
+/// let free = IncrexBounds::new(None, None);
+/// let r = s.increx_int(b"n", 3, free, IncrexTtl::Keep)?;
+/// assert_eq!((r.value, r.step, r.write), (3, 3, IncrexWrite::Kept));
+/// # Ok::<(), kevy_store::StoreError>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Increx<T> {
     /// The value after the call (the old one when refused).
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+    /// let mut s = Store::new();
+    /// let cap = IncrexBounds::new(None, Some(5));
+    /// assert_eq!(s.increx_int(b"n", 4, cap, IncrexTtl::Keep)?.value, 4);
+    /// assert_eq!(s.increx_int(b"n", 4, cap, IncrexTtl::Keep)?.value, 4, "refused: the old value");
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub value: T,
     /// How far the value moved: `0` when refused.
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, Store};
+    /// let mut s = Store::new();
+    /// let floor = IncrexBounds::new(Some(-1), None).saturating();
+    /// assert_eq!(s.increx_int(b"n", -5, floor, IncrexTtl::Keep)?.step, -1);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub step: T,
     /// What became of the key.
+    ///
+    /// ```
+    /// use kevy_store::{IncrexBounds, IncrexTtl, IncrexWrite, Store};
+    /// let mut s = Store::new();
+    /// let free = IncrexBounds::new(None, None);
+    /// assert_eq!(s.increx_int(b"n", 1, free, IncrexTtl::Persist)?.write, IncrexWrite::Kept, "no deadline to remove");
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub write: IncrexWrite,
 }
 

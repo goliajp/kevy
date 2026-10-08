@@ -3,6 +3,19 @@
 //! (`BY nosort`), and `GET #`. A `BY` or `GET` pattern that names other
 //! keys is refused as Redis refuses it in cluster mode: on a sharded
 //! keyspace those keys may live on any shard.
+//!
+//! ```
+//! use kevy_verbs::exec;
+//! let argv = |s: &str| kevy_resp::Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+//! let mut store = kevy_store::Store::new();
+//! store.rpush(b"l", &[b"3", b"1", b"2"]).unwrap();
+//! let mut out = Vec::new();
+//! exec(&mut store, b"SORT", &argv("SORT l DESC LIMIT 0 2"), &mut out);
+//! assert_eq!(out, b"*2\r\n$1\r\n3\r\n$1\r\n2\r\n");
+//! out.clear();
+//! exec(&mut store, b"SORT", &argv("SORT l BY w_*"), &mut out);
+//! assert!(out.starts_with(b"-ERR BY option of SORT denied"));
+//! ```
 
 use kevy_resp::{ArgvView, encode_array_len, encode_bulk, encode_error, encode_integer};
 use kevy_store::Store;

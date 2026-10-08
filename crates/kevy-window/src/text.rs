@@ -56,6 +56,13 @@ pub use query::ColdPageQuery;
 
 /// What [`TextColdDir::try_cold_stats`] answers: the live frozen documents,
 /// their summed length, and each asked token's live document frequency.
+///
+/// ```
+/// let cold = kevy_window::TextColdDir::new();
+/// let (n_docs, total_len, df): kevy_window::ColdStats = cold.try_cold_stats(&[b"apple".to_vec()])?;
+/// assert_eq!((n_docs, total_len, df), (0, 0, vec![(b"apple".to_vec(), 0)]));
+/// # Ok::<(), kevy_window::ColdError>(())
+/// ```
 pub type ColdStats = (u64, u64, Vec<(Vec<u8>, u32)>);
 
 /// The frozen text segments for one windowed full-text index on one

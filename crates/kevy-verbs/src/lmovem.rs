@@ -4,6 +4,17 @@
 //! `RPUSH` that put them down — with a `PEXPIREAT` after, when one list
 //! moved whole onto itself kept its deadline, which the replayed take
 //! would drop.
+//!
+//! ```
+//! use kevy_verbs::exec;
+//! let argv = |s: &str| kevy_resp::Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+//! let mut store = kevy_store::Store::new();
+//! store.rpush(b"s", &[b"a", b"b", b"c"]).unwrap();
+//! let mut out = Vec::new();
+//! exec(&mut store, b"LMOVEM", &argv("LMOVEM s d LEFT RIGHT COUNT 2 BULK"), &mut out);
+//! assert_eq!(store.lrange(b"d", 0, -1).unwrap(), [b"a".to_vec(), b"b".to_vec()]);
+//! assert_eq!(store.lrange(b"s", 0, -1).unwrap(), [b"c".to_vec()]);
+//! ```
 
 use kevy_resp::{ArgvView, CmdError, encode_array_len, encode_bulk, encode_error};
 use kevy_store::{ListEnd, ListMoveMany, Store};

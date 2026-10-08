@@ -89,6 +89,17 @@ const MAX_BITS: u8 = 40;
 
 /// The top bit of a cursor [`SegMap::scan_page`] hands out; a flat map's
 /// cursor never has it.
+///
+/// ```
+/// use kevy_store::SmallBytes;
+/// use kevy_store::seg_map::{SEG_CURSOR, SegMap};
+/// let mut m: SegMap<()> = SegMap::default();
+/// for i in 0..1_000u32 {
+///     m.insert(SmallBytes::from_slice(&i.to_be_bytes()), ());
+/// }
+/// let next = m.scan_page(0, 10, |_, _| {});
+/// assert!(next != 0 && next & SEG_CURSOR != 0);
+/// ```
 pub const SEG_CURSOR: u64 = 1 << 63;
 
 #[derive(Debug)]

@@ -49,12 +49,77 @@ pub const COLD_TAG_HASH: u8 = 2;
 /// ```
 pub const COLD_TAG_LIST: u8 = 3;
 /// Set tag — see [`COLD_TAG_LIST`].
+///
+/// ```
+/// use kevy_store::{COLD_TAG_SET, Store, StoreError};
+/// let mut s = Store::new();
+/// # let dir = kevy_tmpdir::TmpDir::new("doc-tag-set");
+/// s.enable_tiering(dir.path(), 1 << 20)?;
+/// let big = [b'x'; 4096];
+/// s.sadd(b"v", &[big.as_slice()])?;
+/// assert!(s.debug_force_demote(b"v"));
+/// // the set tag answers TYPE and refuses a string read with no disk read
+/// assert_eq!(s.type_of(b"v"), "set");
+/// assert_eq!(s.get(b"v").map(|_| ()), Err(StoreError::WrongType));
+/// assert_eq!(s.tier_stats().preads_total, 0);
+/// assert_eq!(COLD_TAG_SET, 4);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub const COLD_TAG_SET: u8 = 4;
 /// Sorted set tag — see [`COLD_TAG_LIST`].
+///
+/// ```
+/// use kevy_store::{COLD_TAG_ZSET, Store, StoreError};
+/// let mut s = Store::new();
+/// # let dir = kevy_tmpdir::TmpDir::new("doc-tag-zset");
+/// s.enable_tiering(dir.path(), 1 << 20)?;
+/// let big = [b'x'; 4096];
+/// s.zadd(b"v", &[(1.0, big.as_slice())])?;
+/// assert!(s.debug_force_demote(b"v"));
+/// // the zset tag answers TYPE and refuses a string read with no disk read
+/// assert_eq!(s.type_of(b"v"), "zset");
+/// assert_eq!(s.get(b"v").map(|_| ()), Err(StoreError::WrongType));
+/// assert_eq!(s.tier_stats().preads_total, 0);
+/// assert_eq!(COLD_TAG_ZSET, 5);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub const COLD_TAG_ZSET: u8 = 5;
 /// Stream tag — see [`COLD_TAG_LIST`].
+///
+/// ```
+/// use kevy_store::{COLD_TAG_STREAM, Store, StoreError};
+/// let mut s = Store::new();
+/// # let dir = kevy_tmpdir::TmpDir::new("doc-tag-stream");
+/// s.enable_tiering(dir.path(), 1 << 20)?;
+/// use kevy_store::{MissingStream, XAddIdSpec};
+/// let f = vec![(b"f".to_vec(), vec![b'x'; 4096])];
+/// s.xadd(b"v", XAddIdSpec::AutoAll, f, MissingStream::Create, 0)?;
+/// assert!(s.debug_force_demote(b"v"));
+/// // the stream tag answers TYPE and refuses a string read with no disk read
+/// assert_eq!(s.type_of(b"v"), "stream");
+/// assert_eq!(s.get(b"v").map(|_| ()), Err(StoreError::WrongType));
+/// assert_eq!(s.tier_stats().preads_total, 0);
+/// assert_eq!(COLD_TAG_STREAM, 6);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub const COLD_TAG_STREAM: u8 = 6;
 /// Array tag — see [`COLD_TAG_LIST`].
+///
+/// ```
+/// use kevy_store::{COLD_TAG_ARRAY, Store, StoreError};
+/// let mut s = Store::new();
+/// # let dir = kevy_tmpdir::TmpDir::new("doc-tag-array");
+/// s.enable_tiering(dir.path(), 1 << 20)?;
+/// let big = [b'x'; 4096];
+/// s.arset(b"v", 0, &[big.as_slice()])?;
+/// assert!(s.debug_force_demote(b"v"));
+/// // the array tag answers TYPE and refuses a string read with no disk read
+/// assert_eq!(s.type_of(b"v"), "array");
+/// assert_eq!(s.get(b"v").map(|_| ()), Err(StoreError::WrongType));
+/// assert_eq!(s.tier_stats().preads_total, 0);
+/// assert_eq!(COLD_TAG_ARRAY, 7);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub const COLD_TAG_ARRAY: u8 = 7;
 
 /// The in-map stub a demoted (cold) value leaves behind: its vlog

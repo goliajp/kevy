@@ -262,6 +262,8 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// The pairs after `{`, through the closing `}`; [`Self::object`]
+    /// has already consumed the brace and counted the level.
     fn object_body(&mut self) -> Result<Value, String> {
         let mut pairs = Vec::new();
         self.skip_ws();
@@ -295,6 +297,8 @@ impl<'a> Parser<'a> {
         v
     }
 
+    /// The items after `[`, through the closing `]`; [`Self::array`]
+    /// has already consumed the bracket and counted the level.
     fn array_body(&mut self) -> Result<Value, String> {
         let mut items = Vec::new();
         self.skip_ws();

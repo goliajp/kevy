@@ -75,15 +75,42 @@ const _: () = assert!(mem::size_of::<Scalar>() == 16);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ScalarRef<'a> {
     /// A byte string.
+    ///
+    /// ```
+    /// use kevy_bytes::{Scalar, ScalarRef};
+    /// assert_eq!(Scalar::bytes(b"abc").get(), ScalarRef::Bytes(b"abc"));
+    /// ```
     Bytes(&'a [u8]),
     /// A signed 64-bit integer.
+    ///
+    /// ```
+    /// use kevy_bytes::{Scalar, ScalarRef};
+    /// assert_eq!(Scalar::int(i64::MIN).get(), ScalarRef::Int(i64::MIN));
+    /// ```
     Int(i64),
     /// A double, and whether its text ended in a `.0` its canonical form
     /// does not have.
+    ///
+    /// ```
+    /// use kevy_bytes::{Scalar, ScalarRef};
+    /// assert_eq!(Scalar::real(3.0, true).get(), ScalarRef::Real { value: 3.0, dotted: true });
+    /// ```
     Real {
         /// The number.
+        ///
+        /// ```
+        /// use kevy_bytes::{Scalar, ScalarRef};
+        /// let ScalarRef::Real { value, .. } = Scalar::real(-0.5, false).get() else { panic!() };
+        /// assert_eq!(value, -0.5);
+        /// ```
         value: f64,
         /// The trailing `.0`.
+        ///
+        /// ```
+        /// use kevy_bytes::{Scalar, ScalarRef};
+        /// let ScalarRef::Real { dotted, .. } = Scalar::real(2.0, false).get() else { panic!() };
+        /// assert!(!dotted);
+        /// ```
         dotted: bool,
     },
 }

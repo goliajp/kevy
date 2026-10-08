@@ -101,6 +101,16 @@ pub fn script_collect<A: kevy_resp::ArgvView + ?Sized>(store: &kevy_store::Store
 /// The script ended, however it ended: the command that ran it is
 /// recorded by the frames its writes left, or not at all if it wrote
 /// nothing.
+///
+/// ```
+/// use kevy_rt::propagation::{discard_override, script_begin, script_end};
+/// // with no script running, ending one leaves nothing to record and can repeat
+/// script_end();
+/// script_begin();
+/// script_end();
+/// script_end();
+/// # discard_override();
+/// ```
 pub fn script_end() {
     let Some(script) = SCRIPT.with(|s| s.borrow_mut().take()) else { return };
     if script.frames.iter().all(|(to, _)| *to == BOTH) {

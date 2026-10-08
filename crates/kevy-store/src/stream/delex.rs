@@ -10,6 +10,18 @@ use crate::StoreError;
 
 /// A pending reference a deletion dropped: the group that held it, and
 /// the entry.
+///
+/// ```
+/// use kevy_store::*;
+/// let mut s = Store::new();
+/// let id = StreamId::new(1, 0);
+/// s.xadd(b"s", XAddIdSpec::Explicit(id), vec![(b"f".to_vec(), b"v".to_vec())], MissingStream::Create, 0)?;
+/// s.xgroup_create(b"s", b"g", GroupCreateMode::AtId(StreamId::MIN), MissingStream::Refuse)?;
+/// s.xreadgroup(b"s", b"g", b"c", ReadGroupId::New, None, AckMode::Pending, 0)?;
+/// let dropped: Vec<DroppedRef> = s.xdelex(b"s", &[id], TrimRefs::DelRef, |_| {})?;
+/// assert_eq!(dropped, [(b"g".to_vec(), id)]);
+/// # Ok::<(), kevy_store::StoreError>(())
+/// ```
 pub type DroppedRef = (Vec<u8>, StreamId);
 
 impl StreamData {

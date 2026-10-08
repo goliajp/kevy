@@ -47,10 +47,35 @@ pub enum TrimRefs {
 #[non_exhaustive]
 pub struct Trimmed {
     /// How many entries went.
+    ///
+    /// ```
+    /// use kevy_store::{MissingStream, Store, StreamId, TrimMode, TrimRefs, TrimTo, XAddIdSpec};
+    /// let mut s = Store::new();
+    /// for ms in 1..=3 {
+    ///     let f = vec![(b"f".to_vec(), b"v".to_vec())];
+    ///     s.xadd(b"s", XAddIdSpec::Explicit(StreamId::new(ms, 0)), f, MissingStream::Create, 0)?;
+    /// }
+    /// let t = s.xtrim_refs(b"s", TrimTo::MinId(StreamId::new(3, 0)), TrimMode::Exact, TrimRefs::KeepRef)?;
+    /// assert_eq!(t.removed, 2);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub removed: u64,
     /// An `ACKED` approximate trim that its `LIMIT` stopped: the first ID
     /// of the node it stopped at. Every entry below it was looked at, none
     /// at or above it.
+    ///
+    /// ```
+    /// use kevy_store::{MissingStream, Store, StreamId, TrimMode, TrimRefs, TrimTo, XAddIdSpec};
+    /// let mut s = Store::new();
+    /// for ms in 1..=3 {
+    ///     let f = vec![(b"f".to_vec(), b"v".to_vec())];
+    ///     s.xadd(b"s", XAddIdSpec::Explicit(StreamId::new(ms, 0)), f, MissingStream::Create, 0)?;
+    /// }
+    /// // the three entries share one node, more than the limit allows
+    /// let t = s.xtrim_refs(b"s", TrimTo::MaxLen(0), TrimMode::Approximate { limit: 1 }, TrimRefs::Acked)?;
+    /// assert_eq!((t.removed, t.cut_at), (0, Some(StreamId::new(1, 0))));
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub cut_at: Option<StreamId>,
 }
 

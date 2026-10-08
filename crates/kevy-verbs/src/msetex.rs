@@ -4,6 +4,21 @@
 //! key — none. Recorded as the `MSET`, or per key a `SET` followed by the
 //! `PEXPIREAT` of the deadline it holds, forms every kevy release reads; a
 //! relative deadline is made absolute once, so every key gets the same.
+//!
+//! ```
+//! use kevy_verbs::{Effect, exec};
+//! let argv = |s: &str| kevy_resp::Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+//! let mut store = kevy_store::Store::new();
+//! let mut out = Vec::new();
+//! let effect = exec(&mut store, b"MSETEX", &argv("MSETEX 2 a 1 b 2 NX"), &mut out);
+//! // recorded as the MSET it amounts to
+//! assert_eq!(effect, Some(Effect::Record(["MSET", "a", "1", "b", "2"].map(|w| w.as_bytes().to_vec()).to_vec())));
+//! assert_eq!(out, b":1\r\n");
+//! // `a` exists now, so NX writes neither key
+//! out.clear();
+//! exec(&mut store, b"MSETEX", &argv("MSETEX 2 a 9 c 9 NX"), &mut out);
+//! assert_eq!((out.as_slice(), store.exists(&[&b"c"[..]])), (&b":0\r\n"[..], 0));
+//! ```
 
 use core::ops::Range;
 
@@ -24,10 +39,33 @@ use crate::set_options::{ExpireError, checked_expire_ms, now_ms};
 #[non_exhaustive]
 pub enum MsetTtl {
     /// None given: the keys lose their deadlines, as with `MSET`.
+    ///
+    /// ```
+    /// use kevy_verbs::msetex::{MsetTtl, write_msetex};
+    /// let mut store = kevy_store::Store::new();
+    /// let words = |f: &[&str]| f.iter().map(|w| w.as_bytes().to_vec()).collect::<Vec<_>>();
+    /// assert_eq!(write_msetex(&mut store, &[(b"a", b"1"), (b"b", b"2")], MsetTtl::Clear), [words(&["MSET", "a", "1", "b", "2"])]);
+    /// ```
     Clear,
     /// `KEEPTTL`: each key keeps the deadline it has.
+    ///
+    /// ```
+    /// use kevy_verbs::msetex::{MsetTtl, write_msetex};
+    /// let mut store = kevy_store::Store::new();
+    /// let words = |f: &[&str]| f.iter().map(|w| w.as_bytes().to_vec()).collect::<Vec<_>>();
+    /// write_msetex(&mut store, &[(b"k", b"v")], MsetTtl::At(99_999_999_999_999));
+    /// let frames = write_msetex(&mut store, &[(b"k", b"w")], MsetTtl::Keep);
+    /// assert_eq!(frames, [words(&["SET", "k", "w"]), words(&["PEXPIREAT", "k", "99999999999999"])]);
+    /// ```
     Keep,
     /// One unix-ms deadline for every key; one already past removes them.
+    ///
+    /// ```
+    /// use kevy_verbs::msetex::{MsetTtl, write_msetex};
+    /// let mut store = kevy_store::Store::new();
+    /// write_msetex(&mut store, &[(b"k", b"v")], MsetTtl::At(1));
+    /// assert_eq!(store.exists(&[&b"k"[..]]), 0);
+    /// ```
     At(u64),
 }
 
@@ -40,10 +78,32 @@ pub enum MsetTtl {
 #[non_exhaustive]
 pub enum MsetCond {
     /// Whatever the keys hold.
+    ///
+    /// ```
+    /// use kevy_verbs::msetex::{MsetCond, msetex_allowed};
+    /// let mut store = kevy_store::Store::new();
+    /// assert!(msetex_allowed(&mut store, &[&b"missing"[..]], MsetCond::Always));
+    /// ```
     Always,
     /// Only when none of the keys exists.
+    ///
+    /// ```
+    /// use kevy_verbs::msetex::{MsetCond, MsetTtl, msetex_allowed, write_msetex};
+    /// let mut store = kevy_store::Store::new();
+    /// write_msetex(&mut store, &[(b"a", b"1")], MsetTtl::Clear);
+    /// assert!(!msetex_allowed(&mut store, &[&b"a"[..], &b"b"[..]], MsetCond::Nx));
+    /// assert!(msetex_allowed(&mut store, &[&b"b"[..]], MsetCond::Nx));
+    /// ```
     Nx,
     /// Only when every key exists.
+    ///
+    /// ```
+    /// use kevy_verbs::msetex::{MsetCond, MsetTtl, msetex_allowed, write_msetex};
+    /// let mut store = kevy_store::Store::new();
+    /// write_msetex(&mut store, &[(b"a", b"1")], MsetTtl::Clear);
+    /// assert!(msetex_allowed(&mut store, &[&b"a"[..]], MsetCond::Xx));
+    /// assert!(!msetex_allowed(&mut store, &[&b"a"[..], &b"b"[..]], MsetCond::Xx));
+    /// ```
     Xx,
 }
 
@@ -58,10 +118,32 @@ pub enum MsetCond {
 #[non_exhaustive]
 pub struct MsetEx {
     /// Where the key-value pairs are in the arguments.
+    ///
+    /// ```
+    /// let parse = |s: &str| kevy_verbs::msetex::parse_msetex(&kevy_resp::Argv::from(s.split(' ').map(|w| w.as_bytes().to_vec()).collect::<Vec<_>>()));
+    /// assert_eq!(parse("MSETEX 2 a 1 b 2 XX")?.pairs, 2..6);
+    /// # Ok::<(), kevy_resp::CmdError>(())
+    /// ```
     pub pairs: Range<usize>,
     /// When the keys are written.
+    ///
+    /// ```
+    /// use kevy_verbs::msetex::MsetCond;
+    /// let parse = |s: &str| kevy_verbs::msetex::parse_msetex(&kevy_resp::Argv::from(s.split(' ').map(|w| w.as_bytes().to_vec()).collect::<Vec<_>>()));
+    /// assert_eq!(parse("MSETEX 1 a 1")?.cond, MsetCond::Always);
+    /// assert_eq!(parse("MSETEX 1 a 1 XX")?.cond, MsetCond::Xx);
+    /// # Ok::<(), kevy_resp::CmdError>(())
+    /// ```
     pub cond: MsetCond,
     /// What becomes of their deadlines.
+    ///
+    /// ```
+    /// use kevy_verbs::msetex::MsetTtl;
+    /// let parse = |s: &str| kevy_verbs::msetex::parse_msetex(&kevy_resp::Argv::from(s.split(' ').map(|w| w.as_bytes().to_vec()).collect::<Vec<_>>()));
+    /// assert_eq!(parse("MSETEX 1 a 1 KEEPTTL")?.ttl, MsetTtl::Keep);
+    /// assert_eq!(parse("MSETEX 1 a 1 EXAT 5")?.ttl, MsetTtl::At(5000));
+    /// # Ok::<(), kevy_resp::CmdError>(())
+    /// ```
     pub ttl: MsetTtl,
 }
 
@@ -200,6 +282,16 @@ pub fn write_msetex(
 }
 
 /// Whether `cond` lets the write happen, keys on one store.
+///
+/// ```
+/// use kevy_verbs::msetex::{MsetCond, msetex_allowed};
+/// let mut store = kevy_store::Store::new();
+/// store.set(b"a", b"1".to_vec(), None, kevy_store::SetCondition::Always);
+/// let keys: [&[u8]; 2] = [b"a", b"b"];
+/// assert!(!msetex_allowed(&mut store, &keys, MsetCond::Nx));
+/// assert!(!msetex_allowed(&mut store, &keys, MsetCond::Xx));
+/// assert!(msetex_allowed(&mut store, &keys, MsetCond::Always));
+/// ```
 pub fn msetex_allowed(store: &mut Store, keys: &[&[u8]], cond: MsetCond) -> bool {
     match cond {
         MsetCond::Always => true,

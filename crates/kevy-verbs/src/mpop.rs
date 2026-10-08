@@ -2,6 +2,18 @@
 //! holding something — `ZMPOP`, `LMPOP` and their blocking forms `BZMPOP`,
 //! `BLMPOP` — and the grammar they share. Every key named must live in the
 //! store passed in: spreading them across shards is the caller's job.
+//!
+//! ```
+//! use kevy_verbs::{Effect, exec};
+//! let argv = |s: &str| kevy_resp::Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+//! let mut store = kevy_store::Store::new();
+//! store.rpush(b"second", &[b"v"]).unwrap();
+//! let mut out = Vec::new();
+//! // the first key is empty, so the pop takes from the second
+//! let effect = exec(&mut store, b"LMPOP", &argv("LMPOP 2 first second LEFT"), &mut out);
+//! assert_eq!(out, b"*2\r\n$6\r\nsecond\r\n*1\r\n$1\r\nv\r\n");
+//! assert_eq!(effect, Some(Effect::Record(["LPOP", "second", "1"].map(|w| w.as_bytes().to_vec()).to_vec())));
+//! ```
 
 use kevy_resp::{ArgvView, CmdError, RespVersion, encode_array_len, encode_bulk, encode_error};
 use kevy_store::{ListEnd, Store, StoreError};
@@ -44,15 +56,51 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
 #[non_exhaustive]
 pub struct MPopArgs {
     /// How many keys follow the count.
+    ///
+    /// ```
+    /// use kevy_resp::Argv;
+    /// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+    /// let p = kevy_verbs::mpop::parse_lmpop(&argv("LMPOP 3 a b c LEFT"), 1)?;
+    /// assert_eq!(p.numkeys, 3);
+    /// # Ok::<(), kevy_resp::CmdError>(())
+    /// ```
     pub numkeys: usize,
     /// Which end to take from. A sorted set's left end is its lowest
     /// score, so `MIN` is [`ListEnd::Left`] and `MAX` [`ListEnd::Right`].
+    ///
+    /// ```
+    /// use kevy_resp::Argv;
+    /// use kevy_store::ListEnd;
+    /// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+    /// assert_eq!(kevy_verbs::mpop::parse_zmpop(&argv("ZMPOP 1 z MIN"), 1)?.end, ListEnd::Left);
+    /// assert_eq!(kevy_verbs::mpop::parse_zmpop(&argv("ZMPOP 1 z MAX"), 1)?.end, ListEnd::Right);
+    /// # Ok::<(), kevy_resp::CmdError>(())
+    /// ```
     pub end: ListEnd,
     /// How many to take from the key that has some (1 without `COUNT`).
+    ///
+    /// ```
+    /// use kevy_resp::Argv;
+    /// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+    /// assert_eq!(kevy_verbs::mpop::parse_lmpop(&argv("LMPOP 1 l RIGHT"), 1)?.count, 1);
+    /// assert_eq!(kevy_verbs::mpop::parse_lmpop(&argv("LMPOP 1 l RIGHT COUNT 4"), 1)?.count, 4);
+    /// # Ok::<(), kevy_resp::CmdError>(())
+    /// ```
     pub count: usize,
 }
 
 /// `[B]ZMPOP`'s tail, with the key count at argument `at`.
+///
+/// ```
+/// use kevy_resp::Argv;
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// // BZMPOP has its timeout first, so the key count is argument 2
+/// let p = kevy_verbs::mpop::parse_zmpop(&argv("BZMPOP 0 1 z MAX"), 2)?;
+/// assert_eq!((p.numkeys, p.count), (1, 1));
+/// let e = kevy_verbs::mpop::parse_zmpop(&argv("ZMPOP 0 z MIN"), 1).unwrap_err();
+/// assert_eq!(e.as_wire(), "ERR numkeys should be greater than 0");
+/// # Ok::<(), kevy_resp::CmdError>(())
+/// ```
 ///
 /// # Errors
 ///
@@ -65,6 +113,16 @@ pub fn parse_zmpop<A: ArgvView + ?Sized>(args: &A, at: usize) -> Result<MPopArgs
 }
 
 /// `[B]LMPOP`'s tail, with the key count at argument `at`.
+///
+/// ```
+/// use kevy_resp::Argv;
+/// use kevy_store::ListEnd;
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let p = kevy_verbs::mpop::parse_lmpop(&argv("LMPOP 2 a b RIGHT COUNT 2"), 1)?;
+/// assert_eq!((p.numkeys, p.end, p.count), (2, ListEnd::Right, 2));
+/// assert!(kevy_verbs::mpop::parse_lmpop(&argv("LMPOP 1 a MIN"), 1).is_err());
+/// # Ok::<(), kevy_resp::CmdError>(())
+/// ```
 ///
 /// # Errors
 ///
@@ -151,6 +209,18 @@ fn emit(out: &mut Vec<u8>, key: &[u8], taken: &Taken, p: MPopArgs, proto: RespVe
 }
 
 /// `ZMPOP numkeys key… MIN|MAX [COUNT n]`.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// use kevy_verbs::{Effect, cmd::zmpop};
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.zadd(b"b", &[(1.0, &b"m"[..])]).unwrap();
+/// let mut out = Vec::new();
+/// let effect = zmpop(&mut store, &argv("ZMPOP 2 a b MIN"), &mut out, RespVersion::V2);
+/// assert_eq!(out, b"*2\r\n$1\r\nb\r\n*1\r\n*2\r\n$1\r\nm\r\n$1\r\n1\r\n");
+/// assert_eq!(effect, Effect::Record(["ZREM", "b", "m"].map(|w| w.as_bytes().to_vec()).to_vec()));
+/// ```
 pub fn zmpop<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,
@@ -161,6 +231,21 @@ pub fn zmpop<A: ArgvView + ?Sized>(
 }
 
 /// `LMPOP numkeys key… LEFT|RIGHT [COUNT n]`.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// use kevy_verbs::{Effect, cmd::lmpop};
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.rpush(b"l", &[b"x", b"y", b"z"]).unwrap();
+/// let mut out = Vec::new();
+/// let effect = lmpop(&mut store, &argv("LMPOP 1 l RIGHT COUNT 2"), &mut out, RespVersion::V2);
+/// assert_eq!(out, b"*2\r\n$1\r\nl\r\n*2\r\n$1\r\nz\r\n$1\r\ny\r\n");
+/// assert_eq!(effect, Effect::Record(["RPOP", "l", "2"].map(|w| w.as_bytes().to_vec()).to_vec()));
+/// out.clear();
+/// lmpop(&mut store, &argv("LMPOP 1 none LEFT"), &mut out, RespVersion::V2);
+/// assert_eq!(out, b"*-1\r\n");
+/// ```
 pub fn lmpop<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,
@@ -171,6 +256,21 @@ pub fn lmpop<A: ArgvView + ?Sized>(
 }
 
 /// `BZMPOP timeout numkeys key… MIN|MAX [COUNT n]`.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// use kevy_verbs::{Effect, cmd::bzmpop};
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.zadd(b"z", &[(1.0, &b"a"[..]), (2.0, &b"b"[..])]).unwrap();
+/// let mut out = Vec::new();
+/// bzmpop(&mut store, &argv("BZMPOP 0 1 z MAX"), &mut out, RespVersion::V2);
+/// assert_eq!(out, b"*2\r\n$1\r\nz\r\n*1\r\n*2\r\n$1\r\nb\r\n$1\r\n2\r\n");
+/// // an empty key writes nothing, so the caller may block
+/// out.clear();
+/// assert_eq!(bzmpop(&mut store, &argv("BZMPOP 0 1 none MIN"), &mut out, RespVersion::V2), Effect::Unchanged);
+/// assert!(out.is_empty());
+/// ```
 pub fn bzmpop<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,
@@ -181,6 +281,17 @@ pub fn bzmpop<A: ArgvView + ?Sized>(
 }
 
 /// `BLMPOP timeout numkeys key… LEFT|RIGHT [COUNT n]`.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// use kevy_verbs::cmd::blmpop;
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.rpush(b"l", &[b"x", b"y"]).unwrap();
+/// let mut out = Vec::new();
+/// blmpop(&mut store, &argv("BLMPOP 0 1 l LEFT"), &mut out, RespVersion::V2);
+/// assert_eq!(out, b"*2\r\n$1\r\nl\r\n*1\r\n$1\r\nx\r\n");
+/// ```
 pub fn blmpop<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,

@@ -62,6 +62,17 @@ fn absent(out: &mut Vec<u8>, proto: RespVersion, array: bool) {
 }
 
 /// `ZPOPMIN key [count]`.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// use kevy_verbs::{Effect, cmd::zpopmin};
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.zadd(b"z", &[(1.0, &b"a"[..]), (2.0, &b"b"[..])]).unwrap();
+/// let mut out = Vec::new();
+/// assert_eq!(zpopmin(&mut store, &argv("ZPOPMIN z"), &mut out, RespVersion::V2), Effect::Write);
+/// assert_eq!(out, b"*2\r\n$1\r\na\r\n$1\r\n1\r\n");
+/// ```
 pub fn zpopmin<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,
@@ -72,6 +83,19 @@ pub fn zpopmin<A: ArgvView + ?Sized>(
 }
 
 /// `ZPOPMAX key [count]`.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// use kevy_verbs::{Effect, cmd::zpopmax};
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.zadd(b"z", &[(1.0, &b"a"[..]), (2.0, &b"b"[..])]).unwrap();
+/// let mut out = Vec::new();
+/// let effect = zpopmax(&mut store, &argv("ZPOPMAX z"), &mut out, RespVersion::V2);
+/// assert_eq!(out, b"*2\r\n$1\r\nb\r\n$1\r\n2\r\n");
+/// // recorded as the ZREM of what it took
+/// assert_eq!(effect, Effect::Record(["ZREM", "z", "b"].map(|w| w.as_bytes().to_vec()).to_vec()));
+/// ```
 pub fn zpopmax<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,
@@ -150,6 +174,22 @@ fn pop_into(
 /// `BZPOPMIN key [key …] timeout`. One key with members pops one and
 /// answers `[key, member, score]`; otherwise nothing is written and a
 /// caller that can block parks the connection, as with `BLPOP`.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// use kevy_verbs::{Effect, cmd::bzpopmin};
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.zadd(b"z", &[(1.0, &b"a"[..]), (2.0, &b"b"[..])]).unwrap();
+/// let mut out = Vec::new();
+/// let effect = bzpopmin(&mut store, &argv("BZPOPMIN z 0"), &mut out, RespVersion::V2);
+/// assert_eq!(out, b"*3\r\n$1\r\nz\r\n$1\r\na\r\n$1\r\n1\r\n");
+/// assert_eq!(effect, Effect::Record(["ZREM", "z", "a"].map(|w| w.as_bytes().to_vec()).to_vec()));
+/// // nothing to pop: nothing written, so the caller may block
+/// out.clear();
+/// assert_eq!(bzpopmin(&mut store, &argv("BZPOPMIN none 0"), &mut out, RespVersion::V2), Effect::Unchanged);
+/// assert!(out.is_empty());
+/// ```
 pub fn bzpopmin<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,
@@ -160,6 +200,17 @@ pub fn bzpopmin<A: ArgvView + ?Sized>(
 }
 
 /// `BZPOPMAX key [key …] timeout`: `BZPOPMIN` from the top.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// use kevy_verbs::cmd::bzpopmax;
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.zadd(b"z", &[(1.0, &b"a"[..]), (2.0, &b"b"[..])]).unwrap();
+/// let mut out = Vec::new();
+/// bzpopmax(&mut store, &argv("BZPOPMAX z 0"), &mut out, RespVersion::V2);
+/// assert_eq!(out, b"*3\r\n$1\r\nz\r\n$1\r\nb\r\n$1\r\n2\r\n");
+/// ```
 pub fn bzpopmax<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,
@@ -204,6 +255,20 @@ fn bzpop<A: ArgvView + ?Sized>(
 }
 
 /// `ZRANK key member [WITHSCORE]`.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// use kevy_verbs::{Effect, cmd::zrank};
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.zadd(b"z", &[(1.0, &b"a"[..]), (2.0, &b"b"[..])]).unwrap();
+/// let mut out = Vec::new();
+/// assert_eq!(zrank(&mut store, &argv("ZRANK z b"), &mut out, RespVersion::V2), Effect::Read);
+/// assert_eq!(out, b":1\r\n");
+/// out.clear();
+/// zrank(&mut store, &argv("ZRANK z nope"), &mut out, RespVersion::V2);
+/// assert_eq!(out, b"$-1\r\n");
+/// ```
 pub fn zrank<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,
@@ -214,6 +279,17 @@ pub fn zrank<A: ArgvView + ?Sized>(
 }
 
 /// `ZREVRANK key member [WITHSCORE]`.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// use kevy_verbs::cmd::zrevrank;
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.zadd(b"z", &[(1.0, &b"a"[..]), (2.0, &b"b"[..])]).unwrap();
+/// let mut out = Vec::new();
+/// zrevrank(&mut store, &argv("ZREVRANK z b WITHSCORE"), &mut out, RespVersion::V2);
+/// assert_eq!(out, b"*2\r\n:0\r\n$1\r\n2\r\n");
+/// ```
 pub fn zrevrank<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,
@@ -259,6 +335,17 @@ fn rank<A: ArgvView + ?Sized>(
 }
 
 /// `ZMSCORE key member [member …]`.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// use kevy_verbs::cmd::zmscore;
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.zadd(b"z", &[(1.0, &b"a"[..]), (2.0, &b"b"[..])]).unwrap();
+/// let mut out = Vec::new();
+/// zmscore(&mut store, &argv("ZMSCORE z b nope"), &mut out, RespVersion::V2);
+/// assert_eq!(out, b"*2\r\n$1\r\n2\r\n$-1\r\n");
+/// ```
 pub fn zmscore<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,
@@ -290,6 +377,18 @@ pub fn zmscore<A: ArgvView + ?Sized>(
 }
 
 /// `ZRANDMEMBER key [count [WITHSCORES]]`.
+///
+/// ```
+/// use kevy_resp::{Argv, RespVersion};
+/// use kevy_verbs::cmd::zrandmember;
+/// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+/// let mut store = kevy_store::Store::new();
+/// store.zadd(b"z", &[(1.0, &b"only"[..])]).unwrap();
+/// let mut out = Vec::new();
+/// zrandmember(&mut store, &argv("ZRANDMEMBER z -2"), &mut out, RespVersion::V2);
+/// // a negative count may repeat a member
+/// assert_eq!(out, b"*2\r\n$4\r\nonly\r\n$4\r\nonly\r\n");
+/// ```
 pub fn zrandmember<A: ArgvView + ?Sized>(
     store: &mut Store,
     args: &A,

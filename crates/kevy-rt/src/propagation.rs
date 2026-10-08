@@ -128,8 +128,24 @@ pub enum Propagate {
     /// ```
     Split {
         /// What the AOF records.
+        ///
+        /// ```
+        /// use kevy_rt::propagation::Propagate;
+        /// let set = vec![b"SET".to_vec(), b"k".to_vec(), b"v".to_vec()];
+        /// let split = Propagate::Split { aof: vec![set.clone()], replicas: vec![] };
+        /// let Propagate::Split { aof, .. } = split else { unreachable!() };
+        /// assert_eq!(aof, [set]);
+        /// ```
         aof: Vec<Vec<Vec<u8>>>,
         /// What the replicas get.
+        ///
+        /// ```
+        /// use kevy_rt::propagation::Propagate;
+        /// let del = vec![b"DEL".to_vec(), b"k".to_vec()];
+        /// let split = Propagate::Split { aof: vec![], replicas: vec![del.clone()] };
+        /// let Propagate::Split { replicas, .. } = split else { unreachable!() };
+        /// assert_eq!(replicas, [del]);
+        /// ```
         replicas: Vec<Vec<Vec<u8>>>,
     },
 }
@@ -195,8 +211,20 @@ pub(crate) fn set_notify_wanted(on: bool) {
 #[non_exhaustive]
 pub enum Notify {
     /// The write changed nothing: no event at all.
+    ///
+    /// ```
+    /// use kevy_rt::propagation::Notify;
+    /// assert_ne!(Notify::Suppress, Notify::Events(vec![]));
+    /// ```
     Suppress,
     /// These events, in order, each `(class, event name, key)`.
+    ///
+    /// ```
+    /// use kevy_rt::{NotifyKind, propagation::Notify};
+    /// let n = Notify::Events(vec![(NotifyKind::List, "rpop", b"q".to_vec())]);
+    /// let Notify::Events(events) = n else { unreachable!() };
+    /// assert_eq!(events[0].1, "rpop");
+    /// ```
     Events(Vec<(crate::NotifyKind, &'static str, Vec<u8>)>),
 }
 

@@ -366,6 +366,11 @@ pub enum Route {
     /// ```
     FirstHit {
         /// How many keys follow the count.
+        ///
+        /// ```
+        /// let kevy_rt::Route::FirstHit { numkeys } = (kevy_rt::Route::FirstHit { numkeys: 3 }) else { unreachable!() };
+        /// assert_eq!(numkeys, 3);
+        /// ```
         numkeys: usize,
     },
     /// A read naming `count` keys from argument `first` on, answered from
@@ -382,8 +387,18 @@ pub enum Route {
     /// ```
     ReadAcross {
         /// Where the keys start.
+        ///
+        /// ```
+        /// let kevy_rt::Route::ReadAcross { first, .. } = (kevy_rt::Route::ReadAcross { first: 2, count: 2 }) else { unreachable!() };
+        /// assert_eq!(first, 2);
+        /// ```
         first: usize,
         /// How many there are.
+        ///
+        /// ```
+        /// let kevy_rt::Route::ReadAcross { count, .. } = (kevy_rt::Route::ReadAcross { first: 1, count: 2 }) else { unreachable!() };
+        /// assert_eq!(count, 2);
+        /// ```
         count: usize,
     },
     /// `PUBSUB CHANNELS | NUMSUB | NUMPAT | SHARDCHANNELS | SHARDNUMSUB |
@@ -454,10 +469,28 @@ pub enum Route {
     /// ```
     StoreFromCopies {
         /// Where the keys read start.
+        ///
+        /// ```
+        /// let r = kevy_rt::Route::StoreFromCopies { first: 2, count: 1, dst: 1 };
+        /// let kevy_rt::Route::StoreFromCopies { first, .. } = r else { unreachable!() };
+        /// assert_eq!(first, 2);
+        /// ```
         first: usize,
         /// How many there are.
+        ///
+        /// ```
+        /// let r = kevy_rt::Route::StoreFromCopies { first: 2, count: 1, dst: 1 };
+        /// let kevy_rt::Route::StoreFromCopies { count, .. } = r else { unreachable!() };
+        /// assert_eq!(count, 1);
+        /// ```
         count: usize,
         /// The key written.
+        ///
+        /// ```
+        /// let r = kevy_rt::Route::StoreFromCopies { first: 2, count: 1, dst: 1 };
+        /// let kevy_rt::Route::StoreFromCopies { dst, .. } = r else { unreachable!() };
+        /// assert_eq!(dst, 1);
+        /// ```
         dst: usize,
     },
 }

@@ -313,8 +313,26 @@ impl Store {
 #[non_exhaustive]
 pub enum BitUnit {
     /// Offsets count bytes, as Redis's default.
+    ///
+    /// ```
+    /// use kevy_store::{BitUnit, SetCondition, Store};
+    /// let mut s = Store::new();
+    /// s.set(b"k", b"foobar".to_vec(), None, SetCondition::Always);
+    /// // byte 0 is `f`, 0b0110_0110
+    /// assert_eq!(s.bitcount_in(b"k", Some((0, 0, BitUnit::Byte))).unwrap(), 4);
+    /// assert_eq!(s.bitcount_in(b"k", Some((-1, -1, BitUnit::Byte))).unwrap(), 4, "`r` is 0b0111_0010");
+    /// ```
     Byte,
     /// Offsets count bits, MSB first.
+    ///
+    /// ```
+    /// use kevy_store::{BitUnit, SetCondition, Store};
+    /// let mut s = Store::new();
+    /// s.set(b"k", b"foobar".to_vec(), None, SetCondition::Always);
+    /// // `f` is 0b0110_0110: bit 0 is clear, bits 1 and 2 are set
+    /// assert_eq!(s.bitcount_in(b"k", Some((0, 0, BitUnit::Bit))).unwrap(), 0);
+    /// assert_eq!(s.bitcount_in(b"k", Some((1, 2, BitUnit::Bit))).unwrap(), 2);
+    /// ```
     Bit,
 }
 

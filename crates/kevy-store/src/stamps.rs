@@ -20,19 +20,73 @@ use crate::{Entry, SmallBytes, Store};
 
 /// The rows under a prefix against their write stamps (see
 /// [`Store::row_freshness`]).
+///
+/// ```
+/// let mut s = kevy_store::Store::new();
+/// s.set_stamped_prefixes(vec![b"t:".to_vec()]);
+/// s.set_stamp_clock(100);
+/// s.hset(b"t:1", &[(b"f", b"v")])?;
+/// let f = s.row_freshness(b"t:", 101_000);
+/// assert_eq!((f.rows, f.not_written_since, f.unstamped, f.oldest_secs), (1, 1, 0, 100));
+/// assert_eq!(s.row_freshness(b"none:", 0), kevy_store::RowFreshness::default());
+/// # Ok::<(), kevy_store::StoreError>(())
+/// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct RowFreshness {
     /// Live keys under the prefix.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.set_stamped_prefixes(vec![b"t:".to_vec()]);
+    /// s.set_stamp_clock(100);
+    /// s.hset(b"t:1", &[(b"f", b"v")])?;
+    /// s.hset(b"t:2", &[(b"f", b"v")])?;
+    /// s.hset(b"u:1", &[(b"f", b"v")])?;
+    /// assert_eq!(s.row_freshness(b"t:", 0).rows, 2);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub rows: u64,
     /// Of those, the ones last written before the second the moment asked
     /// about falls in (a stamp is a whole second).
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.set_stamped_prefixes(vec![b"t:".to_vec()]);
+    /// s.set_stamp_clock(100);
+    /// s.hset(b"t:1", &[(b"f", b"v")])?;
+    /// // written at second 100: not since any moment in second 101
+    /// assert_eq!(s.row_freshness(b"t:", 101_000).not_written_since, 1);
+    /// assert_eq!(s.row_freshness(b"t:", 100_999).not_written_since, 0, "the same second");
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub not_written_since: u64,
     /// Of those, the ones with no stamp: written before stamps were kept,
     /// or replayed from a log that carried no clock. Counted apart from
     /// old ones, since their age is not known.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.hset(b"t:old", &[(b"f", b"v")])?;
+    /// s.set_stamped_prefixes(vec![b"t:".to_vec()]);
+    /// let f = s.row_freshness(b"t:", 0);
+    /// assert_eq!((f.rows, f.unstamped), (1, 1));
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub unstamped: u64,
     /// The earliest stamp among them, in Unix seconds; 0 when none has one.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// s.set_stamped_prefixes(vec![b"t:".to_vec()]);
+    /// s.set_stamp_clock(100);
+    /// s.hset(b"t:1", &[(b"f", b"v")])?;
+    /// s.set_stamp_clock(300);
+    /// s.hset(b"t:2", &[(b"f", b"v")])?;
+    /// assert_eq!(s.row_freshness(b"t:", 0).oldest_secs, 100);
+    /// assert_eq!(s.row_freshness(b"none:", 0).oldest_secs, 0);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
     pub oldest_secs: u32,
 }
 

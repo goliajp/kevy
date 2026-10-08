@@ -6,6 +6,11 @@ use crate::ArgvView;
 /// The `wake_idx` of a verb whose fed key follows a `STORE` / `STOREDIST`
 /// option (`SORT`, `GEORADIUS`, `GEORADIUSBYMEMBER`) rather than sitting
 /// at a fixed index.
+///
+/// ```
+/// use kevy_resp::ops_table::WAKE_AT_STORE;
+/// assert_eq!(WAKE_AT_STORE, u8::MAX);
+/// ```
 pub const WAKE_AT_STORE: u8 = u8::MAX;
 
 /// The key `args` gave data to, by its verb's `wake_idx`.

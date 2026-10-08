@@ -122,10 +122,33 @@ impl ClientKillFilter {
 #[non_exhaustive]
 pub enum ClientListError {
     /// `TYPE` names no client type; the name as given.
+    ///
+    /// ```
+    /// use kevy_rt::{Argv, ClientListError, ClientListFilter};
+    /// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+    /// let e = ClientListFilter::parse(&argv("CLIENT LIST TYPE bogus")).unwrap_err();
+    /// assert_eq!(e, ClientListError::UnknownType(b"bogus".to_vec()));
+    /// ```
     UnknownType(Vec<u8>),
     /// An `ID` that is not an integer.
+    ///
+    /// ```
+    /// use kevy_rt::{Argv, ClientListError, ClientListFilter};
+    /// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+    /// let e = ClientListFilter::parse(&argv("CLIENT LIST ID 4 x")).unwrap_err();
+    /// assert_eq!(e, ClientListError::InvalidId);
+    /// assert_eq!(e.to_wire(), "ERR Invalid client ID");
+    /// ```
     InvalidId,
     /// Any other shape.
+    ///
+    /// ```
+    /// use kevy_rt::{Argv, ClientListError, ClientListFilter};
+    /// let argv = |s: &str| Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+    /// let e = ClientListFilter::parse(&argv("CLIENT LIST TYPE")).unwrap_err();
+    /// assert_eq!(e, ClientListError::Syntax);
+    /// assert_eq!(e.to_wire(), "ERR syntax error");
+    /// ```
     Syntax,
 }
 

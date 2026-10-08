@@ -228,15 +228,40 @@ pub enum StoreError {
     /// file or row segment failed to read, or what came back does not
     /// verify or decode. The value is not served, and the process goes
     /// on; the key's stub stays as it was.
+    ///
+    /// ```
+    /// # let dir = kevy_tmpdir::TmpDir::new("doc-cold-unreadable");
+    /// let mut s = kevy_store::Store::new();
+    /// s.enable_tiering(dir.path(), 1 << 20)?;
+    /// s.set(b"k", vec![b'x'; 4096], None, kevy_store::SetCondition::Always);
+    /// assert!(s.debug_force_demote(b"k"));
+    /// let empty_each = |f: std::fs::DirEntry| std::fs::File::options().write(true).open(f.path())?.set_len(0);
+    /// std::fs::read_dir(dir.path())?.try_for_each(|f| empty_each(f?))?; // the spill file loses its bytes
+    /// assert_eq!(s.get(b"k").map(|v| v.is_some()), Err(kevy_store::StoreError::ColdUnreadable));
+    /// assert_eq!(s.exists(&[&b"k"[..]]), 1, "the stub stays");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     ColdUnreadable,
 }
 
 /// The most items one random pick with repeats returns; see
 /// [`StoreError::TooManyPicks`].
+///
+/// ```
+/// let (mut s, max) = (kevy_store::Store::new(), kevy_store::RANDOM_REPEATS_MAX);
+/// s.sadd(b"s", &[b"a".as_slice()])?;
+/// assert_eq!(s.srandmember_with_repeats(b"s", max)?.len(), max);
+/// # Ok::<(), kevy_store::StoreError>(())
+/// ```
 pub const RANDOM_REPEATS_MAX: usize = 1 << 20;
 
 /// The most bytes a string may hold, as Redis's default
 /// `proto-max-bulk-len`; see [`StoreError::TooLarge`].
+///
+/// ```
+/// let last = kevy_store::STRING_MAX_BYTES as u64 - 1; // the last offset a string may hold
+/// assert_eq!(kevy_store::Store::new().setrange(b"k", last, b"xy"), Err(kevy_store::StoreError::TooLarge));
+/// ```
 pub const STRING_MAX_BYTES: usize = 512 * 1024 * 1024;
 
 impl StoreError {

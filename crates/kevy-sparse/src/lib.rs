@@ -76,9 +76,25 @@ pub use runs::Runs;
 use slots::{SHIFT, SLOTS};
 
 /// Slots per chunk: the unit [`SparseArray::chunks`] counts in.
+///
+/// ```
+/// use kevy_sparse::{CHUNK_SLOTS, SparseArray};
+/// let mut a = SparseArray::new();
+/// a.insert(CHUNK_SLOTS - 1, ());
+/// assert_eq!(a.chunks(), 1);
+/// a.insert(CHUNK_SLOTS, ());
+/// assert_eq!(a.chunks(), 2, "index CHUNK_SLOTS starts the next chunk");
+/// ```
 pub const CHUNK_SLOTS: u64 = SLOTS;
 
 /// A sparse array of `V` indexed by `0..u64::MAX`.
+///
+/// ```
+/// let mut a = kevy_sparse::SparseArray::new();
+/// a.insert(u64::MAX - 1, 1u8);
+/// assert_eq!(a.get(u64::MAX - 1), Some(&1));
+/// assert_eq!((a.count(), a.chunks()), (1, 1));
+/// ```
 pub struct SparseArray<V> {
     dir: Dir<V>,
     count: u64,
@@ -112,24 +128,56 @@ fn split(i: u64) -> (u64, u32) {
 
 impl<V> SparseArray<V> {
     /// An empty array; allocates nothing.
+    ///
+    /// ```
+    /// const EMPTY: kevy_sparse::SparseArray<u32> = kevy_sparse::SparseArray::new();
+    /// assert!(EMPTY.is_empty());
+    /// assert_eq!((EMPTY.len(), EMPTY.chunks()), (0, 0));
+    /// ```
     #[must_use]
     pub const fn new() -> Self {
         Self { dir: Dir::new(), count: 0, blocks: 0 }
     }
 
     /// How many indices hold a value.
+    ///
+    /// ```
+    /// let mut a = kevy_sparse::SparseArray::new();
+    /// a.insert(3, "x");
+    /// a.insert(3, "y");
+    /// a.insert(900, "z");
+    /// assert_eq!(a.count(), 2, "overwriting an index does not add one");
+    /// ```
     #[must_use]
     pub fn count(&self) -> u64 {
         self.count
     }
 
     /// Whether no index holds a value.
+    ///
+    /// ```
+    /// let mut a = kevy_sparse::SparseArray::new();
+    /// a.insert(42, ());
+    /// assert!(!a.is_empty());
+    /// a.remove(42);
+    /// assert!(a.is_empty());
+    /// ```
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.count == 0
     }
 
     /// The highest index holding a value, plus one; 0 when empty.
+    ///
+    /// ```
+    /// let mut a = kevy_sparse::SparseArray::new();
+    /// assert_eq!(a.len(), 0);
+    /// a.insert(9, ());
+    /// a.insert(2, ());
+    /// assert_eq!(a.len(), 10);
+    /// a.remove(9);
+    /// assert_eq!(a.len(), 3);
+    /// ```
     ///
     /// # Panics
     ///
@@ -144,6 +192,16 @@ impl<V> SparseArray<V> {
     }
 
     /// How many chunks exist: occupied chunks of [`CHUNK_SLOTS`] slots.
+    ///
+    /// ```
+    /// use kevy_sparse::{CHUNK_SLOTS, SparseArray};
+    /// let mut a = SparseArray::new();
+    /// for i in 0..CHUNK_SLOTS {
+    ///     a.insert(i, i);
+    /// }
+    /// a.insert(10 * CHUNK_SLOTS, 0);
+    /// assert_eq!(a.chunks(), 2);
+    /// ```
     #[must_use]
     pub fn chunks(&self) -> usize {
         self.dir.len()
@@ -170,6 +228,13 @@ impl<V> SparseArray<V> {
     }
 
     /// The value at `i`.
+    ///
+    /// ```
+    /// let mut a = kevy_sparse::SparseArray::new();
+    /// a.insert(7, "seven");
+    /// assert_eq!(a.get(7), Some(&"seven"));
+    /// assert_eq!(a.get(8), None);
+    /// ```
     #[must_use]
     pub fn get(&self, i: u64) -> Option<&V> {
         let (id, off) = split(i);
@@ -179,6 +244,16 @@ impl<V> SparseArray<V> {
 
     /// The values at `lo..=hi` in index order, `(index, value)`; reverse it
     /// for descending order. Empty when `lo > hi`.
+    ///
+    /// ```
+    /// let mut a = kevy_sparse::SparseArray::new();
+    /// for i in [1, 5, 9] {
+    ///     a.insert(i, i * 10);
+    /// }
+    /// let mid: Vec<_> = a.range(2, 9).collect();
+    /// assert_eq!(mid, [(5, &50), (9, &90)]);
+    /// assert_eq!(a.range(9, 1).count(), 0);
+    /// ```
     #[must_use]
     pub fn range(&self, lo: u64, hi: u64) -> Range<'_, V> {
         Range::new(&self.dir, lo, hi)
@@ -188,6 +263,16 @@ impl<V> SparseArray<V> {
     /// slice in index order, without their indices: a walk that needs only
     /// the values pays per chunk, not per value. Reverse it for the chunks
     /// in descending order. Empty when `lo > hi`.
+    ///
+    /// ```
+    /// use kevy_sparse::{CHUNK_SLOTS, SparseArray};
+    /// let mut a = SparseArray::new();
+    /// for i in [0, 1, CHUNK_SLOTS + 4] {
+    ///     a.insert(i, i);
+    /// }
+    /// let runs: Vec<&[u64]> = a.runs(0, u64::MAX - 1).collect();
+    /// assert_eq!(runs, [&[0, 1][..], &[CHUNK_SLOTS + 4][..]]);
+    /// ```
     #[must_use]
     pub fn runs(&self, lo: u64, hi: u64) -> Runs<'_, V> {
         Runs::new(&self.dir, lo, hi)
@@ -196,6 +281,13 @@ impl<V> SparseArray<V> {
 
 impl<V: Clone> SparseArray<V> {
     /// Set index `i` to `v`; the previous value, if any.
+    ///
+    /// ```
+    /// let mut a = kevy_sparse::SparseArray::new();
+    /// assert_eq!(a.insert(4, 'a'), None);
+    /// assert_eq!(a.insert(4, 'b'), Some('a'));
+    /// assert_eq!(a.get(4), Some(&'b'));
+    /// ```
     ///
     /// # Panics
     ///
@@ -222,6 +314,14 @@ impl<V: Clone> SparseArray<V> {
     }
 
     /// Clear index `i`; its value, if it held one.
+    ///
+    /// ```
+    /// let mut a = kevy_sparse::SparseArray::new();
+    /// a.insert(4, 'a');
+    /// assert_eq!(a.remove(4), Some('a'));
+    /// assert_eq!(a.remove(4), None);
+    /// assert_eq!(a.count(), 0);
+    /// ```
     pub fn remove(&mut self, i: u64) -> Option<V> {
         let (id, off) = split(i);
         let p = self.dir.find(id).ok()?;
@@ -238,6 +338,16 @@ impl<V: Clone> SparseArray<V> {
 
     /// Clear every index in `lo..=hi`; how many held a value. Nothing when
     /// `lo > hi`.
+    ///
+    /// ```
+    /// let mut a = kevy_sparse::SparseArray::new();
+    /// for i in 0..10 {
+    ///     a.insert(i * 100, i);
+    /// }
+    /// assert_eq!(a.remove_range(150, 450), 3);
+    /// assert_eq!(a.remove_range(5, 1), 0);
+    /// assert_eq!((a.count(), a.get(200)), (7, None));
+    /// ```
     pub fn remove_range(&mut self, lo: u64, hi: u64) -> u64 {
         if lo > hi {
             return 0;

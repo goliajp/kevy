@@ -3,15 +3,35 @@
 //! or `nan` in any case, taking the longest prefix that is one.
 
 /// What [`strtod`] read from the front of the input.
+///
+/// ```
+/// let s = kevy_num::strtod(b"2.5x");
+/// assert_eq!((s.value, s.len, s.out_of_range), (2.5, 3, false));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct Scanned {
     /// The value, correctly rounded; 0 when nothing was read.
+    ///
+    /// ```
+    /// assert_eq!(kevy_num::strtod(b"0.1").value, 0.1);
+    /// assert_eq!(kevy_num::strtod(b"abc").value, 0.0);
+    /// ```
     pub value: f64,
     /// Bytes read, the skipped white space included; 0 when nothing was.
+    ///
+    /// ```
+    /// assert_eq!(kevy_num::strtod(b"\t-12 ").len, 4);
+    /// assert_eq!(kevy_num::strtod(b"-").len, 0);
+    /// ```
     pub len: usize,
     /// The literal was finite but its value is not: it overflowed to an
     /// infinity, or a nonzero literal underflowed to zero.
+    ///
+    /// ```
+    /// assert!(kevy_num::strtod(b"1e-400").out_of_range);
+    /// assert!(!kevy_num::strtod(b"inf").out_of_range);
+    /// ```
     pub out_of_range: bool,
 }
 
