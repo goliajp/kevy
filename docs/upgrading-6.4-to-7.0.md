@@ -4,7 +4,7 @@ The short version: **a wire client needs no code change, and the data
 directory opens as it is.** Four things need a look before you swap the
 binary:
 
-- `used_memory` reads higher for the same data — about 1.5 times on a mix
+- `used_memory` reads higher for the same data — about 1.3 times on a mix
   of strings and hashes — because it now counts what the allocator holds.
   A `maxmemory` set close to what 6.4 reported starts evicting sooner
   ([§4](#4-used_memory-reads-higher-for-the-same-data)).
@@ -45,7 +45,7 @@ kevy-embedded = "7.0.0"
 | If you… | What changes | § |
 |---|---|---|
 | run the server, or talk to kevy over the wire | swap the binary; check `maxmemory` | 4 |
-| set `maxmemory`, or run a tiered server | `used_memory` reads about 1.5× higher for the same data; a tiered server also refuses growing writes while the process holds more than its budget | 4 |
+| set `maxmemory`, or run a tiered server | `used_memory` reads about 1.3× higher for the same data; a tiered server also refuses growing writes while the process holds more than its budget | 4 |
 | run replicas | either order works; a replica takes the primary's catalog once the primary runs 7.0, and its own index declarations are dropped | 2 |
 | send `BLPOP`, `BRPOP`, `RENAME`, `RENAMENX` or a catalog command to a replica | refused with `READONLY` | 3 |
 | may downgrade to 6.4 | stop 7.0 with `SHUTDOWN SAVE` (embedded: `save_snapshot`, then close); keep the catalog side files from before the upgrade | 1 |

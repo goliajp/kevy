@@ -22,6 +22,12 @@ impl Store {
     /// crash leaves each shard's share whole or absent; across shards there
     /// is no such guarantee (Redis Cluster's semantics). A key given twice
     /// takes its last value.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when the AOF append fails. Shards set
+    /// before the failure keep their pairs.
     pub fn mset(&self, pairs: &[(&[u8], &[u8])]) -> KevyResult<()> {
         ensure_writable(self)?;
         let n = self.shards.len();
@@ -50,14 +56,13 @@ impl Store {
     }
 
     /// `MGET key [key ...]` — return `Some(value)` per requested key
-    /// that's present, `None` per absent / wrong-type.
+    /// that's present, `None` per absent / wrong-type key: as Redis, a
+    /// key that does not hold a string reads as nil rather than failing
+    /// the call.
     ///
-    /// The wrong-type half of that sentence was prose only: the read
-    /// propagated the store's `WrongType` with `?`, so one list among
-    /// the keys turned the whole call into an error. Redis returns nil
-    /// for a key that does not hold a string and never errors here —
-    /// which is what the server's gather already did, and how the two
-    /// surfaces came to disagree in `differential_wire_vs_embedded`.
+    /// # Errors
+    ///
+    /// The same as [`Self::mget_with`].
     pub fn mget(&self, keys: &[&[u8]]) -> KevyResult<Vec<Option<Vec<u8>>>> {
         let mut out = Vec::with_capacity(keys.len());
         self.mget_with(keys.iter().copied(), |v| out.push(v.map(<[u8]>::to_vec)))?;
@@ -75,6 +80,12 @@ impl Store {
     /// s.mget_with([&b"a"[..], b"nope"], |v| seen.push(v.map(<[u8]>::len))).unwrap();
     /// assert_eq!(seen, [Some(1), None]);
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Store` when reading a key fails for a reason other
+    /// than its type, which only a cold-tier read can produce; a key of
+    /// another type reads as `None`, not an error.
     pub fn mget_with<'k>(
         &self,
         keys: impl IntoIterator<Item = &'k [u8]>,
@@ -111,8 +122,13 @@ impl Store {
     /// (single lock cycle on the owning shard). Returns the value;
     /// `None` when absent. AOF-logged as an absolute `PEXPIREAT` — a
     /// relative frame re-anchors on every replay, handing the key its
-    /// full TTL back at each restart (the incident class the absolute
-    /// form exists to prevent; this was its last relative holdout).
+    /// full TTL back at each restart.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, `KevyError::Store(WrongType)` when `key` holds another type,
+    /// and `KevyError::Io` when the AOF append fails.
     pub fn getex(&self, key: &[u8], ttl: Duration) -> KevyResult<Option<Vec<u8>>> {
         ensure_writable(self)?;
         let mut g = self.wshard(key);
@@ -129,6 +145,11 @@ impl Store {
     /// `SINTER key [key ...]` — set intersection. Reads each key's
     /// members, computes the intersection in BTreeSet order
     /// (sorted, no duplicates).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Store(WrongType)` when one of `keys` holds
+    /// something other than a set.
     pub fn sinter(&self, keys: &[&[u8]]) -> KevyResult<Vec<Vec<u8>>> {
         if keys.is_empty() {
             return Ok(Vec::new());
@@ -146,6 +167,11 @@ impl Store {
     }
 
     /// `SUNION key [key ...]` — set union over N sets.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Store(WrongType)` when one of `keys` holds
+    /// something other than a set.
     pub fn sunion(&self, keys: &[&[u8]]) -> KevyResult<Vec<Vec<u8>>> {
         let mut acc: BTreeSet<Vec<u8>> = BTreeSet::new();
         for k in keys {
@@ -158,6 +184,11 @@ impl Store {
 
     /// `SDIFF key [key ...]` — `keys[0]` minus the union of every
     /// subsequent set.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Store(WrongType)` when one of `keys` holds
+    /// something other than a set.
     pub fn sdiff(&self, keys: &[&[u8]]) -> KevyResult<Vec<Vec<u8>>> {
         if keys.is_empty() {
             return Ok(Vec::new());
@@ -175,6 +206,11 @@ impl Store {
     /// `EXPIREAT key unix_secs` — schedule expiry for the given
     /// absolute UNIX wall-clock time. Returns `true` when the key
     /// existed and the deadline was set; `false` when absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when the AOF append fails.
     pub fn expireat(&self, key: &[u8], unix_secs: u64) -> KevyResult<bool> {
         ensure_writable(self)?;
         let mut g = self.wshard(key);
@@ -189,6 +225,11 @@ impl Store {
 
     /// `PEXPIREAT key unix_ms` — same as `expireat` but in
     /// milliseconds.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when the AOF append fails.
     pub fn pexpireat(&self, key: &[u8], unix_ms: u64) -> KevyResult<bool> {
         ensure_writable(self)?;
         let mut g = self.wshard(key);
@@ -203,6 +244,10 @@ impl Store {
     /// `PEXPIRE key ms` — relative TTL in milliseconds. (`expire`
     /// takes `Duration`; this is the integer-ms variant matching
     /// the Redis wire command.)
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::expire`].
     pub fn pexpire(&self, key: &[u8], ms: u64) -> KevyResult<bool> {
         self.expire(key, Duration::from_millis(ms))
     }
@@ -212,6 +257,16 @@ impl Store {
     /// `HINCRBYFLOAT key field delta` — atomic float increment of a
     /// hash field. Returns the post-increment value. Errors on
     /// `NotFloat` when the field is present but not parseable.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, `KevyError::Store(WrongType)` when `key` holds another type,
+    /// and `KevyError::Io` when the AOF append fails;
+    /// `KevyError::Store(HashValueNotFloat)` when the field's value is not a
+    /// number, and `KevyError::Store(IncrNotFinite)` or
+    /// `KevyError::Store(ValueNotFinite)` when the sum or `delta` is
+    /// infinite.
     pub fn hincrbyfloat(&self, key: &[u8], field: &[u8], delta: f64) -> KevyResult<f64> {
         ensure_writable(self)?;
         let mut g = self.wshard(key);
@@ -237,6 +292,12 @@ impl Store {
     /// assert_eq!(s.linsert(b"l", InsertPosition::Before, b"c", b"b")?, 3);
     /// # Ok::<(), kevy_embedded::KevyError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, `KevyError::Store(WrongType)` when `key` holds another type,
+    /// and `KevyError::Io` when the AOF append fails.
     pub fn linsert(
         &self,
         key: &[u8],
@@ -257,13 +318,10 @@ impl Store {
         Ok(new_len)
     }
 
-    // ---- observability ----------------------------------------------
-
-    /// `Store::ping_us()` — return the round-trip duration of a
-    /// shard-0 read-lock acquire + release in **nanoseconds**, for
-    /// perfgate observability. Always returns immediately; the
-    /// duration reflects current shard-0 contention (= shorter when
-    /// idle, longer when many readers/writers compete).
+    /// The time, in nanoseconds, to take and release shard 0's write
+    /// lock: a probe of current contention (shorter when idle, longer
+    /// when many readers and writers compete). Returns as soon as the
+    /// lock is had.
     pub fn ping_ns(&self) -> u128 {
         let t = std::time::Instant::now();
         let _g = self.lock();

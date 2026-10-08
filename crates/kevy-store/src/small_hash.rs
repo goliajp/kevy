@@ -3,7 +3,7 @@
 //! Companion to [`crate::small_set::SmallSetData`].
 //! Mirrors valkey's `OBJ_ENCODING_LISTPACK` for hashes (`t_hash.c::
 //! hashTypeTryConversion`). For the `redis-benchmark -t hset` default
-//! shape (single field `field:__rand_int__` ~24 B + literal value
+//! shape (single field `field:__rand_int__`, 18 B, + literal value
 //! `__rand_int__`), the structural prerequisite is "one (field, value)
 //! tuple in one cache line" — same lever as small_set.
 //!
@@ -23,10 +23,10 @@
 //! Two length prefix bytes per tuple → field + value share the 20-byte
 //! payload budget after the two prefix bytes. A 6-byte `field` +
 //! 12-byte value fits with 2 bytes spare. The redis-benchmark default
-//! `field` literal is `field:__rand_int__` (= 20 bytes); already
-//! overflows the inline buffer with the prefix overhead. The win is
-//! the **single very short field-value pair** workload — small struct-
-//! field hashes like `{"name": "alice"}`, which valkey's listpack also
+//! `field` literal is `field:__rand_int__` (18 bytes), which with the
+//! two prefix bytes and the 12-byte value overflows the inline buffer.
+//! The encoding pays off on hashes of a few very short field-value
+//! pairs, such as `{"name": "alice"}`, which valkey's listpack also
 //! catches.
 //!
 //! ## Upgrade trigger
@@ -331,11 +331,6 @@ mod tests {
 
     #[test]
     fn update_value_no_room() {
-        let mut s = SmallHashData::new();
-        // Fill near full.
-        s.try_set(b"a", b"x");
-        s.try_set(b"bbbbbbbb", b"yyyyyyyyyy"); // 8+10 = 18, +2 prefix = 20 + already 3 = 23 used? Let me reset.
-        // Reset more deterministically:
         let mut s = SmallHashData::new();
         s.try_set(b"abc", b"defghijk"); // 2+3+8=13
         s.try_set(b"x", b"yzwuv"); // 2+1+5=8, total 21

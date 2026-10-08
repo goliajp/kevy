@@ -1,7 +1,6 @@
 //! The optional clause tail every `IDX.QUERY` shape shares — `LIMIT`,
-//! `CURSOR`, `FIELDS`, and the MATCH-only clauses. Split from
-//! `idx_query.rs` for the 500-LOC house rule (a `#[path]` child, so the
-//! dispatch keeps reaching it directly).
+//! `CURSOR`, `FIELDS`, and the MATCH-only clauses (a `#[path]` child of
+//! `idx_query.rs`, so the dispatch reaches it directly).
 
 /// One parsed clause tail. `highlight` is `None` unless the query asked
 /// for it; `Some(empty)` means every field.
@@ -19,8 +18,8 @@ pub(super) struct Tail {
     pub(super) scope: Vec<Vec<u8>>,
     /// `FILTER …`: non-scoring predicates over stored values, ANDed.
     /// Owned here because the borrowed form the store takes points at
-    /// them. Shared by MATCH and — since the capacity arc's G1 — the
-    /// scalar RANGE/EQ shapes, so the clause set is feature-independent.
+    /// them. Shared by MATCH and the scalar RANGE/EQ shapes, so the
+    /// clause set is feature-independent.
     pub(super) filters: Vec<FilterClause>,
     /// `SORT <field> ASC|DESC`: select by a stored value rather than by
     /// score.
@@ -32,7 +31,7 @@ pub(super) struct Tail {
 }
 
 /// One parsed `FILTER <field> RANGE <min> <max>` / `EQ <v>`.
-pub(super) struct FilterClause {
+pub(in crate::dispatch) struct FilterClause {
     pub(super) field: Vec<u8>,
     pub(super) shape: FilterShape,
 }
@@ -44,7 +43,7 @@ pub(super) enum FilterShape {
 
 impl FilterClause {
     /// The borrowed form [`crate::MatchOpts`] takes.
-    pub(super) fn as_value_filter(&self) -> crate::ValueFilter<'_> {
+    pub(in crate::dispatch) fn as_value_filter(&self) -> crate::ValueFilter<'_> {
         match &self.shape {
             FilterShape::Range(min, max) => {
                 crate::ValueFilter::Range { field: &self.field, min, max }
@@ -129,15 +128,24 @@ fn apply_distinct(argv: &[Vec<u8>], i: usize, t: &mut Tail) -> Option<usize> {
 }
 
 fn apply_filter(argv: &[Vec<u8>], i: usize, t: &mut Tail) -> Option<usize> {
+    let (clause, next) = parse_filter(argv, i)?;
+    t.filters.push(clause);
+    Some(next)
+}
+
+/// `FILTER <field> RANGE <min> <max>` or `FILTER <field> EQ <v>` at `i`
+/// (the `FILTER` keyword), and the index past it.
+pub(in crate::dispatch) fn parse_filter(
+    argv: &[Vec<u8>],
+    i: usize,
+) -> Option<(FilterClause, usize)> {
     let field = argv.get(i + 1)?.clone();
     let mode = argv.get(i + 2)?;
     if mode.eq_ignore_ascii_case(b"RANGE") {
         let shape = FilterShape::Range(argv.get(i + 3)?.clone(), argv.get(i + 4)?.clone());
-        t.filters.push(FilterClause { field, shape });
-        Some(i + 5)
+        Some((FilterClause { field, shape }, i + 5))
     } else if mode.eq_ignore_ascii_case(b"EQ") {
-        t.filters.push(FilterClause { field, shape: FilterShape::Eq(argv.get(i + 3)?.clone()) });
-        Some(i + 4)
+        Some((FilterClause { field, shape: FilterShape::Eq(argv.get(i + 3)?.clone()) }, i + 4))
     } else {
         None
     }

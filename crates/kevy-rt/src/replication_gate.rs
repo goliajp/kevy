@@ -7,10 +7,8 @@
 //! every applied frame to its own downstream replicas, double-counting
 //! the offset and creating infinite chains.
 //!
-//! Chain replication is explicitly out of scope,
-//! so the gate is defensive: it documents intent
-//! and prevents the misconfig — primary + REPLICAOF together — from
-//! silently corrupting the downstream offset stream.
+//! The gate keeps a primary + REPLICAOF configuration from corrupting
+//! the downstream offset stream: applied frames are never re-emitted.
 //!
 //! Usage:
 //!
@@ -120,6 +118,21 @@ impl ReplicatedApplyGuard {
         let prev = APPLYING_REPLICATED.with(Cell::get);
         APPLYING_REPLICATED.with(|c| c.set(true));
         Self { prev }
+    }
+
+    /// Whether this thread is inside a replicated-apply scope: the write
+    /// came from upstream, and the role gates that refuse clients must
+    /// let it through.
+    ///
+    /// ```
+    /// use kevy_rt::ReplicatedApplyGuard;
+    /// assert!(!ReplicatedApplyGuard::active());
+    /// let _applying = ReplicatedApplyGuard::enter();
+    /// assert!(ReplicatedApplyGuard::active());
+    /// ```
+    #[must_use]
+    pub fn active() -> bool {
+        is_applying_replicated()
     }
 }
 

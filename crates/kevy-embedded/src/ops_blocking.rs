@@ -1,6 +1,6 @@
-//! Embedded blocking pops (`blpop` / `brpop` / `bzpopmin`).
+//! Embedded blocking pops (`blpop` / `brpop` / `bzpopmin` / `bzpopmax`).
 //!
-//! Design (the park-wait note, per ROADMAP):
+//! Design:
 //! - One process-wide [`Blocker`] per store: a wake **generation**
 //!   under a mutex + condvar, plus an atomic waiter count.
 //! - **Writers** (every `commit_write`) check `waiters` with a single
@@ -99,6 +99,14 @@ impl Store {
     /// `BLPOP` — block until one of `keys` has a head element (checked
     /// in argument order each round) or `timeout` passes (`None` =
     /// wait forever). Returns `(key, value)`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when a key in `keys` holds
+    /// something other than a list; also `KevyError::Closed` after
+    /// `Store::shutdown`, `KevyError::ReadOnly` on a replica, and
+    /// `KevyError::Io` when the AOF append of the pop fails. A timeout
+    /// is `Ok(None)`, not an error.
     pub fn blpop(
         &self,
         keys: &[&[u8]],
@@ -110,6 +118,14 @@ impl Store {
     }
 
     /// `BRPOP` — tail-end counterpart of [`Self::blpop`].
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when a key in `keys` holds
+    /// something other than a list; also `KevyError::Closed` after
+    /// `Store::shutdown`, `KevyError::ReadOnly` on a replica, and
+    /// `KevyError::Io` when the AOF append of the pop fails. A timeout
+    /// is `Ok(None)`, not an error.
     pub fn brpop(
         &self,
         keys: &[&[u8]],
@@ -122,6 +138,14 @@ impl Store {
 
     /// `BZPOPMIN` — block until one of `keys` has a zset member;
     /// returns `(key, member, score)`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when a key in `keys` holds
+    /// something other than a sorted set; also `KevyError::Closed` after
+    /// `Store::shutdown`, `KevyError::ReadOnly` on a replica, and
+    /// `KevyError::Io` when the AOF append of the pop fails. A timeout
+    /// is `Ok(None)`, not an error.
     pub fn bzpopmin(
         &self,
         keys: &[&[u8]],
@@ -129,6 +153,35 @@ impl Store {
     ) -> KevyResult<Option<ZPopHit>> {
         self.block_on(keys, timeout, |s, k| {
             Ok(s.zpopmin(k, 1)?.into_iter().next().map(|(m, sc)| (k.to_vec(), m, sc)))
+        })
+    }
+
+    /// `BZPOPMAX` — highest-score counterpart of [`Self::bzpopmin`].
+    ///
+    /// ```
+    /// use kevy_embedded::{Config, Store};
+    /// use std::time::Duration;
+    /// let s = Store::open(Config::default())?;
+    /// s.zadd(b"z", &[(1.0, b"lo"), (2.0, b"hi")])?;
+    /// let hit = s.bzpopmax(&[b"z"], Some(Duration::from_secs(1)))?;
+    /// assert_eq!(hit, Some((b"z".to_vec(), b"hi".to_vec(), 2.0)));
+    /// # Ok::<(), kevy_embedded::KevyError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails with `StoreError::WrongType` when a key in `keys` holds
+    /// something other than a sorted set; also `KevyError::Closed` after
+    /// `Store::shutdown`, `KevyError::ReadOnly` on a replica, and
+    /// `KevyError::Io` when the AOF append of the pop fails. A timeout
+    /// is `Ok(None)`, not an error.
+    pub fn bzpopmax(
+        &self,
+        keys: &[&[u8]],
+        timeout: Option<Duration>,
+    ) -> KevyResult<Option<ZPopHit>> {
+        self.block_on(keys, timeout, |s, k| {
+            Ok(s.zpopmax(k, 1)?.into_iter().next().map(|(m, sc)| (k.to_vec(), m, sc)))
         })
     }
 

@@ -1354,3 +1354,45 @@ fn running_stats_never_drift_from_the_walking_reference() {
     let end = st.stats();
     assert_eq!((end.docs, end.tokens, end.postings), (0, 0, 0));
 }
+
+/// The ordered dictionary answers for the live postings alone: after
+/// most documents are withdrawn (which rebuilds it) and some re-indexed,
+/// expansions equal a scan of the postings' terms.
+#[test]
+fn expansions_track_the_postings_through_withdrawals() {
+    let mut s = TextSegment::new();
+    let word = |i: u32| format!("w{}x{}", i % 97, i);
+    for i in 0..600u32 {
+        s.apply(format!("d{i}").as_bytes(), Some(word(i).as_bytes()));
+    }
+    for i in (0..600u32).filter(|i| i % 5 != 0) {
+        s.apply(format!("d{i}").as_bytes(), None);
+    }
+    for i in (0..600u32).step_by(9) {
+        s.apply(format!("d{i}").as_bytes(), Some(word(i).as_bytes()));
+    }
+    let mut live: Vec<&[u8]> = s.postings.keys().map(Vec::as_slice).collect();
+    live.sort_unstable();
+    for p in [&b"w1"[..], b"w4", b"w9x"] {
+        let want: Vec<&[u8]> = live.iter().copied().filter(|t| t.starts_with(p)).collect();
+        assert_eq!(s.expand_prefix(p).iter().collect::<Vec<_>>(), want);
+    }
+    for q in [&b"w1x100"[..], b"w3x30", b"w0x0"] {
+        let want: Vec<&[u8]> =
+            live.iter().copied().filter(|t| crate::edit::edit_within(q, t, 2).is_some()).collect();
+        assert_eq!(s.expand_typo(q, 2).iter().collect::<Vec<_>>(), want);
+    }
+}
+
+/// A withdrawn term stays stored in the dictionary until a rebuild, and
+/// no expansion may name it meanwhile.
+#[test]
+fn a_withdrawn_term_is_not_expanded_before_a_rebuild() {
+    let mut s = TextSegment::new();
+    s.apply(b"a", Some(b"rusty"));
+    s.apply(b"b", Some(b"rustic"));
+    s.apply(b"a", None);
+    assert!(!s.dict.wants_rebuild());
+    assert_eq!(s.expand_prefix(b"rust").iter().collect::<Vec<_>>(), [&b"rustic"[..]]);
+    assert_eq!(s.expand_typo(b"rusti", 1).iter().collect::<Vec<_>>(), [&b"rustic"[..]]);
+}

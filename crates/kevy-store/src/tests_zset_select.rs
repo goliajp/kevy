@@ -86,7 +86,8 @@ fn check_one(s: &mut Store, sorted: &[Entry], one_score: bool, rng: &mut Rng) {
         }
     };
     let limit = if matches!(span, ZSpan::Rank(..)) { None } else { limit };
-    let r = s.zrange_select(b"z", span, rev, limit).expect("a zset");
+    let order = if rev { crate::ZOrder::Descending } else { crate::ZOrder::Ascending };
+    let r = s.zrange_select(b"z", span, order, limit).expect("a zset");
     assert_eq!(r.len(), want.len(), "{span:?} rev {rev} limit {limit:?}");
     let got: Vec<Entry> = r.map(|(m, sc)| (m.to_vec(), sc)).collect();
     assert_eq!(got, want, "{span:?} rev {rev} limit {limit:?}");

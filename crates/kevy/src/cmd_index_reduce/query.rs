@@ -161,24 +161,18 @@ pub(super) fn reduce_compose(argv: &[Vec<u8>], chunks: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// The k-way merge the doc comment above has always described.
+/// K-way merge of the per-shard chunks.
 ///
 /// Every shard walks its own tree in `(value, key)` order and stops at
 /// LIMIT, so each chunk arrives sorted and the merge only ever needs each
-/// chunk's head. Flattening all of them and sorting decoded N×LIMIT rows to
-/// keep LIMIT — 320 to keep 20 at the default shard count — and paid a heap
-/// allocation per key, per value and per hydrated field on every one of the
-/// 300 that lose.
-///
-/// This decodes a head per chunk and then one row per row emitted:
-/// LIMIT + N decodes instead of N×LIMIT. A row's key is borrowed from its
-/// chunk and its fields are left encoded, so a head that loses costs no
-/// allocation, and only the rows emitted decode their fields. The
-/// comparison is unchanged, and so is the result — `SORT` diverts to the
-/// claused reduce before here, so this path is always ascending.
+/// chunk's head: a head per chunk, then one decode per row emitted, LIMIT +
+/// N decodes in all. A row's key is borrowed from its chunk and its fields
+/// are left encoded, so a head that loses costs no allocation, and only the
+/// rows emitted decode their fields. `SORT` diverts to the claused reduce
+/// before here, so this path is always ascending.
 fn merge_chunks(chunks: &[Vec<u8>], limit: usize) -> Vec<Row<'_>> {
     // (remaining, read position) per chunk; a chunk whose header does not
-    // parse contributes nothing, exactly as the flattening version treated it.
+    // parse contributes nothing
     let mut cur: Vec<(u32, usize)> = Vec::with_capacity(chunks.len());
     for c in chunks {
         let mut pos = 1usize;
@@ -214,8 +208,7 @@ fn merge_chunks(chunks: &[Vec<u8>], limit: usize) -> Vec<Row<'_>> {
 }
 
 /// One decoded row from a chunk, advancing its cursor. `None` at the end or
-/// on a truncated frame — the flattening version also stopped at the first
-/// field it could not read.
+/// on a truncated frame.
 fn next_row<'a>(c: &'a [u8], state: &mut (u32, usize)) -> Option<Row<'a>> {
     let (left, pos) = state;
     if *left == 0 {
@@ -381,15 +374,9 @@ type ListSums = (bool, u64, u64, u64, u64, u64);
 /// exists for: `checked` is how many held entries were re-read against the
 /// keyspace, `drift` is how many disagreed. A write-hook-maintained index
 /// should always report `drift 0` — VERIFY is what makes that falsifiable.
-/// It used to report four counters and no drift at all, while the registry
-/// and the docs advertised it.
 pub(super) fn reduce_verify(chunks: &[Vec<u8>]) -> Vec<u8> {
-    // Byte 0 is the status, byte 1 the kind tag. The tag decides the
-    // vocabulary: these chunks used to be bare positional u64s, and the
-    // scalar audit's labels were glued onto every kind — a text index's
-    // postings printed as `coerce_failures`, an aggregate's group count
-    // as `duplicates`. In-process fan-out, one binary, so the shape
-    // could simply be corrected.
+    // byte 0 is the status, byte 1 the kind tag; the tag decides the
+    // vocabulary, so each kind's counters print under their own names
     let scalar: &[&[u8]] = &[
         b"entries",
         b"bytes",

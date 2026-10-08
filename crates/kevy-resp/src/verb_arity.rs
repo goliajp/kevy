@@ -2,16 +2,10 @@
 //! can read.
 //!
 //! `kevy::verb_meta` is the documentation registry: syntax, complexity,
-//! the Redis comparison, and arity. It lives in `kevy`, which is cement,
-//! so `kevy-embedded` — steel — may not depend on it, and until now the
-//! facade restated the arity numbers it needed as literals in its own
-//! entry checks. Two of them, `argv.len() < 4` for IDX.QUERY and
-//! IDX.COUNT, each beside a comment saying the server's arity is -4.
-//!
-//! That is a drift waiting to happen: the wire differential harness had
-//! already caught the two surfaces answering the same typo in two
-//! different sentences once. A literal next to a comment naming its
-//! source is the same shape, one step earlier.
+//! the Redis comparison, and arity. It lives in the server crate, which
+//! `kevy-embedded` may not depend on, so the arities the embedded facade
+//! checks come from this copy rather than from literals restated at each
+//! entry point.
 //!
 //! So the arity column lives here too, where both surfaces can read it,
 //! and `kevy`'s parity tests hold the two tables in exact bijection —
@@ -48,6 +42,24 @@
 /// ```
 pub const VERB_ARITY: &[(&str, i8)] = &[
     ("APPEND", 3),
+    ("ARCOUNT", 2),
+    ("ARDEL", -3),
+    ("ARDELRANGE", -4),
+    ("ARGET", 3),
+    ("ARGETRANGE", 4),
+    ("ARGREP", -6),
+    ("ARINFO", -2),
+    ("ARINSERT", -3),
+    ("ARLASTITEMS", -3),
+    ("ARLEN", 2),
+    ("ARMGET", -3),
+    ("ARMSET", -4),
+    ("ARNEXT", 2),
+    ("AROP", -5),
+    ("ARRING", -4),
+    ("ARSCAN", -4),
+    ("ARSEEK", 3),
+    ("ARSET", -4),
     ("BGREWRITEAOF", 1),
     ("BGSAVE", -1),
     ("BITCOUNT", -2),
@@ -56,6 +68,7 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("BITOP", -4),
     ("BITPOS", -3),
     ("BLMOVE", 6),
+    ("BLMOVEM", -6),
     ("BLMPOP", -5),
     ("BLPOP", -3),
     ("BRPOP", -3),
@@ -73,11 +86,14 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("DECR", 2),
     ("DECRBY", 3),
     ("DEL", -2),
+    ("DELEX", -2),
     ("DIGEST", 2),
     ("DISCARD", 1),
     ("ECHO", 2),
     ("EVAL", -3),
     ("EVALSHA", -3),
+    ("EVALSHA_RO", -3),
+    ("EVAL_RO", -3),
     ("EXEC", 1),
     ("EXISTS", -2),
     ("EXPIRE", -3),
@@ -95,6 +111,8 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("GEOPOS", -2),
     ("GEORADIUS", -6),
     ("GEORADIUSBYMEMBER", -5),
+    ("GEORADIUSBYMEMBER_RO", -5),
+    ("GEORADIUS_RO", -6),
     ("GEOSEARCH", -7),
     ("GEOSEARCHSTORE", -8),
     ("GET", 2),
@@ -111,6 +129,8 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("HEXPIRETIME", -5),
     ("HGET", 3),
     ("HGETALL", 2),
+    ("HGETDEL", -5),
+    ("HGETEX", -5),
     ("HINCRBY", 4),
     ("HINCRBYFLOAT", 4),
     ("HKEYS", 2),
@@ -125,6 +145,7 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("HRANDFIELD", -2),
     ("HSCAN", -3),
     ("HSET", -4),
+    ("HSETEX", -6),
     ("HSETNX", 4),
     ("HSTRLEN", 3),
     ("HTTL", -5),
@@ -142,6 +163,7 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("INCR", 2),
     ("INCRBY", 3),
     ("INCRBYFLOAT", 3),
+    ("INCREX", -2),
     ("INFO", -1),
     ("KEYS", 2),
     ("LCS", -3),
@@ -149,6 +171,7 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("LINSERT", 5),
     ("LLEN", 2),
     ("LMOVE", 5),
+    ("LMOVEM", -5),
     ("LMPOP", -4),
     ("LPOP", -2),
     ("LPOS", -3),
@@ -161,6 +184,7 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("MEMORY", -2),
     ("MGET", -2),
     ("MSET", -3),
+    ("MSETEX", -4),
     ("MSETNX", -3),
     ("MULTI", 1),
     ("PERSIST", 2),
@@ -198,6 +222,7 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("SCARD", 2),
     ("SCRIPT", -2),
     ("SDIFF", -2),
+    ("SDIFFCARD", -3),
     ("SDIFFSTORE", -3),
     ("SELECT", 2),
     ("SET", -3),
@@ -225,6 +250,7 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("SUBSCRIBE", -2),
     ("SUBSTR", 4),
     ("SUNION", -2),
+    ("SUNIONCARD", -3),
     ("SUNIONSTORE", -3),
     ("TABLE.DECLARE", -9),
     ("TABLE.DESCRIBE", 2),
@@ -240,6 +266,7 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("UNLINK", -2),
     ("UNSUBSCRIBE", -1),
     ("UNWATCH", 1),
+    ("VIEW.COUNT", -2),
     ("VIEW.CREATE", -8),
     ("VIEW.DESCRIBE", 2),
     ("VIEW.DROP", 2),
@@ -251,13 +278,16 @@ pub const VERB_ARITY: &[(&str, i8)] = &[
     ("WAIT", 3),
     ("WATCH", -2),
     ("XACK", -4),
+    ("XACKDEL", -6),
     ("XADD", -5),
     ("XAUTOCLAIM", -6),
     ("XCLAIM", -6),
     ("XDEL", -3),
+    ("XDELEX", -5),
     ("XGROUP", -2),
     ("XINFO", -2),
     ("XLEN", 2),
+    ("XNACK", -7),
     ("XPENDING", -3),
     ("XRANGE", -4),
     ("XREAD", -4),
@@ -319,9 +349,8 @@ pub fn arity_of(name: &str) -> Option<i8> {
 /// declared arity. `None` when the verb has no row, so a caller cannot
 /// read "no such verb" as "the count is fine".
 ///
-/// This is what a dispatch entry wants. It keeps the sign convention in
-/// one place instead of at every guard, which is how `< 4` came to be
-/// written out beside a comment explaining that -4 means four.
+/// This is what a dispatch entry wants. It keeps the sign convention
+/// (a negative arity is a minimum) in one place instead of at every guard.
 ///
 /// ```
 /// use kevy_resp::verb_arity::arity_ok;

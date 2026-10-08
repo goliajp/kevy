@@ -1,5 +1,4 @@
-//! Test-suite module declarations, split out of `store.rs` for the
-//! 500-LOC house rule. `#[path]` is relative to this file, which sits
+//! Test-suite module declarations. `#[path]` is relative to this file, which sits
 //! beside every suite it names, so the paths are unchanged.
 //!
 //! Suites reach shared helpers as `super::tests::tmp_dir` -- `super` is
@@ -39,6 +38,9 @@ mod tests_op_table;
 mod tests_p2;
 #[path = "store_tests_p3.rs"]
 mod tests_p3;
+#[cfg(feature = "persist")]
+#[path = "store_tests_pipeline_fsync.rs"]
+mod tests_pipeline_fsync;
 #[path = "store_tests_reconcile.rs"]
 mod tests_reconcile;
 #[path = "store_tests_replay_all.rs"]

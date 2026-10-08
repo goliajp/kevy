@@ -157,7 +157,11 @@ fn spop_count<A: ArgvView + ?Sized>(args: &A, remove: bool, out: &mut Vec<u8>) -
     }
     let raw = if args.len() == 3 {
         let Some(c) = arg_i64(&args[2]) else {
-            encode_error(out, ERR_NOT_INT);
+            // SPOP reads its count as a positive number, refusing in those words
+            encode_error(
+                out,
+                if remove { "ERR value is out of range, must be positive" } else { ERR_NOT_INT },
+            );
             return None;
         };
         c

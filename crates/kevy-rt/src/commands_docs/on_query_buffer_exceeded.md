@@ -1,18 +1,12 @@
 A connection was closed because its accumulated unparsed input
 crossed the query-buffer cap.
 
-The enforcement path printed a line and marked the conn closing,
-and there was nothing a test or an operator could ask about it —
-so an intermittent "the server did not close" could not be told
-from "the server decided and the close had not landed yet".
-Those are different defects. Redis exposes the same count as
+Redis exposes the same count as
 `client_query_buffer_limit_disconnections`.
 
-Called on the closing decision, not on the close completing.
-That is the whole point of the distinction: a decision that has
-not reached the client yet is a different thing from a cap that
-was never noticed, and only a counter taken here can tell them
-apart.
+Called on the closing decision, not on the close completing, so
+a count taken here tells "the server decided and the close has
+not landed yet" apart from "the cap was never noticed".
 
 The default does nothing, so an existing implementor gains the
 hook without changing:

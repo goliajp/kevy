@@ -53,12 +53,20 @@ pub struct SegBuilder {
     records: u64,
     min_key: Vec<u8>,
     last_key: Vec<u8>,
+    /// The directory holding the file, synced at `finish` so the file's
+    /// name survives a power loss along with its bytes.
+    dir: std::path::PathBuf,
 }
 
 impl SegBuilder {
     /// Start a segment at `path` (truncating any leftover — a partial
     /// build is garbage by contract; the manifest above this crate is
     /// what makes a segment real).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Io`] when the file at `path` cannot be created.
+    ///
     /// # Examples
     ///
     /// ```
@@ -75,6 +83,10 @@ impl SegBuilder {
     pub fn create(path: impl AsRef<Path>) -> Result<Self, SegError> {
         let path = path.as_ref();
         let f = File::create(path)?;
+        let dir = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+            _ => std::path::PathBuf::from("."),
+        };
         Ok(Self {
             w: BufWriter::with_capacity(1 << 20, f),
             page: Box::new([0u8; PAGE]),
@@ -85,12 +97,21 @@ impl SegBuilder {
             records: 0,
             min_key: Vec::new(),
             last_key: Vec::new(),
+            dir,
         })
     }
 
     /// Append one record. Keys strictly ascend; equal keys are refused
     /// (a segment is a map, not a multimap — the caller disambiguates
     /// with its own key suffix when it needs duplicates).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Invalid`] when `payload` is 4 GiB or longer or when
+    /// `key` is too large to fit a page in either cell form,
+    /// [`SegError::Unsorted`] when `key` is not strictly greater than the
+    /// previous key, and [`SegError::Io`] when writing a filled page fails.
+    ///
     /// # Examples
     ///
     /// ```
@@ -108,6 +129,9 @@ impl SegBuilder {
     /// # std::fs::remove_dir_all(&dir).ok();
     /// ```
     pub fn push(&mut self, key: &[u8], payload: &[u8]) -> Result<(), SegError> {
+        if u32::try_from(payload.len()).is_err() {
+            return Err(SegError::Invalid("record past the 4 GiB a length field holds"));
+        }
         if self.records > 0 && key <= self.last_key.as_slice() {
             return Err(SegError::Unsorted);
         }
@@ -128,7 +152,7 @@ impl SegBuilder {
         // long run of non-separator bytes becomes one token and then one
         // key, and `seg_key` concatenates two unbounded user strings.
         if inline + 2 > PAGE_BUDGET && layout::overflow_cell_len(key.len()) + 2 > PAGE_BUDGET {
-            return Err(SegError::Corrupt("key too large for a page"));
+            return Err(SegError::Invalid("key too large for a page"));
         }
         // A cell must fit a page together with its slot entry.
         if inline + 2 <= PAGE_BUDGET {
@@ -146,6 +170,13 @@ impl SegBuilder {
     }
 
     /// Seal: flush the open page, write the footer and trailer, fsync.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Invalid`] when no record was pushed, and
+    /// [`SegError::Io`] when writing the last page, the footer or the
+    /// trailer, or syncing the file or its directory, fails.
+    ///
     /// # Examples
     ///
     /// ```
@@ -163,7 +194,7 @@ impl SegBuilder {
     /// ```
     pub fn finish(mut self) -> Result<SegMeta, SegError> {
         if self.slots.is_empty() && self.records == 0 {
-            return Err(SegError::Corrupt("empty segment refused"));
+            return Err(SegError::Invalid("empty segment refused"));
         }
         self.seal_current_page()?;
         let footer = layout::encode_footer(
@@ -182,6 +213,7 @@ impl SegBuilder {
         self.w.write_all(&trailer)?;
         self.w.flush()?;
         self.w.get_ref().sync_all()?;
+        File::open(&self.dir)?.sync_all()?;
         Ok(SegMeta {
             records: self.records,
             data_pages: self.fences.len() as u32,

@@ -33,7 +33,7 @@ fn argv(parts: &[&[u8]]) -> Argv {
 /// Serialize the SCRIPT-cache-touching tests so they don't race —
 /// silent on light schedulers (local Mac dev) but reliably observed
 /// on a heavily-parallel CI runner.
-fn script_cache_gate() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn script_cache_gate() -> std::sync::MutexGuard<'static, ()> {
     static G: OnceLock<Mutex<()>> = OnceLock::new();
     G.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -79,6 +79,19 @@ fn eval_with_wrong_numkeys_returns_resp_error() {
     let mut store = Store::new();
     let reply = dispatch(&mut store, &argv(&[b"EVAL", b"return 1", b"5", b"only-one-key"]));
     assert!(reply.starts_with(b"-ERR "));
+}
+
+/// `numkeys` is read as Redis reads an integer, a negative refused in its
+/// own words.
+#[test]
+fn eval_numkeys_is_read_strictly() {
+    let mut store = Store::new();
+    let not_int = b"-ERR value is not an integer or out of range\r\n".to_vec();
+    for loose in [&b"01"[..], b"+0", b"-0", b"1 "] {
+        assert_eq!(dispatch(&mut store, &argv(&[b"EVAL", b"return 1", loose, b"k"])), not_int);
+    }
+    let negative = dispatch(&mut store, &argv(&[b"EVAL", b"return 1", b"-1"]));
+    assert_eq!(negative, b"-ERR Number of keys can't be negative\r\n");
 }
 
 #[test]
@@ -190,7 +203,7 @@ fn eval_ro_blocks_set() {
         &mut store,
         &argv(&[b"EVAL_RO", b"return redis.call('SET', KEYS[1], 'v')", b"1", b"k"]),
     );
-    assert!(reply.starts_with(b"-READONLY "));
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed from read-only scripts."));
 }
 
 #[test]
@@ -212,7 +225,7 @@ fn eval_ro_blocks_del() {
         &mut store,
         &argv(&[b"EVAL_RO", b"return redis.call('DEL', KEYS[1])", b"1", b"k"]),
     );
-    assert!(reply.starts_with(b"-READONLY "));
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed from read-only scripts."));
     // Key still present.
     assert_eq!(dispatch(&mut store, &argv(&[b"EXISTS", b"k"])), b":1\r\n");
 }
@@ -224,8 +237,8 @@ fn eval_ro_blocks_incrby_via_pcall_returns_err_table() {
         &mut store,
         &argv(&[b"EVAL_RO", b"return redis.pcall('INCRBY', KEYS[1], 5)", b"1", b"counter"]),
     );
-    // pcall catches the error → {err = "READONLY ..."} → -READONLY ...
-    assert!(reply.starts_with(b"-READONLY "));
+    // pcall catches the error → {err = "ERR Write ..."} → -ERR Write ...
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed from read-only scripts."));
 }
 
 #[test]
@@ -238,7 +251,7 @@ fn evalsha_ro_blocks_write_in_cached_script() {
     );
     let sha_hex = load_reply[5..45].to_vec();
     let ro = dispatch(&mut store, &argv(&[b"EVALSHA_RO", &sha_hex, b"1", b"k", b"v"]));
-    assert!(ro.starts_with(b"-READONLY "));
+    assert!(ro.starts_with(b"-ERR Write commands are not allowed from read-only scripts."));
     // Same SHA via writeable EVALSHA works.
     let rw = dispatch(&mut store, &argv(&[b"EVALSHA", &sha_hex, b"1", b"k", b"v"]));
     assert_eq!(rw, b"+OK\r\n");
@@ -251,7 +264,7 @@ fn eval_writeable_resumes_after_eval_ro() {
         &mut store,
         &argv(&[b"EVAL_RO", b"return redis.call('SET', KEYS[1], 'v')", b"1", b"k"]),
     );
-    assert!(r1.starts_with(b"-READONLY "));
+    assert!(r1.starts_with(b"-ERR Write commands are not allowed from read-only scripts."));
     // The next non-RO EVAL writes fine — the read_only flag was
     // cleared by the LuaHost::eval_ro RAII guard.
     let r2 = dispatch(

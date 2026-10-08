@@ -235,6 +235,16 @@ impl std::error::Error for StoreSearchError {
 /// );
 /// assert_eq!(hits.unwrap()[0].0, b"Palermo");
 /// ```
+///
+/// # Errors
+///
+/// Returns [`StoreSearchError::Refused`] for a verb other than the three
+/// that store and for arguments Redis refuses, [`StoreSearchError::NoFrom`]
+/// or [`StoreSearchError::NoShape`] for a `GEOSEARCHSTORE` missing its
+/// origin or its shape, [`StoreSearchError::BadCenter`] for a centre off
+/// the map, [`StoreSearchError::NoMember`] for a member the source key
+/// does not hold, and [`StoreSearchError::Store`] when the source key
+/// holds another type.
 pub fn store_search(
     store: &mut Store,
     argv: &[Vec<u8>],

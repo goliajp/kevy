@@ -5,8 +5,8 @@
 //!
 //! Resolution to bytes is pure math here ([`TierBudgetSpec::resolve_with`]);
 //! the OS probe itself lives in `kevy-sys::detected_memory_bound` (the
-//! sanctioned boundary) and its result is passed in, keeping this crate
-//! 0-dep. The budget is re-resolved on the shard tick (the CONFIG-SET
+//! sanctioned boundary) and its result is passed in, so this crate does
+//! no OS calls. The budget is re-resolved on the shard tick (the CONFIG-SET
 //! reapply precedent) so cgroup limit changes are honored live.
 
 use std::path::PathBuf;
@@ -17,7 +17,7 @@ use crate::parse::{Item, Value};
 use crate::schema::{Config, ConfigError};
 use crate::size::parse_size;
 
-/// The `auto` form's fraction of the detected bound (RFC §7: 0.70).
+/// The `auto` form's fraction of the detected bound (0.70).
 const AUTO_PCT: u64 = 70;
 
 /// One tiering budget, as configured (not yet resolved to bytes).
@@ -76,6 +76,11 @@ impl TierBudgetSpec {
     /// assert_eq!(TierBudgetSpec::parse("70%"), Ok(TierBudgetSpec::Percent(70)));
     /// assert!(TierBudgetSpec::parse("0%").is_err());
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ValueError`] when a percentage is not a number or not in
+    /// `1..=100`, and when a byte size is refused by [`parse_size`].
     pub fn parse(s: &str) -> Result<Self, ValueError> {
         let t = s.trim();
         if t.eq_ignore_ascii_case("auto") {
@@ -131,8 +136,8 @@ impl TierBudgetSpec {
     }
 }
 
-/// `[tiering]` section. No `budget` key = tiering OFF (today's paths
-/// byte-identical — the A1 gate's precondition).
+/// `[tiering]` section. No `budget` key = tiering off, and no tiering
+/// code path runs.
 ///
 /// ```
 /// use kevy_config::{Config, TierBudgetSpec};

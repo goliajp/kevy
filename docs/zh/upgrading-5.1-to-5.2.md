@@ -29,7 +29,7 @@
 
 在默认的 5.1 下，标准库现在提供的是 Lua 5.1 真正拥有的东西：
 
-| | 5.1（kevy 5.1） | 5.2（kevy 5.2） |
+| | kevy 5.1 服务器 | kevy 5.2 服务器 |
 |---|---|---|
 | `table.setn` | 没有 | **有** —— 抛 `'setn' is obsolete`，与上游一致 |
 | `table.unpack` | 有 | **没有** |
@@ -57,7 +57,7 @@
 
 上游 Lua ≤ 5.2 是操作数在前、类型在后；5.3 才翻成类型在前。kevy 此前对所有方言都发 5.3+ 的形状。在 5.1 与 5.2 下，消息现在与上游一致：
 
-| | 5.1（kevy 5.1） | 5.2（kevy 5.2） |
+| | kevy 5.1 服务器 | kevy 5.2 服务器 |
 |---|---|---|
 | 调用 nil 局部量 | `attempt to call a nil value (local 'f')` | `attempt to call local 'f' (a nil value)` |
 | 索引 nil 局部量 | `attempt to index a nil value (local 't')` | `attempt to index local 't' (a nil value)` |

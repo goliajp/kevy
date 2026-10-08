@@ -93,6 +93,14 @@ sees only writes. What a tool *can* do is catch the consequence:
 missing, before the cutover rather than after. Use the audit to avoid
 the surprise and the shadow run to prove you avoided it.
 
+A forgotten writer can also leave the row in place and simply stop
+updating it — a denormalised row that one path still maintains and
+another does not. The row exists, so `missing` is 0 and the shadow run
+compares equal on everything written before the cutover. Watch
+`TABLE.VERIFY name SINCE <cutover-ms>` after it: the count of rows not
+written since should fall as traffic touches them, and a share that
+never does is the writer to look for ([tables.md](tables.md)).
+
 ### 3. Backfill from the union of every source that can name an item
 
 Legacy indexes disagree with each other — that is the measured 89 %/

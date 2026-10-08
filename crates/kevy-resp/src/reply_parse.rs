@@ -21,8 +21,7 @@ use crate::request::{find_crlf, parse_int};
 /// Attributes (`|N\r\n…<reply>`) are transparently consumed and
 /// discarded — they decorate the *next* reply but the parser surfaces
 /// only the underlying reply, matching what every RESP3 client library
-/// does today. Exposing them is a future addition once a real consumer
-/// (e.g. CLIENT TRACE) ships.
+/// does today.
 ///
 /// ```
 /// use kevy_resp::{Reply, parse_reply};
@@ -35,8 +34,17 @@ use crate::request::{find_crlf, parse_int};
 /// assert_eq!(parse_reply(b"$5\r\nhel")?, None);
 /// # Ok::<(), kevy_resp::ProtocolError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`ProtocolError::Malformed`] when the front of `buf` can never
+/// become a valid reply: an unknown type byte, a length or count that is
+/// not a valid integer or is negative where that is not allowed, a bulk
+/// longer than the protocol limit or not ended by CRLF, an integer,
+/// double, boolean or null payload that does not parse, a verbatim string
+/// without its format prefix, or aggregates nested too deep.
 pub fn parse_reply(buf: &[u8]) -> Result<Option<(Reply, usize)>, ProtocolError> {
-    parse_with(buf, &mut DoubleText(None))
+    parse_with(buf, &mut DoubleText { texts: None, depth: 0 })
 }
 
 /// [`parse_reply`], also returning the wire text of every double in the
@@ -65,7 +73,7 @@ pub fn parse_reply(buf: &[u8]) -> Result<Option<(Reply, usize)>, ProtocolError> 
 /// [`ProtocolError`] when the bytes are not RESP, exactly as [`parse_reply`].
 pub fn parse_reply_keeping_double_text(buf: &[u8]) -> Result<Option<TextedReply>, ProtocolError> {
     let mut texts = Vec::new();
-    let parsed = parse_with(buf, &mut DoubleText(Some(&mut texts)))?;
+    let parsed = parse_with(buf, &mut DoubleText { texts: Some(&mut texts), depth: 0 })?;
     Ok(parsed.map(|(reply, used)| (reply, used, texts)))
 }
 
@@ -83,8 +91,28 @@ pub fn parse_reply_keeping_double_text(buf: &[u8]) -> Result<Option<TextedReply>
 /// ```
 pub type TextedReply = (Reply, usize, Vec<Vec<u8>>);
 
-/// Where double text goes when a caller asked for it; nowhere otherwise.
-struct DoubleText<'a>(Option<&'a mut Vec<Vec<u8>>>);
+/// How deep aggregates may nest. A reply is built by recursion, so a
+/// peer sending `*1\r\n` over and over would otherwise run the parser
+/// out of stack; no real reply comes near this.
+const MAX_DEPTH: u32 = 128;
+
+/// The walk's state: where double text goes when a caller asked for it
+/// (nowhere otherwise), and how many aggregates enclose this point.
+struct DoubleText<'a> {
+    texts: Option<&'a mut Vec<Vec<u8>>>,
+    depth: u32,
+}
+
+impl DoubleText<'_> {
+    /// Step into one more aggregate.
+    fn descend(&mut self) -> Result<(), ProtocolError> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(ProtocolError::Malformed("aggregates nested too deep"));
+        }
+        Ok(())
+    }
+}
 
 fn parse_with(
     buf: &[u8],
@@ -169,10 +197,10 @@ fn parse_array_reply(
     // `*999999999999\r\n` header would otherwise panic via `Vec::with_capacity`'s
     // capacity overflow. Each item costs ≥ 1 byte (a CRLF for Nil/Int/Simple),
     // so a real array of N items needs ≥ N bytes left. Push will grow the vec
-    // amortized if the genuine count is higher but bytes are present. Found by
-    // cargo-fuzz (crash-4c4ee6777903d009f93289eb428b3b371d027137).
+    // amortized if the genuine count is higher but bytes are present.
     let cap = (count as usize).min(buf.len().saturating_sub(pos));
     let mut items = Vec::with_capacity(cap);
+    dt.descend()?;
     for _ in 0..count {
         match parse_with(&buf[pos..], dt)? {
             None => return Ok(None),
@@ -182,6 +210,7 @@ fn parse_array_reply(
             }
         }
     }
+    dt.depth -= 1;
     let reply = if push { Reply::Push(items) } else { Reply::Array(items) };
     Ok(Some((reply, pos)))
 }
@@ -202,6 +231,7 @@ fn parse_map_reply(
     // Same fuzz-driven cap as parse_array_reply — each pair costs ≥ 2 bytes.
     let cap = (count as usize).min(buf.len().saturating_sub(pos) / 2);
     let mut pairs: Vec<(Reply, Reply)> = Vec::with_capacity(cap);
+    dt.descend()?;
     for _ in 0..count {
         let Some((k, used_k)) = parse_with(&buf[pos..], dt)? else {
             return Ok(None);
@@ -213,6 +243,7 @@ fn parse_map_reply(
         pos += used_v;
         pairs.push((k, v));
     }
+    dt.depth -= 1;
     Ok(Some((Reply::Map(pairs), pos)))
 }
 
@@ -231,6 +262,7 @@ fn parse_set_reply(
     let mut pos = hdr_end + 2;
     let cap = (count as usize).min(buf.len().saturating_sub(pos));
     let mut items = Vec::with_capacity(cap);
+    dt.descend()?;
     for _ in 0..count {
         match parse_with(&buf[pos..], dt)? {
             None => return Ok(None),
@@ -240,6 +272,7 @@ fn parse_set_reply(
             }
         }
     }
+    dt.depth -= 1;
     Ok(Some((Reply::Set(items), pos)))
 }
 
@@ -254,7 +287,7 @@ fn parse_double_reply(
     };
     let s = std::str::from_utf8(bytes).map_err(|_| ProtocolError::Malformed("bad double utf8"))?;
     let v: f64 = s.parse().map_err(|_| ProtocolError::Malformed("bad double"))?;
-    if let Some(texts) = dt.0.as_mut() {
+    if let Some(texts) = dt.texts.as_mut() {
         texts.push(bytes.to_vec());
     }
     Ok(Some((Reply::Double(v), used)))
@@ -299,7 +332,7 @@ fn parse_verbatim_reply(buf: &[u8]) -> Result<Option<(Reply, usize)>, ProtocolEr
     Ok(Some((Reply::Verbatim { fmt, data }, data_end + 2)))
 }
 
-/// `_\r\n` — RESP3 true null (5 bytes counting the `_` and CRLF).
+/// `_\r\n` — RESP3 true null (3 bytes counting the `_` and CRLF).
 fn parse_null_reply(buf: &[u8]) -> Result<Option<(Reply, usize)>, ProtocolError> {
     if buf.len() < 3 {
         return Ok(None);
@@ -353,14 +386,16 @@ fn parse_attributed_reply(
     dt: &mut DoubleText<'_>,
 ) -> Result<Option<(Reply, usize)>, ProtocolError> {
     // Re-use the map parser but throw away the result; then parse the
-    // actual reply that follows.
-    let Some((_attrs, used_attrs)) = parse_map_reply(buf, dt)? else {
+    // actual reply that follows. The dropped map's doubles are not the
+    // reply's, so their text is not kept.
+    let mut attrs = DoubleText { texts: None, depth: dt.depth };
+    let Some((_attrs, used_attrs)) = parse_map_reply(buf, &mut attrs)? else {
         return Ok(None);
     };
-    match parse_with(&buf[used_attrs..], dt)? {
-        None => Ok(None),
-        Some((r, used)) => Ok(Some((r, used_attrs + used))),
-    }
+    dt.descend()?;
+    let decorated = parse_with(&buf[used_attrs..], dt)?;
+    dt.depth -= 1;
+    Ok(decorated.map(|(r, used)| (r, used_attrs + used)))
 }
 
 #[cfg(test)]

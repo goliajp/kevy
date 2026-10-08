@@ -76,3 +76,28 @@ fn refusals_are_named() {
     let e = fold_select("SELECT split_part('a,b', ',', 0)", 0).unwrap_err();
     assert!(e.message.contains("field position"), "got: {}", e.message);
 }
+
+#[test]
+fn concatenation_binds_looser_than_addition() {
+    // PG: SELECT 1 || 2 + 3 is '15', and 2 * 3 || 4 is '64'
+    let f =
+        kevy_sql::fold_select("SELECT 1 || 2 + 3, 2 * 3 || 4, 1 + 1 || 'x' = '2x';", 0).unwrap();
+    assert_eq!(
+        f.columns,
+        [
+            kevy_sql::Scalar::Text("15".into()),
+            kevy_sql::Scalar::Text("64".into()),
+            kevy_sql::Scalar::Bool(true)
+        ]
+    );
+}
+
+#[test]
+fn a_logic_error_points_at_its_operator() {
+    for (sql, col) in
+        [("SELECT 1 OR TRUE;", 10), ("SELECT TRUE AND 'x';", 13), ("SELECT NOT 'x';", 8)]
+    {
+        let e = kevy_sql::fold_select(sql, 0).unwrap_err();
+        assert_eq!((e.line, e.col), (1, col), "{sql}: {}", e.message);
+    }
+}

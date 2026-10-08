@@ -1,12 +1,11 @@
-//! Temporary replication trace gate for the availgate failover-wedge
-//! instrumented-reproduction arc. All probes are compiled in but cost
-//! one cached boolean when the env var is absent.
+//! Replication trace gate: stderr lines that let a failover be followed
+//! across processes. All probes are compiled in but cost one cached
+//! boolean when the env var is absent.
 //!
 //! Enable with `KEVY_DEBUG_REPL_TRACE=1` (any non-empty value). The
-//! probe surface covers the two silent pump arms (fresh-cursor adopt,
-//! caught-up early return), the promotion bump moment (pre-bump feed
-//! position + attached cursor states), the replication handshake, and
-//! snapshot ship begin/end — the sequencing window the wedge lives in.
+//! probes cover the pump's caught-up early return, the promotion bump
+//! moment (pre-bump feed position + attached cursor states), the
+//! replication handshake, and snapshot ship begin/end.
 
 use std::sync::OnceLock;
 
@@ -22,9 +21,8 @@ pub fn repl_trace() -> bool {
     *GATE.get_or_init(|| std::env::var_os("KEVY_DEBUG_REPL_TRACE").is_some_and(|v| !v.is_empty()))
 }
 
-/// Emit one trace line stamped with the shared wall clock (epoch ms) —
-/// the availgate crime scene spans three processes on one host, and
-/// only a shared clock lets their probe lines interleave into a single
+/// Emit one trace line stamped with the shared wall clock (epoch ms), so
+/// lines from several processes on one host interleave into a single
 /// sequence. Callers gate on [`repl_trace`] first.
 ///
 /// ```

@@ -105,6 +105,9 @@ fn copy_one(c: &mut Cluster, link: &mut Conn, source: &Addr, key: &[u8]) -> bool
     let slot = kevy_hash::key_hash_slot(key);
     let Some(owner) = c.nodes.iter().position(|n| n.is_master() && n.rec.slots.contains(slot))
     else {
+        let text = [format!("[ERR] No master owns slot {slot}, the slot of key ").as_bytes(), key]
+            .concat();
+        log::line(c.cfg.color, Level::Err, &text);
         return false;
     };
     let (host, port) = (c.nodes[owner].rec.host.clone(), c.nodes[owner].rec.port.to_string());

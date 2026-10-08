@@ -145,6 +145,13 @@ impl IndexSpecBuilder {
     ///     .build();
     /// assert_eq!(two.err(), Some(kevy_index::SpecError::SeveralFieldsNotText));
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`SpecError`] naming the first inconsistency: no field,
+    /// several fields or positions on a kind other than text, stored values on
+    /// a kind that keeps none, a field or parameter that does not fit the
+    /// kind, or a composite declaration that breaks its rules.
     pub fn build(self) -> Result<IndexSpec, SpecError> {
         let s = self.spec;
         fields_guard(&s)?;

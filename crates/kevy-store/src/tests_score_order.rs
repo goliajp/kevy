@@ -1,19 +1,13 @@
 //! `Score`'s `Eq` must agree with its `Ord`.
-//!
-//! Split out of `value.rs` rather than left in it: that file reached 491 of
-//! the 500-line ceiling with these tests inside, and this crate already
-//! keeps its test modules in their own `tests_*.rs` files.
 
 use crate::value::Score;
 use core::cmp::Ordering;
 
 /// `Eq` and `Ord` must agree, which is what Rust requires of a key in an
 /// ordered container and what a derived `PartialEq` does not give here.
-/// `-0.0` is the case that matters: `ZADD z -0 m` is accepted, and a
-/// sorted set really does order `-0.0` before `0.0`.
-///
-/// `assert!` rather than `assert_eq!` because `Score` carries no `Debug`
-/// and a hot key type should not grow one to please a test.
+/// `-0.0` is the case that matters: ZADD folds it to `0.0`, but a `Score`
+/// built elsewhere can still hold it, and `total_cmp` orders it before
+/// `0.0`.
 #[test]
 fn eq_agrees_with_ord() {
     let interesting = [

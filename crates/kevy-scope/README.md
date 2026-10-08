@@ -10,11 +10,14 @@ one specific writer node. Writes for a prefix that land on the
 wrong node answer `-MISDIRECTED writer is <host:port>` so a
 cluster-aware client can follow.
 
+Scopes are declared in the `[cluster]` section, one
+`prefix=writer|fallback` string per scope:
+
 ```toml
-[[cluster.scope]]
-prefix   = "app:billing:"
-writer   = "embed-billing-1"      # node-id of the writer
-fallback = "server-eu-west-1"     # optional: takes over if writer is DOWN
+[cluster]
+# writer and fallback are node ids; `|fallback` is optional, and the
+# fallback takes over when the writer is DOWN
+scopes = ["app:billing:=embed-billing-1|server-eu-west-1"]
 ```
 
 ## Migration

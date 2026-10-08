@@ -311,7 +311,7 @@ fn mmap_anon_aligned_2mb_linux(len: usize) -> Option<core::ptr::NonNull<u8>> {
     const MAP_PRIVATE: i32 = 0x2;
     const MAP_ANONYMOUS: i32 = 0x20;
     const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
-    let rounded = (len + HUGE_PAGE - 1) & !(HUGE_PAGE - 1);
+    let rounded = len.checked_add(HUGE_PAGE - 1)? & !(HUGE_PAGE - 1);
     // Over-allocate by one HP so we can trim down to a 2 MiB-aligned
     // start — mmap returns page-aligned (4 KiB), not HP-aligned.
     let total = rounded.checked_add(HUGE_PAGE)?;
@@ -411,7 +411,9 @@ pub unsafe fn munmap_2mb(ptr: core::ptr::NonNull<u8>, len: usize) {
     #[cfg(target_os = "linux")]
     {
         use core::ffi::c_void;
-        let rounded = (len + HUGE_PAGE - 1) & !(HUGE_PAGE - 1);
+        // a length that overflows the rounding was never mapped here
+        let Some(end) = len.checked_add(HUGE_PAGE - 1) else { return };
+        let rounded = end & !(HUGE_PAGE - 1);
         // SAFETY: caller guarantees ptr is a live mapping of `rounded`
         // bytes from this module.
         unsafe {

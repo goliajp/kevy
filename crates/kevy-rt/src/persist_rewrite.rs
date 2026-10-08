@@ -1,7 +1,6 @@
 //! The two-phase AOF rewrite's completion half on [`Shard`]: applying
 //! the worker's `Rewrite` / `TeeAppend` results and driving the tee
-//! handoff loop. Split from `persist_worker.rs` at the 500-LOC line —
-//! the Aof-side state transitions live in kevy-persist's
+//! handoff loop. The Aof-side state transitions live in kevy-persist's
 //! `aof_rewrite.rs`; this file owns the reactor-side protocol.
 
 // Best-effort removal, on paths where the file is being abandoned.
@@ -16,10 +15,9 @@ use crate::shard::Shard;
 /// A tee past this size defers the rewrite at once: 64× the swap
 /// bound cannot shrink to `SMALL_TEE` while ingest continues, and
 /// letting it keep growing is the damage itself — the tee's GB/s
-/// anonymous allocation is what pushed the box into direct reclaim
-/// (5-6.5M pages scanned vs 6-18k without a rewrite; the S5-E/F
-/// finding), stalling reactor faults on the LRU locks. Checked on the
-/// tick WHILE the tee grows and again at each handoff step.
+/// anonymous allocation pushes the host into direct reclaim, stalling
+/// reactor faults on the LRU locks. Checked on the tick while the tee
+/// grows and again at each handoff step.
 pub(crate) const TEE_DEFER_CAP: usize = 256 << 20;
 
 /// In-flight two-phase handoff: the worker has spilled the image to
@@ -80,12 +78,10 @@ impl<C: Commands> Shard<C> {
     /// the sizes shrink geometrically toward `SMALL_TEE`, and the
     /// reactor's synchronous cost is one ≤4 MiB append + rename.
     ///
-    /// When ingest outruns the disk the generations do NOT shrink; the
-    /// old policy force-swapped after 4 handoffs and the reactor paid a
-    /// bounded-LARGE synchronous append — median tailgate measured up
-    /// to a 6 s client-visible stall on the mixed cell
-    /// (the third-seat finding in bench/). Now a non-shrinking generation
-    /// (or the hard cap) ABORTS the rewrite instead and re-anchors the
+    /// When ingest outruns the disk the generations do not shrink, and a
+    /// forced swap would make the reactor pay a large synchronous append.
+    /// A non-shrinking generation (or the hard cap) aborts the rewrite
+    /// instead and re-anchors the
     /// auto-rewrite growth rule at the current size: under sustained
     /// overload the log grows and the server degrades; it does not
     /// stall. The live file has every write via the normal append path
@@ -287,8 +283,12 @@ impl<C: Commands> Shard<C> {
     /// there would be lost at the next boot.
     pub(crate) fn on_aof_reopened(&mut self) {
         #[cfg(target_os = "linux")]
-        self.uring_aof_mark_all_durable();
+        {
+            self.uring_aof_on_swap();
+            self.uring_aof_mark_all_durable();
+        }
         self.epoll_aof_on_swap_finalized();
+        self.aof_all_ok();
     }
 
     /// Best-effort teardown unlinks that failed — named for the log

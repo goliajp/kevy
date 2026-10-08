@@ -22,9 +22,7 @@ use crate::inline_ranges::InlineRanges;
 /// The range table is a `(u32, u32) × 4` inline + heap-spill
 /// `InlineRanges`. Commands with ≤4 args (PING/GET/SET/INCR/MGET ≤4 keys —
 /// the vast majority of the single-connection hot mix) pay zero
-/// `malloc`/`free` for the ranges. `perf c2c` profiling confirmed libc
-/// cfree on the per-request `Vec` allocation showed up in cross-thread
-/// contention; the inline tier removes that source.
+/// `malloc`/`free` for the ranges.
 ///
 /// ```
 /// use kevy_resp::{ArgvView, parse_command_borrowed};
@@ -87,9 +85,10 @@ impl<'a> ArgvBorrowed<'a> {
     }
 
     /// Iterate the arguments as byte slices into the original input.
-    // missing_panics_doc: the expect is bounded by the `0..len` loop range —
-    // unreachable, not a caller-facing panic condition.
-    #[allow(clippy::missing_panics_doc)]
+    ///
+    /// # Panics
+    ///
+    /// Never panics: every index the iterator asks for lies in `0..len`.
     pub fn iter(&self) -> impl Iterator<Item = &[u8]> {
         (0..self.len()).map(move |i| self.get(i).expect("in range"))
     }
@@ -97,9 +96,11 @@ impl<'a> ArgvBorrowed<'a> {
     /// Materialise an owned [`Argv`] — copies arg bytes into a fresh buffer.
     /// Used at any handoff juncture (cross-shard dispatch, MULTI queue, AOF
     /// logging) that needs to outlive the original input buffer.
-    // missing_panics_doc: both expects are bounded by `0..ranges.len()` —
-    // unreachable, not a caller-facing panic condition.
-    #[allow(clippy::missing_panics_doc)]
+    ///
+    /// # Panics
+    ///
+    /// Never panics: every range it reads is indexed within
+    /// `0..ranges.len()`.
     pub fn into_owned(self) -> Argv {
         let mut total: usize = 0;
         for i in 0..self.ranges.len() {

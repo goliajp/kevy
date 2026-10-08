@@ -26,6 +26,12 @@ const LOCK_NB: c_int = 4;
 /// # std::fs::remove_file(&path).ok();
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns `WouldBlock` when another open file description holds the lock,
+/// and the OS error from `flock(2)` otherwise, such as `EBADF` for a
+/// descriptor that is not open.
 pub fn flock_try_exclusive(fd: i32) -> io::Result<()> {
     // SAFETY: flock(2) on a fd the caller owns; no pointers cross.
     let rc = unsafe { ffi::flock(fd, LOCK_EX | LOCK_NB) };

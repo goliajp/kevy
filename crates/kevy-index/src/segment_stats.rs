@@ -31,13 +31,21 @@ pub struct SegmentStats {
     /// assert!(s.stats().approx_bytes >= 1000);
     /// ```
     pub approx_bytes: u64,
-    /// Rows excluded because the field failed coercion / was missing.
+    /// Writes that left their row out of the index (the field failed
+    /// coercion, was missing, or held another type than the segment's),
+    /// counted per write since the segment was built. It is a tally of
+    /// events, not the rows excluded now: a row written badly three times
+    /// counts three, and stays counted after it is fixed. The live count
+    /// is [`IndexVerify::coerce_failures`](crate::IndexVerify::coerce_failures),
+    /// recomputed by `TABLE.VERIFY`.
     ///
     /// ```
     /// # use kevy_index::{Segment, ValType, IndexValue};
     /// let mut s = Segment::new();
-    /// s.apply(b"a", None, IndexValue::coerce(ValType::I64, b"not a number"));
-    /// assert_eq!(s.stats().coerce_failures, 1);
+    /// for _ in 0..3 {
+    ///     s.apply(b"a", None, IndexValue::coerce(ValType::I64, b"not a number"));
+    /// }
+    /// assert_eq!(s.stats().coerce_failures, 3);
     /// ```
     pub coerce_failures: u64,
     /// Values currently held by more than one key (unique fence).

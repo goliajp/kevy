@@ -6,9 +6,8 @@ use std::net::TcpStream;
 /// Read one whole RESP request (an array of bulk strings) off `sock`,
 /// keeping any bytes past it in `pending` for the next call. `false` = the
 /// client closed, or went quiet past the socket's read timeout, first.
-///
-/// Mocks that instead waited for a hand-counted number of bytes waited out
-/// their read timeout whenever the count was off by one, and passed anyway.
+/// It parses the request, so a mock never depends on a hand-counted byte
+/// length.
 ///
 /// ```
 /// use std::io::Write;

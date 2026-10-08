@@ -72,8 +72,7 @@ pub(crate) struct ShardIndexes {
     /// `reserved_bytes` generation cache: set by every
     /// segment-mutating chokepoint (write applies, backfill batches,
     /// catalog refresh); an idle tick reads the cached sum instead of
-    /// walking every segment's stats — the walk behind the sum was
-    /// a consumer's measured 300-500× idle-CPU term (F16a).
+    /// walking every segment's stats.
     stats_dirty: bool,
     reserved_cache: u64,
     /// Some index is global, so writes may queue deltas for other shards.
@@ -142,16 +141,10 @@ pub(crate) fn on_tick(ctx: &Ctx<'_>, store: &mut Store) {
     tidy::run(st);
 }
 
-/// Σ approximate heap bytes of this shard's index segments, every
-/// kind (scalar / text / ann / agg) — the tier's `reserved_bytes`
-/// floor feed. Called per shard tick, gated on
-/// tiering being enabled; refreshes the shard list first so a
-/// just-declared index counts immediately.
 /// FLUSHALL/FLUSHDB emptied this shard's store: every segment resets
-/// to its declared-empty shape (found stale by an audit — the
-/// embedded face's `on_commit` reset on FLUSH; this face kept serving
-/// deleted keys out of IDX.QUERY). A mid-backfill index goes straight
-/// to Ready: the keys it had left to walk no longer exist.
+/// to its declared-empty shape, so IDX.QUERY serves no deleted keys. A
+/// mid-backfill index goes straight to Ready: the keys it had left to
+/// walk no longer exist.
 pub(crate) fn on_flush(ctx: &Ctx<'_>) {
     let mut st = ctx.shard.indexes.borrow_mut();
     refresh(ctx, &mut st);
@@ -176,6 +169,11 @@ fn reset_all(st: &mut ShardIndexes) {
     }
 }
 
+/// Σ approximate heap bytes of this shard's index segments, every
+/// kind (scalar / text / ann / agg) — the tier's `reserved_bytes`
+/// floor feed. Called per shard tick, gated on
+/// tiering being enabled; refreshes the shard list first so a
+/// just-declared index counts immediately.
 /// Served from the generation cache: an idle store recomputes
 /// nothing.
 pub(crate) fn reserved_bytes(ctx: &Ctx<'_>) -> u64 {
@@ -201,7 +199,7 @@ pub(crate) fn reserved_bytes(ctx: &Ctx<'_>) -> u64 {
 
 /// Query entry: run `f` against this shard's segment for `name`.
 /// `None` = index unknown here (a stale shard list is refreshed
-/// first) or still backfilling. Wired to IDX.QUERY fan-out in step 2b.
+/// first) or still backfilling.
 pub(crate) fn with_ready_segment<R>(
     ctx: &Ctx<'_>,
     name: &[u8],

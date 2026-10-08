@@ -273,6 +273,9 @@ pub enum TableEnsure {
 /// ```
 #[must_use]
 pub fn spec_diff(cur: &crate::TableSpec, new: &crate::TableSpec) -> String {
+    // what the human declared: the paths the engine added are not a
+    // difference
+    let cur = &cur.sans_auto();
     let part = if cur.prefix != new.prefix {
         "PREFIX"
     } else if cur.pk != new.pk {
@@ -283,6 +286,10 @@ pub fn spec_diff(cur: &crate::TableSpec, new: &crate::TableSpec) -> String {
         "INDEXES"
     } else if cur.orderpaths != new.orderpaths {
         "ORDERPATHS"
+    } else if cur.window != new.window {
+        "WINDOW"
+    } else if cur.autodeclare != new.autodeclare {
+        "AUTODECLARE"
     } else {
         "SPEC"
     };

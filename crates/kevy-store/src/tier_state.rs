@@ -5,13 +5,13 @@ use kevy_vlog::Vlog;
 use crate::{EvictionPolicy, SmallBytes};
 
 /// Per-shard tiering state — present only when tiering is enabled
-/// (`tier: Option<TierState>`; `None` = today's paths, the A1 gate's
-/// precondition).
+/// (`tier: Option<TierState>`; `None` leaves every path as it is without
+/// tiering).
 #[derive(Debug)]
 pub(crate) struct TierState {
     pub(crate) vlog: Vlog,
     pub(crate) budget: u64,
-    /// Demotion victim scoring (RFC §7: tiered-lru default).
+    /// Demotion victim scoring (tiered LRU by default).
     pub(crate) policy: EvictionPolicy,
     pub(crate) demotions_total: u64,
     /// Demote-sampler backoff: ticks left to skip before
@@ -41,17 +41,25 @@ pub(crate) struct TierState {
     /// backfill, digest, scope-move. One per cold ROW — the
     /// preads==rows (not rows×fields) proof counter.
     pub(crate) peek_preads_total: u64,
+    /// Record reads made with the store's lock released (or off the
+    /// shard thread) and staged for the read that used them.
+    pub(crate) staged_reads_total: u64,
     /// Batched cold-read submissions: one per
     /// [`Store::peek_hash_rows`] page with ≥1 cold row, weighted by
     /// the reader's kernel submission count — the one-batch-per-page
     /// proof counter.
     pub(crate) batch_submissions_total: u64,
+    /// Cold values a read could not read back (see
+    /// [`crate::StoreError::ColdUnreadable`]); counted from `&self` reads too.
+    pub(crate) cold_read_errors: core::sync::atomic::AtomicU64,
+    /// Compaction steps a failed vlog write or read stopped.
+    pub(crate) compact_errors_total: u64,
     pub(crate) cold_keys: u64,
     pub(crate) cold_bytes: u64,
     /// Largest value weight demotion may spill (bytes; 0 =
     /// unlimited). Bounds the pread-under-shard-lock hold time on
-    /// the embedded RwLock shape (RFC §7: embedded default 256 KiB,
-    /// server unlimited) — an over-cap value simply stays hot.
+    /// the embedded RwLock shape (embedded default 256 KiB, server
+    /// unlimited) — an over-cap value simply stays hot.
     pub(crate) max_spill: u64,
     /// Index/view memory floor (Σ segment `approx_bytes` on this
     /// shard), fed per shard tick by [`Store::set_tier_reserved`].

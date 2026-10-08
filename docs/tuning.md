@@ -42,7 +42,7 @@ If the client runs on the same machine, pin server and client to **disjoint** co
 
 | Platform | Default | Override |
 |----------|---------|----------|
-| Linux ≥ 5.19 | io_uring (auto-detected) | `KEVY_IO_URING=0` forces epoll; `KEVY_IO_URING=1` requires io_uring and exits loudly if `io_uring_setup` is blocked by seccomp |
+| Linux ≥ 5.19 | io_uring (auto-detected) | `KEVY_IO_URING=0` (or `off`, `no`, `false`) forces epoll; any other value, such as `1`, requires io_uring and exits loudly if `io_uring_setup` is blocked by seccomp |
 | macOS / *BSD | kqueue | not configurable |
 | Older Linux | epoll | n/a |
 
@@ -115,10 +115,10 @@ Only relevant when running a primary/replica topology ([docs/replication.md](htt
 | Plane | Port | Notes |
 |-------|------|-------|
 | client RESP | `port` (e.g. 6004) | what clients and `peers` client-ports refer to |
-| replication | `listen_port_base + shard_i`; default base = `port` + 10000 | `nshards` consecutive ports; replicas bind this range too (v3.15) |
+| replication | `listen_port_base + shard_i`; default base = `port` + 10000 | `nshards` consecutive ports; replicas bind this range too |
 | election | `elect_port_base`; default = `port` + 200 | one control-plane listener per node |
 
-Co-hosting several instances on one machine: keep client ports at least `nshards` apart, or the default replication ranges collide. `FAILOVER` and automatic retarget assume the `port + 10000` convention — leave `listen_port_base` at its default in failover-enabled deployments.
+Co-hosting several instances on one machine: keep client ports at least `nshards` apart, or the default replication ranges collide. `FAILOVER` reads the target's replication base from the target itself; automatic retarget after an election takes it from the fourth field of the peer's `peers` entry (`id@host:elect_port:client_port:repl_port_base`) and assumes `port` + 10000 when that field is absent — so a node with a non-default `listen_port_base` must carry the fourth field.
 
 **Consistency knobs.** Two `[replication]` keys trade availability for stronger guarantees (the full ladder is [docs/availability.md](https://github.com/goliajp/kevy/blob/develop/docs/availability.md)):
 
@@ -143,7 +143,7 @@ cat /proc/cmdline | grep mitigations
 
 is only acceptable on single-tenant boxes where no untrusted code runs (no Lua-from-the-wire, no third-party plugins, no multi-tenant containers). Do not apply to multi-tenant hosts, shared CI runners, or anything processing untrusted user code. The gain is in the +10–15% range on `-c 1`, smaller as the workload pipelines more.
 
-**Hugepages for the `.text` segment.** kevy can call `madvise(MADV_HUGEPAGE)` on its own code segment, which lets the kernel back the kevy binary's instructions with 2 MiB pages instead of 4 KiB. The win is a smaller iTLB footprint on the hot dispatch loop. This costs effectively nothing at runtime and is worth enabling on Linux hosts where `/sys/kernel/mm/transparent_hugepage/enabled` is `always` or `madvise`. The trade-off is purely the small one-time cost of the `madvise` call at startup; there is no security trade-off, unlike `mitigations=off`.
+**Transparent huge pages for large hash tables.** On Linux, kevy asks the kernel (`madvise(MADV_HUGEPAGE)`) to back each hash table big enough to hold a whole 2 MiB page with huge pages, which shrinks the TLB footprint of lookups in large keyspaces and collections. There is nothing to configure: it takes effect when `/sys/kernel/mm/transparent_hugepage/enabled` is `always` or `madvise`, and does nothing when it is `never`. kevy does not advise its own code segment.
 
 ## Profiling
 
@@ -172,7 +172,7 @@ For symbol-level attribution of `clear_bhb_loop` and other kernel-side cost, cap
 | `--threads N` (raise) | wasted CPU on idle busy-poll shards if N > workload parallelism | more concurrent client capacity |
 | `--threads N` (lower) | one shard's worth of cross-shard hop tax avoided | less wasted CPU on sparse-conn workloads |
 | `--accept-shards K` | listener concentration; fewer entry points if clients connect via raw `connect` | per-iter overhead amortizes across more conns on each accepting shard |
-| `KEVY_IO_URING=1` (force) | server refuses to start when seccomp blocks io_uring | no silent degradation to epoll on hardened hosts |
+| `KEVY_IO_URING=1` or any value but `0`/`off`/`no`/`false` (force) | server refuses to start when seccomp blocks io_uring | no silent degradation to epoll on hardened hosts |
 | `KEVY_IO_URING=0` (force epoll) | gives up io_uring's per-op saving | reproducible epoll baseline; works around kernel regressions |
 | `appendfsync always` | every write blocks on `fsync` | zero-data-loss durability |
 | `appendfsync no` | data loss window = page-cache flush interval | fastest write path |
@@ -183,7 +183,6 @@ For symbol-level attribution of `clear_bhb_loop` and other kernel-side cost, cap
 | `replica_max_staleness_ms` set | reads on a lagging replica fail (`-STALE`) until it catches up | bounded read staleness |
 | `min_replicas_to_write` set | write availability coupled to replica health (`-NOREPLICAS`) | no writing into the void |
 | `mitigations=off` | Spectre / Meltdown / MDS / etc. mitigations all off | reclaims the syscall-path tax |
-| `MADV_HUGEPAGE` on `.text` | none meaningful | smaller iTLB footprint on the dispatch loop |
 | `release-perf` build | larger binary (debug line tables) | `perf` resolves to symbols |
 
 ## FAQ
@@ -200,9 +199,9 @@ On Linux ≥ 5.19 with a workload that batches submissions, yes, materially. On 
 
 `everysec` for almost everyone. It bounds data loss to about one second plus one `fsync`, runs the `fsync` off the hot path, and has near-zero impact on tail latency. Use `always` only when your durability story actually requires zero data loss (and accept that NVMe `fsync` latency now bounds your tail latency). Use `no` only for pure caches where the AOF exists just for warm-restart speed.
 
-**When do I need `MADV_HUGEPAGE`?**
+**Does kevy use huge pages?**
 
-When `perf` shows iTLB misses on the hot dispatch loop, or when the host's `/sys/kernel/mm/transparent_hugepage/enabled` is set to `madvise` (in which case nothing else opts kevy in). It's a no-cost knob on Linux hosts where THP is enabled at all, so the default position is "leave it on." There is no equivalent on macOS / BSD.
+For large hash tables, on its own, when the host's `/sys/kernel/mm/transparent_hugepage/enabled` is `always` or `madvise` (see *Transparent huge pages for large hash tables* above). There is no switch, and no equivalent on macOS or BSD.
 
 **My `perf` report is full of raw addresses. What did I do wrong?**
 

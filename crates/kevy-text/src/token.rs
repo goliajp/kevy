@@ -1,11 +1,16 @@
 //! Script-aware, dictionary-free tokenization.
 //!
-//! - Latin/ASCII alphanumeric runs → lowercased word tokens (length
-//!   ≥ 2; single characters are noise).
-//! - CJK (unified ideographs, kana, hangul syllables) → adjacent
-//!   BIGRAMS; a lone CJK character emits a unigram so single-char
-//!   texts remain findable.
-//! - Tokens never cross a script boundary.
+//! - Runs of alphanumeric characters (`char::is_alphanumeric`, in any
+//!   script) → lowercased word tokens (length ≥ 2; single characters
+//!   are noise). A run does not split between scripts other than CJK:
+//!   `abcабв` is one token.
+//! - CJK (unified ideographs and extension A, hiragana, katakana,
+//!   hangul syllables) → adjacent BIGRAMS; a lone CJK character emits
+//!   a unigram so single-char texts remain findable. A run splits where
+//!   CJK meets non-CJK.
+//! - Ideographs outside those blocks (extension B onward, compatibility
+//!   ideographs) and halfwidth katakana are not treated as CJK: their
+//!   runs are whole word tokens, not bigrams.
 
 /// A text analysis: bytes in, index tokens out.
 ///
@@ -37,7 +42,9 @@
 /// assert_eq!(count(&Whitespace, b"a b  c"), 3);
 /// ```
 pub trait Tokenizer {
-    /// Produce tokens for `text` (UTF-8; invalid bytes are skipped).
+    /// Produce tokens for `text` (UTF-8; an invalid byte reads as U+FFFD,
+    /// which is not alphanumeric, so it breaks a word: `ab\xffcd` gives
+    /// `ab` and `cd`).
     ///
     /// ```
     /// use kevy_text::{KevyTokenizer, Tokenizer};
@@ -215,6 +222,19 @@ pub fn tokenize_spans(text: &[u8]) -> Vec<(Vec<u8>, usize, usize)> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_documented_word_breaks_hold() {
+        let toks = |b: &[u8]| {
+            tokenize(b).into_iter().map(|t| String::from_utf8(t).unwrap()).collect::<Vec<_>>()
+        };
+        assert_eq!(toks("abcабв".as_bytes()), ["abcабв"]);
+        assert_eq!(toks(b"ab\xffcd"), ["ab", "cd"]);
+        assert_eq!(toks("東京都".as_bytes()), ["東京", "京都"]);
+        // extension B is not bigrammed
+        assert_eq!(toks("\u{20000}\u{20001}\u{20002}".as_bytes()), ["\u{20000}\u{20001}\u{20002}"]);
+    }
+
     use super::*;
 
     fn toks(s: &str) -> Vec<String> {

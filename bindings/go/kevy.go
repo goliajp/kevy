@@ -135,7 +135,7 @@ func (d *DB) Shutdown() error {
 	case 0:
 		return nil
 	case -2:
-		return errors.New("kevy: shutdown flush failed (fsync/marker I/O error; store still usable — retry or exit)")
+		return errors.New("kevy: shutdown flush failed (fsync/marker I/O error); writes are refused, reads remain")
 	default:
 		return errors.New("kevy: kevy_shutdown misuse")
 	}

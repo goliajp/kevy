@@ -3,18 +3,23 @@
 //! that unit, packed as `Option<NonZeroU64>` so the niche keeps the field at
 //! 8 bytes (vs 16 for a bare `Option`).
 //!
+//! A deadline too far off for that unit — 2^63 ns, some 292 years, past the
+//! clock's start — is kept instead as its Unix milliseconds with the top bit
+//! set ([`UNIX_MS_TAG`]). Such a value is larger than any reading of the
+//! clock, so the expiry check, `deadline <= now`, never takes it as due and
+//! needs no second branch; only reading a deadline back decodes it.
+//!
 //! The clock *source* is cfg-gated:
 //!
-//! - **native** (everything except `wasm32-unknown-unknown`): the OS monotonic
-//!   clock via [`std::time::Instant`]. Byte-for-byte the original hot path —
-//!   zero added overhead.
-//! - **`wasm32-unknown-unknown`**: that target has no `Instant` (calling
-//!   `Instant::now()` traps `unreachable`), so the embedding host feeds time
-//!   into an `AtomicU64` via [`set_clock_ns`] and `now_ns` just reads it. Until
-//!   the host feeds a value the clock reads `0` (epoch) → keys look live and
-//!   never expire early, the safe direction.
-//!
-//! Split out of `lib.rs` to keep it under the 500-LOC house cap.
+//! - **native** (every target except `wasm32-unknown-unknown`, unless the
+//!   `external-clock` feature is on): the OS monotonic clock via
+//!   [`std::time::Instant`].
+//! - **host-fed** (`wasm32-unknown-unknown`, which has no `Instant` —
+//!   `Instant::now()` traps there — and any build with `external-clock`, for
+//!   no_std targets): the embedding host feeds time into an `AtomicU64` via
+//!   [`set_clock_ns`] and `now_ns` just reads it. Until the host feeds a value
+//!   the clock reads `0` (epoch) → keys look live and never expire early, the
+//!   safe direction.
 
 use core::num::NonZeroU64;
 use core::time::Duration;
@@ -27,19 +32,67 @@ pub(crate) fn pack_deadline(deadline_ns: u64) -> Option<NonZeroU64> {
     NonZeroU64::new(deadline_ns)
 }
 
-/// Absolute deadline `ttl` after `now` (both ns since epoch). Saturates
-/// rather than wrapping on an absurd TTL.
+/// Set on a deadline that holds Unix milliseconds in its other 63 bits.
+pub(crate) const UNIX_MS_TAG: u64 = 1 << 63;
+
+/// A deadline kept as Unix milliseconds; Redis allows no more than
+/// `i64::MAX`.
+fn tagged(unix_ms: u64) -> u64 {
+    UNIX_MS_TAG | unix_ms.min(UNIX_MS_TAG - 1)
+}
+
+/// The deadline `ttl` after `now` (ns since epoch): on the monotonic clock
+/// while it reaches that far, else as Unix milliseconds.
 #[inline]
 pub(crate) fn deadline_at(now_ns: u64, ttl: Duration) -> u64 {
-    now_ns.saturating_add(ttl.as_nanos().min(u128::from(u64::MAX)) as u64)
+    let at = u64::try_from(ttl.as_nanos()).ok().and_then(|t| now_ns.checked_add(t));
+    match at.filter(|&at| at < UNIX_MS_TAG) {
+        Some(at) => at,
+        None => {
+            let ms = u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX);
+            tagged(crate::now_unix_ms().saturating_add(ms))
+        }
+    }
+}
+
+/// The deadline at `unix_ms`, a moment after the wall clock's `wall_now_ns`,
+/// given the monotonic clock's `now_ns` at the same instant.
+#[inline]
+pub(crate) fn deadline_at_unix_ms(unix_ms: u64, now_ns: u64, wall_now_ns: u64) -> u64 {
+    let ahead = unix_ms.checked_mul(1_000_000).map(|at| at.saturating_sub(wall_now_ns));
+    match ahead.and_then(|a| now_ns.checked_add(a)).filter(|&at| at < UNIX_MS_TAG) {
+        Some(at) => at,
+        None => tagged(unix_ms),
+    }
 }
 
 /// Whole millis remaining from `now_ns` to a packed `deadline` (`0` once the
-/// deadline is reached). Replaces the old `Instant`-based
-/// `unpack().saturating_duration_since(now).as_millis()` with plain ns math.
+/// deadline is reached).
 #[inline]
 pub(crate) fn remaining_ms(deadline: NonZeroU64, now_ns: u64) -> u64 {
-    deadline.get().saturating_sub(now_ns) / 1_000_000
+    let at = deadline.get();
+    if at & UNIX_MS_TAG != 0 {
+        return (at & !UNIX_MS_TAG).saturating_sub(crate::now_unix_ms());
+    }
+    at.saturating_sub(now_ns) / 1_000_000
+}
+
+/// A packed `deadline` as Unix milliseconds, to the nearest — the value
+/// `PEXPIRETIME` reports, and the one a deadline is carried by when it
+/// moves (to another key, another shard, a file) — given the monotonic
+/// clock's `now_ns` and the wall clock's `wall_ns` at the same instant.
+/// Written back through [`deadline_at_unix_ms`], it reads the same again.
+#[inline]
+pub(crate) fn deadline_unix_ms(deadline: NonZeroU64, now_ns: u64, wall_ns: u64) -> u64 {
+    let at = deadline.get();
+    if at & UNIX_MS_TAG != 0 {
+        return at & !UNIX_MS_TAG;
+    }
+    let wall_at = match at.checked_sub(now_ns) {
+        Some(ahead) => wall_ns.saturating_add(ahead),
+        None => wall_ns.saturating_sub(now_ns - at),
+    };
+    wall_at.saturating_add(500_000) / 1_000_000
 }
 
 #[cfg(not(any(feature = "external-clock", all(target_arch = "wasm32", target_os = "unknown"))))]
@@ -47,8 +100,9 @@ mod source {
     use std::sync::OnceLock;
     use std::time::Instant;
 
-    /// Process-start anchor: `now_ns` measures ns since this instant. The
-    /// 584-year `u64`-ns range from process start is Y2538-proof.
+    /// Process-start anchor: `now_ns` measures ns since this instant.
+    /// Deadlines in this unit cover 2^63 ns (about 292 years) from it; the
+    /// top bit marks a Unix-ms deadline instead.
     fn epoch() -> Instant {
         static EPOCH: OnceLock<Instant> = OnceLock::new();
         *EPOCH.get_or_init(Instant::now)
@@ -150,7 +204,9 @@ mod source {
     /// epoch (e.g. `Date.now() * 1e6`). The host should call this with a
     /// non-decreasing value before TTL-sensitive operations and once per
     /// reaper tick. A regression would make deadlines compare wrong, so keep
-    /// it monotonic.
+    /// it monotonic. Keep it below 2^63 too: a deadline too far off for the
+    /// clock is stored with the top bit set, and a reading past 2^63 would
+    /// take every such deadline as due.
     #[inline]
     pub fn set_clock_ns(ns: u64) {
         MONO_NS.store(ns);

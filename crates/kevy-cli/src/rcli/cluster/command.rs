@@ -40,7 +40,8 @@ pub(crate) fn run(s: &mut Session) -> u8 {
         "import" => super::import::run(&s.opts, cfg, args),
         "call" | "set-timeout" | "backup" => node_command(s, cfg, sub.name, args),
         _ => {
-            eprint_bytes(&[b"kevy-cli: --cluster ", name, b" is not implemented yet\n"]);
+            // every name in the table has a handler above
+            eprint_bytes(&[b"kevy-cli: --cluster ", name, b" has no handler\n"]);
             1
         }
     }

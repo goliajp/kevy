@@ -1,5 +1,4 @@
-//! Tiering budget resolution and the per-tick tiering upkeep, split from
-//! `shard.rs` for the 500-LOC house rule.
+//! Tiering budget resolution and the per-tick tiering upkeep.
 
 use std::io;
 

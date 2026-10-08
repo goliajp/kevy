@@ -29,26 +29,38 @@ use kevy_store::{Store, StreamId};
 
 pub mod aof;
 pub mod args;
+mod array;
+mod array_num;
+mod array_query;
+mod array_re;
+mod array_read;
+mod array_resp3;
 mod bitfield;
 mod bitmap;
 pub mod cmd;
 mod collection_scan;
+mod delex;
 mod digest;
 #[cfg(feature = "streams-geo")]
 pub mod geo;
 mod hash;
+mod hash_ex;
 mod hash_ttl;
 mod hll;
+mod increx;
 mod keyspace;
 mod lcs;
 mod list;
 mod list_move;
+pub mod lmovem;
 pub mod mpop;
+pub mod msetex;
 pub mod multikey;
 mod multiread;
 mod record;
 mod record_group;
 mod record_read;
+mod record_stamps;
 pub mod reply;
 mod set;
 mod set_options;
@@ -141,6 +153,21 @@ pub enum Effect {
     /// assert_eq!(effect, Some(Effect::Record(srem)));
     /// ```
     Record(Vec<Vec<u8>>),
+    /// Record these frames, in order, instead of the argv: a command an
+    /// older reader of the log knows only as several, such as `HSETEX …
+    /// PXAT` as the `HSET` and the `HPEXPIREAT` it amounts to. A caller
+    /// that records takes them from [`aof::deferred_frames`].
+    ///
+    /// ```
+    /// use kevy_verbs::{Effect, exec};
+    /// let argv = |s: &str| kevy_resp::Argv::from(s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>());
+    /// let words = |s: &str| s.split(' ').map(|p| p.as_bytes().to_vec()).collect::<Vec<_>>();
+    /// let mut store = kevy_store::Store::new();
+    /// let set = argv("HSETEX h PXAT 70000000000000 FIELDS 1 f v");
+    /// let frames = vec![words("HSET h f v"), words("HPEXPIREAT h 70000000000000 FIELDS 1 f")];
+    /// assert_eq!(exec(&mut store, b"HSETEX", &set, &mut Vec::new()), Some(Effect::Records(frames)));
+    /// ```
+    Records(Vec<Vec<Vec<u8>>>),
     /// Record the argv with argument `.0` replaced by the ID `.1`: an `XADD`
     /// whose ID was generated (`*`, `ms-*`), recorded as the ID it gave so
     /// a replay's clock cannot pick another. Carries no frame: a caller
@@ -403,6 +430,15 @@ fn exec_collections<A: ArgvView + ?Sized>(
     if let Some(e) = keyspace::exec(verb, store, args, out) {
         return Some(e);
     }
+    if let Some(e) = array::exec(verb, store, args, out) {
+        return Some(e);
+    }
+    if let Some(e) = array_read::exec(verb, store, args, out) {
+        return Some(e);
+    }
+    if let Some(e) = array_query::exec(verb, store, args, out) {
+        return Some(e);
+    }
     #[cfg(feature = "streams-geo")]
     if let Some(e) = geo::exec(verb, store, args, out) {
         return Some(e);
@@ -421,6 +457,12 @@ fn changed(changed: bool) -> Effect {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_cold;
+#[cfg(test)]
+mod tests_counts;
+#[cfg(test)]
+mod tests_errors;
 
 const _: () = {
     const fn send_sync<T: Send + Sync>() {}

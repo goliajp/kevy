@@ -1,14 +1,10 @@
 The directory this runtime snapshots to and loads from — the one
 `Runtime::builder().with_data_dir()` set.
 
-A `Commands` implementation carries its own configuration, and
-nothing told it about this. A server built programmatically
-therefore answered `CONFIG GET dir` from that configuration
-while writing somewhere else entirely: one face reporting what
-the other face is not doing. `kevy::serve` builds both from one
-`Config` and never saw the gap, which is why it went unnoticed
-until a test used `CONFIG GET dir` to identify its own server
-and was handed `.`.
+A `Commands` implementation carries its own configuration; this
+hook tells it where the runtime actually writes, so an answer
+such as `CONFIG GET dir` can report the real directory on a
+server built programmatically.
 
 Called once per shard, on the shard's thread, beside
 [`Self::on_shard_start`]. Default: no-op, so an implementor that

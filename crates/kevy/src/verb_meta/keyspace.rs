@@ -11,17 +11,17 @@ use super::{VerbMeta, v};
 
 #[rustfmt::skip]
 pub(super) const ROWS: &[VerbMeta] = &[
-    // ---- scan ------------------------------------------------------
+    // scan
     v("KEYS",        "scan", 2,  R, "Return every key matching the glob pattern (cross-shard gather).", "1.0.0", "KEYS pattern",
       "O(N) keys in the whole keyspace — every shard walks its entire map, plus an O(P*K) glob match per key",
       "full"),
     v("RANDOMKEY",   "scan", 1,  R, "Return a random key from the keyspace.", "1.0.0", "RANDOMKEY",
-      "O(1) expected — each shard probes a random slot, and the origin folds the candidates through a reservoir weighted by shard key counts, so every key is equally likely",
+      "O(1) expected — each shard probes a random slot and takes the first occupied one after it, and the origin picks among the shards' candidates weighted by their key counts; within a shard a key that follows a long run of empty slots is likelier, as it is in Redis",
       "full"),
     v("SCAN",        "scan", -2, R, "Iterate the keyspace incrementally: each call walks ~COUNT buckets of one shard and returns the next cursor.", "4.0.0", "SCAN cursor [MATCH pattern] [COUNT count] [TYPE type]",
       "O(COUNT) buckets per call, amortised O(N) for a full sweep — reverse-binary cursor, rehash-tolerant (a key present for the whole sweep is returned at least once even across table growth)",
       "differs: cursors encode (shard, position), so a cursor is only valid on the server and shard count that issued it — the same per-node property Redis Cluster cursors have. MATCH and TYPE filter after collection; COUNT bounds the buckets visited, not the keys returned"),
-    // ---- generic ---------------------------------------------------
+    // generic
     v("DEL",         "generic", -2, W, "Delete one or more keys.", "1.0.0", "DEL key [key ...]",
       "O(N) keys, plus O(M) per key holding a collection of M elements (the drop walks the container)",
       "differs: the multi-key form is split by shard and summed with no barrier, so it is not atomic across shards; the single-key form is"),
@@ -88,7 +88,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("UNLINK",      "generic", -2, W, "Delete one or more keys (alias of DEL in kevy's shard model).", "1.0.0", "UNLINK key [key ...]",
       "O(N) keys, plus O(M) per collection-typed key — identical to DEL",
       "differs: UNLINK is an alias of DEL — the value is freed inline on the owning shard's reactor thread, not by a background thread, so it gives no latency benefit"),
-    // ---- string ----------------------------------------------------
+    // string
     v("APPEND",      "string", 3,  W, "Append bytes to a string value; returns the new length.", "1.0.0", "APPEND key value",
       "O(1) amortised while the value is <= 64 B; O(N) per call once it exceeds that (the Arc payload is copied out and re-boxed on every append), so building a large string by repeated APPEND is O(N^2)",
       "full"),
@@ -103,6 +103,9 @@ pub(super) const ROWS: &[VerbMeta] = &[
       "full"),
     v("DIGEST",      "string", 2,  R, "Return the XXH3 digest of a string value as 16 hex digits.", "7.6.0", "DIGEST key",
       "O(N) over the value's bytes",
+      "full"),
+    v("DELEX",       "string", -2, W, "Delete a key, or only a string whose value or digest matches.", "7.6.0", "DELEX key [IFEQ value | IFNE value | IFDEQ digest | IFDNE digest]",
+      "O(1) without a condition or with IFEQ / IFNE; O(N) over the value's bytes with a digest condition",
       "full"),
     v("GETBIT",      "string", 3,  R, "Return the bit at the given offset of a string.", "1.0.0", "GETBIT key offset",
       "O(1)",
@@ -152,12 +155,18 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("INCRBYFLOAT", "string", 3,  W, "Increment the float value of a key by the given amount.", "1.0.0", "INCRBYFLOAT key increment",
       "O(1)",
       "full"),
+    v("INCREX",      "string", -2, W, "Increment a number within bounds, optionally saturating, and set its expiration in the same call.", "7.6.0", "INCREX key [BYINT increment | BYFLOAT increment] [SATURATE] [LBOUND min] [UBOUND max] [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | PERSIST] [ENX]",
+      "O(1)",
+      "full"),
     v("MGET",        "string", -2, R, "Return the values of multiple keys (cross-shard gather).", "1.0.0", "MGET key [key ...]",
       "O(N) keys, one O(1) probe each on the owning shard",
       "differs: keys are grouped by shard and each shard is probed independently, so the reply is not a point-in-time snapshot across shards"),
     v("MSET",        "string", -3, W, "Set multiple key/value pairs atomically per shard.", "1.0.0", "MSET key value [key value ...]",
       "O(N) pairs, one O(1) SET each",
       "differs: atomic only per shard — pairs are split by key and applied shard-by-shard with no cross-shard barrier, so a reader can observe some pairs written and others not; Redis MSET is globally atomic"),
+    v("MSETEX",      "string", -4, W, "Set multiple key/value pairs with one shared expiration, all of them or, under NX / XX, none.", "7.6.0", "MSETEX numkeys key value [key value ...] [NX | XX] [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | KEEPTTL]",
+      "O(N) keys",
+      "differs: keys on different shards are first checked shard by shard, then written shard by shard, so the write is not atomic across them and their keyspace events come shard by shard; keep the keys on one shard with a {hashtag} for the atomic form"),
     v("MSETNX",      "string", -3, W, "Set multiple key/value pairs, only if none of the keys exists.", "7.6.0", "MSETNX key value [key value ...]",
       "O(N) pairs",
       "differs: keys on different shards are checked and then set, so another client may create one of them in between; co-locate the keys with a {hashtag} for Redis's atomic form"),

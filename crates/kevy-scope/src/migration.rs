@@ -4,7 +4,7 @@
 //!
 //! - **MIGRATING** — the writer (`from`) has stopped accepting
 //!   writes for the prefix and is shipping its slice to the target
-//!   (`to`). Writes during this window answer `-QUIESCED <prefix>
+//!   (`to`). Writes during this window answer `-QUIESCED
 //!   migrating to <host:port>`.
 //! - **MIGRATED** — the writer (`from`) has committed the slice
 //!   to `to`. Writes here now answer `-MISDIRECTED writer is
@@ -13,7 +13,7 @@
 //!   state; other nodes pick up the new writer via static config
 //!   restart (no gossip, per the anti-scope).
 //!
-//! This module is pure data + a single `Mutex` under the hood.
+//! This module is pure data behind two `Mutex`es, one per map.
 //! Server cement layer plugs the start / commit / abort transitions
 //! into the `MOVE-SCOPE` / `MOVE-SCOPE-INGEST` command handlers.
 
@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 /// One in-flight migration. Carries enough metadata so the server
-/// cement can encode `-QUIESCED <prefix> migrating to <host:port>`
+/// cement can encode `-QUIESCED migrating to <host:port>`
 /// without re-resolving the target.
 ///
 /// ```
@@ -111,9 +111,9 @@ pub enum MigrationError {
     /// # Ok::<(), MigrationError>(())
     /// ```
     AlreadyMigrating,
-    /// A prior migration's commit hasn't been observed locally yet.
-    /// Caller should abort the prior one first or accept the new
-    /// state as a no-op.
+    /// The prefix was already migrated away from this node: its commit
+    /// is in the MIGRATED table, whose entries stay until restart (an
+    /// abort does not touch them).
     ///
     /// ```
     /// use kevy_scope::{MigrationError, MigrationTable};
@@ -149,6 +149,12 @@ impl MigrationTable {
     /// is already in either map. The caller (server cement) is
     /// expected to hold a higher-level lock per `MOVE-SCOPE`
     /// invocation so concurrent operator commands don't race.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MigrationError::AlreadyMigrating`] when `prefix` has a
+    /// migration in flight, and [`MigrationError::AlreadyMigrated`] when one
+    /// for it has already committed.
     pub fn start(&self, prefix: Vec<u8>, from: String, to: String) -> Result<(), MigrationError> {
         let mut mig = self.migrating.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if mig.contains_key(&prefix) {
@@ -204,10 +210,9 @@ impl MigrationTable {
         self.migrated.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(prefix).cloned()
     }
 
-    /// Longest-prefix-match lookup for in-flight migrations. Used by
-    /// `scope_integration::route_write` to decide whether to encode
-    /// `-QUIESCED` before falling through to the static
-    /// `OwnershipTable::route`.
+    /// Longest-prefix-match lookup for in-flight migrations: a write
+    /// router asks it whether to answer `-QUIESCED` before falling
+    /// through to the static `OwnershipTable::route`.
     #[must_use]
     pub fn match_migrating(&self, key: &[u8]) -> Option<MigrationState> {
         let g = self.migrating.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

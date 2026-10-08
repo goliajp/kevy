@@ -139,7 +139,10 @@ impl crate::Store {
             return;
         };
         self.share_shape(names);
-        if let Some(e) = self.live_entry_mut(key) {
+        // the row's content is as it was, only its form changes: not a write
+        if let Some(slot) = self.live_slot(key)
+            && let Some((e, _)) = self.map.entry_word_quiet(slot)
+        {
             e.value = crate::Value::PackedRow(row);
         }
         self.reweigh_entry(key);

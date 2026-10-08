@@ -1,16 +1,14 @@
 //! The concurrent (non-blocking) rewrite family of [`Aof`] — begin /
-//! tee handoff / finish / abort — split from `aof.rs` at the 500-LOC
-//! line when the two-phase handoff grew it past the cap. The two-phase
+//! tee handoff / finish / abort. The two-phase
 //! protocol's driver lives in kevy-rt (`advance_rewrite_handoff`); this
 //! file owns the Aof-side state transitions.
 
 use std::fs::OpenOptions;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::aof::{AOF_BUF_CAP, Aof};
-use crate::dump_store_to_buf;
 
 /// Handoff between the two halves of a non-blocking rewrite: the serialized
 /// keyspace image (produced under the store lock) and the temp path to spill
@@ -162,12 +160,20 @@ impl Aof {
     /// write), and finally calls [`Self::finish_concurrent_rewrite`] under the
     /// lock again. Writes that land during the off-lock spill are captured by
     /// the tee and appended after the snapshot, so nothing is lost.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from draining the staging ring into the log, and
+    /// an error when a value cannot be serialized, such as a cold value the
+    /// source did not materialize.
     pub fn begin_concurrent_rewrite<S: crate::SnapshotSource>(
         &mut self,
         store: &S,
     ) -> io::Result<RewritePlan> {
-        self.flush_queued()?;
-        let (body, keys) = dump_store_to_buf(store, crate::AofFormat::V2);
+        // queued bytes stay with the writer: the image holds their records,
+        // and the swap drops whatever of them the current log refuses
+        self.drain_stage()?;
+        let (body, keys) = crate::try_dump_store_to_buf(store, crate::AofFormat::V2)?;
         self.rewrite_tee = Some(Vec::new());
         Ok(RewritePlan { body, tmp: crate::aof_util::rewrite_tmp_path(&self.path), keys })
     }
@@ -176,6 +182,10 @@ impl Aof {
     /// Append the diff buffer (writes since `begin`), fsync, atomically swap
     /// over the live AOF, and reopen the append handle against it. Call under
     /// the store lock. `keys` is `plan.keys`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::finish_concurrent_rewrite_with`].
     pub fn finish_concurrent_rewrite(&mut self, tmp: &Path, keys: u64) -> io::Result<RewriteStats> {
         let tee = self.rewrite_tee.take().unwrap_or_default();
         // Embedded/synchronous path: the caller's own thread is not a
@@ -216,8 +226,8 @@ impl Aof {
     /// is returned to the caller instead of dropped here — both
     /// ping-pong buffers carry the FIRST generation's capacity forever
     /// (a clear never shrinks), so "the smaller one" can still be
-    /// gigabytes, and a GB munmap on the reactor was the finish-tick
-    /// stall the diag timers caught at 288 ms. The caller ships it to
+    /// gigabytes, and a GB munmap on the reactor would stall it. The
+    /// caller ships it to
     /// the worker like every other GB-scale free.
     #[must_use]
     pub fn stash_tee_spare(&mut self, mut buf: Vec<u8>) -> Option<Vec<u8>> {
@@ -250,6 +260,11 @@ impl Aof {
     /// handoff window's writes, not the rewrite window's — `sync_all`
     /// pays for dirty pages, and the worker already flushed the image
     /// and the earlier tee generations.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from appending the diff to `tmp` or syncing it,
+    /// unmapping the old log, renaming `tmp` over it, or reopening the log.
     pub fn finish_concurrent_rewrite_with(
         &mut self,
         tmp: &Path,
@@ -258,9 +273,8 @@ impl Aof {
     ) -> io::Result<(RewriteStats, Vec<Vec<u8>>)> {
         // Both the live tee and the passed generation can carry the
         // FIRST generation's GB-scale capacity (clears never shrink);
-        // hand them back to the caller instead of dropping here — on
-        // the reactor a GB munmap is the finish-tick stall the diag
-        // timers measured at 288 ms.
+        // hand them back to the caller instead of dropping here, since
+        // a GB munmap would stall the reactor
         let mut spent: Vec<Vec<u8>> = self.rewrite_tee.take().into_iter().collect();
         {
             let mut f = OpenOptions::new().append(true).open(tmp)?;
@@ -273,7 +287,12 @@ impl Aof {
         std::fs::rename(tmp, &self.path)?;
         let f = OpenOptions::new().append(true).open(&self.path)?;
         let bytes = f.metadata().map_or(0, |m| m.len());
-        self.file = BufWriter::with_capacity(AOF_BUF_CAP, f);
+        self.file = crate::log_writer::LogWriter::with_capacity(AOF_BUF_CAP, f);
+        // the image and `tee` hold every record so far, including any the
+        // old log never took
+        if let Some(q) = &mut self.queue {
+            q.clear();
+        }
         self.format = crate::AofFormat::V2; // the rewrite output always is
         self.size_bytes = bytes;
         self.queued_offset = bytes;
@@ -312,6 +331,7 @@ impl Aof {
     /// bounded by the hold's duration) and must not fsync the old fd.
     pub fn begin_swap_hold(&mut self) {
         self.swap_hold = true;
+        self.stale_front = self.queue.as_ref().map_or(0, Vec::len);
     }
 
     /// Whether the swap-hold window is open (the driver's queue gate).
@@ -325,6 +345,11 @@ impl Aof {
     /// this thread); reopen the append handle against it, reset every
     /// anchor, release the hold. Opening an EXISTING file writes no
     /// journal metadata — the reactor's synchronous cost is µs.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from reopening the renamed log or re-arming its
+    /// staging or mapping.
     pub fn swap_finalize_reopen(
         &mut self,
         keys: u64,
@@ -341,7 +366,11 @@ impl Aof {
         self.swap_trash = trash;
         let f = OpenOptions::new().append(true).open(&self.path)?;
         let bytes = f.metadata().map_or(0, |m| m.len());
-        self.file = BufWriter::with_capacity(AOF_BUF_CAP, f);
+        self.file = crate::log_writer::LogWriter::with_capacity(AOF_BUF_CAP, f);
+        if let Some(q) = &mut self.queue {
+            q.drain(..self.stale_front.min(q.len()));
+        }
+        self.stale_front = 0;
         self.format = crate::AofFormat::V2;
         self.size_bytes = bytes;
         self.queued_offset = bytes;
@@ -358,11 +387,12 @@ impl Aof {
     /// it unchanged.
     pub fn abort_swap_hold(&mut self) {
         self.swap_hold = false;
+        self.stale_front = 0;
     }
 
     /// The graveyard hardlink from the last swap, for the caller's
     /// off-thread unlink. `None` outside queued mode (the epoll path
-    /// keeps the classic inline drop — pre-existing behavior).
+    /// drops it inline).
     pub fn take_swap_trash(&mut self) -> Option<PathBuf> {
         self.swap_trash.take()
     }
@@ -399,8 +429,15 @@ impl Aof {
     /// thread). A write squeezing in between would either miss the new AOF
     /// (tee started late) or replay twice (tee started early) — and
     /// commands like LPUSH are not idempotent.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from draining the staging ring or flushing the
+    /// write buffer into the old log.
     pub fn begin_view_rewrite(&mut self) -> io::Result<std::path::PathBuf> {
-        self.flush_queued()?;
+        // queued bytes stay with the writer: the image holds their records,
+        // and the swap drops whatever of them the current log refuses
+        self.drain_stage()?;
         self.file.flush()?;
         self.rewrite_tee = Some(Vec::new());
         Ok(crate::aof_util::rewrite_tmp_path(&self.path))

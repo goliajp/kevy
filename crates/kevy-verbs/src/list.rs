@@ -129,6 +129,8 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
             }
             Effect::Write
         }
+        b"LMOVEM" => return Some(crate::lmovem::lmovem(store, args, out)),
+        b"BLMOVEM" => return Some(crate::lmovem::blmovem(store, args, out)),
         b"RPOPLPUSH" | b"BRPOPLPUSH" | b"LMOVE" | b"BLMOVE" | b"LPOS" => {
             return list_move::exec(cmd, store, args, out);
         }
@@ -167,7 +169,7 @@ fn pop<A: ArgvView + ?Sized>(store: &mut Store, args: &A, tail: bool, out: &mut 
     // the elements go straight into the reply; the array's length, known
     // once they are out, is put in front of them
     let start = out.len();
-    let n = match store.list_pop_each(&args[1], count, !tail, |v| encode_bulk(out, &v)) {
+    let n = match store.list_pop_each(&args[1], count, pop_end(tail), |v| encode_bulk(out, &v)) {
         Ok(n) => n,
         Err(e) => {
             store_err(out, e);
@@ -217,7 +219,7 @@ fn blocking_pop<A: ArgvView + ?Sized>(
     let start = out.len();
     encode_array_len(out, 2);
     encode_bulk(out, &args[1]);
-    match store.list_pop_each(&args[1], 1, !tail, |v| encode_bulk(out, &v)) {
+    match store.list_pop_each(&args[1], 1, pop_end(tail), |v| encode_bulk(out, &v)) {
         Ok(1) => {
             let pop: &[u8] = if tail { b"RPOP" } else { b"LPOP" };
             return Effect::Record(vec![pop.to_vec(), args[1].to_vec()]);
@@ -250,4 +252,8 @@ fn linsert<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>)
     let inserted = matches!(res, Ok(n) if n > 0);
     emit_int_result(res, out);
     changed(inserted)
+}
+
+fn pop_end(tail: bool) -> kevy_store::ListEnd {
+    if tail { kevy_store::ListEnd::Right } else { kevy_store::ListEnd::Left }
 }

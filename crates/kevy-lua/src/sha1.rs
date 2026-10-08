@@ -1,7 +1,7 @@
 //! Hand-rolled SHA-1 (RFC 3174 / FIPS 180-1).
 //!
 //! Used by the SCRIPT LOAD / EVALSHA cache key and the
-//! `redis.sha1hex` host fn. Kevy's L2 lockdown forbids crates.io
+//! `redis.sha1hex` host fn. kevy's core crates take no crates.io
 //! third-party deps; SHA-1 is short enough to write once and lint
 //! against well-known test vectors.
 //!

@@ -56,7 +56,9 @@ impl Vlog {
     /// unlink-on-last-pin + one epoch bump (unchanged retirement
     /// semantics — a ref only becomes invalid when its file is deleted,
     /// which is still atomic per file). Returns records processed this
-    /// call (0 = nothing to compact). Call in a loop to drain fully.
+    /// call; 0 means no record was left to move, though the call may
+    /// still have retired sealed files that held no live record (each
+    /// one bumps the epoch). Call in a loop to drain fully.
     ///
     /// ```
     /// use kevy_vlog::{CompactOwner, Vlog, VlogRef};
@@ -83,6 +85,13 @@ impl Vlog {
     /// assert_eq!(v.compact_step(90, &mut AllLive, 1)?, 0, "nothing left");
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error when reading the victim file or appending a
+    /// surviving record fails, and `InvalidData` when a victim record fails
+    /// its length or CRC check. The cursor of the step that failed is dropped,
+    /// so the next call starts over on a victim.
     pub fn compact_step(
         &mut self,
         live_pct: u32,
@@ -193,6 +202,13 @@ impl Vlog {
     /// assert_eq!(v.stats().files, 1);
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error from a compaction step: an I/O error reading
+    /// a victim file or appending a surviving record, or `InvalidData` when a
+    /// victim record fails its length or CRC check. Files retired before the
+    /// error stay retired.
     pub fn compact_below(
         &mut self,
         live_pct: u32,

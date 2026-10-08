@@ -2,16 +2,9 @@
 //! RESP write commands that reconstruct it (`BGREWRITEAOF`'s output), plus the
 //! shared multi-bulk frame writer / size estimator the live append path uses.
 //!
-//! Split out of `lib.rs` (the binary-snapshot format) to keep both files under
-//! the 500-LOC house cap. TTL is emitted as an absolute `PEXPIREAT` deadline
-//! so a replay reconstructs the original instant rather than
-//! re-anchoring to replay-time (re-anchoring silently extends every
-//! TTL by the key's age — a production incident class).
-
-// `write!` into an in-memory buffer returns a `Result` because
-// `fmt::Write` / `io::Write` must, not because it can fail: the
-// `String` and `Vec` impls are infallible. Said once here.
-#![expect(clippy::let_underscore_must_use, reason = "writing to an in-memory buffer cannot fail")]
+//! TTL is emitted as an absolute `PEXPIREAT` deadline so a replay
+//! reconstructs the original instant rather than re-anchoring to
+//! replay-time (which would silently extend every TTL by the key's age).
 
 use crate::SNAPSHOT_BUF_CAP;
 use kevy_resp::ArgvView;
@@ -22,17 +15,6 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
-/// Write `src`'s state (a live `Store` or a frozen
-/// [`kevy_store::SnapshotView`]) to `path` as a sequence of mutating RESP
-/// commands prefixed with `crate::aof::AOF_MAGIC`; flush + fsync before
-/// returning. Returns `(keys, bytes)`. The magic header is consistent with
-/// `Aof::open`'s fresh-file behavior so BGREWRITEAOF-produced files replay
-/// the same way live-appended ones do.
-///
-/// `pub` (not just crate-internal) because the COW rewrite path calls it
-/// from a background thread: [`crate::Aof::begin_view_rewrite`] starts the
-/// tee, this serializes the frozen view to the temp file off-thread, and
-/// `finish_concurrent_rewrite` swaps it in.
 /// Write one command in the image's format: bare multibulk (v1) or a
 /// checksummed record envelope (v2).
 pub(crate) fn emit<W: Write, A: kevy_resp::ArgvView + ?Sized>(
@@ -47,9 +29,30 @@ pub(crate) fn emit<W: Write, A: kevy_resp::ArgvView + ?Sized>(
     }
 }
 
+/// Whether `value` is a seg-backed stub, its segment noted. Its row's data
+/// does NOT re-enter the log — the segment's trailing SEGMENTED frame
+/// re-establishes the stub at replay (demote-or-insert).
+fn noted_seg_stub(value: &kevy_store::Value, cold_seqs: &mut Vec<u32>) -> bool {
+    let kevy_store::Value::Cold(c) = value else { return false };
+    let Some((seq, _)) = c.seg_parts() else { return false };
+    if !cold_seqs.contains(&seq) {
+        cold_seqs.push(seq);
+    }
+    true
+}
+
 /// Serialize `src`'s whole state to a fresh compacted AOF at `path`
 /// (fsynced): the rewrite image — always the v2 checksummed-record
-/// format. Returns the keys written and the file's size.
+/// format, prefixed with [`crate::AOF2_MAGIC`] like a fresh
+/// `Aof::open` file, so BGREWRITEAOF-produced files replay the same way
+/// live-appended ones do. `src` is a live `Store` or a frozen
+/// [`kevy_store::SnapshotView`]. Returns the keys written and the file's
+/// size.
+///
+/// The COW rewrite path calls it from a background thread:
+/// [`crate::Aof::begin_view_rewrite`] starts the tee, this serializes the
+/// frozen view to the temp file off-thread, and
+/// `finish_concurrent_rewrite` swaps it in.
 ///
 /// ```
 /// use kevy_store::{SetCondition, Store};
@@ -65,10 +68,15 @@ pub(crate) fn emit<W: Write, A: kevy_resp::ArgvView + ?Sized>(
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from creating, writing or syncing `path`, and an
+/// error when a value cannot be serialized, such as a cold value the
+/// source did not materialize.
 pub fn dump_aof<S: crate::SnapshotSource>(path: &Path, src: &S) -> io::Result<crate::RewriteStats> {
     // Drop-behind stride — a multi-GB image left dirty floods the page
     // cache into direct reclaim inside the server's own fault paths
-    // (5.2M pages scanned vs 6.6k without; the S5-E/F finding).
     const DROP_BEHIND: u64 = 64 << 20;
     let f = File::create(path)?;
     let mut w = BufWriter::with_capacity(SNAPSHOT_BUF_CAP, f);
@@ -79,35 +87,34 @@ pub fn dump_aof<S: crate::SnapshotSource>(path: &Path, src: &S) -> io::Result<cr
     let mut err: Option<io::Error> = None;
     let mut cold_seqs: Vec<u32> = Vec::new();
     let mut since_drop: u64 = 0;
-    src.for_each_entry(|key, value, ttl_ms| {
-        if err.is_some() {
-            return;
-        }
-        // Seg-backed stub: the row's data does NOT re-enter the log —
-        // its segment's trailing SEGMENTED frame re-establishes the
-        // stub at replay (demote-or-insert).
-        if let kevy_store::Value::Cold(c) = value
-            && let Some((seq, _)) = c.seg_parts()
-        {
-            if !cold_seqs.contains(&seq) {
-                cold_seqs.push(seq);
+    crate::iterate_checked(|| {
+        src.for_each_entry_at(|key, value, deadline| {
+            if err.is_some() {
+                return;
             }
-            return;
-        }
-        if let Err(e) =
-            write_value_as_commands(&mut w, key, value, ttl_ms, crate::AofFormat::V2, &mut scratch)
-        {
-            err = Some(e);
-        } else {
-            keys += 1;
-            // scratch underestimates multi-frame values ⇒ drops only more often.
-            since_drop = since_drop.saturating_add(scratch.len() as u64);
-            if since_drop >= DROP_BEHIND {
-                since_drop = 0;
-                crate::dump_cache::drop_behind_step(&mut w);
+            if noted_seg_stub(value, &mut cold_seqs) {
+                return;
             }
-        }
-    });
+            if let Err(e) = write_value_as_commands(
+                &mut w,
+                key,
+                value,
+                deadline,
+                crate::AofFormat::V2,
+                &mut scratch,
+            ) {
+                err = Some(e);
+            } else {
+                keys += 1;
+                // scratch underestimates multi-frame values ⇒ drops only more often.
+                since_drop = since_drop.saturating_add(scratch.len() as u64);
+                if since_drop >= DROP_BEHIND {
+                    since_drop = 0;
+                    crate::dump_cache::drop_behind_step(&mut w);
+                }
+            }
+        })
+    })?;
     if let Some(e) = err {
         return Err(e);
     }
@@ -128,6 +135,15 @@ fn finish_dump<S: crate::SnapshotSource>(
     if let Some(frame) = src.aux_frame() {
         emit(&mut w, &frame, crate::AofFormat::V2, scratch)?;
     }
+    let mut err = None;
+    crate::snapshot_stamps::for_each_frame(src, |f| {
+        if err.is_none() {
+            err = emit(&mut w, f, crate::AofFormat::V2, scratch).err();
+        }
+    });
+    if let Some(e) = err {
+        return Err(e);
+    }
     w.flush()?;
     let inner = w.into_inner().map_err(|e| io::Error::other(e.to_string()))?;
     let bytes = inner.metadata().map_or(0, |m| m.len());
@@ -137,7 +153,7 @@ fn finish_dump<S: crate::SnapshotSource>(
 
 /// Hash field TTLs re-emitted as absolute HPEXPIREAT frames (after the
 /// HSETs that recreate their fields).
-fn write_hash_ttl_frames<W: Write, S: crate::SnapshotSource>(
+pub(crate) fn write_hash_ttl_frames<W: Write, S: crate::SnapshotSource>(
     w: &mut W,
     src: &S,
     fmt: crate::AofFormat,
@@ -166,63 +182,10 @@ fn write_hash_ttl_frames<W: Write, S: crate::SnapshotSource>(
     }
 }
 
-/// Serialize `src`'s state into an in-memory AOF image (magic + the same
-/// RESP command stream [`dump_aof`] writes). Returns the bytes and the key
-/// count. Used by the non-blocking rewrite (the caller produces this buffer
-/// under the store lock, then spills it to disk *off* the lock) and by
-/// host-mediated persistence (targets without a filesystem hand the image
-/// to the host to store). `Vec<u8>` is an infallible `Write`, so no error
-/// path exists.
-///
-/// ```
-/// use kevy_persist::{AofFormat, dump_store_to_buf};
-/// use kevy_store::{SetCondition, Store};
-///
-/// let mut store = Store::new();
-/// store.set(b"k", b"v".to_vec(), None, SetCondition::Always);
-/// // a host without a filesystem stores the image itself
-/// let (image, keys) = dump_store_to_buf(&store, AofFormat::V1);
-/// assert_eq!(keys, 1);
-/// let text = String::from_utf8_lossy(&image);
-/// assert!(text.contains("SET\r\n$1\r\nk\r\n$1\r\nv"));
-/// ```
-pub fn dump_store_to_buf<S: crate::SnapshotSource>(
-    src: &S,
-    fmt: crate::AofFormat,
-) -> (Vec<u8>, u64) {
-    let mut buf = Vec::with_capacity(crate::SNAPSHOT_BUF_CAP);
-    buf.extend_from_slice(match fmt {
-        crate::AofFormat::V1 => crate::aof::AOF_MAGIC,
-        crate::AofFormat::V2 => crate::record::AOF2_MAGIC,
-    });
-    let mut scratch = Vec::new();
-    if fmt == crate::AofFormat::V2 {
-        let _ = crate::log_base::write_image_base(&mut buf, &mut scratch);
-    }
-    let mut keys = 0u64;
-    src.for_each_entry(|key, value, ttl_ms| {
-        let _ = crate::rewrite_frames::write_value_into_vec(
-            &mut buf,
-            key,
-            value,
-            ttl_ms,
-            fmt,
-            &mut scratch,
-        );
-        keys += 1;
-    });
-    // the per-field deadlines, as `dump_aof` writes them after the values
-    let _ = write_hash_ttl_frames(&mut buf, src, fmt, &mut scratch);
-    if let Some(frame) = src.aux_frame() {
-        let _ = emit(&mut buf, &frame, fmt, &mut scratch);
-    }
-    (buf, keys)
-}
-
 /// Emit one (or two, if TTL'd) RESP write commands that, when replayed,
 /// reconstruct `key`'s `value` and TTL exactly.
 ///
-/// C6: marked `#[cold]` — AOF rewrite only runs on `BGREWRITEAOF`
+/// Marked `#[cold]` — AOF rewrite only runs on `BGREWRITEAOF`
 /// or `auto-aof-rewrite-percentage`, never on the live write path.
 /// The full type-switch over `Value` variants is ~9 KB; pushing it
 /// off the hot iTLB pages around `start_command` is the point.
@@ -233,7 +196,7 @@ pub(crate) fn write_value_as_commands<W: Write>(
     w: &mut W,
     key: &[u8],
     value: &Value,
-    ttl_ms: Option<u64>,
+    deadline: Option<u64>,
     fmt: crate::AofFormat,
     scratch: &mut Vec<u8>,
 ) -> io::Result<()> {
@@ -245,16 +208,16 @@ pub(crate) fn write_value_as_commands<W: Write>(
         // from the sole durability truth.
         Value::Cold(_) => {
             return Err(io::Error::other(
-                "cold stub reached the AOF rewrite — SnapshotSource must materialize (T4)",
+                "cold stub reached the AOF rewrite — SnapshotSource must materialize",
             ));
         }
         Value::Str(s) => write_verb_items(w, b"SET", key, 1, [s.to_vec()], fmt, scratch)?,
-        // L2: persist Int as the canonical ASCII bytes; replay's SET
+        // persist Int as the canonical ASCII bytes; replay's SET
         // auto-detects it back to Int via parse_canonical_i64.
         Value::Int(n) => {
             write_verb_items(w, b"SET", key, 1, [n.to_string().into_bytes()], fmt, scratch)?
         }
-        // L1: Arc-bulk serialises via the same SET argv path; replay picks
+        // Arc-bulk serialises via the same SET argv path; replay picks
         // ArcBulk again for > BULK_THRESHOLD bytes.
         Value::ArcBulk(a) => {
             write_verb_items(w, b"SET", key, 1, [a.as_ref().to_vec()], fmt, scratch)?
@@ -263,7 +226,7 @@ pub(crate) fn write_value_as_commands<W: Write>(
             let fv = h.iter().flat_map(|(f, v)| [f.to_vec(), v.to_vec()]);
             write_verb_items(w, b"HSET", key, 2, fv, fmt, scratch)?;
         }
-        // A.8: inline hash / list / zset rewrite to the same HSET / RPUSH
+        // inline hash / list / zset rewrite to the same HSET / RPUSH
         // / ZADD forms as their heap-backed twins; replay re-runs the
         // encoding switch so small values land inline again.
         Value::SmallHashInline(h) => {
@@ -294,7 +257,7 @@ pub(crate) fn write_value_as_commands<W: Write>(
         Value::SmallListInline(l) => {
             write_verb_items(w, b"RPUSH", key, 1, l.iter().map(<[u8]>::to_vec), fmt, scratch)?;
         }
-        // A.7 O5: inline-encoded set rewrites to the same SADD command form
+        // inline-encoded set rewrites to the same SADD command form
         // as the heap-backed `Value::Set`; replaying through the live SADD
         // handler re-runs the encoding switch (small → inline, big → KevySet).
         Value::Set(s) => {
@@ -337,40 +300,32 @@ pub(crate) fn write_value_as_commands<W: Write>(
         Value::Stream(s) => {
             _ = crate::rewrite_stream_fmt::stream_as_commands(w, key, s, fmt, scratch)?
         }
+        Value::Array(a) => crate::array_fmt::array_as_commands(w, key, a, fmt, scratch)?,
     }
-    write_pexpireat(w, key, ttl_ms, fmt, scratch)
+    write_pexpireat(w, key, deadline, fmt, scratch)
 }
 
-/// `ms` is remaining; emit an absolute `PEXPIREAT` deadline so a replay
-/// of the rewritten AOF reconstructs the original instant instead of
-/// re-anchoring to replay-time (which would silently extend the TTL).
+/// The deadline (Unix ms) as an absolute `PEXPIREAT`, so a replay of the
+/// rewritten AOF reconstructs the original instant instead of re-anchoring
+/// to replay-time (which would silently extend the TTL).
 fn write_pexpireat<W: Write>(
     w: &mut W,
     key: &[u8],
-    ttl_ms: Option<u64>,
+    deadline: Option<u64>,
     fmt: crate::AofFormat,
     scratch: &mut Vec<u8>,
 ) -> io::Result<()> {
-    let Some(ms) = ttl_ms else { return Ok(()) };
-    let deadline = kevy_store::now_unix_ms().saturating_add(ms);
+    let Some(deadline) = deadline else { return Ok(()) };
     write_verb_items(w, b"PEXPIREAT", key, 1, [deadline.to_string().into_bytes()], fmt, scratch)
 }
 
-/// Format a sorted-set score the way Redis does (no trailing `.0` for
-/// integers; up to 17 sig figs for non-integer doubles). Tests want the
-/// replay-roundtrip to compare byte-equal, so don't introduce locale
-/// differences (`format!` is locale-free here).
+/// A sorted-set score as ZSCORE prints it, digits that read back to the
+/// same double: an integer as itself, anything else in the shortest
+/// plain or scientific form (`1e-20`, `1.5e+300`).
 fn fmt_zset_score(s: f64) -> Vec<u8> {
-    // Bit-exact compare is the contract — "no fractional bits in the f64",
-    // not "approximately integer". An epsilon would mis-classify near-int
-    // values as integers and change wire bytes.
-    #[allow(clippy::float_cmp)]
-    let is_integer_valued = s.is_finite() && s == s.trunc();
-    if is_integer_valued && s.abs() < 1e17 {
-        format!("{}", s as i64).into_bytes()
-    } else {
-        format!("{s:.17}").into_bytes()
-    }
+    let mut out = Vec::with_capacity(24);
+    kevy_resp::write_double(&mut out, s);
+    out
 }
 
 /// Cheap byte-count estimator for a single multi-bulk frame:
@@ -413,6 +368,10 @@ fn decimal_digits(mut x: u64) -> u32 {
 /// assert_eq!(frame, b"*2\r\n$3\r\nGET\r\n$1\r\nk\r\n");
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from writing to `w`.
 pub fn write_multibulk<W: Write, A: ArgvView + ?Sized>(mut w: W, args: &A) -> io::Result<()> {
     write!(w, "*{}\r\n", args.len())?;
     for i in 0..args.len() {
@@ -439,12 +398,18 @@ pub(crate) const REWRITE_EMIT_VERBS: &[&str] = &[
     "XSETID",
     "XGROUP",
     "XCLAIM",
+    "XNACK",
+    "XINTERNAL.PENDING",
+    "XINTERNAL.CONSUMERSEEN",
+    "XINTERNAL.STAMPS",
+    "ARMSET",
+    "ARSEEK",
 ];
 
 #[cfg(test)]
 mod op_table_parity {
     use super::REWRITE_EMIT_VERBS;
-    use kevy_resp::ops_table::{ops_with, surface};
+    use kevy_resp::ops_table::{CONSUMER_SEEN, PENDING, STAMPS, ops_with, surface};
     use std::collections::BTreeSet;
 
     #[test]
@@ -459,12 +424,25 @@ mod op_table_parity {
 
     #[test]
     fn rewrite_manifest_verbs_have_source_literals() {
-        let src = include_str!("rewrite_fmt.rs");
+        // the emitters only, and byte literals or the internal verbs'
+        // constants only: the manifest above spells every verb as a `"…"`
+        // string and would vouch for itself
+        let src = [
+            include_str!("rewrite_fmt.rs"),
+            include_str!("rewrite_stream_fmt.rs"),
+            include_str!("array_fmt.rs"),
+            include_str!("snapshot_stamps.rs"),
+        ]
+        .concat();
+        let internal = [(PENDING, "PENDING"), (CONSUMER_SEEN, "CONSUMER_SEEN"), (STAMPS, "STAMPS")];
         for v in REWRITE_EMIT_VERBS {
-            let lit = format!("\"{v}");
+            let spelled = match internal.iter().find(|(verb, _)| verb == v) {
+                Some((_, name)) => format!("ops_table::{name}.as_bytes()"),
+                None => format!("b\"{v}\""),
+            };
             assert!(
-                src.contains(&lit) || src.contains(&format!("b\"{v}\"")),
-                "REWRITE_EMIT_VERBS lists {v} but rewrite_fmt.rs has no literal for it"
+                src.contains(&spelled),
+                "REWRITE_EMIT_VERBS lists {v} but no rewrite emitter writes it"
             );
         }
     }

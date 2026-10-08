@@ -18,6 +18,13 @@
 /// out.truncate(5 + n);
 /// assert_eq!(out, b"+OK\r\n*3\r\n$5\r\n$-1\r\n\r\n_\r\n_\r\n");
 /// ```
+///
+/// # Panics
+///
+/// If `out` is not a run of complete replies as this crate's encoders
+/// write them: a header without its CRLF, or a length that runs past the
+/// end, indexes out of bounds. It is meant for replies the caller built,
+/// and checks nothing so it costs only the walk.
 pub fn resp3_nulls(out: &mut [u8]) -> usize {
     let Some(first) = next_null(out, 0) else { return out.len() };
     let (mut r, mut w) = (first, first);

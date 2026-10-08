@@ -390,7 +390,7 @@ impl TextSegment {
 
 /// The `limit`-th best score currently accumulated (the MaxScore
 /// entry floor). O(n) selection, called only between list walks.
-fn kth_of(scores: &HashMap<u32, f64>, limit: usize) -> f64 {
+pub(super) fn kth_of(scores: &HashMap<u32, f64>, limit: usize) -> f64 {
     let mut v: Vec<f64> = scores.values().copied().collect();
     let idx = limit - 1;
     v.select_nth_unstable_by(idx, |a, b| b.total_cmp(a));

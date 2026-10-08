@@ -7,9 +7,8 @@
 //! - kevy stays alive — existing conns can still PING after the
 //!   storm.
 //!
-//! NOT a strict equality (kevy uses per-shard cap = ceil(N/nshards),
-//! so the actual total may exceed N by up to nshards-1). But the
-//! observed refusal rate must be at least 25 % of the offered load.
+//! The cap counts across shards, so no more than N are served at once;
+//! the observed refusal rate must be at least 25 % of the offered load.
 //!
 //! Gated `#[ignore]`. Run with:
 //!
@@ -36,8 +35,7 @@ fn maxclients_storm_refuses_past_cap() {
     let tmp = std::env::temp_dir().join(format!("kevy-chaos-maxclients-{port}"));
     let _ = std::fs::remove_dir_all(&tmp);
 
-    // Use enough threads that per-shard ceil(50/4) = 13 keeps the
-    // approximation reasonable.
+    // several shards, so the storm lands on all of them
     let mut cfg = HarnessConfig::new(tmp.clone(), port).with_fsync("everysec");
     cfg.kevy_bin = bin_path;
     cfg.threads = 4;

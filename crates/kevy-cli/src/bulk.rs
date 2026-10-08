@@ -92,6 +92,22 @@ impl RateLimiter {
     }
 }
 
+/// The `SCAN MATCH` pattern for every key that starts with `prefix`: the
+/// prefix with its glob characters escaped, then `*`. Unescaped, a prefix
+/// such as `a*` would match keys outside it, which delete-prefix would
+/// then delete.
+pub(crate) fn prefix_pattern(prefix: &[u8]) -> Vec<u8> {
+    let mut p = Vec::with_capacity(prefix.len() + 1);
+    for &b in prefix {
+        if matches!(b, b'*' | b'?' | b'[' | b']' | b'\\') {
+            p.push(b'\\');
+        }
+        p.push(b);
+    }
+    p.push(b'*');
+    p
+}
+
 fn scan_page(
     client: &mut dyn Link,
     cursor: &[u8],
@@ -166,14 +182,18 @@ pub enum DeleteMode {
 /// assert_eq!(run_delete_prefix(&mut client, b"tmp:", 1000, DeleteMode::Unlink)?, would);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection, and `InvalidData` when a
+/// `SCAN` reply is not a cursor and a batch of keys.
 pub fn run_delete_prefix(
     client: &mut dyn Link,
     prefix: &[u8],
     rate: u64,
     mode: DeleteMode,
 ) -> io::Result<u64> {
-    let mut pattern = prefix.to_vec();
-    pattern.push(b'*');
+    let pattern = prefix_pattern(prefix);
     let mut cursor: Vec<u8> = b"0".to_vec();
     let mut limiter = RateLimiter::new(rate);
     let mut n = 0u64;
@@ -196,13 +216,26 @@ pub fn run_delete_prefix(
     }
 }
 
+/// A destination inside the source would be scanned as source too, and
+/// copied again, without end.
+fn refuse_overlap(src_prefix: &[u8], dst_prefix: &[u8]) -> io::Result<()> {
+    if dst_prefix.starts_with(src_prefix) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "copy-prefix: the destination prefix lies inside the source prefix",
+        ));
+    }
+    Ok(())
+}
+
 /// `copy-prefix`: SCAN src prefix, re-key under dst prefix via
-/// read+rebuild frames (the server has no COPY verb; TTL carried as
-/// absolute PEXPIREAT). Rate-limited per source key.
+/// read+rebuild frames (TTL carried as absolute PEXPIREAT). Rate-limited per source key.
 ///
 /// Returns what it copied **and what it could not** — same contract as
 /// `export`, for the same reason: the rebuild set does not cover every
 /// type, and a copy that quietly drops one is worse than a refusal.
+/// A destination prefix inside the source one (`a:` to `a:b:`) is
+/// refused: the scan would find the copies and copy them again.
 ///
 /// ```
 /// use kevy_cli::bulk::run_copy_prefix;
@@ -222,14 +255,21 @@ pub fn run_delete_prefix(
 /// assert!(matches!(client.request_borrowed(&[b"PTTL", b"dst:2"])?, Reply::Int(ms) if ms > 0));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns `InvalidInput` when one prefix contains the other, the I/O
+/// error of the connection, `InvalidData` when a `SCAN` reply has the
+/// wrong shape, and `InvalidData` carrying the server's message when a
+/// rebuild command is refused.
 pub fn run_copy_prefix(
     client: &mut dyn Link,
     src_prefix: &[u8],
     dst_prefix: &[u8],
     rate: u64,
 ) -> io::Result<crate::migrate::Export> {
-    let mut pattern = src_prefix.to_vec();
-    pattern.push(b'*');
+    refuse_overlap(src_prefix, dst_prefix)?;
+    let pattern = prefix_pattern(src_prefix);
     let mut cursor: Vec<u8> = b"0".to_vec();
     let mut limiter = RateLimiter::new(rate);
     let mut n = 0u64;
@@ -292,6 +332,12 @@ fn count_commands(mut b: &[u8]) -> usize {
 /// assert_ne!(before, after, "any change to a value changes the digest");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection, and `InvalidData` when the
+/// reply is not `[count, digest]`, as from a server without
+/// `PREFIX.DIGEST`.
 pub fn run_digest(client: &mut dyn Link, prefix: &[u8]) -> io::Result<(i64, String)> {
     let r = client.request_borrowed(&[b"PREFIX.DIGEST", prefix])?;
     let Reply::Array(items) = r else {
@@ -325,6 +371,11 @@ pub fn run_digest(client: &mut dyn Link, prefix: &[u8]) -> io::Result<(i64, Stri
 /// assert!(String::from_utf8(out)?.lines().next().is_some_and(|l| l.ends_with("OK")));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// The errors of [`run_digest`] against either server, and the I/O error
+/// from writing to `out`.
 pub fn run_diff(
     a: &mut dyn Link,
     b: &mut dyn Link,
@@ -349,7 +400,7 @@ pub fn run_diff(
     Ok(bad)
 }
 
-/// `inspect <prefix>`: sample keys, type distribution, sizes.
+/// `inspect <prefix>`: how many keys of each type, and the first few names.
 ///
 /// ```
 /// use kevy_cli::bulk::run_inspect;
@@ -364,9 +415,13 @@ pub fn run_diff(
 /// assert!(text.starts_with("prefix s:: 3 keys\n  string: 2\n  set: 1\n"), "{text}");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection or of writing to `out`, and
+/// `InvalidData` when a `SCAN` reply has the wrong shape.
 pub fn run_inspect(client: &mut dyn Link, prefix: &[u8], mut out: impl Write) -> io::Result<()> {
-    let mut pattern = prefix.to_vec();
-    pattern.push(b'*');
+    let pattern = prefix_pattern(prefix);
     let mut cursor: Vec<u8> = b"0".to_vec();
     let mut total = 0u64;
     let mut by_type: Vec<(String, u64)> = Vec::new();

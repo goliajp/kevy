@@ -1,7 +1,5 @@
-//! Trace-only observability helpers for the replication pump — the
-//! availgate failover-wedge instrumented-reproduction probe surface.
-//! Split from [`crate::replication_pump`] / [`crate::replication_io`]
-//! to keep those files under the 500-LOC house rule. Every fn here is
+//! Trace-only observability helpers for the replication pump and
+//! handshake. Every fn here is
 //! called behind [`crate::repl_trace`] and costs nothing when the
 //! `KEVY_DEBUG_REPL_TRACE` gate is off.
 
@@ -38,7 +36,7 @@ impl<C: Commands> Shard<C> {
     }
 
     /// One-line summary of every attached replica conn — captured at
-    /// the promotion-bump moment so the crime scene shows which
+    /// the promotion-bump moment so the trace shows which
     /// cursors existed and in which state when the offset space was
     /// fenced.
     pub(crate) fn replicas_brief(&self) -> String {

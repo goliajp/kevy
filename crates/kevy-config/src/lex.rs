@@ -16,8 +16,7 @@ pub(crate) enum Token {
     Equals,
     /// `,` — separates the elements of an array.
     Comma,
-    /// `\n` — statement terminator. Multiple newlines compress here for
-    /// the parser to consume one at a time.
+    /// `\n` — statement terminator, one token per newline.
     Newline,
     /// Bare identifier (`key`, `section`). TOML allows `A-Za-z0-9_-`.
     Ident(String),
@@ -162,24 +161,7 @@ impl<'a> Lexer<'a> {
             }
             if b == b'\\' && quote == b'"' {
                 self.advance();
-                let Some(&esc) = self.bytes.get(self.pos) else {
-                    return Err(parse_err(line, col, "unterminated escape"));
-                };
-                let decoded = match esc {
-                    b'n' => '\n',
-                    b't' => '\t',
-                    b'r' => '\r',
-                    b'\\' => '\\',
-                    b'"' => '"',
-                    b'0' => '\0',
-                    other => {
-                        return Err(parse_err(
-                            self.line,
-                            self.col,
-                            format!("unsupported escape \\{}", other as char),
-                        ));
-                    }
-                };
+                let decoded = self.consume_escape(line, col)?;
                 buf.extend_from_slice(decoded.encode_utf8(&mut [0; 4]).as_bytes());
                 self.advance();
                 continue;
@@ -187,6 +169,55 @@ impl<'a> Lexer<'a> {
             buf.push(b);
             self.advance();
         }
+    }
+
+    /// The character an escape in a basic string stands for, with the
+    /// lexer on the character after the backslash.
+    fn consume_escape(&mut self, line: usize, col: usize) -> Result<char, ConfigError> {
+        let Some(&esc) = self.bytes.get(self.pos) else {
+            return Err(parse_err(line, col, "unterminated escape"));
+        };
+        let decoded = match esc {
+            b'n' => '\n',
+            b't' => '\t',
+            b'r' => '\r',
+            b'b' => '\u{8}',
+            b'f' => '\u{c}',
+            b'\\' => '\\',
+            b'"' => '"',
+            b'0' => '\0',
+            b'u' | b'U' => self.consume_unicode_escape(esc)?,
+            other => {
+                return Err(parse_err(
+                    self.line,
+                    self.col,
+                    format!("unsupported escape \\{}", other as char),
+                ));
+            }
+        };
+        Ok(decoded)
+    }
+
+    /// The code point of a `\uXXXX` or `\UXXXXXXXX` escape, with the
+    /// lexer on its `u` / `U`; leaves it on the last hex digit.
+    fn consume_unicode_escape(&mut self, esc: u8) -> Result<char, ConfigError> {
+        let (line, col) = (self.line, self.col);
+        let digits = if esc == b'u' { 4 } else { 8 };
+        let hex = self.bytes.get(self.pos + 1..self.pos + 1 + digits);
+        let code = hex
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|h| u32::from_str_radix(h, 16).ok())
+            .ok_or_else(|| {
+                parse_err(line, col, format!("\\{} needs {digits} hex digits", esc as char))
+            })?;
+        let c = char::from_u32(code).ok_or_else(|| {
+            parse_err(line, col, format!("\\{} escape is not a code point", esc as char))
+        })?;
+        for _ in 0..digits {
+            self.advance();
+        }
+        Ok(c)
     }
 
     fn consume_number(&mut self, line: usize, col: usize) -> Result<Token, ConfigError> {

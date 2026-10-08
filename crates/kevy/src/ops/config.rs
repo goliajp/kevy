@@ -1,24 +1,21 @@
 //! `CONFIG GET / SET / REWRITE / RESETSTAT` subhandlers and the
-//! `Config` → key-value flattener they need. Split out of
-//! `super::mod` so the parent file stays under the project's 500-LOC cap.
+//! `Config` → key-value flattener they need.
 //!
-//! `CONFIG SET` and `CONFIG REWRITE` are now real:
-//! - SET validates against the **hot-settable matrix** locked in
-//!   `V1.0-BOUNDARY.md`. Hot-settable knobs (`maxmemory`,
+//! - SET accepts the hot-settable keys (`maxmemory`,
 //!   `maxmemory-policy`, `appendfsync`, `auto-aof-rewrite-*`, `hz`,
-//!   `maxmemory-samples`, `loglevel`, `logfile`-stdout/stderr) build
-//!   a fresh `Arc<Config>` and atomically swap the live config via
+//!   `maxmemory-samples`, `loglevel`, `logfile`-stdout/stderr,
+//!   `notify-keyspace-events`, `tiering-budget`, `packed-rows`), builds
+//!   a fresh `Arc<Config>` and atomically swaps the live config via
 //!   `RuntimeState::config_replace`. Per-shard re-application happens
 //!   lazily on the next tick via
 //!   `kevy_rt::Commands::live_runtime_config` (~100 ms upper bound on
 //!   propagation; well under Redis's "best-effort" semantics).
-//! - Non-hot-settable fields (`bind`, `port`, `threads`, `dir`,
-//!   `appendonly`, `logfile`-with-path) return Redis's canonical
-//!   `ERR ... can't be changed at runtime` form.
-//! - REWRITE re-emits the live config via `Config::to_toml_string`
-//!   and rename-overwrites the source file atomically. Per the
-//!   hot-settable matrix, inline comments are NOT preserved; the
-//!   reply notes this.
+//! - Non-hot-settable fields (`bind`, `port`, `io-threads`, `dir`,
+//!   `appendonly`, `tiering-spill-dir`, `logfile`-with-path) return
+//!   Redis's canonical `ERR ... can't be changed at runtime` form.
+//! - REWRITE splices the live values into the source file, keeping its
+//!   comments (falling back to `Config::to_toml_string` when the source
+//!   cannot be read or re-parsed), and rename-overwrites it atomically.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -74,9 +71,9 @@ fn cmd_config_get<A: ArgvView + ?Sized>(
     //      replies are real maps).
     let mut hits: Vec<(&'static str, String)> = Vec::new();
     for i in 2..args.len() {
-        let pat = args[i].to_ascii_lowercase();
         for (key, val) in config_pairs(cfg) {
-            if glob_match(&pat, key.as_bytes()) && !hits.iter().any(|(k, _)| *k == key) {
+            let hit = kevy_store::glob_match_nocase(&args[i], key.as_bytes());
+            if hit && !hits.iter().any(|(k, _)| *k == key) {
                 hits.push((key, val));
             }
         }
@@ -218,14 +215,9 @@ fn apply_hot_set(cfg: &mut Config, key: &[u8], value: &[u8]) -> Result<(), SetEr
         | "auto-aof-rewrite-interval-secs" => set_persistence(cfg, key_str, value_str),
         "hz" | "maxmemory-samples" => set_expiry(cfg, key_str, value_str),
         "loglevel" | "logfile" => set_log(cfg, key_str, value_str),
-        // Redis spells it with hyphens on the wire and kevy's TOML uses
-        // underscores; the engine supported the feature from the config file
-        // and simply had no wire path to it. Spring Data Redis's key-expiry
-        // listener, the socket.io redis adapter and several job queues send
-        // `CONFIG SET notify-keyspace-events Ex` as their first act on a new
-        // connection, so "unknown parameter" met them in the first second.
+        // keyspace-event listeners in client libraries set this on connect
         "notify-keyspace-events" => set_notification(cfg, key_str, value_str),
-        // Hot-settable ONLY as a budget change: the shard tick
+        // hot-settable only as a budget change: the shard tick
         // re-resolves + re-applies it (the maxmemory precedent).
         // Turning tiering on/off needs the vlog lifecycle — a restart;
         // the spill dir likewise.
@@ -337,9 +329,7 @@ fn set_expiry(cfg: &mut Config, key: &str, value: &str) -> Result<(), SetError> 
 }
 
 /// `notify-keyspace-events` — Redis spells it hyphenated on the wire, kevy's
-/// TOML uses underscores, and nothing bridged the two until 6.3.0: the engine
-/// supported keyspace notifications from the config file and had no wire path
-/// to them. Spring Data's expiry listener sets this on connect.
+/// TOML uses underscores.
 fn set_notification(cfg: &mut Config, key: &str, value: &str) -> Result<(), SetError> {
     value
         .parse::<kevy_config::NotificationFlags>()
@@ -397,15 +387,24 @@ fn config_pairs(cfg: &Config) -> Vec<(&'static str, String)> {
         cfg.persistence.auto_aof_rewrite_percentage.to_string(),
     ));
     v.push(("auto-aof-rewrite-min-size", cfg.persistence.auto_aof_rewrite_min_size.to_string()));
+    v.push(("auto-aof-rewrite-bytes", cfg.persistence.auto_aof_rewrite_bytes.to_string()));
+    v.push((
+        "auto-aof-rewrite-interval-secs",
+        cfg.persistence.auto_aof_rewrite_interval_secs.to_string(),
+    ));
     v.push(("maxmemory", cfg.memory.maxmemory.to_string()));
     v.push(("maxmemory-policy", eviction_str(cfg.memory.maxmemory_policy).to_string()));
     v.push(("hz", cfg.expiry.hz.to_string()));
-    // A client that CONFIG SETs this then reads it back — Spring Data's
-    // listener does exactly that to confirm the flags took — needs it here
-    // too, or the write appears to have vanished.
-    v.push(("notify-keyspace-events", cfg.notification.notify_keyspace_events.clone()));
+    // listeners read this back to confirm a CONFIG SET took; Redis reads
+    // the letters back in its own order, not as they were set
+    let flags = &cfg.notification.notify_keyspace_events;
+    let text = flags
+        .parse::<kevy_config::NotificationFlags>()
+        .map_or_else(|_| flags.clone(), |f| f.redis_text());
+    v.push(("notify-keyspace-events", text));
     v.push(("maxmemory-samples", cfg.expiry.sample.to_string()));
     v.push(("loglevel", log_level_str(cfg.log.level).to_string()));
+    v.push(("logfile", cfg.log.output.to_config_str().into_owned()));
     v.push(("cluster-enabled", yes_no(cfg.cluster.enabled)));
     v.push(("cluster-port-base", crate::cluster_port_base(cfg).to_string()));
     push_tiering_pairs(&mut v, cfg);
@@ -423,30 +422,6 @@ fn push_tiering_pairs(v: &mut Vec<(&'static str, String)>, cfg: &Config) {
         "tiering-spill-dir",
         cfg.tiering.spill_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
     ));
-}
-
-/// Minimal glob matcher — `*` matches any run of bytes; everything else
-/// matches literally. Sufficient for CONFIG GET patterns
-/// (`maxmemory*`, `*`, exact names). Doesn't handle `?` or `[...]` —
-/// real Redis does but we've never seen a CONFIG GET use them in
-/// production traffic.
-fn glob_match(pat: &[u8], s: &[u8]) -> bool {
-    fn go(pat: &[u8], s: &[u8]) -> bool {
-        match pat.split_first() {
-            None => s.is_empty(),
-            Some((&b'*', rest)) => {
-                if rest.is_empty() {
-                    return true;
-                }
-                (0..=s.len()).any(|i| go(rest, &s[i..]))
-            }
-            Some((&c, rest)) => match s.split_first() {
-                Some((&first, srest)) if first == c => go(rest, srest),
-                _ => false,
-            },
-        }
-    }
-    go(pat, s)
 }
 
 fn yes_no(b: bool) -> String {

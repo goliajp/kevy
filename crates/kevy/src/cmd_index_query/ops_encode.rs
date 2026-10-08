@@ -1,6 +1,5 @@
-//! Encoding one shard's ranked chunk for the origin. Split from `ops.rs`
-//! for the 500-LOC house rule (a `#[path]` child, so it shares the op
-//! module's wire helpers).
+//! Encoding one shard's ranked chunk for the origin. A `#[path]` child
+//! of `ops`, so it shares the op module's wire helpers.
 
 use kevy_store::Store;
 

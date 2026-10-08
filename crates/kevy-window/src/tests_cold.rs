@@ -161,12 +161,65 @@ fn a_cold_page_honours_sort_and_distinct_clauses() {
     let colour = |v: &[u8]| Some(v.to_vec());
 
     let desc = Sort::new(0, &colour).with_order(SortOrder::Desc);
-    let page = cold.cold_page(&ColdPageQuery::parse(b"apple", &stats, 10).with_sort(&desc));
+    let page =
+        cold.try_cold_page(&ColdPageQuery::parse(b"apple", &stats, 10).with_sort(&desc)).unwrap();
     let okeys: Vec<Option<&[u8]>> = page.hits.iter().map(|h| h.okey.as_deref()).collect();
     assert_eq!(okeys, [Some(&b"red"[..]), Some(b"red"), Some(b"green")]);
 
     let per_colour = Distinct::new(0, &colour);
-    let page =
-        cold.cold_page(&ColdPageQuery::parse(b"apple", &stats, 10).with_distinct(&per_colour));
+    let page = cold
+        .try_cold_page(&ColdPageQuery::parse(b"apple", &stats, 10).with_distinct(&per_colour))
+        .unwrap();
     assert_eq!(page.hits.len(), 2, "one hit per colour: {:?}", page.hits);
+}
+
+/// Damage every frozen file's first page, keeping the footer: a cold
+/// read must now report it rather than skip what it cannot decode.
+fn damage_pages(dir: &std::path::Path) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        let mut bytes = std::fs::read(&p).unwrap();
+        let n = (bytes.len() / 2).min(64);
+        for b in &mut bytes[..n] {
+            *b ^= 0x5a;
+        }
+        std::fs::write(&p, bytes).unwrap();
+    }
+}
+
+#[test]
+fn a_damaged_text_bucket_is_an_error_not_a_short_page() {
+    use kevy_text::{CorpusStats, TextSegment};
+    let dir = kevy_tmpdir::TmpDir::new("text-cold-damage");
+    let mut ts = TextSegment::new();
+    for (k, t) in [("d:1", "red apple"), ("d:2", "green apple")] {
+        ts.apply(k.as_bytes(), Some(t.as_bytes()));
+    }
+    let mut cold = crate::TextColdDir::new();
+    assert!(
+        cold.freeze_batch(&mut ts, b"t.body", &[b"d:1".to_vec(), b"d:2".to_vec()], dir.path())
+            .unwrap()
+    );
+    damage_pages(dir.path());
+    let stats = CorpusStats::new(2.0, 2.0, Default::default());
+    assert!(cold.try_cold_page(&crate::ColdPageQuery::parse(b"apple", &stats, 10)).is_err());
+    assert!(cold.try_cold_stats(&[b"apple".to_vec()]).is_err());
+    // a write that meets the damage marks the directory; queries refuse
+    cold.on_row_write(b"d:1");
+    assert!(cold.try_cold_stats(&[]).is_err());
+}
+
+#[test]
+fn a_damaged_scalar_bucket_is_an_error_not_a_short_page() {
+    use kevy_index::{IndexValue, Segment, ValType, WindowShape, WindowSpec};
+    let dir = kevy_tmpdir::TmpDir::new("window-cold-damage");
+    let mut w = crate::WindowRt::new(WindowSpec::new("ts", 100, 50), WindowShape::PlainI64);
+    let mut seg = Segment::new();
+    for ts in [10, 20, 300] {
+        seg.apply(format!("r:{ts}").as_bytes(), None, Some(IndexValue::I64(ts)));
+    }
+    assert!(w.slide(b"t.ts", &mut seg, dir.path()).unwrap());
+    damage_pages(dir.path());
+    let (lo, hi) = (IndexValue::I64(0), IndexValue::I64(1_000));
+    assert!(w.cold_hits(ValType::I64, &lo, &hi, None, 10).is_err());
 }

@@ -17,6 +17,7 @@ use crate::schema::{LogLevel, LogOutput};
 #[non_exhaustive]
 pub struct MetricsSection {
     /// TCP port for the `/metrics` HTTP endpoint. `0` = OFF (default).
+    /// The endpoint listens on `127.0.0.1` only, whatever `server.bind` is.
     ///
     /// ```
     /// assert_eq!(kevy_config::Config::default().metrics.listen_port, 0); // no endpoint
@@ -135,10 +136,8 @@ impl Default for LogSection {
     }
 }
 
-/// `[advanced]` section — reactor-loop tuning knobs that used to be
-/// hardcoded `const`s in `kevy-rt`. Defaults match the previously
-/// hardcoded values, so the existing benchmark numbers
-/// translate one-to-one. Tune only if you know what you're doing.
+/// `[advanced]` section — reactor-loop tuning knobs for `kevy-rt`. Tune
+/// only if you know what you're doing.
 ///
 /// ```
 /// let d = kevy_config::AdvancedSection::default();
@@ -154,7 +153,7 @@ pub struct AdvancedSection {
     /// Iterations the per-core reactor spins on `poll(timeout=0)`
     /// before parking on a blocking wait. Higher = lower wake-up
     /// latency under contention, higher idle CPU; lower = the inverse.
-    /// Default `256` (matches the original hardcoded const).
+    /// Default `256`.
     ///
     /// ```
     /// assert_eq!(kevy_config::Config::default().advanced.spin_limit, 256);
@@ -234,9 +233,9 @@ impl Default for AdvancedSection {
 /// `[notification]` section. `notify_keyspace_events` is a string of
 /// flag chars (Redis convention): `K` keyspace channel, `E` keyevent
 /// channel, `g` generic cmds, `$` string cmds, `l` list, `s` set, `h`
-/// hash, `z` zset, `t` stream, `x` expired events, `e` evicted
-/// events, `n` new-key events, `A` alias for `g$lshztxe` (every
-/// event class except `n`, matching Redis's `A`). Default empty =
+/// hash, `z` zset, `t` stream, `a` array, `x` expired events, `e`
+/// evicted events, `n` new-key events, `A` alias for `g$lshztxea`
+/// (every event class except `n`, matching Redis's `A`). Default empty =
 /// OFF (Redis default — zero hot-path cost). Any other character is
 /// a config error.
 ///
@@ -281,11 +280,13 @@ pub struct NotificationSection {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct LuaSection {
-    /// Hard cap on per-`EVAL` Lua execution time in milliseconds.
-    /// Matches Redis's `lua-time-limit`. The bridge translates this
+    /// Hard cap on per-`EVAL` Lua execution time in milliseconds. The
+    /// default is as long as Redis's `lua-time-limit`, but where Redis
+    /// only starts answering BUSY, kevy aborts the script with an
+    /// error. The bridge translates this
     /// to a luna-core instruction budget at VM construction time using
     /// a conservative 40 000-instr/ms estimate (so 5000 ms ≈ 200 M
-    /// instructions, the same default that used to be hard-coded).
+    /// instructions).
     /// Set to 0 to disable the cap (unlimited execution).
     /// Default: 5000.
     ///
@@ -300,7 +301,10 @@ pub struct LuaSection {
     /// (5.1/5.2/5.3/5.4/5.5) accepted. Set to `["5.1"]` to lock the
     /// server to pure Redis ecosystem-compat mode and reject any
     /// EVAL whose `#!lua version=N` shebang asks for a newer
-    /// dialect. Default: empty (all dialects).
+    /// dialect. A script with no shebang runs as 5.1, so a list
+    /// without 5.1 refuses those scripts. Each entry is `5.1`–`5.5`
+    /// (or `51`–`55`); any other value is a config error.
+    /// Default: empty (all dialects).
     ///
     /// ```
     /// assert!(kevy_config::Config::default().lua.allow_dialects.is_empty()); // every dialect
@@ -319,8 +323,7 @@ impl Default for LuaSection {
 
 /// `[slowlog]` section — the per-shard slow-command ring buffer surfaced
 /// by `SLOWLOG GET/LEN/RESET`. Default is OFF (`slower_than_micros = -1`)
-/// so the hot path never pays the `Instant::now()` pair around dispatch
-/// (~30 ns/op, ≈9 % at 3 M ops/s). To enable Redis-style 10 ms tracking,
+/// so the hot path never pays the `Instant::now()` pair around dispatch. To enable Redis-style 10 ms tracking,
 /// set `slower_than_micros = 10000` in `[slowlog]` or run
 /// `CONFIG SET slowlog-log-slower-than 10000`.
 ///

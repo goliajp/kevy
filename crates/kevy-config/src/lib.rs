@@ -5,7 +5,8 @@
 //!
 //! Supported TOML subset:
 //! - `[section]` table headers (one level deep)
-//! - `key = value` with `value` ∈ {string, integer, boolean, size literal}
+//! - `key = value` with `value` ∈ {string, integer, boolean, size literal,
+//!   array of strings}
 //! - String literals: `"double-quoted"` and `'single-quoted'`
 //! - Integers: signed decimal (`123`, `-7`); prefixed forms (0x/0o/0b) NOT supported
 //! - Booleans: `true` / `false`
@@ -16,7 +17,7 @@
 //! INTENTIONALLY UNSUPPORTED (TOML spec features kevy doesn't need):
 //! - dotted keys (`a.b.c = ...`)
 //! - multi-line strings (`"""…"""`)
-//! - arrays / arrays of tables
+//! - arrays of tables, and arrays of anything but strings
 //! - inline tables (`{ a = 1, b = 2 }`)
 //! - datetime literals
 //!
@@ -97,6 +98,12 @@ impl Config {
     /// assert!(Config::load(Some(&path)).is_err(), "an explicit path must exist");
     /// # Ok::<(), kevy_config::ConfigError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::IoOpen`] when the given or detected file cannot
+    /// be read, and the errors of [`Self::from_toml_str`] for its content. No
+    /// file at all, given none, is not an error: the defaults are returned.
     pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
         if let Some(p) = path {
             let text = read_required(p)?;
@@ -114,10 +121,8 @@ impl Config {
     /// Parse a TOML string (no file I/O). `source_path` is used for error
     /// reporting and `CONFIG REWRITE` write-back; pass `None` for in-memory.
     ///
-    /// C6: marked `#[cold]` — only ever runs at server startup + on
-    /// `CONFIG REWRITE`, never on the request hot path. Keeps the
-    /// ~15.9 KB TOML-parse code off the iTLB pages around the steady-state
-    /// dispatcher.
+    /// Marked `#[cold]`: it only runs at server startup and on
+    /// `CONFIG REWRITE`, never on the request hot path.
     ///
     /// ```
     /// use kevy_config::{Config, EvictionPolicy};
@@ -131,6 +136,12 @@ impl Config {
     /// assert!(Config::from_toml_str("[nosuch]\nkey = 1\n", None).is_err());
     /// # Ok::<(), kevy_config::ConfigError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Parse`] with the line and column when `text` is
+    /// not valid TOML for this subset, and [`ConfigError::Schema`] when a key
+    /// is unknown or a value has the wrong type or is rejected by its field.
     #[cold]
     pub fn from_toml_str(text: &str, source_path: Option<&Path>) -> Result<Self, ConfigError> {
         let mut cfg = Self::default();
@@ -146,9 +157,10 @@ impl Config {
 
     /// Overlay environment variable values onto `self`. Iterates a
     /// caller-provided `(name, value)` list so tests can pump a fixture
-    /// without touching the real env. The recognised variables match the
-    /// pre-`kevy-config` set:
+    /// without touching the real env. The recognised variables:
     /// - `KEVY_BIND` / `KEVY_PORT` / `KEVY_THREADS` / `KEVY_DIR` / `KEVY_AOF`
+    /// - `KEVY_CLUSTER` / `KEVY_ACCEPT_SHARDS` / `KEVY_PACKED_ROWS` /
+    ///   `KEVY_TIER_BUDGET`
     ///
     /// Unknown variables are silently ignored (env may contain many
     /// unrelated keys).
@@ -161,6 +173,12 @@ impl Config {
     /// assert!(cfg.merge_env([("KEVY_PORT", "not-a-port")]).is_err());
     /// # Ok::<(), kevy_config::ConfigError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Schema`] naming the variable when a recognised
+    /// variable's value does not parse for its field, such as a `KEVY_PORT`
+    /// that is not a port number. Variables applied before it stay applied.
     pub fn merge_env<I, K, V>(&mut self, env: I) -> Result<(), ConfigError>
     where
         I: IntoIterator<Item = (K, V)>,
@@ -185,6 +203,10 @@ impl Config {
     /// assert_eq!(cfg.server.port, 7000);
     /// # Ok::<(), kevy_config::ConfigError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Never returns an error: every override is already typed.
     pub fn merge_cli(&mut self, cli: CliOverrides) -> Result<(), ConfigError> {
         if let Some(bind) = cli.bind {
             self.server.bind = bind;
@@ -213,10 +235,10 @@ impl Config {
         Ok(())
     }
 
-    // NOTE: `to_toml_string` (the CONFIG REWRITE template) lives in
-    // [`crate::emit`] together with the canonical pair list the
-    // preserving path shares — both serializers in one file so a new
-    // schema section can't be added to one and missed by the other.
+    // `to_toml_string` (the CONFIG REWRITE template) lives in
+    // [`crate::emit`] with the canonical pair list the preserving path
+    // shares, so a new schema section cannot reach one serializer and
+    // miss the other
 }
 
 /// Optional CLI overrides applied via [`Config::merge_cli`].

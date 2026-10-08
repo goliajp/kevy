@@ -530,6 +530,17 @@ requires = ["box", "binaries-release"]
 proves = "tail latency stays inside the shipped bars on a real disk"
 
 [[check]]
+id = "embedgate"
+area = "perf"
+tier = "prerelease"
+cmd = "bash bench/embedgate.sh"
+expected = 90
+timeout = 1800
+requires = ["box"]
+inputs = ["crates/kevy-embedded/", "crates/kevy-store/", "crates/kevy-persist/", "crates/kevy-rt/", "crates/kevy-verbs/", "bench/embedgate.sh", "bench/EMBEDDED-SLA.json"]
+proves = "every embedded latency cell stays inside its bar on a real disk"
+
+[[check]]
 id = "repligate"
 area = "feature"
 tier = "premerge"

@@ -56,8 +56,6 @@ pub(super) fn parse_bounds(
     }
 }
 
-/// `[LIMIT n] [CURSOR c] [FIELDS f…] [HIGHLIGHT h…]` tail (server
-/// `Query::parse`). `highlight` is `None` unless the verb allows it and
 /// One hydrated row: `*(1|2)+2F [key, value?, (fname, fval|nil)…]` —
 /// fields read through the typed `hget` (in-process hydration).
 pub(super) fn emit_row(
@@ -82,7 +80,7 @@ pub(super) fn emit_row(
 }
 
 #[path = "idx_query_tail.rs"]
-mod tail;
+pub(super) mod tail;
 use tail::parse_tail;
 
 #[path = "idx_query_claused.rs"]

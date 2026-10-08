@@ -1,12 +1,9 @@
 //! One engine per data directory.
 //!
-//! kevy-persist had no directory-level mutual exclusion: two engines
-//! (same process or two) could own one dir, and the second open
-//! appended its own `KEVYAOF2` magic into the first one's live AOF —
-//! the next replay read that magic as a record header and quarantined
-//! it, silently (reported downstream with the bytes: two magics back
-//! to back). SQLite, LMDB and redis all refuse that shape outright;
-//! now so does kevy. The first open takes `flock(LOCK_EX | LOCK_NB)`
+//! Two engines (same process or two) must not own one dir: the second
+//! open would append its own `KEVYAOF2` magic into the first one's live
+//! AOF, and the next replay would quarantine it. Like SQLite, LMDB and
+//! redis, kevy refuses that shape outright. The first open takes `flock(LOCK_EX | LOCK_NB)`
 //! on `<dir>/LOCK`; a second gets a plain error naming the directory.
 //!
 //! Advisory on purpose: the kernel releases the lock with the open
@@ -40,6 +37,11 @@ impl DirLock {
     /// — by this process or another — answers `WouldBlock` with a
     /// message naming the dir, instead of letting two writers
     /// interleave appends into one AOF.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WouldBlock` when another engine holds the directory, and the
+    /// I/O error from creating the directory or opening its lock file.
     ///
     /// # Example
     ///

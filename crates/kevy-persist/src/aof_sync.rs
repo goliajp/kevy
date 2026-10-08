@@ -67,6 +67,10 @@ impl PendingSync {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from syncing the mapped regions or the file.
     pub fn run(self) -> io::Result<()> {
         crate::aof::sync_handles(&self.maps)?;
         self.file.sync_data()?;
@@ -104,6 +108,11 @@ impl Aof {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from draining the staging ring, writing the
+    /// buffer into the file, or duplicating the file handle for the sync.
     pub fn tick(&mut self) -> io::Result<Option<PendingSync>> {
         if matches!(self.fsync, Fsync::Always) {
             return Ok(None);
@@ -120,6 +129,10 @@ impl Aof {
     /// if the `EverySec` window has elapsed. Call once per loop tick. The
     /// fsync runs inline — [`Self::tick`] is the variant that hands it
     /// back.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::tick`], and the I/O error of the fsync it runs.
     pub fn maybe_sync(&mut self) -> io::Result<()> {
         if let Some(sync) = self.tick()? {
             sync.run()?;

@@ -93,6 +93,14 @@ pub struct Harness {
 
 impl Harness {
     /// Spawn kevy as a child, wait until it accepts a TCP PING (or timeout).
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from creating the data directory, writing
+    /// `kevy.toml` or the stderr log, or starting the binary; an error when
+    /// kevy exits before it answers PING (the message carries the end of its
+    /// stderr); and `TimedOut` when it is still running but has not answered
+    /// PING within `spawn_timeout`.
     pub fn spawn(config: HarnessConfig) -> io::Result<Self> {
         let mut h = Self { config, child: None };
         h.start_child()?;
@@ -101,10 +109,8 @@ impl Harness {
 
     fn start_child(&mut self) -> io::Result<()> {
         std::fs::create_dir_all(&self.config.data_dir)?;
-        // Build the kevy command line. `appendfsync` is set via env var
-        // until kevy CLI supports a flag (the existing CLI accepts
-        // `--no-aof` but not `--appendfsync`; the env-var path is the
-        // documented override per kevy-config).
+        // build the kevy command line; `appendfsync` and the other
+        // settings the CLI has no flag for go into kevy.toml
         let cfg_path = self.config.data_dir.join("kevy.toml");
         std::fs::write(&cfg_path, self.build_child_toml())?;
         // Route kevy's stderr to a file under the data dir so test
@@ -174,12 +180,8 @@ impl Harness {
     /// Wait until the child answers PING.
     ///
     /// A child that died and a child that is slow are not the same failure,
-    /// and a probe that only connects reports them as one. Two primaries
-    /// timed out here in a parallel `cargo test --workspace` and left an
-    /// empty stderr log and a data dir holding nothing, so "kevy ready
-    /// timeout" was the whole of what ten seconds could be asked about. Each
-    /// round now asks the child whether it is still running, and an exit is
-    /// reported as an exit.
+    /// so each round asks the child whether it is still running, and an
+    /// exit is reported as an exit rather than as a ready timeout.
     fn wait_ready(&mut self) -> io::Result<()> {
         let deadline = Instant::now() + self.config.spawn_timeout;
         let addr = (format!("127.0.0.1:{}", self.config.port).as_str())
@@ -239,7 +241,7 @@ impl Harness {
     }
 
     /// The last of what the child wrote to stderr, or that it wrote nothing
-    /// — which is itself worth reading, and was the case both times.
+    /// (itself worth reading).
     fn stderr_tail(&self) -> String {
         let path = self.config.data_dir.join("kevy.stderr.log");
         match std::fs::read_to_string(&path) {
@@ -254,6 +256,11 @@ impl Harness {
 
     /// Kill the kevy child with the given signal and reap it. Idempotent
     /// after the first call.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from sending the signal or from waiting for the
+    /// child to exit.
     pub fn kill(&mut self, sig: KillSignal) -> io::Result<()> {
         let Some(mut child) = self.child.take() else { return Ok(()) };
         match sig {
@@ -261,16 +268,9 @@ impl Harness {
                 // SIGKILL is what `Child::kill` sends on Unix.
                 child.kill()?;
             }
-            KillSignal::Sigterm => {
-                // Send SIGTERM via libc::kill. We can't depend on libc
-                // directly per project rule; use std::process raw_fd
-                // approach via std-only is not portable. Instead use
-                // /proc/<pid>/something? Simplest: spawn `kill -TERM <pid>`.
-                let pid = child.id();
-                let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
-            }
+            KillSignal::Sigterm => sigterm(&mut child)?,
         }
-        let _ = child.wait();
+        child.wait()?;
         Ok(())
     }
 
@@ -279,6 +279,10 @@ impl Harness {
     /// process is gone, `None` on timeout (the child stays owned so a
     /// follow-up `kill` can reap it). A signal-terminated child
     /// reports code `-1`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from polling the child's status.
     pub fn wait_exit(&mut self, timeout: std::time::Duration) -> io::Result<Option<i32>> {
         let Some(child) = self.child.as_mut() else { return Ok(Some(0)) };
         let deadline = std::time::Instant::now() + timeout;
@@ -295,6 +299,11 @@ impl Harness {
     }
 
     /// Restart kevy on the same data dir.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::kill`] for the running child, then those of
+    /// [`Self::spawn`] for the new one.
     pub fn restart(&mut self) -> io::Result<()> {
         if self.child.is_some() {
             self.kill(KillSignal::Sigkill)?;
@@ -329,6 +338,23 @@ impl Drop for Harness {
     }
 }
 
+#[cfg(unix)]
+fn sigterm(child: &mut Child) -> io::Result<()> {
+    const SIGTERM: i32 = 15;
+    let pid = i32::try_from(child.id()).map_err(io::Error::other)?;
+    // SAFETY: kill(2) takes two ints and touches no memory; `pid` is our
+    // own unreaped child, so it cannot name a recycled process.
+    if unsafe { kevy_sys::os::kill(pid, SIGTERM) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn sigterm(child: &mut Child) -> io::Result<()> {
+    child.kill()
+}
+
 /// Apply `RLIMIT_NOFILE` and `RLIMIT_FSIZE` to the calling process via
 /// raw `setrlimit(2)` syscalls. Async-signal-safe; suitable for
 /// `Command::pre_exec`. `0` for either limit = skip.
@@ -339,10 +365,11 @@ fn apply_rlimits(nofile: u64, fsize: u64) -> io::Result<()> {
         rlim_cur: u64,
         rlim_max: u64,
     }
+    // 7 on Linux is RLIMIT_NPROC on the BSDs
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     const RLIMIT_NOFILE: i32 = 7;
-    #[cfg(target_os = "macos")]
-    const RLIMIT_FSIZE: i32 = 1;
-    #[cfg(target_os = "linux")]
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    const RLIMIT_NOFILE: i32 = 8;
     const RLIMIT_FSIZE: i32 = 1;
     if nofile > 0 {
         let lim = RawRlimit { rlim_cur: nofile, rlim_max: nofile };
@@ -365,15 +392,10 @@ fn apply_rlimits(nofile: u64, fsize: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// A port for a server this process is about to start.
-///
-/// [`kevy_testnet::free_port`], which is the one implementation of this
-/// question in the workspace. What stood here was the other one: bind
-/// `127.0.0.1:0`, read the port, drop the listener — which leaves the port
-/// unowned between that drop and the server's own bind, and under a parallel
-/// `cargo test --workspace` something else can be in the gap. free_port hands
-/// out from a block this process owns alone and probes by connecting, so it
-/// holds nothing it hands over.
+/// A port for a server this process is about to start: returns
+/// [`kevy_testnet::free_port`]`()`, which hands out from a block this
+/// process owns alone and probes by connecting, so it holds nothing it
+/// hands over.
 ///
 /// ```
 /// let port = kevy_chaos::pick_free_port();
@@ -385,3 +407,7 @@ fn apply_rlimits(nofile: u64, fsize: u64) -> io::Result<()> {
 pub fn pick_free_port() -> u16 {
     kevy_testnet::free_port()
 }
+
+#[cfg(all(test, unix))]
+#[path = "harness_tests.rs"]
+mod tests;

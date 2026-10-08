@@ -1,5 +1,5 @@
 //! The [`Commands`] trait — the seam between the runtime and a command
-//! implementation. Split from `lib.rs` for the 500-LOC house rule.
+//! implementation.
 
 use crate::{
     BlockHint, BlockKind, ExtensionReduced, GeoHits, LiveRuntimeConfig, NotifyKind, ReplicaViewRow,
@@ -63,6 +63,37 @@ pub trait Commands: Clone + Send + 'static {
     ) -> (RespVersion, Vec<u8>) {
         (current_proto, b"+OK\r\n".to_vec())
     }
+
+    /// [`Self::hello_reply`] for the connection with id `conn_id`, the id
+    /// `CLIENT ID` answers, which the reply's `id` field carries. The
+    /// runtime calls this one; the default answers as `hello_reply`.
+    ///
+    /// ```
+    /// # use kevy_rt::{ArgvView, Commands, Route, Store, TxnKind};
+    /// # #[derive(Clone)]
+    /// # struct Minimal;
+    /// # impl Commands for Minimal {
+    /// #     fn route<A: ArgvView + ?Sized>(&self, _a: &A) -> Route { Route::Local }
+    /// #     fn dispatch<A: ArgvView + ?Sized>(&self, _s: &mut Store, _a: &A) -> Vec<u8> {
+    /// #         b"+OK\r\n".to_vec()
+    /// #     }
+    /// #     fn is_quit<A: ArgvView + ?Sized>(&self, _a: &A) -> bool { false }
+    /// #     fn is_write<A: ArgvView + ?Sized>(&self, _a: &A) -> bool { false }
+    /// #     fn txn_kind<A: ArgvView + ?Sized>(&self, _a: &A) -> TxnKind { TxnKind::Other }
+    /// # }
+    /// let hello = kevy_rt::Argv::from(vec![b"HELLO".to_vec()]);
+    /// let (_, reply) = Minimal.hello_reply_for(&hello, kevy_rt::RespVersion::V2, 7);
+    /// assert_eq!(reply, b"+OK\r\n");
+    /// ```
+    fn hello_reply_for<A: ArgvView + ?Sized>(
+        &self,
+        args: &A,
+        current_proto: RespVersion,
+        conn_id: u64,
+    ) -> (RespVersion, Vec<u8>) {
+        let _ = conn_id;
+        self.hello_reply(args, current_proto)
+    }
     #[doc = include_str!("commands_docs/is_quit.md")]
     fn is_quit<A: ArgvView + ?Sized>(&self, args: &A) -> bool;
     #[doc = include_str!("commands_docs/is_write.md")]
@@ -89,6 +120,9 @@ pub trait Commands: Clone + Send + 'static {
 
     #[doc = include_str!("commands_docs/on_aof_format.md")]
     fn on_aof_format(&self, _format: u8) {}
+
+    #[doc = include_str!("commands_docs/on_aof_fault.md")]
+    fn on_aof_fault(&self, _fault: Option<&str>) {}
 
     #[doc = include_str!("commands_docs/on_replay_report.md")]
     fn on_replay_report(&self, _dropped_bytes: u64, _corrupt: bool) {}
@@ -153,6 +187,31 @@ pub trait Commands: Clone + Send + 'static {
     #[doc = include_str!("commands_docs/write_denied.md")]
     fn write_denied(&self) -> Option<Vec<u8>> {
         None
+    }
+
+    /// [`Commands::write_denied`] for one command: a command that weighs
+    /// the gate itself — a script, which may never write — is let through
+    /// here. The default asks [`Commands::write_denied`].
+    ///
+    /// ```
+    /// # use kevy_rt::{ArgvView, Commands, Route, Store, TxnKind};
+    /// # #[derive(Clone)]
+    /// # struct Minimal;
+    /// # impl Commands for Minimal {
+    /// #     fn route<A: ArgvView + ?Sized>(&self, _a: &A) -> Route { Route::Local }
+    /// #     fn dispatch<A: ArgvView + ?Sized>(&self, _s: &mut Store, _a: &A) -> Vec<u8> {
+    /// #         b"+OK\r\n".to_vec()
+    /// #     }
+    /// #     fn is_quit<A: ArgvView + ?Sized>(&self, _a: &A) -> bool { false }
+    /// #     fn is_write<A: ArgvView + ?Sized>(&self, _a: &A) -> bool { false }
+    /// #     fn txn_kind<A: ArgvView + ?Sized>(&self, _a: &A) -> TxnKind { TxnKind::Other }
+    /// # }
+    /// let argv = kevy_rt::Argv::from(vec![b"SET".to_vec(), b"k".to_vec(), b"v".to_vec()]);
+    /// // the default asks `write_denied`, which refuses nothing
+    /// assert_eq!(Minimal.write_denied_for(&argv), None);
+    /// ```
+    fn write_denied_for<A: ArgvView + ?Sized>(&self, _args: &A) -> Option<Vec<u8>> {
+        self.write_denied()
     }
 
     #[doc = include_str!("commands_docs/read_denied.md")]
@@ -270,6 +329,20 @@ pub trait Commands: Clone + Send + 'static {
         _kind: BlockKind,
     ) -> bool {
         false
+    }
+
+    #[doc = include_str!("commands_docs/plain_set.md")]
+    fn plain_set(&self, _store: &Store, _key: &[u8]) -> bool {
+        false
+    }
+
+    #[doc = include_str!("commands_docs/queue_refusal.md")]
+    fn queue_refusal<A: ArgvView + ?Sized>(
+        &self,
+        _store: &mut Store,
+        _args: &A,
+    ) -> Option<Vec<u8>> {
+        None
     }
 
     #[doc = include_str!("commands_docs/queue_error.md")]

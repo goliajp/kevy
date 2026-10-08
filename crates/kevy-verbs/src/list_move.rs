@@ -208,7 +208,18 @@ fn lpos_value<A: ArgvView + ?Sized>(args: &A, i: usize, out: &mut Vec<u8>) -> Op
     }
     let v = arg_i64(&args[i + 1]);
     if v.is_none() {
-        encode_error(out, ERR_NOT_INT);
+        // COUNT and MAXLEN are read as non-negative numbers, refused in those words
+        let tok = &args[i];
+        encode_error(
+            out,
+            if tok.eq_ignore_ascii_case(b"COUNT") {
+                "ERR COUNT can't be negative"
+            } else if tok.eq_ignore_ascii_case(b"MAXLEN") {
+                "ERR MAXLEN can't be negative"
+            } else {
+                ERR_NOT_INT
+            },
+        );
     }
     v
 }

@@ -1,7 +1,6 @@
 //! AOF-rewrite tests: full-keyspace reconstruction, atomic log swap,
 //! size accounting, the non-blocking (concurrent) rewrite, and the
-//! stream consumer-group section. Split from `tests_aof.rs` to keep
-//! both under the 500-LOC house rule.
+//! stream consumer-group section.
 
 use super::*;
 use crate::tests_aof::temp_aof;
@@ -137,6 +136,18 @@ pub(crate) fn apply_for_test(store: &mut Store, args: &Argv) {
             let n = |i: usize| std::str::from_utf8(&args[i]).unwrap().parse().unwrap();
             let id = kevy_store::parse_explicit_id(&args[6]).unwrap();
             store.xgroup_restore_pending(&args[1], &args[2], &args[3], id, n(4), n(5)).unwrap();
+        }
+        b"XNACK" => {
+            // Fixed rewrite shape: XNACK key g SILENT IDS 1 id RETRYCOUNT n FORCE
+            assert_eq!(args.len(), 10);
+            assert_eq!(args[7].to_ascii_uppercase(), b"RETRYCOUNT");
+            assert_eq!(args[9].to_ascii_uppercase(), b"FORCE");
+            let id = kevy_store::parse_explicit_id(&args[6]).unwrap();
+            let n = std::str::from_utf8(&args[8]).unwrap().parse().unwrap();
+            let mode = kevy_store::NackMode::Silent;
+            store
+                .xnack(&args[1], &args[2], &[id], mode, Some(n), kevy_store::NackUnpending::Release)
+                .unwrap();
         }
         b"XCLAIM" => {
             // Fixed rewrite shape:
@@ -456,7 +467,7 @@ fn rewrite_reconstructs_stream_groups() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// The tailgate storm's crash class: a big collection must rewrite as
+/// A big collection must rewrite as
 /// MANY bounded frames (Redis's 64-items-per-command batching), never
 /// one giant Argv whose u32 offset table can wrap. 200 list items →
 /// ceil(200/64) = 4 RPUSH frames, order preserved end to end; 100 hash
@@ -574,7 +585,7 @@ fn quiet_replay_reports_identically() {
     std::fs::remove_file(&path).ok();
 }
 
-/// The two-phase handoff (S4): early tee generations are appended to the
+/// The two-phase handoff: early tee generations are appended to the
 /// tmp image off-thread (simulated here), later writes keep teeing into a
 /// fresh generation, and the final swap applies only the last one. Replay
 /// must see every write exactly once, in order.
@@ -649,7 +660,7 @@ fn deferred_rewrite_reanchors_at_current_size() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// The tee pool (S5-F): a returned generation buffer is reused by the
+/// The tee pool: a returned generation buffer is reused by the
 /// next `take_tee_for_handoff` (warm pages, no fresh mapping), and
 /// teardown drains every retained buffer for the off-thread drop.
 #[test]
@@ -750,5 +761,51 @@ fn rewrite_writes_a_packed_row_and_an_integer_score_back() {
     assert_eq!(dst.hget(b"row", b"name").unwrap(), Some(&b"ann"[..]));
     assert_eq!(dst.zscore(b"z", b"a").unwrap(), Some(3.0));
     assert_eq!(dst.zscore(b"z", b"b").unwrap(), Some(-2.5));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// A pending row `XNACK` released comes back released, its delivery count
+/// as it was, whether its entry is still in the stream or gone; the
+/// consumer that held it is not handed it back.
+#[test]
+fn rewrite_keeps_released_pending_rows() {
+    use kevy_store::{GroupCreateMode, MissingStream, NackMode, ReadGroupId, StreamId, XAddIdSpec};
+    let id = |ms| StreamId::new(ms, 0);
+    let path = temp_aof("rewrite-released");
+    let mut src = Store::new();
+    for ms in [1u64, 2, 3] {
+        let fields = vec![(b"f".to_vec(), b"v".to_vec())];
+        src.xadd(b"s", XAddIdSpec::Explicit(id(ms)), fields, MissingStream::Create, 0).unwrap();
+    }
+    src.xgroup_create(b"s", b"g", GroupCreateMode::AtId(StreamId::MIN), MissingStream::Refuse)
+        .unwrap();
+    src.xreadgroup(b"s", b"g", b"c", ReadGroupId::New, None, kevy_store::AckMode::Pending, 1000)
+        .unwrap();
+    src.xnack(
+        b"s",
+        b"g",
+        &[id(1), id(2)],
+        NackMode::Fail,
+        Some(5),
+        kevy_store::NackUnpending::Skip,
+    )
+    .unwrap();
+    src.xdel(b"s", &[id(2)]).unwrap();
+
+    let mut aof = Aof::open(&path, Fsync::No).unwrap();
+    aof.rewrite_from(&src).unwrap();
+    drop(aof);
+    let mut dst = Store::new();
+    replay_aof(&path, |args| apply_for_test(&mut dst, &args)).unwrap();
+
+    let g = dst.stream_group_peek(b"s", b"g").unwrap();
+    for ms in [1, 2] {
+        let p = g.pending_entry(id(ms)).unwrap();
+        assert!(p.is_released() && p.consumer.is_empty(), "{ms}-0");
+        assert_eq!(p.delivery_count, 5, "{ms}-0");
+    }
+    assert_eq!(g.pending_entry(id(3)).unwrap().consumer.as_slice(), b"c");
+    assert_eq!(g.consumer(b"c").unwrap().pending_count(), 1);
+    assert!(g.consumer(b"").is_none(), "no consumer named by the empty string");
     let _ = std::fs::remove_file(&path);
 }

@@ -7,8 +7,8 @@
 //! [`Subscription::recv`] / [`Subscription::recv_timeout`] /
 //! [`Subscription::try_recv`].
 //!
-//! The bus lives inside `Inner` and is reached only under the embedded
-//! mutex; per-publish we clone the matching senders out, drop the lock,
+//! The bus lives inside shard 0's `Inner` and is reached only under that
+//! shard's lock; per-publish we clone the matching senders out, drop the lock,
 //! then `send()` — so a slow receiver can't stall publishes on unrelated
 //! channels.
 
@@ -33,9 +33,8 @@ use crate::store::Inner;
 /// network clients receive, so a consumer handles either source alike.
 pub use kevy_resp::PubsubEvent;
 
-// `BusEntry` + `PubsubBus` live in [`crate::pubsub_bus`] — split out so
-// this file stays under the 500-LOC house rule. Re-exported below so
-// `crate::store::Inner` keeps its existing `pubsub::PubsubBus` import.
+// `BusEntry` + `PubsubBus` live in [`crate::pubsub_bus`], re-exported so
+// `crate::store::Inner` imports them as `pubsub::PubsubBus`.
 pub(crate) use crate::pubsub_bus::PubsubBus;
 
 /// A handle to one subscription — owns the receive end of the bus channel.
@@ -75,7 +74,6 @@ pub(crate) use crate::pubsub_bus::PubsubBus;
 /// assert_eq!(s.publish(b"news", b"again"), 0);
 /// # Ok::<(), kevy_embedded::KevyError>(())
 /// ```
-#[allow(missing_debug_implementations)]
 pub struct Subscription {
     inner: Arc<RwLock<Inner>>,
     // Keeps the AOF/reaper alive as long as a Subscription does — so
@@ -114,7 +112,7 @@ impl Subscription {
 
     /// Clone of the inbound `Sender`. Used both for ack frames (Subscribe /
     /// Unsubscribe / ...) and to register a sender clone inside
-    /// `PubsubBus`. Calling this acquires the sender lock briefly (~20 ns).
+    /// `PubsubBus`. Calling this acquires the sender lock briefly.
     fn sender_clone(&self) -> Sender<PubsubEvent> {
         self.sender.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
@@ -220,20 +218,32 @@ impl Subscription {
         }
     }
 
-    /// Block until one frame is queued. `Err(io::ErrorKind::UnexpectedEof)`
-    /// once the underlying bus tears down (last `Store` clone dropped).
+    /// Block until one frame is queued. The subscription holds the bus,
+    /// and the bus holds this subscription's sender, so dropping every
+    /// `Store` does not end the wait: it lasts until a frame arrives. The
+    /// `Err(KevyError::Closed)` arm is kept for the signature and does not
+    /// occur.
     ///
     /// Acquires the receiver mutex for the entire blocking wait — other
     /// `recv`/`recv_timeout` callers serialise behind this one. Concurrent
     /// `try_recv` calls return `Ok(None)` while a `recv` is blocked (no
     /// wait on the lock); see the type-level doc for the trade-off.
+    ///
+    /// # Errors
+    ///
+    /// Never returns an error in practice: the subscription keeps its own
+    /// sender alive, so the channel cannot disconnect.
     pub fn recv(&self) -> KevyResult<PubsubEvent> {
         let g = self.receiver.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.recv().map_err(|_| KevyError::Closed)
     }
 
     /// Bounded blocking recv. `Err(KevyError::TimedOut)` when `dur`
-    /// elapses; `Err(KevyError::Closed)` when the bus is gone.
+    /// elapses, also after every `Store` is dropped (see [`Self::recv`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::TimedOut` when `dur` passes with nothing queued.
     pub fn recv_timeout(&self, dur: Duration) -> KevyResult<PubsubEvent> {
         let g = self.receiver.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.recv_timeout(dur).map_err(|e| match e {
@@ -242,13 +252,18 @@ impl Subscription {
         })
     }
 
-    /// Non-blocking recv. `Ok(None)` if the queue is empty;
-    /// `Err(KevyError::Closed)` when the bus is gone.
+    /// Non-blocking recv. `Ok(None)` if the queue is empty, also after
+    /// every `Store` is dropped (see [`Self::recv`]).
     ///
     /// Uses `try_lock` so a concurrent blocking `recv` doesn't make
     /// `try_recv` itself block — lock contention is reported as `Ok(None)`
     /// (semantically: "no frame available right now"). Same shape callers
     /// already handle for an empty queue.
+    ///
+    /// # Errors
+    ///
+    /// Never returns an error in practice: the subscription keeps its own
+    /// sender alive, so the channel cannot disconnect.
     pub fn try_recv(&self) -> KevyResult<Option<PubsubEvent>> {
         let Ok(g) = self.receiver.try_lock() else {
             return Ok(None);

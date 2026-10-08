@@ -12,7 +12,8 @@ pub(crate) fn plan(sources: &[(usize, Vec<u16>)], wanted: usize) -> Vec<(usize, 
     let mut moves = Vec::new();
     for (k, (source, slots)) in order.into_iter().enumerate() {
         let share = wanted as f64 * slots.len() as f64 / total as f64;
-        // The first source rounds up, so rounding never leaves a slot behind.
+        // as redis-cli does: the first source rounds up and the rest round
+        // down, so the plan can move a few slots fewer than asked
         let n = if k == 0 { share.ceil() } else { share.floor() } as usize;
         moves.extend(slots.iter().take(n).map(|&s| (*source, s)));
     }

@@ -9,10 +9,9 @@ use std::time::{Duration, Instant};
 ///
 /// Every shard binds with `SO_REUSEPORT`, which on its own lets a second
 /// server started by the same user join the first one's listeners and take
-/// a share of its connections. The claim this replaces opened a listener of
-/// its own for a moment, and a client connecting in that moment was
-/// accepted into it and reset when it closed. A connect asks exactly whether
-/// anything listens, and holds nothing.
+/// a share of its connections. A connect asks exactly whether anything
+/// listens, and holds nothing: a probe listener of its own would accept,
+/// and then reset, a client that connected in that moment.
 pub(crate) fn refuse_if_listened(ip: [u8; 4], port: u16) -> io::Result<()> {
     let host = if ip == [0, 0, 0, 0] { [127, 0, 0, 1] } else { ip };
     let addr = SocketAddr::from((host, port));

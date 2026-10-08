@@ -70,13 +70,13 @@ fn fresh_keyspace(config: &Config) -> Keyspace {
     s
 }
 
-/// Build the `n` shard `Inner`s for `config`, loading / migrating persistence.
-/// The `bus` lives on shard 0 (pub/sub is process-wide, not sharded); other
-/// shards get an idle bus that is never touched.
 /// The built shards, the open's report, and the newest catalog frame the
 /// restore met.
 pub(crate) type Built = (Vec<Arc<RwLock<Inner>>>, OpenReport, Option<kevy_resp::Argv>);
 
+/// Build the `n` shard `Inner`s for `config`, loading / migrating persistence.
+/// The `bus` lives on shard 0 (pub/sub is process-wide, not sharded); other
+/// shards get an idle bus that is never touched.
 pub(crate) fn build_shards(config: &Config) -> io::Result<Built> {
     let n = config.shards.max(1);
     #[allow(unused_mut)] // mut is the persist path's (load/reshard) need
@@ -285,13 +285,6 @@ fn load_in_place(
     Ok((report, walked))
 }
 
-/// Re-shard: load every source file into one temp keyspace, redistribute
-/// each key to its target shard, then hand the crash-safe commit to
-/// [`kevy_persist::reshard`] — per-shard snapshots land under `.reshard`
-/// temp names, a durable journal marks the commit point, and only then are
-/// the sources backed up (`.premigration.<nanos>`) and the temps finalized.
-/// A crash at any point either leaves the old layout intact or is rolled
-/// forward by `build_shards`' recovery on the next open. Each shard's fresh
 /// Before the layout changes, each old shard's staging ring hands what it
 /// owes to that shard's AOF, which the merge then reads; the ring goes.
 #[cfg(all(feature = "persist", not(target_arch = "wasm32")))]
@@ -306,6 +299,13 @@ fn settle_stages(dir: &Path, config: &Config, src_n: usize) -> io::Result<()> {
     Ok(())
 }
 
+/// Re-shard: load every source file into one temp keyspace, redistribute
+/// each key to its target shard, then hand the crash-safe commit to
+/// [`kevy_persist::reshard`] — per-shard snapshots land under `.reshard`
+/// temp names, a durable journal marks the commit point, and only then are
+/// the sources backed up (`.premigration.<nanos>`) and the temps finalized.
+/// A crash at any point either leaves the old layout intact or is rolled
+/// forward by `build_shards`' recovery on the next open. Each shard's fresh
 /// AOF opens after this returns; the snapshot is the full migrated state.
 #[cfg(feature = "persist")]
 fn reshard(
@@ -322,7 +322,7 @@ fn reshard(
     #[cfg(not(target_arch = "wasm32"))]
     settle_stages(dir, config, src_n)?;
     let (temp, report) = merge_into_temp(dir, config, src_n, catalog)?;
-    redistribute(&temp, n, stores);
+    redistribute(&temp, n, stores)?;
     let target = ShardsMeta::new(n, Routing::KevyHash);
     commit_reshard(dir, src_n, target, stores, catalog.as_ref(), &lay)?;
     // The merge scratch vlog is dead once the temp keyspace is gone.
@@ -339,7 +339,7 @@ fn reshard(
 }
 
 /// Merge every source file into one temp keyspace and report the replay
-/// metrics. B11 on the migration path: a merged dataset bigger than the
+/// metrics. On the migration path a merged dataset bigger than the
 /// tier budget must not OOM either — the temp keyspace tiers into a
 /// scratch vlog dir (wiped by `reshard` after redistribution) and the
 /// merge demotes inline exactly like boot replay does.
@@ -394,22 +394,36 @@ fn merge_into_temp(
 /// stub names the TEMP keyspace's vlog — a foreign log the target
 /// cannot read — so the source side materializes before shipping
 /// (`load_value`'s Cold arm is unreachable by this contract); the
-/// target demotes inline to stay under its own budget (B11).
+/// target demotes inline to stay under its own budget. A cold value that
+/// cannot be read back fails the reshard, so no key is lost silently; the
+/// old shard files are left as they were.
 #[cfg(feature = "persist")]
-fn redistribute(temp: &Keyspace, n: usize, stores: &mut [Keyspace]) {
+fn redistribute(temp: &Keyspace, n: usize, stores: &mut [Keyspace]) -> io::Result<()> {
+    let mut unreadable = None;
     temp.snapshot_each(|key, value, ttl_ms| {
+        if unreadable.is_some() {
+            return;
+        }
         let hot;
-        let value = match temp.materialize_cold(key, value) {
-            Some(v) => {
+        let value = match temp.try_materialize_cold(key, value) {
+            Ok(Some(v)) => {
                 hot = v;
                 &hot
             }
-            None => value,
+            Ok(None) => value,
+            Err(e) => {
+                unreadable = Some(io::Error::other(format!(
+                    "reshard: {e} (key {:?})",
+                    String::from_utf8_lossy(key)
+                )));
+                return;
+            }
         };
         let target = &mut stores[shard_idx(key, n)];
         target.load_value(key, value, ttl_ms);
         target.try_demote_after_write();
     });
+    unreadable.map_or(Ok(()), Err)
 }
 
 #[cfg(feature = "persist")]

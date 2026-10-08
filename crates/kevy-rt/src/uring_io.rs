@@ -1,8 +1,6 @@
 //! Per-completion I/O handlers for the io_uring reactor: recv pump (with
 //! provided-buffer copy-out + dispatch), write progress, and the
-//! mark-closing teardown helper. Split out of [`crate::uring_reactor`] so
-//! that file stays under the 500-LOC house rule; every method here is on
-//! the same `impl<C: Commands> Shard<C>` and is only ever called from
+//! mark-closing teardown helper. Every method here is on the same `impl<C: Commands> Shard<C>` and is only ever called from
 //! `run_uring`.
 
 use crate::Commands;
@@ -18,7 +16,7 @@ use kevy_uring::{Completion, ProvidedBufRing};
 /// Threshold above which the tail `$<N>\r\n` header in a freshly-received
 /// chunk triggers an explicit `Vec::reserve` on the conn-input buffer. Set
 /// to the multishot recv slab size so big-arg ingress avoids the 0→16→32→
-/// 48→64K realloc storm on cold conns (identified by decomposition).
+/// 48→64K realloc storm on cold conns.
 const BIG_ARG_RESERVE_THRESHOLD: usize = 16 * 1024;
 
 /// Scan the tail of `buf` for a `$<digits>\r\n` bulk header and, if found
@@ -73,21 +71,50 @@ fn preallocate_for_big_arg_tail(buf: &mut Vec<u8>) {
 }
 
 impl<C: Commands> Shard<C> {
+    /// Re-dispatch the connections whose cold reads completed, each right
+    /// after staging its read, then the forwarded batches whose reads are
+    /// all in.
+    #[inline]
+    pub(crate) fn uring_resume_cold(&mut self, io: &mut KevyMap<u64, UringConn>) {
+        if !self.cold.has_done() {
+            return;
+        }
+        let mut forwarded = false;
+        for (id, read) in self.cold_take_done() {
+            if id & crate::cold_forward::FWD_READ != 0 {
+                self.cold_fwd_done(id, read);
+                forwarded = true;
+            } else if self.cold_release(id, read) {
+                self.uring_run_released(id, io);
+            }
+        }
+        if forwarded {
+            self.cold_run_forwarded::<false>()
+                .expect("DIRECT_FLUSH=false dispatch has no fallible step");
+        }
+    }
+
     /// [`Self::resume_held`] for the io_uring reactor: the writes go out
     /// on the next arm visit.
     pub(crate) fn uring_resume_held(&mut self, io: &mut KevyMap<u64, UringConn>) {
         for cid in self.take_released() {
-            let w0 = self.always_hold_w0();
-            self.aof_begin_fsync_window();
-            let outcome = self.dispatch_held_input(cid);
-            self.aof_end_group_logged();
-            self.uring_stamp_hold(w0, cid, io);
-            if outcome.is_some_and(|o| o.protocol_error) {
-                self.protocol_error(cid);
-                self.uring_mark_closing(cid, io);
-            }
-            self.mark_arm_pending(cid, io);
+            self.uring_run_released(cid, io);
         }
+    }
+
+    /// Dispatch a released connection's input; its writes go out on the
+    /// next arm visit.
+    fn uring_run_released(&mut self, cid: u64, io: &mut KevyMap<u64, UringConn>) {
+        let w0 = self.always_hold_w0();
+        self.aof_begin_fsync_window();
+        let outcome = self.dispatch_held_input(cid);
+        self.aof_end_group_logged();
+        self.uring_stamp_hold(w0, cid, io);
+        if outcome.is_some_and(|o| o.protocol_error) {
+            self.protocol_error(cid);
+            self.uring_mark_closing(cid, io);
+        }
+        self.mark_arm_pending(cid, io);
     }
 
     /// A multishot recv completed: dispatch every complete command parsed
@@ -96,7 +123,7 @@ impl<C: Commands> Shard<C> {
     /// a prior partial frame is already buffered, recycle the slab, and
     /// re-arm if the SQE ended.
     ///
-    /// Two decomposition-driven restructurings shape this path:
+    /// Two choices shape this path:
     /// - **parse-from-slab** when `conn.input` is empty, the parser
     ///   borrows directly from `pbuf.bytes(bid, n)` and only the unparsed
     ///   suffix (rare — only on a partial trailing frame) is copied into

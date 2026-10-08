@@ -25,6 +25,16 @@ impl IoUring {
     /// [`ProvidedBufRing::recycle`]. The registration is auto-released when
     /// the ring fd closes; the returned handle also unregisters + unmaps on
     /// drop.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from mapping the buffer ring or from
+    /// `io_uring_register(2)`, such as `EINVAL` on a kernel without provided
+    /// buffer rings or `EEXIST` when `bgid` is already registered.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `entries` is not a power of two.
     pub fn register_buf_ring(
         &self,
         entries: u16,
@@ -80,6 +90,12 @@ impl IoUring {
     /// `IoUringRsrcRegister { nr, flags: IORING_RSRC_REGISTER_SPARSE, .. }`
     /// with `nr_args = sizeof::<IoUringRsrcRegister>() = 32`. There is no
     /// stand-alone "FILES_SPARSE" opcode in mainline.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `io_uring_register(2)`, such as `EINVAL` on a
+    /// kernel older than 5.13, `EBUSY` when a file table is already
+    /// registered, or `EMFILE` when `nr` exceeds `RLIMIT_NOFILE`.
     pub fn register_files_sparse(&self, nr: u32) -> io::Result<()> {
         let reg =
             IoUringRsrcRegister { nr, flags: IORING_RSRC_REGISTER_SPARSE, ..Default::default() };
@@ -103,6 +119,12 @@ impl IoUring {
     /// `fd < 0`. After a successful call SQEs referencing `IOSQE_FIXED_FILE`
     /// with `fd = index` will skip the fd-table lookup. Cheaper than the full
     /// per-op fget/fput once amortised across many ops per conn.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `io_uring_register(2)`, such as `ENXIO` when
+    /// no file table is registered, `EINVAL` when `index` is outside it, or
+    /// `EBADF` when `fd` is not open.
     pub fn update_file_slot(&self, index: u32, fd: i32) -> io::Result<()> {
         let fd_val: i32 = fd;
         let upd = IoUringFilesUpdate { offset: index, resv: 0, fds: (&raw const fd_val) as u64 };

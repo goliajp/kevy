@@ -38,6 +38,8 @@ mod strings;
 mod strings_slice;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_pg18;
 
 pub use logic::{cmp_op, logic_and, logic_not, logic_or, parse_pg_bool};
 pub use ops::binop;
@@ -369,6 +371,15 @@ impl std::error::Error for ScalarError {}
 /// identifiers). Strict NULL propagation is handled per-function in
 /// the modules: most functions answer `Null` when any argument is
 /// `Null`; `coalesce`/`greatest`/`least` and friends look through.
+///
+/// # Errors
+///
+/// Returns [`ScalarError::UnknownFunction`] when `func` is not in the
+/// library, [`ScalarError::Arity`] when it does not take `args.len()`
+/// arguments, [`ScalarError::Type`] when an argument has a type it cannot
+/// take, and [`ScalarError::Domain`] when a value is outside what it
+/// accepts, such as a result out of range or an invalid pattern.
+///
 /// # Examples
 ///
 /// ```

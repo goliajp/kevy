@@ -1,6 +1,6 @@
 # Tauri アプリで kevy を使う
 
-[Tauri](https://tauri.app) アプリのバックエンドは Rust です——だから kevy は直接組み込めます。サーバも別プロセスも要りません。[`tauri-plugin-kevy`](https://github.com/goliajp/kevy/tree/develop/bindings/tauri) は Tauri の管理ステートに [`kevy-embedded`](../embedded-listener.md) の `Store` をひとつ持ち、`invoke` 経由で webview に公開します。共有ストアがひとつ、どのウィンドウからも、あなたの Rust コードからも同じように届きます。
+[Tauri](https://tauri.app) アプリのバックエンドは Rust です——だから kevy は直接組み込めます。サーバも別プロセスも要りません。[`tauri-plugin-kevy`](https://github.com/goliajp/kevy/tree/develop/bindings/tauri) は Tauri の管理ステートに [`kevy-embedded`](https://crates.io/crates/kevy-embedded) の `Store` をひとつ持ち、`invoke` 経由で webview に公開します。共有ストアがひとつ、どのウィンドウからも、あなたの Rust コードからも同じように届きます。
 
 完全なガイド、インストール手順、API 表：**[bindings/tauri/README.md](https://github.com/goliajp/kevy/tree/develop/bindings/tauri)**。
 
@@ -35,6 +35,6 @@ kevy は [webview の中で WASM として丸ごと](wasm.md)走らせること�
 
 完全な決定表は[バインディング README](https://github.com/goliajp/kevy/tree/develop/bindings/tauri#shared-store-this-plugin-vs-wasm-in-webview) にあります。
 
-## 0 依存の境界
+## 依存の境界
 
-kevy のワークスペースは厳格に 0 依存です。しかし Tauri プラグインは `tauri` クレートに依存せざるを得ないので、`tauri-plugin-kevy` はワークスペースの**外**（ルート `Cargo.toml` の `exclude`）に置かれ、`tauri` + 0 依存の `kevy-embedded` と `kevy-resp` に依存します。リポジトリルートの `cargo build` が `tauri` を見ることは決してなく、エンジンは純粋なままです。
+kevy のエンジンのクレートにはサードパーティ依存がありません。しかし Tauri プラグインは `tauri` クレートに依存せざるを得ないので、`tauri-plugin-kevy` はワークスペースの**外**（ルート `Cargo.toml` の `exclude`）に置かれ、`tauri` と、サードパーティ依存のない `kevy-embedded` と `kevy-resp` に依存します。リポジトリルートの `cargo build` が `tauri` を見ることは決してなく、エンジンは純粋なままです。

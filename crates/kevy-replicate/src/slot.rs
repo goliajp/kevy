@@ -9,8 +9,7 @@
 //! Clock policy: all timestamps are `u64` monotonic nanoseconds
 //! supplied by the caller. The module never reads the clock itself —
 //! tests pump synthetic timestamps, and the production hook uses a
-//! single `Instant`-derived `u64`. Same pattern as the cached-clock
-//! work in `kevy-store`.
+//! single `Instant`-derived `u64`.
 //!
 //! ```
 //! use kevy_replicate::slot::SlotTable;
@@ -136,9 +135,9 @@ impl SlotTable {
         self.slots.iter().find(|s| s.id == id)
     }
 
-    /// Refresh a slot's `last_seen_ns` WITHOUT advancing its acked
+    /// Refresh a slot's `last_seen_ns` without advancing its acked
     /// offset — the disconnect-time variant of
-    /// [`Self::insert_or_touch`]. A closing conn knows what it SENT,
+    /// [`Self::insert_or_touch`]. A closing conn knows what it sent,
     /// not what the peer acked; recording sent-as-acked would let
     /// `WAIT` / min-replicas count bytes the replica never confirmed
     /// and let the backlog trim frames the peer may still need. A

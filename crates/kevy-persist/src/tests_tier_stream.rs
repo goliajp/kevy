@@ -1,5 +1,4 @@
-//! T4 persistence-streaming suite (capacity arc, RFC §1 D1 / §2
-//! B10-B11 unit halves): cold values stream from the (pinned) vlog into
+//! Persistence-streaming suite: cold values stream from the (pinned) vlog into
 //! every serializer — AOF rewrite, snapshot write, view-based ship —
 //! with zero promotion; snapshot LOAD demotes inline when the target
 //! store's dataset exceeds its tier budget.
@@ -154,8 +153,8 @@ fn snapshot_load_demotes_inline_when_over_budget() {
     let snap = d.path().join("big.rdb");
     save_snapshot(&src, &snap).unwrap();
 
-    // Must sit above the stub floor (1500 × ~96 B ≈ 144 KB — the RFC's
-    // ENTRY_OVERHEAD model) or the drain can never reach the watermark.
+    // Must sit above the stub floor (1500 × ~96 B ≈ 144 KB under the
+    // per-entry overhead model) or the drain can never reach the watermark.
     let budget = 256 * 1024;
     let mut dst = Store::new();
     dst.enable_tiering(&d.path().join("tier"), budget).unwrap();
@@ -175,4 +174,26 @@ fn snapshot_load_demotes_inline_when_over_budget() {
         let got = dst.get(&key).unwrap().unwrap();
         assert_eq!(got.as_ref(), &vec![(i % 251) as u8; 1024][..], "key {i}");
     }
+}
+
+/// A cold value whose spill file lost its bytes fails the rewrite and the
+/// snapshot, instead of writing a file that silently lacks the key.
+#[test]
+fn a_lost_cold_value_fails_the_rewrite_and_the_snapshot() {
+    let (mut s, d) = tiered("tier-stream-lost", u64::MAX);
+    s.set(b"bulk", vec![b'x'; 5000], None, kevy_store::SetCondition::Always);
+    s.set(b"hot", b"v".to_vec(), None, kevy_store::SetCondition::Always);
+    assert!(s.debug_force_demote(b"bulk"));
+    for e in std::fs::read_dir(d.path().join("tier")).unwrap() {
+        let p = e.unwrap().path();
+        std::fs::OpenOptions::new().write(true).open(&p).unwrap().set_len(0).unwrap();
+    }
+    let aof = d.path().join("rewrite.aof");
+    assert!(dump_aof(&aof, &s).is_err());
+    let snap = d.path().join("dump.rdb");
+    assert!(save_snapshot(&s, &snap).is_err());
+    assert!(!snap.exists(), "no snapshot replaces the last good one");
+    assert!(write_snapshot_to(&s, Vec::new()).is_err());
+    assert!(crate::try_dump_store_to_buf(&s, AofFormat::V2).is_err());
+    assert_eq!(s.tier_stats().cold_read_errors_total, 4);
 }

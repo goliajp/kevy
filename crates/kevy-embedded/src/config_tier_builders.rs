@@ -1,6 +1,4 @@
-//! The transparent-tiering knobs of [`Config`] (child module via
-//! `#[path]`, split from `config.rs` for the 500-LOC house rule;
-//! behaviour unchanged).
+//! The transparent-tiering knobs of [`Config`].
 
 use super::Config;
 #[cfg(feature = "tier")]

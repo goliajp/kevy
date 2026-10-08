@@ -37,11 +37,17 @@ impl Store {
     /// assert_eq!(s.hget(b"b", b"f")?.as_deref(), Some(&b"v"[..]));
     /// # Ok::<(), kevy_embedded::KevyError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when the AOF append fails.
     pub fn copy(&self, src: &[u8], dst: &[u8], mode: CopyMode) -> KevyResult<bool> {
         ensure_writable(self)?;
         // the source's lock is released before the destination's is
         // taken: the two keys may live on one shard
-        let cloned = self.wshard(src).store.clone_with_ttl(src);
+        let cloned =
+            self.wshard(src).store.try_clone_with_deadline(src).map_err(crate::store::store_err)?;
         let Some((value, ttl_ms)) = cloned else {
             return Ok(false);
         };
@@ -51,7 +57,7 @@ impl Store {
             return Ok(false);
         }
         let frames = placed_frames(&g, dst, &value, ttl_ms);
-        g.store.put_with_ttl(dst.to_vec(), value, ttl_ms);
+        g.store.put_with_deadline(dst.to_vec(), value, ttl_ms);
         commit_copy(&mut g, [b"COPY", src, dst], frames, replaced)?;
         Ok(true)
     }
@@ -99,6 +105,10 @@ impl Store {
     /// this is the async (non-blocking) variant; kevy is in-process
     /// so the sync `del` IS the unblocking semantic. Returns count
     /// actually removed.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::del`].
     pub fn unlink(&self, keys: &[&[u8]]) -> KevyResult<usize> {
         self.del(keys)
     }
@@ -106,6 +116,10 @@ impl Store {
     /// `TOUCH key [key ...]` — count keys that exist. Side effect:
     /// the existence check refreshes LRU/LFU bookkeeping on the
     /// touched shards, matching Redis semantics.
+    ///
+    /// # Errors
+    ///
+    /// Never returns an error.
     pub fn touch(&self, keys: &[&[u8]]) -> KevyResult<usize> {
         self.exists(keys)
     }
@@ -126,99 +140,37 @@ impl crate::Store {
         (keys.len() as u64, xor)
     }
 
-    /// One row's digest under a SINGLE shard write-lock acquisition,
-    /// with the row reads inside the store's bulk-read peek scope
-    /// — a cold row hashes from ONE record read, never promotes
-    /// and never advances the 2nd-touch gate — a full-prefix digest
-    /// must not thrash the hot tier (server twin: `cmd_digest`).
+    /// One row's digest ([`kevy_store::Store::digest`]) under a single
+    /// shard lock, inside the store's bulk-read peek scope: a cold row
+    /// hashes from one record read, never promotes and never advances
+    /// the second-touch gate, so a full-prefix digest does not thrash the
+    /// hot tier.
     fn row_digest_embedded(&self, key: &[u8]) -> u64 {
         let mut g = self.wshard(key);
-        g.store.peek_scope(|s| {
-            let mut h = FNV_OFFSET;
-            fnv(&mut h, key);
-            let ty = s.type_of(key);
-            fnv(&mut h, ty.as_bytes());
-            digest_row_body(s, key, ty, &mut h);
-            h
-        })
-    }
-}
-
-/// Fold one row's canonicalized value into the FNV state, per type
-/// (hash fields and set members sort first; zset folds score bits
-/// then member, rank order). Reads the store directly — the caller
-/// already holds the shard lock and the peek scope.
-fn digest_row_body(s: &mut kevy_store::Store, key: &[u8], ty: &str, h: &mut u64) {
-    match ty {
-        "string" => {
-            if let Ok(Some(v)) = s.get(key) {
-                let v = v.to_vec();
-                fnv(h, &v);
-            }
-        }
-        "hash" => {
-            if let Ok(flat) = s.hgetall(key) {
-                let mut pairs: Vec<(&[u8], &[u8])> =
-                    flat.chunks(2).map(|c| (c[0].as_slice(), c[1].as_slice())).collect();
-                pairs.sort();
-                for (f, v) in pairs {
-                    fnv(h, f);
-                    fnv(h, v);
-                }
-            }
-        }
-        "list" => {
-            if let Ok(items) = s.lrange(key, 0, -1) {
-                for i in items {
-                    fnv(h, &i);
-                }
-            }
-        }
-        "set" => {
-            if let Ok(mut ms) = s.smembers(key) {
-                ms.sort();
-                for m in ms {
-                    fnv(h, &m);
-                }
-            }
-        }
-        "zset" => {
-            if let Ok(items) = s.zrange(key, 0, -1) {
-                for (member, score) in items {
-                    fnv(h, &score.to_bits().to_le_bytes());
-                    fnv(h, &member);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
-const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
-
-fn fnv(h: &mut u64, bytes: &[u8]) {
-    for &b in bytes {
-        *h ^= u64::from(b);
-        *h = h.wrapping_mul(FNV_PRIME);
+        g.store.peek_scope(|s| s.digest(key))
     }
 }
 
 /// The commands that rebuild a copied value at `dst`, when this shard
 /// records its writes anywhere
 #[cfg(feature = "persist")]
-fn placed_frames(
+pub(crate) fn placed_frames(
     g: &Inner,
     dst: &[u8],
     value: &kevy_store::Value,
-    ttl_ms: Option<u64>,
+    deadline: Option<u64>,
 ) -> Option<Vec<u8>> {
     crate::store_glue::records_writes(g)
-        .then(|| kevy_persist::value_as_v1_frames(dst, value, ttl_ms))
+        .then(|| kevy_persist::value_as_v1_frames_at(dst, value, deadline))
 }
 
 #[cfg(not(feature = "persist"))]
-fn placed_frames(_: &Inner, _: &[u8], _: &kevy_store::Value, _: Option<u64>) -> Option<Vec<u8>> {
+pub(crate) fn placed_frames(
+    _: &Inner,
+    _: &[u8],
+    _: &kevy_store::Value,
+    _: Option<u64>,
+) -> Option<Vec<u8>> {
     None
 }
 
@@ -226,7 +178,7 @@ fn placed_frames(_: &Inner, _: &[u8], _: &kevy_store::Value, _: Option<u64>) -> 
 /// when it replaced a key, so a replay does not merge into what was
 /// there; with nothing to record into, the argv runs the commit's other
 /// steps
-fn commit_copy(
+pub(crate) fn commit_copy(
     g: &mut Inner,
     argv: [&[u8]; 3],
     frames: Option<Vec<u8>>,
@@ -249,4 +201,35 @@ fn commit_copy(
         commit_write(g, &parts)?;
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "streams-geo"))]
+mod tests {
+    use crate::{Config, Store};
+
+    fn run(s: &Store, cmd: &str) {
+        let argv: Vec<Vec<u8>> = cmd.split(' ').map(|w| w.as_bytes().to_vec()).collect();
+        let mut out = Vec::new();
+        s.dispatch_argv(&argv, &mut out);
+        assert!(!out.starts_with(b"-"), "{cmd}: {}", String::from_utf8_lossy(&out));
+    }
+
+    fn digest_of(cmds: &[&str]) -> (u64, u64) {
+        let s = Store::open(Config::default()).expect("a store");
+        for c in cmds {
+            run(&s, c);
+        }
+        s.prefix_digest(b"x")
+    }
+
+    #[test]
+    fn a_stream_digest_follows_its_entries_and_groups() {
+        let base = ["XADD x 1-0 f a", "XADD x 2-0 f b", "XGROUP CREATE x g 0"];
+        let same = digest_of(&base);
+        assert_eq!(digest_of(&base), same);
+        assert_ne!(digest_of(&["XADD x 1-0 f a", "XADD x 2-0 f c", "XGROUP CREATE x g 0"]), same);
+        assert_ne!(digest_of(&["XADD x 1-0 f a", "XADD x 2-0 f b", "XGROUP CREATE x g $"]), same);
+        let read = [base.as_slice(), &["XREADGROUP GROUP g c COUNT 1 STREAMS x >"]].concat();
+        assert_ne!(digest_of(&read), same);
+    }
 }

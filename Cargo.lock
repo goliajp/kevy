@@ -640,6 +640,7 @@ dependencies = [
 name = "kevy-lua"
 version = "7.0.0"
 dependencies = [
+ "kevy-num",
  "luna-core",
 ]
 
@@ -788,6 +789,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kevy-sparse"
+version = "7.0.0"
+
+[[package]]
 name = "kevy-sql"
 version = "7.0.0"
 dependencies = [
@@ -806,6 +811,7 @@ dependencies = [
  "kevy-num",
  "kevy-ranktree",
  "kevy-seg",
+ "kevy-sparse",
  "kevy-tmpdir",
  "kevy-vlog",
 ]
@@ -933,9 +939,9 @@ dependencies = [
 
 [[package]]
 name = "luna-core"
-version = "3.0.0"
+version = "4.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20314f73aabf130535208465b4039d3de4542a1a29f9d892466f819cacff2621"
+checksum = "0162144beb06b927dce484b6447ca7ec6a62f331bbd257b6c16eab9186497c82"
 
 [[package]]
 name = "matchers"

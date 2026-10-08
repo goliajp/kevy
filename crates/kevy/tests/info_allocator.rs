@@ -176,6 +176,17 @@ fn allocator_section_terms_sum_to_mapped() {
     ] {
         assert!(body.contains(&format!("{term}:")), "missing {term}:\n{body}");
     }
+
+    // MEMORY MALLOC-STATS answers with the same accounting
+    let stats = memory(&srv, b"MALLOC-STATS");
+    assert!(stats.starts_with("# Allocator\r\nallocator_impl:kevy-alloc\r\n"), "{stats}");
+    assert!(field(&stats, "alloc_mapped") > 0, "{stats}");
+}
+
+fn memory(srv: &Server, sub: &[u8]) -> String {
+    let mut c = srv.connect();
+    c.write_all(&req(&[b"MEMORY", sub])).unwrap();
+    read_bulk(&mut c)
 }
 
 #[cfg(not(feature = "kevy-alloc"))]
@@ -192,4 +203,6 @@ fn allocator_section_is_absent_on_the_system_allocator() {
     assert!(body.contains("# Memory"), "INFO default came back without its sections:\n{body}");
     let modules = info_after_traffic(&srv, "modules");
     assert!(modules.contains("module:name=alloc,impl=system"), "{modules}");
+    let stats = memory(&srv, b"MALLOC-STATS");
+    assert_eq!(stats, "kevy runs on the system allocator, which reports no statistics.\r\n");
 }

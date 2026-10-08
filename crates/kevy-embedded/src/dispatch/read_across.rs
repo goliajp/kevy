@@ -25,7 +25,18 @@ pub(super) fn dispatch(s: &Store, up: &[u8], argv: &[Vec<u8>], out: &mut Vec<u8>
         return true;
     }
     let several = up == b"PFCOUNT" && argv.len() >= 3;
-    if !several && !matches!(up, b"LCS" | b"SINTERCARD" | b"ZINTER" | b"ZUNION" | b"ZDIFF") {
+    if !several
+        && !matches!(
+            up,
+            b"LCS"
+                | b"SINTERCARD"
+                | b"SUNIONCARD"
+                | b"SDIFFCARD"
+                | b"ZINTER"
+                | b"ZUNION"
+                | b"ZDIFF"
+        )
+    {
         return false;
     }
     let args = Args::new(argv);
@@ -34,17 +45,13 @@ pub(super) fn dispatch(s: &Store, up: &[u8], argv: &[Vec<u8>], out: &mut Vec<u8>
         _ if argv.len() < 3 => 0..0,
         b"LCS" => 1..3,
         b"PFCOUNT" => 1..argv.len(),
-        b"SINTERCARD" => parse_zintercard(&args).map_or(0..0, |(n, _)| 2..2 + n),
+        b"SINTERCARD" | b"SUNIONCARD" | b"SDIFFCARD" => {
+            parse_zintercard(&args).map_or(0..0, |(n, _)| 2..2 + n)
+        }
         b"ZDIFF" => parse_zdiff(&args).map_or(0..0, |p| 2..2 + p.numkeys),
         _ => parse_zcombine(&args).map_or(0..0, |p| 2..2 + p.numkeys),
     };
-    let mut copies = kevy_store::Store::new();
-    for key in &argv[keys] {
-        let copy = s.wshard(key).store.clone_with_ttl(key);
-        if let Some((value, ttl_ms)) = copy {
-            copies.put_with_ttl(key.clone(), value, ttl_ms);
-        }
-    }
+    let Some(mut copies) = super::sort_store::copies_of(s, &argv[keys], out) else { return true };
     kevy_verbs::exec(&mut copies, up, &args, out);
     true
 }
@@ -53,12 +60,8 @@ pub(super) fn dispatch(s: &Store, up: &[u8], argv: &[Vec<u8>], out: &mut Vec<u8>
 /// and recorded as the `DEL` and `ZADD` that rebuild it.
 fn zrangestore(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
     let args = Args::new(argv);
-    let mut copies = kevy_store::Store::new();
-    if argv.len() >= 5
-        && let Some((value, ttl_ms)) = s.wshard(&argv[2]).store.clone_with_ttl(&argv[2])
-    {
-        copies.put_with_ttl(argv[2].clone(), value, ttl_ms);
-    }
+    let src = if argv.len() >= 5 { &argv[2..3] } else { &argv[..0] };
+    let Some(mut copies) = super::sort_store::copies_of(s, src, out) else { return };
     let mark = out.len();
     kevy_verbs::exec(&mut copies, b"ZRANGESTORE", &args, out);
     if argv.len() < 5 || out.get(mark) == Some(&b'-') {

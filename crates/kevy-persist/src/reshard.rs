@@ -162,6 +162,11 @@ fn reshard_tmp(target: &Path) -> PathBuf {
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from reading a source snapshot or log, and
+/// `InvalidData` when a snapshot is malformed.
 pub fn merge_sources<L: ShardLayout>(
     dir: &Path,
     src_n: usize,
@@ -220,6 +225,12 @@ pub fn merge_sources<L: ShardLayout>(
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from writing a new snapshot or the journal, or
+/// from the renames that finish the reshard. Before the journal is
+/// written nothing has committed; after it, [`recover_journal`] finishes.
 pub fn commit_reshard<L: ShardLayout>(
     dir: &Path,
     prev_n: usize,
@@ -306,6 +317,12 @@ fn rename_to_backup(src: &Path, stamp: u128) -> io::Result<()> {
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from reading a present journal or from the
+/// renames that finish its reshard. A missing journal is not an error,
+/// and a torn one is removed.
 pub fn recover_journal<L: ShardLayout>(dir: &Path, lay: &L) -> io::Result<()> {
     let path = dir.join(JOURNAL);
     let body = match std::fs::read_to_string(&path) {

@@ -147,8 +147,7 @@ fn dispatch_with_proto<A: ArgvView + ?Sized>(
     // fast path otherwise would silently apply locally). The
     // SCOPE_ACTIVE gate bit is one cached-epoch check + branch —
     // predicted away when no scopes are declared (the scope-free
-    // hot path eats one mispredict-resistant load on every command,
-    // which is below measurable noise per `bench/perfgate.sh`).
+    // hot path pays one well-predicted load on every command).
     if crate::cmd::is_write_verb(cmd) && scope_redirect(ctx, args, out) {
         return;
     }
@@ -171,7 +170,11 @@ fn dispatch_with_proto<A: ArgvView + ?Sized>(
     // OOM precheck for memory-growing writes only. Gated on the write gate
     // so the default unlimited case skips both calls.
     let is_grow = is_growing_write_verb(cmd);
-    if store.precheck_needed() && is_grow && store.precheck_for_write().is_err() {
+    if store.precheck_needed()
+        && is_grow
+        && store.precheck_for_write().is_err()
+        && !crate::cmd_lua_call::script_allows_oom(store)
+    {
         encode_error(out, oom_reply(store));
         return;
     }
@@ -184,7 +187,7 @@ fn dispatch_with_proto<A: ArgvView + ?Sized>(
         || kevy_verbs::geo::exec_read_only(cmd, store, args, out)
         || internal_record(ctx, cmd, store, args, out)
         // EVAL / EVALSHA / EVAL_RO / EVALSHA_RO / SCRIPT.
-        || crate::cmd_lua::dispatch_lua(ctx, cmd, store, args, out)
+        || crate::cmd_lua::dispatch_lua(ctx, cmd, store, args, out, proto_v3)
         || crate::dispatch_replay::dispatch_multikey_stub(cmd, out);
     if !handled {
         crate::cmd::unhandled_verb(out, name, args.len());
@@ -192,9 +195,10 @@ fn dispatch_with_proto<A: ArgvView + ?Sized>(
     }
     if proto_v3 {
         kevy_verbs::cmd::stream_resp3(cmd, out, mark);
+        kevy_verbs::cmd::array_resp3(cmd, out, mark);
     }
     // Post-write: trim back under `maxmemory` per the active policy. Gated on
-    // both `maxmemory > 0` (the F3 hoist) and `is_grow` so the default unlimited
+    // both `maxmemory > 0` and `is_grow` so the default unlimited
     // case is two not-taken branches.
     if is_grow && store.maxmemory() > 0 {
         store.try_evict_after_write();
@@ -248,10 +252,10 @@ fn tier1_set<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8
     // not-taken branch.
     let start = out.len();
     let effect = if store.precheck_needed() {
-        if store.precheck_for_write().is_err() {
+        if store.precheck_for_write().is_err() && !crate::cmd_lua_call::script_allows_oom(store) {
             encode_error(out, oom_reply(store));
             if kevy_rt::propagation::notify_wanted() {
-                crate::notify_policy::note(b"SET", args, &Effect::Unchanged, b"-", store);
+                crate::notify_policy::note(b"SET", args, &Effect::Unchanged, b"-", store, None);
             }
             return;
         }
@@ -262,8 +266,10 @@ fn tier1_set<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8
         kevy_verbs::cmd::set(store, args, out)
     };
     if kevy_rt::propagation::notify_wanted() {
-        crate::notify_policy::note(b"SET", args, &effect, &out[start..], store);
+        crate::notify_policy::note(b"SET", args, &effect, &out[start..], store, None);
     }
+    // the newer options are recorded as the writes they amount to
+    record(effect);
     // Tiering's demotion twin: internally gated on `tier.is_some()`.
     store.try_demote_after_write();
 }
@@ -271,7 +277,7 @@ fn tier1_set<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8
 /// The refusal a growing write gets: the memory guard's when it is the one
 /// refusing, Redis's maxmemory reply otherwise.
 #[cold]
-fn oom_reply(store: &Store) -> &'static str {
+pub(crate) fn oom_reply(store: &Store) -> &'static str {
     if store.memory_refused() { crate::mem_guard::OVER_BUDGET_ERR } else { OOM_ERR }
 }
 
@@ -286,36 +292,41 @@ fn exec_shared<A: ArgvView + ?Sized>(
     out: &mut Vec<u8>,
 ) -> bool {
     let start = out.len();
+    // INCREX's events turn on the deadline the key had before it
+    let deadline_before = match (kevy_rt::propagation::notify_wanted(), cmd) {
+        (true, b"INCREX") => args.get(1).and_then(|k| store.deadline_unix_ms(k)),
+        _ => None,
+    };
     let effect = kevy_verbs::exec(store, cmd, args, out);
     if kevy_rt::propagation::notify_wanted()
         && let Some(e) = &effect
     {
-        crate::notify_policy::note(cmd, args, e, &out[start..], store);
+        crate::notify_policy::note(cmd, args, e, &out[start..], store, deadline_before);
     }
+    let Some(effect) = effect else { return false };
+    record(effect);
+    true
+}
+
+/// Tell the post-write step what `effect` is recorded as: its own frames,
+/// nothing (a write that changed nothing, as Redis propagates none), or
+/// the command as sent.
+fn record(effect: Effect) {
     match effect {
-        None => false,
-        Some(Effect::Record(frame)) => {
-            record_instead(kevy_rt::propagation::Propagate::Replace(frame));
-            true
-        }
-        Some(
-            e @ (Effect::RecordId(..)
-            | Effect::RecordClaim(_)
-            | Effect::RecordRead(..)
-            | Effect::RecordReads(_)
-            | Effect::RecordHistory(_)
-            | Effect::RecordAdd(..)
-            | Effect::RecordSeen
-            | Effect::RecordGroup),
-        ) => {
-            record_deferred(e);
-            true
-        }
-        Some(Effect::Skip) => {
+        Effect::Record(frame) => record_instead(kevy_rt::propagation::Propagate::Replace(frame)),
+        e @ (Effect::RecordId(..)
+        | Effect::RecordClaim(_)
+        | Effect::RecordRead(..)
+        | Effect::RecordReads(_)
+        | Effect::RecordHistory(_)
+        | Effect::RecordAdd(..)
+        | Effect::RecordSeen
+        | Effect::RecordGroup
+        | Effect::Records(_)) => record_deferred(e),
+        Effect::Skip | Effect::Unchanged => {
             record_instead(kevy_rt::propagation::Propagate::Suppress);
-            true
         }
-        Some(Effect::Read | Effect::Write | Effect::Unchanged) => true,
+        Effect::Read | Effect::Write => {}
     }
 }
 
@@ -329,9 +340,10 @@ fn internal_record<A: ArgvView + ?Sized>(
     args: &A,
     out: &mut Vec<u8>,
 ) -> bool {
-    use kevy_resp::ops_table::{CATALOG, CONSUMER_SEEN, PENDING};
+    use kevy_resp::ops_table::{CATALOG, CLOCK, CONSUMER_SEEN, PENDING, STAMPS};
     let catalog = cmd == CATALOG.as_bytes();
-    if !catalog && cmd != CONSUMER_SEEN.as_bytes() && cmd != PENDING.as_bytes() {
+    let internal = [CONSUMER_SEEN, PENDING, CLOCK, STAMPS].iter().any(|v| cmd == v.as_bytes());
+    if !catalog && !internal {
         return false;
     }
     if !kevy_rt::applying_record() {
@@ -373,9 +385,8 @@ pub(crate) fn record_spop(key: &[u8], popped: &[Vec<u8>]) {
 }
 
 // `try_resp3_overrides` + the `emit_*_resp3` helpers live in
-// [`crate::dispatch_resp3`] — split out so this file stays under the
-// 500-LOC house rule. Same dispatch fan-out, same call shape; the
-// V3 arm in `dispatch_with_proto` calls into the sibling module.
+// [`crate::dispatch_resp3`]; the V3 arm in `dispatch_with_proto` calls
+// into it.
 
 /// `TIME` — the clock, and nothing else: no key, no shard, which is why
 /// it sits with the introspection verbs rather than the keyspace ones.
@@ -402,10 +413,13 @@ fn dispatch_conn<A: ArgvView + ?Sized>(
     out: &mut Vec<u8>,
 ) -> bool {
     match cmd {
-        b"PING" => match args.len() {
-            1 => encode_simple_string(out, "PONG"),
-            2 => encode_bulk(out, &args[1]),
-            _ => wrong_args(out, "ping"),
+        b"PING" => match ctx.state.aof_faults.refusal() {
+            Some(r) => out.extend_from_slice(&r),
+            None => match args.len() {
+                1 => encode_simple_string(out, "PONG"),
+                2 => encode_bulk(out, &args[1]),
+                _ => wrong_args(out, "ping"),
+            },
         },
         b"TIME" => cmd_time(out),
         b"IDX.CREATE" | b"IDX.DROP" | b"VIEW.CREATE" | b"VIEW.DROP" | b"TABLE.DECLARE"
@@ -419,7 +433,7 @@ fn dispatch_conn<A: ArgvView + ?Sized>(
         // Well-formed LIST/VERIFY ride the extension fan-out; only a
         // malformed arity falls through to these usage arms.
         b"TABLE.LIST" => encode_error(out, "ERR usage: TABLE.LIST"),
-        b"TABLE.VERIFY" => encode_error(out, "ERR usage: TABLE.VERIFY name"),
+        b"TABLE.VERIFY" => encode_error(out, "ERR usage: TABLE.VERIFY name [SINCE unix-ms]"),
         b"ECHO" => {
             if args.len() == 2 {
                 encode_bulk(out, &args[1]);
@@ -431,8 +445,7 @@ fn dispatch_conn<A: ArgvView + ?Sized>(
         b"FAILOVER" => crate::cmd_failover::cmd_failover(ctx, args, out),
         b"HELLO" => cmd_hello(out),
         b"QUIT" => encode_simple_string(out, "OK"),
-        // CONFIG moved to crate::ops::dispatch_ops (real GET reads Config;
-        // SET / REWRITE return helpful errors until v1.x).
+        // CONFIG lives in crate::ops::dispatch_ops
         b"SELECT" => cmd_select(args, out),
         _ => return false,
     }
@@ -441,13 +454,9 @@ fn dispatch_conn<A: ArgvView + ?Sized>(
 
 /// `SELECT <index>` — single-DB acknowledgement.
 ///
-/// kevy is a single-database server (one keyspace per shard pool, no
-/// `databases N` config). For drop-in client compatibility we accept
-/// `SELECT 0` (the Redis default) with `+OK` and reject any other index
-/// with the byte-identical Redis error.
-///
-/// Real multi-DB support (SELECT N + `MOVE` + `SWAPDB` + `databases`
-/// config + per-shard `Vec<Store>`) is intentionally not implemented.
+/// kevy is a single-database server, as Redis is with `databases 1`:
+/// `SELECT 0` answers `+OK` and any other index is out of range, in
+/// Redis's words. Multiple databases are not implemented.
 fn cmd_select<A: ArgvView + ?Sized>(args: &A, out: &mut Vec<u8>) {
     if args.len() != 2 {
         wrong_args(out, "select");
@@ -463,15 +472,7 @@ fn cmd_select<A: ArgvView + ?Sized>(args: &A, out: &mut Vec<u8>) {
     let parsed: Result<i64, _> = s.parse();
     match parsed {
         Ok(0) => encode_simple_string(out, "OK"),
-        // Explicit: kevy is single-DB (unlike valkey's default 16). Tell the
-        // caller *why* it's rejected so they don't assume it's an arbitrary
-        // index out-of-range that they could config their way around.
-        Ok(_) => encode_error(
-            out,
-            "ERR kevy only supports DB 0 (multi-database support is on the v1.1.0 backlog)",
-        ),
-        // Byte-identical to valkey's "value is not an integer or out of range"
-        // — this one is a real parser error, not a kevy-specific limit.
+        Ok(_) => encode_error(out, "ERR DB index is out of range"),
         Err(_) => encode_error(out, "ERR value is not an integer or out of range"),
     }
 }

@@ -1,8 +1,7 @@
 //! Process-level runtime state.
 //!
 //! [`RuntimeState`] is the single owner of every cross-shard piece of
-//! server state that used to live in process-wide statics: the live
-//! config, the scope-routing tables, the election plane, the shared
+//! server state: the live config, the scope-routing tables, the election plane, the shared
 //! catalogs and the observability slots. [`KevyCommands`] carries an
 //! `Arc<RuntimeState>` into every shard (the `kevy-rt` runtime clones
 //! its `Commands` value once per shard), plus a per-shard private
@@ -13,12 +12,14 @@
 //! borrow of both halves — threaded down from the `Commands` trait
 //! impl in [`crate::commands`].
 
+mod aof_fault;
 mod catalogs;
 mod election;
 mod obs;
 mod progress;
 mod replication;
 mod scope;
+mod scripts;
 mod shard;
 
 pub(crate) use catalogs::{CatalogBase, CatalogChange, CatalogState};
@@ -81,6 +82,9 @@ pub struct RuntimeState {
     pub(crate) obs: ObsState,
     /// What the memory guard found (see `crate::mem_guard`).
     pub(crate) mem: crate::mem_guard::MemGuard,
+    /// Shards whose AOF refuses writes or fsyncs: client writes get
+    /// `-MISCONF` until it takes them again.
+    pub(crate) aof_faults: aof_fault::AofFaults,
     /// Replication plane: inbox senders, runner fleet, upstream slot
     /// and the availability flags. `Arc` so narrow long-lived captures
     /// (the elect topology callback, the FAILOVER handover thread)
@@ -118,6 +122,11 @@ impl RuntimeState {
     /// # let _ = kevy;
     /// # Ok::<(), kevy::OwnershipError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`OwnershipError`] when the config's scope list declares a
+    /// prefix twice or one prefix inside another.
     pub fn new(
         cfg: Arc<Config>,
         data_dir: impl Into<PathBuf>,
@@ -139,7 +148,11 @@ impl RuntimeState {
     fn build(cfg: Arc<Config>, data_dir: PathBuf, nshards: usize) -> Result<Self, OwnershipError> {
         let replication = Arc::new(ReplicationState::new(
             nshards,
-            cfg.replication.single_source,
+            cfg.replication.single_source.then_some(if cfg.cluster.enabled {
+                kevy_persist::Routing::Slots
+            } else {
+                kevy_persist::Routing::KevyHash
+            }),
             cfg.server.port,
         ));
         Ok(Self {
@@ -148,6 +161,7 @@ impl RuntimeState {
             catalogs: CatalogState::new(),
             obs: ObsState::new(&cfg.audit.log_path, nshards),
             mem: crate::mem_guard::MemGuard::default(),
+            aof_faults: aof_fault::AofFaults::new(nshards),
             control_epoch: replication.control_epoch_handle(),
             replication,
             config: RwLock::new(cfg),
@@ -162,6 +176,11 @@ impl RuntimeState {
     /// Register the runtime stop flag so the `SHUTDOWN` command can
     /// trip it. Called once by [`crate::serve`] before entering the
     /// reactors.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the stop-flag lock is poisoned, which happens only after
+    /// another thread panicked while holding it.
     pub fn register_stop_flag(&self, stop: Arc<AtomicBool>) {
         *self.shutdown_stop.lock().expect("shutdown_stop poisoned") = Some(stop);
     }
@@ -187,12 +206,22 @@ impl RuntimeState {
     }
 
     /// Snapshot the current config.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the config lock is poisoned, which happens only after
+    /// another thread panicked while holding it.
     pub fn config(&self) -> Arc<Config> {
         self.config.read().expect("config poisoned").clone()
     }
 
     /// Atomically swap in a new live config (the `CONFIG SET` path,
     /// also available to embedders for hot reload).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the config lock is poisoned, which happens only after
+    /// another thread panicked while holding it.
     pub fn config_replace(&self, cfg: Arc<Config>) {
         *self.config.write().expect("config poisoned") = cfg;
         self.config_explicit.store(true, Ordering::Release);
@@ -223,8 +252,7 @@ impl RuntimeState {
 
     /// Data dir for the index/view catalog sidecars. `None` when this
     /// state was built without one (embedded / test use) — catalog
-    /// mutations then skip persistence, matching the pre-4.0 embedded
-    /// behaviour.
+    /// mutations then skip persistence.
     pub(crate) fn sidecar_dir(&self) -> Option<&Path> {
         if self.data_dir.as_os_str().is_empty() { None } else { Some(&self.data_dir) }
     }
@@ -250,11 +278,22 @@ impl RuntimeState {
         &self.control_epoch
     }
 
-    /// Writer protocol step ② for non-replication cold writers
+    /// The epoch bump that follows a field write, for non-replication
+    /// cold writers
     /// (IDX/VIEW catalog installs, MOVE-SCOPE migration transitions):
     /// publish an authority change to every shard's gate cache.
     pub(crate) fn bump_control_epoch(&self) {
         self.control_epoch.fetch_add(1, Ordering::Release);
+    }
+
+    /// What a client write is told when a gate refuses it: the AOF
+    /// first, as Redis checks it before the replication gates.
+    /// `healthy_replicas` is asked only on the min-replicas check.
+    pub(crate) fn write_refusal(
+        &self,
+        healthy_replicas: impl FnOnce() -> usize,
+    ) -> Option<Vec<u8>> {
+        self.aof_faults.refusal().or_else(|| self.replication.write_denied_reply(healthy_replicas))
     }
 }
 
@@ -316,6 +355,12 @@ impl KevyCommands {
     /// [`kevy_rt::Runtime`]. The default config's `server.threads` is
     /// set to `nshards` so shard-count-aware handlers (CLUSTER, the
     /// Lua cross-shard check) agree with the runtime.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: the config lock it touches is freshly built and owned
+    /// here, so it cannot be poisoned, and the default config declares no
+    /// scopes for the state to refuse.
     pub fn sharded(nshards: usize) -> Self {
         let mut state = RuntimeState::embedded(nshards);
         if nshards > 1 {

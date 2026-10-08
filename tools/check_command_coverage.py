@@ -182,6 +182,13 @@ def main() -> int:
             print(f"  MISSING RFC planned[{key}] names no document — a gap with nothing "
                   f"to point at is not owned, it is deferred", file=sys.stderr)
             unclassified = unclassified + [f"(planned:{key})"]
+    # A planned entry whose verbs are all served is a finished gap still
+    # reported as owned work; one listing nothing owns nothing.
+    for key, entry in data["planned"].items():
+        if not any(matches(v, pat) for v in missing for pat in entry["prefixes"]):
+            print(f"  DONE planned[{key}] — every verb it lists is served now; remove "
+                  f"the entry", file=sys.stderr)
+            unclassified = unclassified + [f"(planned:{key})"]
     ceiling = data.get("unclassified_ceiling")
     for verb in unclassified:
         print(f"  UNCLASSIFIED {verb} — neither implemented nor decided about", file=sys.stderr)

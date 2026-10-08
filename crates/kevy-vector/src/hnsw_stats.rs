@@ -7,8 +7,6 @@ use super::{Hnsw, VectorStats};
 
 impl Hnsw {
     /// Live (non-tombstoned) vectors — already tracked, so `O(1)`.
-    /// [`Self::stats`] walks every node and every link to estimate bytes;
-    /// a caller that only wants the count should not trigger that walk.
     /// # Examples
     ///
     /// ```

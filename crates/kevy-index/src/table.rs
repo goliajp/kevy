@@ -363,6 +363,12 @@ impl TableSpec {
     /// assert_eq!(compiled[0].name(), b"t.at");
     /// # Ok::<(), kevy_index::TableError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::validate`], [`TableError::Spec`] when a
+    /// path compiles to an index spec its builder refuses, and
+    /// [`TableError::ColumnUndeclared`] for a column the table does not declare.
     pub fn compile(&self) -> Result<Vec<IndexSpec>, TableError> {
         compile_table(self)
     }
@@ -384,8 +390,7 @@ impl TableSpec {
         let auto = std::mem::take(&mut s.auto_added);
         let suffix_of = |entry: &[u8]| -> Option<Vec<u8>> {
             let e = entry.split(|&b| b == b'#').next()?;
-            let dot = e.iter().position(|&b| b == b'.')?;
-            Some(e[dot + 1..].to_vec())
+            self.path_suffix(e).map(<[u8]>::to_vec)
         };
         for entry in &auto {
             if let Some(pos) = entry.iter().position(|&b| b == b'#') {
@@ -405,6 +410,12 @@ impl TableSpec {
 
     /// Structural validation — every refusal named. Runs at parse time
     /// AND at catalog admission (a sidecar line re-validates on load).
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`TableError`] naming the first structural refusal: an empty
+    /// name or prefix, no columns, a bad or duplicate column, an undeclared
+    /// primary key, a bad index, orderpath or window declaration.
     pub fn validate(&self) -> Result<(), TableError> {
         if self.name.is_empty() {
             return Err(TableError::EmptyName);
@@ -423,6 +434,14 @@ impl TableSpec {
 }
 
 pub use crate::table_catalog::TableCatalog;
+
+impl TableSpec {
+    /// The suffix of a compiled path of this table (`<name>.<suffix>`),
+    /// or `None` for another table's path.
+    pub(crate) fn path_suffix<'p>(&self, path: &'p [u8]) -> Option<&'p [u8]> {
+        path.strip_prefix(self.name.as_slice())?.strip_prefix(b".")
+    }
+}
 
 /// `<table>.<suffix>` — the compiled access-path name.
 pub(crate) fn dotted(table: &[u8], suffix: &[u8]) -> Vec<u8> {

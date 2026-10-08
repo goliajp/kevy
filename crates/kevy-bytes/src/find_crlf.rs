@@ -50,6 +50,7 @@
 /// use kevy_bytes::find_crlf;
 /// assert_eq!(find_crlf(b"ab\r\n", 4), None);
 /// assert_eq!(find_crlf(b"ab\r\n", 99), None);
+/// assert_eq!(find_crlf(b"ab\r\n", usize::MAX), None);
 /// ```
 #[inline]
 pub fn find_crlf(buf: &[u8], start: usize) -> Option<usize> {
@@ -96,7 +97,7 @@ unsafe fn find_crlf_avx2(buf: &[u8], start: usize) -> Option<usize> {
     };
 
     let n = buf.len();
-    if start + 1 >= n {
+    if start >= n.saturating_sub(1) {
         return None;
     }
     let mut i = start;
@@ -134,7 +135,7 @@ unsafe fn find_crlf_neon(buf: &[u8], start: usize) -> Option<usize> {
     use core::arch::aarch64::{vceqq_u8, vdupq_n_u8, vld1q_u8, vmaxvq_u8};
 
     let n = buf.len();
-    if start + 1 >= n {
+    if start >= n.saturating_sub(1) {
         return None;
     }
     let mut i = start;
@@ -181,7 +182,7 @@ pub(crate) fn find_crlf_swar(buf: &[u8], start: usize) -> Option<usize> {
 
     let n = buf.len();
     let mut i = start;
-    if i + 1 >= n {
+    if i >= n.saturating_sub(1) {
         return None;
     }
     while i + 8 < n {
@@ -350,5 +351,13 @@ mod tests {
         let buf = b"AAAAA";
         assert_eq!(find_crlf(buf, 4), None);
         assert_eq!(find_crlf(buf, 5), None);
+    }
+
+    #[test]
+    fn a_start_near_usize_max_finds_nothing_in_any_tier() {
+        for start in [usize::MAX, usize::MAX - 1] {
+            assert_eq!(find_crlf_swar(b"ab\r\n", start), None, "swar from {start}");
+            assert_eq!(find_crlf(b"ab\r\n", start), None, "dispatched from {start}");
+        }
     }
 }

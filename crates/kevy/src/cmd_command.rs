@@ -1,6 +1,6 @@
 //! `COMMAND` and its subcommands, answered from
 //! [`crate::verb_meta::VERB_META`] (the single source of truth shared
-//! with llms.txt and the MCP schema). An agent that can reach the
+//! with llms.txt and the MCP schema). A client that can reach the
 //! server can enumerate every verb, its arity, flags, and full syntax
 //! without out-of-band knowledge.
 
@@ -83,7 +83,7 @@ fn cmd_command_docs<A: ArgvView + ?Sized>(args: &A, out: &mut Vec<u8>) {
         // 6 string fields + the flags array = 7 pairs = 14 slots.
         //
         // `complexity` and `compat` are not Redis DOCS fields, and that is the
-        // point: an agent that can ask the server what a verb COSTS and how it
+        // point: a client that can ask the server what a verb COSTS and how it
         // DIFFERS from Redis does not have to guess either. Both come from the
         // same registry the reference and llms.txt render, so they cannot drift.
         encode_array_len(out, 14i64);

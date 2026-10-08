@@ -1,16 +1,12 @@
-//! `CLIENT SETNAME` / `CLIENT GETNAME` interception.
+//! `CLIENT SETNAME` / `GETNAME` / `INFO` / `SETPEER` interception.
 //!
-//! These two subcommands need per-connection state which the
-//! stateless `cmd_client` dispatch in `kevy` can't access. We
-//! intercept them at the reactor level — `handle_command` already
+//! These subcommands need per-connection state which the
+//! stateless `cmd_client` dispatch in `kevy` can't access. They are
+//! intercepted at the reactor level — `handle_command` already
 //! owns `&mut Conn` via `self.conns.get_mut(conn_id)` — and emit
 //! the reply directly with `immediate_reply`.
 //!
-//! All other CLIENT subcommands (`ID`, `LIST`, `INFO`, `KILL`,
-//! `NO-EVICT`, etc.) fall through to the standard dispatch path.
-//!
-//! Lives outside `exec.rs` to keep that file under the 500-LOC
-//! house rule.
+//! All other CLIENT subcommands (`ID`, `LIST`, `KILL`, `NO-EVICT`, etc.) fall through to the standard dispatch path.
 
 use kevy_resp::ArgvView;
 
@@ -64,7 +60,7 @@ impl<C: Commands> Shard<C> {
 
     /// `CLIENT INFO` arm — this connection's own row, rendered by the
     /// same renderer CLIENT LIST uses (bulk under RESP2, verbatim
-    /// `txt` under RESP3). Split out per the 50-LOC fn rule.
+    /// `txt` under RESP3).
     #[inline(always)]
     fn client_info(&mut self, conn_id: u64) {
         let Some(conn) = self.conns.get(&conn_id) else { return };
@@ -107,9 +103,7 @@ impl<C: Commands> Shard<C> {
         self.immediate_reply(conn_id, reply.to_vec());
     }
 
-    /// `CLIENT SETNAME <name>` arm — extracted verbatim from
-    /// [`Self::try_intercept_client`] (single call site, `inline(always)`)
-    /// purely for the 50-LOC fn rule.
+    /// `CLIENT SETNAME <name>` arm of [`Self::try_intercept_client`].
     #[inline(always)]
     fn client_setname<A: ArgvView + ?Sized>(&mut self, conn_id: u64, args: &A) {
         if args.len() != 3 {
@@ -120,9 +114,7 @@ impl<C: Commands> Shard<C> {
             return;
         }
         let name = args.get(2).unwrap_or(&[]);
-        // Redis disallows whitespace + control bytes in the
-        // name (the LIST output would be ambiguous otherwise).
-        if name.iter().any(|b| b.is_ascii_whitespace() || *b < 0x20) {
+        if !crate::client_name_ok(name) {
             self.immediate_reply(
                 conn_id,
                 b"-ERR Client names cannot contain spaces, newlines or special characters.\r\n"
@@ -134,12 +126,11 @@ impl<C: Commands> Shard<C> {
             c.client_name.clear();
             c.client_name.extend_from_slice(name);
         }
+        self.clients.rename(conn_id, name);
         self.immediate_reply(conn_id, b"+OK\r\n".to_vec());
     }
 
-    /// `CLIENT GETNAME` arm — extracted verbatim from
-    /// [`Self::try_intercept_client`] (single call site, `inline(always)`)
-    /// purely for the 50-LOC fn rule.
+    /// `CLIENT GETNAME` arm of [`Self::try_intercept_client`].
     #[inline(always)]
     fn client_getname<A: ArgvView + ?Sized>(&mut self, conn_id: u64, args: &A) {
         if args.len() != 2 {

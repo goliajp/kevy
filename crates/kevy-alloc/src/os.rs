@@ -145,7 +145,7 @@ const fn encode_memo(answer: bool) -> u8 {
 /// exactly the machines where it is false. Taking the measurement as an
 /// argument makes both answers reachable from a test anywhere.
 #[must_use]
-pub(crate) fn usable_page_size(measured: i64) -> bool {
+pub(crate) fn usable_page_size(measured: core::ffi::c_long) -> bool {
     measured > 0 && measured as u64 == PAGE as u64
 }
 
@@ -364,8 +364,8 @@ mod page_size_tests {
     /// and it is the case in which page-granular reclaim does nothing.
     #[test]
     fn only_an_exact_match_is_usable() {
-        assert!(usable_page_size(PAGE as i64));
-        assert!(!usable_page_size(16384), "a 16 KiB page is not our 4 KiB arithmetic");
+        assert!(usable_page_size(PAGE as core::ffi::c_long));
+        assert!(!usable_page_size(16_384), "a 16 KiB page is not our 4 KiB arithmetic");
         assert!(!usable_page_size(1024), "a smaller page misaligns the same way");
         // `sysconf` reports failure as -1, and a negative cast to
         // unsigned is how a refusal becomes an enormous page size.

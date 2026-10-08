@@ -1,6 +1,5 @@
 //! `Shard::fold` — the seq-ordered result reducer — plus its small
-//! free-fn helpers. Same `impl<C: Commands> Shard<C>` as [`crate::exec`];
-//! split out so that file stays under the 500-LOC house rule.
+//! free-fn helpers. Same `impl<C: Commands> Shard<C>` as [`crate::exec`].
 
 use crate::Commands;
 use crate::message::{Agg, Part, PendingSlot, SmallReply};
@@ -74,11 +73,9 @@ impl<C: Commands> Shard<C> {
                 }
                 return;
             };
-            // (Agg::AllOk, Part::Ok) `{}` body matches the catch-all `_ => {}`
-            // body but documents the *expected* aggregator/part pairing — the
-            // wildcard arm is the fallback for impossible combinations after
-            // the dispatcher arms. match_same_arms would collapse the two and
-            // hide the contract; keep them separate.
+            // the empty arms name the expected aggregator/part pairings; the
+            // wildcard is the fallback for combinations the dispatcher never
+            // builds
             #[allow(clippy::match_same_arms)]
             match (agg, part) {
                 (Agg::First(dst), Part::Reply(b)) => *dst = Some(b),
@@ -93,7 +90,20 @@ impl<C: Commands> Shard<C> {
                         *s = Some((generation, next_offset));
                     }
                 }
-                (Agg::AllOk, Part::Ok) => {}
+                (Agg::AllOk(_), Part::Ok) => {}
+                (Agg::AllOk(err), Part::Reply(b)) => {
+                    err.get_or_insert(b);
+                }
+                (Agg::Persist(kept), Part::Reply(b)) => {
+                    let rank = |r: &SmallReply| match r.bytes(&[]) {
+                        [b'-', ..] => 2,
+                        r if r.ends_with(b"scheduled\r\n") => 1,
+                        _ => 0,
+                    };
+                    if kept.as_ref().is_none_or(|k| rank(&b) > rank(k)) {
+                        *kept = Some(b);
+                    }
+                }
                 (Agg::ExtensionGather { chunks, .. }, Part::ExtensionChunk(c)) => {
                     chunks.push(c);
                 }
@@ -165,6 +175,9 @@ impl<C: Commands> Shard<C> {
                 (Agg::RenameOrchestrator { taken, .. }, Part::RenameTaken { value, ttl_ms }) => {
                     *taken = Some((value, ttl_ms))
                 }
+                (Agg::RenameOrchestrator { unreadable, .. }, Part::RenameUnreadable) => {
+                    *unreadable = true
+                }
                 // Step 2's put result: `refused = None` → stored; `Some`
                 // → NX-blocked, and the handed-back value lands in `taken`
                 // so finalize can restore src before the `:0` reply.
@@ -186,6 +199,12 @@ impl<C: Commands> Shard<C> {
                 (Agg::ReadAcross { got, .. }, Part::Gathered(pairs)) => got.extend(pairs),
                 (Agg::SetMove { answer, .. }, Part::Int(n)) => *answer = n,
                 (Agg::MSetNx { existing, .. }, Part::Int(n)) => *existing += n,
+                (Agg::MSetEx { existing, .. }, Part::Int(n)) => *existing += n,
+                (Agg::ListMoveMany(m), Part::ListMoveManyTaken(r, emptied)) => {
+                    m.taken = Some(r);
+                    m.emptied = emptied;
+                }
+                (Agg::ListMoveMany(m), Part::ListMoveManyPushed(ok)) => m.pushed = Some(ok),
                 (Agg::CopyOrchestrator { stored, .. }, Part::CopyPutDone { stored: st }) => {
                     *stored = Some(st);
                 }
@@ -220,6 +239,8 @@ impl<C: Commands> Shard<C> {
                         | Agg::ReadAcross { .. }
                         | Agg::SetMove { .. }
                         | Agg::MSetNx { .. }
+                        | Agg::MSetEx { .. }
+                        | Agg::ListMoveMany(_)
                         | Agg::BitOpGather { .. }
                         | Agg::ZStoreGather { .. }
                         | Agg::GeoStore { .. }
@@ -251,6 +272,10 @@ impl<C: Commands> Shard<C> {
                 Agg::MSetNx { pairs, existing } => {
                     self.finalize_msetnx(conn_id, seq, pairs, existing)
                 }
+                Agg::MSetEx { pairs, ttl, cond, keys, existing } => {
+                    self.finalize_msetex(conn_id, seq, (pairs, ttl, cond, keys, existing));
+                }
+                Agg::ListMoveMany(m) => self.finalize_list_move_many(conn_id, seq, *m),
                 Agg::SetMove { step, src, dst, member, answer } => {
                     self.finalize_set_move(conn_id, seq, step, (src, dst, member), answer);
                 }

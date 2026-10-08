@@ -24,6 +24,11 @@ impl Store {
 
     /// Remaining TTL per field: `-2` key/field missing, `-1` no TTL,
     /// else remaining ms.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hpttl(&mut self, key: &[u8], fields: &[&[u8]]) -> Result<Vec<i64>, StoreError> {
         let mut v = Vec::with_capacity(fields.len());
         self.hpttl_each(key, fields, |t| v.push(t))?;
@@ -41,6 +46,11 @@ impl Store {
     /// assert_eq!(got, [-1, -2]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash; `f` is not called.
     pub fn hpttl_each(
         &mut self,
         key: &[u8],
@@ -60,6 +70,11 @@ impl Store {
     /// assert_eq!(s.hexpire_time(b"h", &[b"f", b"x"])?, [4_102_444_800_999, -2]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hexpire_time(&mut self, key: &[u8], fields: &[&[u8]]) -> Result<Vec<i64>, StoreError> {
         let mut v = Vec::with_capacity(fields.len());
         self.hexpire_time_each(key, fields, |t| v.push(t))?;
@@ -77,6 +92,11 @@ impl Store {
     /// assert_eq!(got, [-1]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash; `f` is not called.
     pub fn hexpire_time_each(
         &mut self,
         key: &[u8],

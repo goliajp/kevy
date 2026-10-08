@@ -1,7 +1,6 @@
 //! `RENAME` / `RENAMENX` orchestration. The runtime decides whether
 //! both keys live on the same shard (atomic single-Op route) or split
-//! across shards (Take-Put orchestrator landing in v2-3b — until then
-//! the cross-shard arm returns `-CROSSSHARD ...`).
+//! across shards (Take-Put orchestrator).
 //!
 //! Why this can't be served by `Route::Single`: a single-key route hits
 //! the source shard, where a same-shard atomic is straightforward but a
@@ -61,8 +60,6 @@ impl<C: Commands> Shard<C> {
     /// emits Op::RenameTake to src_shard. Fold receives Part::RenameTaken
     /// (or NoSuchSrc), step transitions to Put, emits Op::RenamePut. Step
     /// 2's Part::RenamePutDone triggers the +OK / :1 / :0 reply.
-    /// Extracted verbatim (single call site, `inline(always)`) purely for
-    /// the 50-LOC fn rule.
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
     fn start_rename_xshard(
@@ -83,6 +80,7 @@ impl<C: Commands> Shard<C> {
             dst_shard,
             taken: None,
             put_stored: None,
+            unreadable: false,
         };
         if let Some(c) = self.conns.get_mut(&conn_id) {
             let proto = c.proto;
@@ -118,11 +116,25 @@ impl<C: Commands> Shard<C> {
     /// race vs adding a third "restore-src" step — Redis cluster has
     /// the same trade-off via MIGRATE).
     pub(crate) fn finalize_rename_agg(&mut self, conn_id: u64, seq: u64, agg: Agg) {
-        let Agg::RenameOrchestrator { step, nx, src, dst, dst_shard, taken, put_stored } = agg
+        let Agg::RenameOrchestrator {
+            step,
+            nx,
+            src,
+            dst,
+            dst_shard,
+            taken,
+            put_stored,
+            unreadable,
+        } = agg
         else {
             return;
         };
         match step {
+            RenameStep::Take if unreadable => {
+                let mut err = Vec::new();
+                kevy_resp::encode_error(&mut err, kevy_store::StoreError::ColdUnreadable.as_wire());
+                self.fill_rename_slot(conn_id, seq, err)
+            }
             RenameStep::Take => {
                 self.advance_rename_to_put(conn_id, seq, nx, src, dst, dst_shard, taken)
             }
@@ -170,6 +182,7 @@ impl<C: Commands> Shard<C> {
                     dst_shard,
                     taken: None,
                     put_stored: None,
+                    unreadable: false,
                 });
             }
         }
@@ -247,6 +260,7 @@ impl<C: Commands> Shard<C> {
                     dst_shard: 0,
                     taken: None,
                     put_stored: None,
+                    unreadable: false,
                 });
             }
         }

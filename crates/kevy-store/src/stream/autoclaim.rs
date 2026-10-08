@@ -33,6 +33,10 @@ impl StreamData {
     /// assert_eq!((cursor, taken.len(), gone), (StreamId::new(2, 0), 0, vec![StreamId::new(1, 0)]));
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::NoSuchKey`] if the stream has no group named `group`.
     #[allow(clippy::too_many_arguments)]
     pub fn autoclaim(
         &mut self,
@@ -60,7 +64,7 @@ impl StreamData {
                 break;
             }
             attempts -= 1;
-            let idle = now_ms.saturating_sub(p.delivery_time_ms);
+            let idle = p.idle_at(now_ms);
             if !self.entries.contains_key(&id) {
                 // claim_one drops a pending entry the stream lost
                 claim_one(g, &self.entries, id, &owner, &opts, now_ms);

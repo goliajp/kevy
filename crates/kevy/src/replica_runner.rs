@@ -3,7 +3,7 @@
 //! drives a `kevy_replicate::replica::ReplicaClient`. Each event the
 //! client surfaces is forwarded into the matching shard's
 //! `ReplicaInboxSender`, where the reactor thread picks
-//! it up at the next tick and applies it under
+//! it up on its next loop iteration and applies it under
 //! `ReplicatedApplyGuard`.
 //!
 //! Fleet model: one runner per local shard, one upstream port per
@@ -88,10 +88,17 @@ impl ReplicaRunner {
         dial: Dial,
         replica_id: String,
         senders: Vec<ReplicaInboxSender>,
+        routing: kevy_persist::Routing,
         runner_slot: usize,
         progress: Arc<ReplicaProgress>,
     ) -> Self {
-        Self::spawn_target(dial, replica_id, Target::Routed(senders), runner_slot, progress)
+        Self::spawn_target(
+            dial,
+            replica_id,
+            Target::Routed(senders, routing),
+            runner_slot,
+            progress,
+        )
     }
 
     fn spawn_target(
@@ -158,26 +165,20 @@ impl Drop for ReplicaRunner {
     }
 }
 
-/// Runner body. Connects → loops `next_event` → forwards via sender →
-/// reconnect on failure. Tracks `from_offset` to resume after a
-/// reconnect within the upstream's backlog window. The `socket_slot`
-/// holds the current upstream socket's `try_clone`'d handle so the
-/// shutdown path can `Shutdown::Both` it from another thread,
-/// unblocking any in-flight blocking read.
 /// Where a runner delivers events.
 enum Target {
     /// Fleet model: this runner feeds exactly one shard.
     PerShard(ReplicaInboxSender),
-    /// Single-source model: one runner feeds every shard.
-    Routed(Vec<ReplicaInboxSender>),
+    /// Single-source model: one runner feeds every shard, placing keys
+    /// by this runtime's routing.
+    Routed(Vec<ReplicaInboxSender>, kevy_persist::Routing),
 }
 
 /// One dial-and-drain attempt. Returns the offset to resume from — the one
 /// it reached, or the one it was given when the dial failed.
 ///
-/// Split from `run_loop` for the 50-line rule, at the seam that function
-/// already had: the loop above owns the stop flag and the backoff, this
-/// owns one connection's lifetime.
+/// `run_loop` owns the stop flag and the backoff; this owns one
+/// connection's lifetime.
 #[allow(clippy::too_many_arguments)]
 fn one_session(
     dial: &Dial,
@@ -214,6 +215,12 @@ fn one_session(
     }
 }
 
+/// Runner body. Connects → loops `next_event` → forwards via sender →
+/// reconnect on failure. Tracks `from_offset` to resume after a
+/// reconnect within the upstream's backlog window. The `socket_slot`
+/// holds the current upstream socket's `try_clone`'d handle so the
+/// shutdown path can `Shutdown::Both` it from another thread,
+/// unblocking any in-flight blocking read.
 fn run_loop(
     dial: Dial,
     replica_id: String,
@@ -269,9 +276,9 @@ fn drain_session(
         Target::PerShard(sender) => {
             drain_client(client, sender, stop, runner_slot, progress, data_gen)
         }
-        Target::Routed(senders) => crate::replica_runner_routed::drain_client_routed(
+        Target::Routed(senders, routing) => crate::replica_runner_routed::drain_client_routed(
             client,
-            senders,
+            (senders, *routing),
             stop,
             runner_slot,
             progress,

@@ -50,12 +50,14 @@ compile_error!("kevy-bytes requires little-endian: heap-tag byte overlaps inline
 
 mod eq;
 mod find_crlf;
+mod scalar;
 mod traits;
 
 mod heap;
 pub(crate) use heap::{Heap, INLINE_CAP, INLINE_LEN_MAX, Inline};
 
 pub use find_crlf::find_crlf;
+pub use scalar::{Scalar, ScalarRef};
 
 use alloc::alloc::{Layout, alloc, dealloc, handle_alloc_error};
 use alloc::vec::Vec;

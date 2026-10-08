@@ -1,4 +1,4 @@
-//! Consumer groups for v2-7 streams (sprint B). The group state lives
+//! Consumer groups for streams. The group state lives
 //! inside its parent [`crate::stream::StreamData`] so XADD / XDEL can
 //! see the group map without an extra lookup. This file owns the
 //! types + the in-stream operations; the `Store`-side wrappers live in
@@ -17,7 +17,7 @@ use crate::value::SmallBytes;
 #[path = "group_types.rs"]
 mod types;
 pub(super) use types::delivered_again;
-pub use types::{ConsumerState, GroupCreateMode, PelEntry, ReadGroupId};
+pub use types::{ConsumerState, GroupCreateMode, PelEntry, RELEASED_DELIVERY, ReadGroupId};
 
 /// One consumer group's state. Sorted PEL plus a map of known
 /// consumers (with cached pel_count for O(1) XINFO answers).
@@ -109,6 +109,24 @@ impl ConsumerGroup {
     pub fn consumers(&self) -> impl Iterator<Item = (&[u8], &ConsumerState)> {
         self.consumers.iter().map(|(k, v)| (k.as_slice(), v.as_ref()))
     }
+
+    /// Take `id` off the pending list, and off its owner's count when it
+    /// has one.
+    pub(crate) fn drop_pending(&mut self, id: &StreamId) -> Option<PelEntry> {
+        let p = self.pel.remove(id)?;
+        self.disown(&p);
+        Some(p)
+    }
+
+    /// One pending entry fewer for `p`'s owner, when it has one.
+    pub(crate) fn disown(&mut self, p: &PelEntry) {
+        if p.is_released() {
+            return;
+        }
+        if let Some(cs) = self.consumers.get_mut(p.consumer.as_slice()) {
+            cs.pel_count = cs.pel_count.saturating_sub(1);
+        }
+    }
 }
 
 impl Default for ConsumerGroup {
@@ -126,6 +144,10 @@ impl StreamData {
     /// `XGROUP CREATE key group <id|$> [MKSTREAM]`. Returns `true` if
     /// a new group was created; `false` if the group already existed
     /// (caller should report Redis's `-BUSYGROUP` error in that case).
+    ///
+    /// # Errors
+    ///
+    /// Never returns an error; an existing group is `Ok(false)`.
     pub fn group_create(&mut self, name: &[u8], mode: GroupCreateMode) -> Result<bool, StoreError> {
         if self.groups.contains_key(name) {
             return Ok(false);
@@ -236,7 +258,7 @@ impl StreamData {
             return 0;
         };
         let dropped = g.pel.len();
-        g.pel.retain(|_, p| p.consumer.as_slice() != consumer);
+        g.pel.retain(|_, p| !p.owned_by(consumer));
         let dropped = dropped - g.pel.len();
         g.consumers.remove(consumer);
         dropped as u64
@@ -246,6 +268,10 @@ impl StreamData {
     /// "new entries since last_delivered_id" (updates last_delivered);
     /// ID `<x>` → "PEL entries for this consumer with id > x" (does
     /// NOT update last_delivered, used for replay).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::NoSuchKey`] if the stream has no group named `group`.
     pub fn readgroup(
         &mut self,
         group: &[u8],
@@ -302,19 +328,12 @@ impl StreamData {
         };
         let mut n = 0u64;
         for id in ids {
-            if let Some(p) = g.pel.remove(id) {
-                if let Some(cs) = g.consumers.get_mut(p.consumer.as_slice()) {
-                    cs.pel_count = cs.pel_count.saturating_sub(1);
-                }
-                n += 1;
-            }
+            n += u64::from(g.drop_pending(id).is_some());
         }
         n
     }
 }
 
-/// Idempotent insert: ensure the named consumer exists in this group's
-/// roster so subsequent `pel_count`/`last_seen_ms` updates have a slot.
 /// The `XREADGROUP … <id>` replay arm: the pending entries `consumer`
 /// holds after `after`, at most `count`. Each one the stream still holds
 /// is delivered again, its delivery count raised and its delivery time
@@ -337,7 +356,7 @@ fn replay_pel_entries(
         if hit.len() >= limit {
             break;
         }
-        if p.consumer != *consumer {
+        if !p.owned_by(consumer.as_slice()) {
             continue;
         }
         let fields = entries.get(id).map(|fv| {
@@ -358,6 +377,8 @@ fn seen_consumer(g: &mut ConsumerGroup, name: &SmallBytes, now_ms: u64) {
     }
 }
 
+/// Idempotent insert: ensure the named consumer exists in this group's
+/// roster so subsequent `pel_count`/`last_seen_ms` updates have a slot.
 pub(super) fn ensure_consumer(g: &mut ConsumerGroup, name: &SmallBytes, now_ms: u64) {
     if g.consumers.get(name.as_slice()).is_none() {
         g.consumers.insert(name.clone(), ConsumerState::new(name.as_slice(), now_ms));
@@ -370,7 +391,7 @@ fn record_deliveries(
     entries: &[(StreamId, &[(SmallBytes, SmallBytes)])],
     now_ms: u64,
 ) {
-    let mut new_for_consumer = 0usize;
+    let (mut new_for_consumer, mut taken) = (0usize, Vec::new());
     for (id, _) in entries {
         let entry = g.pel.entry(*id).or_insert_with(|| {
             new_for_consumer += 1;
@@ -378,16 +399,15 @@ fn record_deliveries(
         });
         // an entry already pending (the group was moved back) is delivered
         // afresh: to this consumer, once, now
-        if entry.consumer != *consumer {
-            if let Some(prev) = g.consumers.get_mut(entry.consumer.as_slice()) {
-                prev.pel_count = prev.pel_count.saturating_sub(1);
-            }
+        if !entry.owned_by(consumer.as_slice()) {
+            taken.push(entry.clone());
             entry.consumer = consumer.clone();
             new_for_consumer += 1;
         }
         entry.delivery_time_ms = now_ms;
         entry.delivery_count = 1;
     }
+    taken.iter().for_each(|p| g.disown(p));
     if let Some(cs) = g.consumers.get_mut(consumer.as_slice()) {
         cs.pel_count = cs.pel_count.saturating_add(new_for_consumer);
     }

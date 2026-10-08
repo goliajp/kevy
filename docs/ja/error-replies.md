@@ -18,7 +18,8 @@ kevyのエラーはRESPのsimple-error文字列——`-<PREFIX> <message>\r\n`�
 | `-ERR wrong number of arguments for '<cmd>' command` | argcがそのコマンドの受け付ける形と一致しない。| 文書化された引数の数で再発行する。|
 | `-ERR value is not an integer or out of range` | パース可能なi64でない値へのINCR/DECR系コマンド、または数値引数が範囲外。| `SET`でパース可能な整数に上書きするか、入力をクランプする。|
 | `-ERR no such key` | RENAME / RENAMENX / COPY / GETEX の対象キーが存在しない。| キーを不在として扱う（必要なら`EXISTS`で事前確認）。|
-| `-ERR kevy only supports DB 0` | `SELECT N`がN ≠ 0で発行された。| kevyにマルチDBはない。別インスタンスか名前空間付きキーを使う。|
+| `-ERR count is out of range, at most 1048576 picks with repeats` | メンバーのあるキーに対して `SRANDMEMBER` / `HRANDFIELD` / `ZRANDMEMBER` を -1048576 より小さい count で実行した。応答はメモリ上で丸ごと組み立てるため kevy は上限を設けている（Redis には上限がない）。| 1 回 1048576 件以下に分けて取得する。|
+| `-ERR DB index is out of range` | `SELECT N`がN ≠ 0で発行された。kevyのデータベースは1つだけ。| 別インスタンスか名前空間付きキーを使う。|
 | `-ERR MULTI calls can not be nested` | MULTIブロックの中でさらに`MULTI`が送られた。| 次のトランザクションを開く前に`EXEC`／`DISCARD`を待つ。|
 | `-ERR EXEC without MULTI` | 開いたトランザクションがないのに`EXEC`が送られた。| `MULTI`と対にするか、コマンドを落とす。|
 | `-ERR DISCARD without MULTI` | 開いたトランザクションがないのに`DISCARD`が送られた。| `MULTI`と対にするか、コマンドを落とす。|
@@ -39,9 +40,9 @@ kevyのエラーはRESPのsimple-error文字列——`-<PREFIX> <message>\r\n`�
 | `-NOREPLICAS Not enough good replicas to write.` | `min_replicas_to_write = N`のプライマリから見える健全なレプリカがN未満。| バックオフしてリトライ。レプリカを復旧する（[docs/availability.md](https://github.com/goliajp/kevy/blob/develop/docs/availability.md)参照）。|
 | `-NOREPLICAS primary lost quorum; writes fenced` | electクォーラムのプライマリがピアの厳密過半数へ到達できない（パーティションの少数派側）。書き込みはリース期間だけ自己フェンスする。| バックオフしてリトライ——パーティションが治ればフェンスは解け、あるいは多数派が新プライマリを選出してルーティングクライアントが見つける。|
 | `-STALE replica is stale; read the primary or raise replica_max_staleness_ms` | 最後のプライマリハートビートが`replica_max_staleness_ms`の上限より古いレプリカへ読み取りが送られた。| レプリカが追いつくまでプライマリを読むか、上限を上げる／無効化する。|
-| `-READONLY can't write against a read-only script` | `EVAL_RO`／`EVALSHA_RO`で評価されたスクリプトが書き込みを試みた。| 書き込み可能な`EVAL`／`EVALSHA`側を使う。|
+| `-ERR Write commands are not allowed from read-only scripts.` | `EVAL_RO`／`EVALSHA_RO`で評価されたスクリプトが書き込みを試みた。| 書き込み可能な`EVAL`／`EVALSHA`側を使う。|
 | `-NOSCRIPT No matching script. Please use EVAL.` | `EVALSHA <sha>`がキャッシュにないスクリプトを要求した。| 直接`EVAL`を呼ぶ（kevyは自動キャッシュ）か、先に`SCRIPT LOAD`する。|
-| `-LOADING kevy is loading the dataset in memory` | プライマリからフル再同期スナップショットを受信中のレプリカへ読み取りが送られた。| 待ってリトライ（ウィンドウはスナップショット転送で有界）。ローディング中も`PING`、`INFO`、`HELLO`は応答されるので、ヘルスチェックと監視は動き続ける。|
+| `-LOADING kevy is loading the dataset in memory` | プライマリからフル再同期スナップショットを受信中のレプリカへ読み取りが送られた。| 待ってリトライ（ウィンドウはスナップショット転送で有界）。Redisがローディング中に実行するコマンド（`INFO`、`HELLO`、`CLIENT`、`CONFIG GET`、`SHUTDOWN`など）は応答する。`PING`はRedisと同じく応答しないので、ヘルスチェックからはレプリカが準備中に見える。|
 | `-ERR No such client address in the list` | レガシー形の`CLIENT KILL <addr:port>`がどのコネクションにも一致しなかった。| `CLIENT LIST`で稼働中コネクションを列挙し、実在の`addr`で再発行する。フィルタ形（`CLIENT KILL ID\|ADDR\|LADDR …`）はエラーではなくカウント0を返す。|
 
 ### kevyが決して送出しないプレフィックス
@@ -97,7 +98,7 @@ kevyのエラーはRESPのsimple-error文字列——`-<PREFIX> <message>\r\n`�
 
 ## 拡張面（IDX. / VIEW. / FEED.）
 
-拡張verbも同じプレフィックス契約に従います。すべてのエラーは自己説明的です。verbと対象オブジェクトを名指しし、発見面を指し示します（これに当たったエージェントはインバンドで回復できます）。
+拡張verbも同じプレフィックス契約に従います。すべてのエラーは自己説明的です。verbと対象オブジェクトを名指しし、発見面を指し示すので、クライアントはインバンドで回復できます。
 
 | プレフィックス | 送出タイミング | 回復 |
 |---|---|---|
@@ -107,13 +108,3 @@ kevyのエラーはRESPのsimple-error文字列——`-<PREFIX> <message>\r\n`�
 | `INDEXBUILDING index '<name>' is still building (poll IDX.LIST until state=ready)` | クエリが作成後バックフィルとレースした | `IDX.LIST`の`state`をポーリング。docs/migration.md参照 |
 | `INDEXOVERBUDGET index '<name>' build exceeded MAXMEM (raise maxmemory or DROP the index)` | 構築がメモリ予算に当たった | `maxmemory`を上げるか`IDX.DROP` |
 | `FEEDRESYNC <gen> <tail>` | FEEDカーソルがもうサービスできない（世代の増加か、バックログ超過）| 新しいスナップショット＋返されたカーソルから消費を再開。docs/cdc.md参照 |
-
-## このカタログの更新手順
-
-`-<PREFIX> ...`リプライを送出するコードパスを追加・変更したら：
-
-1. [コアリファレンス](#コアリファレンス)の行を更新します（または新しい行を追加）。
-2. 新しいプレフィックスを導入したなら、ワイヤレベルのカオステスト[crates/kevy/tests/wire_torture_chaos.rs](https://github.com/goliajp/kevy/blob/develop/crates/kevy/tests/wire_torture_chaos.rs)を拡張します。
-3. それを出荷するリリースの[CHANGELOG.md](https://github.com/goliajp/kevy/blob/develop/CHANGELOG.md)に変更を記載します。
-
-エラーはクライアント契約の一部です。メッセージの黙った変更は、それをパターンマッチするエコシステムのライブラリを壊し得ます。

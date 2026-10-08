@@ -6,7 +6,7 @@ kevy 的集群能力分两层，彼此独立——**单节点多 shard 暴露**�
 
 **单节点集群模式。**一个 kevy 进程把键空间切分成 N 个 shard，并把每个 shard 作为虚拟集群节点暴露在各自确定的端口上。`CLUSTER SLOTS / SHARDS / NODES` 报告的是真实的 CRC16 分区；键感知客户端（`redis-cli -c`、`redis-benchmark --cluster`、现成的集群感知库，以及自带的 [`ClusterClient`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-client/examples/cluster.rs)）对每个键做哈希，直连持有它的 shard。这份收益是机械式的——省掉服务端的跨 shard 一跳，直接换来更高的吞吐和更低的尾延迟。
 
-**多节点集群。**一台 kevy 服务器可以充当**主节点**，把写日志流式发给一个或多个**副本**（副本既可以是 kevy 服务器，也可以是进程内的 [`kevy-embedded`](https://github.com/goliajp/kevy/tree/develop/crates/kevy-embedded) store）。主节点还能按前缀委派**作用域写入**：`[cluster] scopes` 声明 `app:billing:*` 的写归哪个节点、`app:auth:*` 的写归哪个节点，依此类推；写请求落到错误节点时会收到 `-MISDIRECTED writer is <host:port>`，客户端据此改投正确节点。[`kevy-elect`](https://github.com/goliajp/kevy/tree/develop/crates/kevy-elect) 提供多数派控制面：把死掉的节点标成 DOWN，为复制拓扑选出接任的主节点（v3.15），并提升作用域声明的回退节点。运维下发 `MOVE-SCOPE`，可在静默窗口内迁移一个前缀。
+**多节点集群。**一台 kevy 服务器可以充当**主节点**，把写日志流式发给一个或多个**副本**（副本既可以是 kevy 服务器，也可以是进程内的 [`kevy-embedded`](https://github.com/goliajp/kevy/tree/develop/crates/kevy-embedded) store）。主节点还能按前缀委派**作用域写入**：`[cluster] scopes` 声明 `app:billing:*` 的写归哪个节点、`app:auth:*` 的写归哪个节点，依此类推；写请求落到错误节点时会收到 `-MISDIRECTED writer is <host:port>`，客户端据此改投正确节点。[`kevy-elect`](https://github.com/goliajp/kevy/tree/develop/crates/kevy-elect) 提供多数派控制面：把死掉的节点标成 DOWN，为复制拓扑选出接任的主节点，并提升作用域声明的回退节点。运维下发 `MOVE-SCOPE`，可在静默窗口内迁移一个前缀。
 
 ## 何时需要
 
@@ -104,7 +104,7 @@ let removed = cc.del(&[b"a", b"b", b"c"])?;
 
 ### 跨 slot 的多键命令
 
-与 Redis Cluster 不同，单节点集群上的多键命令（`MGET`、`MSET`、`SUNION`、事务、阻塞扇出）跨 shard 时，kevy **不会**返回 `-CROSSSLOT`：服务端直接跨 shard 完成请求。在单机上，kevy 是 Redis Cluster 的超集——所有 Redis Cluster 客户端都能用，原本会撞上 `-CROSSSLOT` 的那部分接口面也照样可用。需要把数据放在一起以保证原子性时，共享 `{hashtag}` 仍是合适的工具，只是它不再是正确性的硬要求。
+在各分片的集群端口上，key 跨 slot 的多键命令（`MGET`、`MSET`、`DEL`、`EXISTS`、`SUNION`、`ZUNIONSTORE`、`GEO*STORE`）和 Redis Cluster 一样回 `-CROSSSLOT`，按 slot 路由的客户端看到的就是它预期的行为。在主端口上，kevy 会跨 shard 执行同样的命令：不按 slot 路由的客户端照样可以发，这时 `{hashtag}` 共位只在需要原子性时才需要。
 
 ### 集群端口上支持的 `CLUSTER` 命令
 
@@ -118,7 +118,8 @@ let removed = cc.del(&[b"a", b"b", b"c"])?;
 | `CLUSTER COUNTKEYSINSLOT <slot>` | 遍历持有该 slot 的 shard 的索引，实时计数。 |
 | `CLUSTER COUNT-FAILURE-REPORTS <id>` | 恒为 0——这一层没有故障检测器。 |
 | `CLUSTER INFO` | 报告 `cluster_enabled:1`、`cluster_state:ok` 与 slot 覆盖情况。 |
-| `CLUSTER RESET`、`CLUSTER FORGET`、`CLUSTER MEET`、`CLUSTER FAILOVER`、`MIGRATE`、`ASK` | 未实现——见*设计上不在范围内*。 |
+| `CLUSTER RESET`、`CLUSTER FORGET`、`CLUSTER MEET`、`CLUSTER FAILOVER` | 接受并回 `+OK`，不产生任何效果。 |
+| `MIGRATE`、`ASK` | 未实现——见*设计上不在范围内*。 |
 
 ### 退回原始路由助手
 
@@ -201,7 +202,7 @@ let replica = Store::open(cfg)?;
 # Same config block on every member.
 [cluster]
 node_id = "embed-billing-1"
-peers   = "embed-billing-1@10.0.0.1:6004,server-eu-1@10.0.0.2:6004,reader-1@10.0.0.3:6004"
+peers   = "embed-billing-1@10.0.0.1:16100:6004,server-eu-1@10.0.0.2:16100:6004,reader-1@10.0.0.3:16100:6004"
 
 # prefix=writer[|fallback], comma-separated.
 # The first `=` splits prefix from owner spec, so `app:billing:` (with `:`) is fine.
@@ -210,7 +211,7 @@ scopes  = "app:billing:=embed-billing-1|server-eu-1, app:auth:=embed-auth-1"
 elect_port_base = 16100    # kevy-elect listens here
 ```
 
-`peers` 是一串 `<node_id>@<host>:<port>` 条目组成的扁平字符串——没有嵌套结构，便于模板化。`scopes` 按 `prefix=writer[|fallback]` 解析，逗号分隔。不持有任何作用域的节点只是把写转发出去；持有某个作用域的节点接受该作用域的写，拒绝其余的写。
+`peers` 是一串 `<node_id>@<host>:<elect_port>:<client_port>` 条目组成的扁平字符串——没有嵌套结构，便于模板化。`scopes` 按 `prefix=writer[|fallback]` 解析，逗号分隔。不持有任何作用域的节点只是把写转发出去；持有某个作用域的节点接受该作用域的写，拒绝其余的写。
 
 读与作用域归属无关——持有数据的任何节点（通常是只读副本）都能服务读。作用域机制只管写入归属。
 
@@ -237,7 +238,7 @@ embed 会在传给 `with_embed_writer` 的地址上开一个复制监听。其�
 
 它驱动两个切主面：
 
-**复制主节点选举（v3.15）。**当前主节点被判 DOWN 后，由一个有资格的副本发起竞选——存活 peer 中已应用复制 offset 最高的那个，平局时取 `node_id` 最小者——并需要在 `election_timeout` 内集齐多数派（`N/2 + 1`）的 ACCEPT。纪元与选票在任何应答发出*之前*就持久化到 `<data_dir>/elect.meta`，崩溃重启因此绝不会重复投票。胜者放开写入；败者自动把复制上游改指新主。三道钳制为此兜底：**冷启动**且没有已知主节点时，等满一个 `down_after` 宽限窗再选举；**重启**的多数派成员在选举落定前扣住写入（配置里的 `role = "primary"` 只是偏好）；看不到严格多数的主节点会在一个租约窗口内**围栏自己的写入**（`-NOREPLICAS primary lost quorum; writes fenced`）。运维层面的完整演练见 [`docs/availability.md`](availability.md)。
+**复制主节点选举。**当前主节点被判 DOWN 后，由一个有资格的副本发起竞选——存活 peer 中已应用复制 offset 最高的那个，平局时取 `node_id` 最小者——并需要在 `election_timeout` 内集齐多数派（`N/2 + 1`）的 ACCEPT。纪元与选票在任何应答发出*之前*就持久化到 `<data_dir>/elect.meta`，崩溃重启因此绝不会重复投票。胜者放开写入；败者自动把复制上游改指新主。三道钳制为此兜底：**冷启动**且没有已知主节点时，等满一个 `down_after` 宽限窗再选举；**重启**的多数派成员在选举落定前扣住写入（配置里的 `role = "primary"` 只是偏好）；看不到严格多数的主节点会在一个租约窗口内**围栏自己的写入**（`-NOREPLICAS primary lost quorum; writes fenced`）。运维层面的完整演练见 [`docs/availability.md`](availability.md)。
 
 **作用域回退。**作用域声明的回退节点在每次接受写入时查一遍 DOWN 集合：若它对应的写者已 DOWN，回退节点就把自己视为生效持有者并接下这笔写；此后其他节点上的写都会 MISDIRECT 到回退节点。原写者的心跳恢复后，它退出 DOWN 集合，回退节点在下一次判定时隐式让位。
 
@@ -290,7 +291,7 @@ MOVE-SCOPE <prefix> from <from-node-id> to <to-node-id>
 | TOML | CLI | Env | 默认 | 含义 |
 |------|-----|-----|------|------|
 | `[cluster] enabled` | `--cluster` | `KEVY_CLUSTER=1` | `false` | 把每个 shard 暴露在各自的端口上。 |
-| `[cluster] port_base` | — | — | `port` 的值 | shard `i` 绑定 `port_base + 1 + i`。仅 TOML。 |
+| `[cluster] port_base` | — | — | `port` + 1 | shard `i` 绑定 `port_base + i`。仅 TOML。 |
 
 ## 复制
 
@@ -299,7 +300,7 @@ MOVE-SCOPE <prefix> from <from-node-id> to <to-node-id>
 | TOML | 默认 | 含义 |
 |------|------|------|
 | `[replication] role` | `"standalone"` | `"primary"` 向副本流式发送；`"replica"` 从 `upstream` 拉取；`"standalone"` = 子系统休眠。 |
-| `[replication] listen_port_base` | `0`（= `port` + 10000） | shard `i` 的复制端口绑定在 base + `i`；副本同样绑定（v3.15 提升对称性）。 |
+| `[replication] listen_port_base` | `0`（= `port` + 10000） | shard `i` 的复制端口绑定在 base + `i`；副本同样绑定。 |
 | `[replication] upstream` | 未设置 | 仅副本：主节点复制端口基址的 `host:port`。 |
 
 完整键列表（backlog 容量、`replica_read_only`、`replica_max_staleness_ms`、`min_replicas_to_write`、`single_source`）见 [`docs/replication.md`](replication.md)。
@@ -323,7 +324,7 @@ MOVE-SCOPE <prefix> from <from-node-id> to <to-node-id>
 
 - **单节点集群模式仍是单进程。**它换来的是客户端侧键路由，不是主机级容错。要容错，加副本。
 - **代理端口一直可用。**非集群客户端继续用它，结果依旧正确，只是多付一次跨 shard 跳的开销。
-- **成员关系静态，角色动态。**`peers` 和 `scopes` 在启动时从配置读入——变更成员靠“推新配置，重启”，刻意不做 gossip。在这张静态表内部，选举在运行时移动主节点角色（v3.15）；故障节点永远不会被自动顶替。
+- **成员关系静态，角色动态。**`peers` 和 `scopes` 在启动时从配置读入——变更成员靠“推新配置，重启”，刻意不做 gossip。在这张静态表内部，选举在运行时移动主节点角色；故障节点永远不会被自动顶替。
 - **`MOVE-SCOPE` 会静默该前缀的写入。**窗口长度取决于切片传输时间，GB 级作用域走 LAN 是个位数秒。远大于此的前缀，请安排到维护窗口执行。
 - **以 embed 作作用域写者是为服务形态的负载准备的**（账单服务、认证服务这一类），不适合多 TB 数据集。
 - **回退节点接过写之后，rejoin 靠手工恢复。**重新启用写者前，先把回退节点的数据目录拷给它；没有自动的共识追赶。
@@ -352,7 +353,7 @@ MOVE-SCOPE <prefix> from <from-node-id> to <to-node-id>
 能。`CLUSTER SLOTS / SHARDS / NODES` 通告的是真实分区，键打错 shard 时会返回 `-MOVED` ——这两样正是这些库依赖的全部接口面。记得连 per-shard 端口（而不是主代理端口），这样真正到达 shard 的才是客户端自己的路由。
 
 **单节点集群模式下，跨 shard 的多键命令会怎样？**
-会成功。kevy 在服务端执行跨 slot 的 `MGET`、`MSET`、`SUNION`、事务与阻塞扇出，而不是返回 `-CROSSSLOT`。对原子性敏感的场景，`{hashtag}` 共位仍然有用，但它不再是正确性要求。
+在各分片的集群端口上回 `-CROSSSLOT`，和 Redis Cluster 一样。在主端口上，kevy 在服务端执行跨 slot 的 `MGET`、`MSET`、`DEL`、`SUNION`、事务与阻塞扇出；这时 `{hashtag}` 共位只在需要原子性时才需要。
 
 **没有运维介入，写者崩溃怎么撑过去？**
 复制主节点：在每个节点上配好 `[cluster]` 块（`node_id`、`elect_port_base`、`peers`）——主节点死亡会在 `down_after`（5 s）后检测到，进度最靠前的副本顶上；前主节点重新加入时会自动降级并重新同步（见 [`docs/availability.md`](availability.md)）。作用域写者：声明一个回退（`prefix=writer|fallback`）——写者心跳缺失超过 `down_after` 后，回退节点开始接受该前缀的写，客户端收到 `-MISDIRECTED writer is <fallback>` 后跟着走；原写者回来后，按手工 rejoin 恢复流程操作。

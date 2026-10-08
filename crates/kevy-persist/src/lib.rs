@@ -43,6 +43,7 @@ mod aof_mapped;
 mod aof_policy;
 mod aof_queue;
 mod aof_rewrite;
+mod aof_rewrite_sync;
 #[cfg(not(target_arch = "wasm32"))]
 mod aof_stage;
 #[cfg(target_arch = "wasm32")]
@@ -50,6 +51,7 @@ mod aof_stage_off;
 mod aof_sync;
 mod aof_txn;
 mod aof_util;
+mod array_fmt;
 mod baseline;
 mod crc32c;
 mod dir_lock;
@@ -57,6 +59,7 @@ mod dump_cache;
 pub mod feed_meta;
 pub mod layout;
 mod log_base;
+mod log_writer;
 mod modes;
 mod record;
 mod record_pieces;
@@ -71,6 +74,7 @@ mod reshard_journal;
 mod rewrite_chunk;
 mod rewrite_fmt;
 mod rewrite_frames;
+mod rewrite_image;
 mod rewrite_stream_fmt;
 mod segmented;
 mod shards_meta;
@@ -80,6 +84,7 @@ mod snapshot_fmt;
 mod snapshot_group_reads;
 mod snapshot_payload;
 mod snapshot_read;
+mod snapshot_stamps;
 mod snapshot_write;
 #[cfg(not(target_arch = "wasm32"))]
 mod stage_recover;
@@ -123,8 +128,9 @@ pub use kevy_resp::{Argv, ArgvView};
 use kevy_store::Store;
 use kevy_store::Value;
 pub(crate) use rewrite_fmt::estimate_multibulk_bytes;
-pub use rewrite_fmt::{dump_aof, dump_store_to_buf, write_multibulk};
-pub use rewrite_frames::value_as_v1_frames;
+pub use rewrite_fmt::{dump_aof, write_multibulk};
+pub use rewrite_frames::{value_as_v1_frames, value_as_v1_frames_at};
+pub use rewrite_image::{dump_store_to_buf, try_dump_store_to_buf};
 pub use rewrite_stream_fmt::write_stream_as_commands;
 pub use shards_meta::{Routing, ShardsMeta};
 pub use snapshot_aux::WithAux;
@@ -149,7 +155,7 @@ pub use snapshot_write::{
 /// view reads through the `Arc<VlogFile>` pins captured at collect
 /// time) one value at a time, so serializer memory stays bounded and
 /// nothing is ever promoted into the hot map. SEG-backed stubs pass
-/// through AS STUBS: their data is truth in the segment directory, and
+/// through as stubs: their data is truth in the segment directory, and
 /// the consumers persist the reference, not the payload.
 ///
 /// Hosts implement it for their own aggregates (the embedded store
@@ -195,6 +201,28 @@ pub trait SnapshotSource {
     /// assert_eq!(seen, [(b"k".to_vec(), true)]);
     /// ```
     fn for_each_entry(&self, f: impl FnMut(&[u8], &Value, Option<u64>));
+
+    /// [`Self::for_each_entry`] with each deadline as Unix ms rather than
+    /// the milliseconds left, so a deadline written out and read back
+    /// lands on the millisecond it had. The default adds the remaining
+    /// milliseconds to the wall clock, which can move a deadline by a
+    /// millisecond; [`Store`] and [`kevy_store::SnapshotView`] give it
+    /// exactly.
+    ///
+    /// ```
+    /// use kevy_persist::SnapshotSource;
+    ///
+    /// let mut store = kevy_store::Store::new();
+    /// store.set(b"k", b"v".to_vec(), None, kevy_store::SetCondition::Always);
+    /// store.expire_at_unix_ms(b"k", 4_102_444_800_123);
+    /// let mut seen = Vec::new();
+    /// store.for_each_entry_at(|_, _, at| seen.push(at));
+    /// assert_eq!(seen, [Some(4_102_444_800_123)]);
+    /// ```
+    fn for_each_entry_at(&self, mut f: impl FnMut(&[u8], &Value, Option<u64>)) {
+        let now = kevy_store::now_unix_ms();
+        self.for_each_entry(|k, v, ttl| f(k, v, ttl.map(|ms| now.saturating_add(ms))));
+    }
 
     /// Visit every live hash field TTL as `(key, field,
     /// absolute_unix_ms)`. Default = none (sources without the
@@ -242,6 +270,84 @@ pub trait SnapshotSource {
     fn aux_frame(&self) -> Option<Argv> {
         None
     }
+
+    /// Visit every row write stamp as `(key, second)` (see
+    /// `kevy_store::Store::row_stamp`). A snapshot and a rewritten log
+    /// carry them, so a table's rows keep the time they were last written.
+    /// Default = none.
+    ///
+    /// ```
+    /// use kevy_persist::SnapshotSource;
+    ///
+    /// let mut store = kevy_store::Store::new();
+    /// store.set_stamped_prefixes(vec![b"t:".to_vec()]);
+    /// store.set_stamp_clock(9);
+    /// store.hset(b"t:1", &[(b"f", b"v")])?;
+    /// let mut seen = Vec::new();
+    /// SnapshotSource::for_each_row_stamp(&store, |k, secs| seen.push((k.to_vec(), secs)));
+    /// assert_eq!(seen, [(b"t:1".to_vec(), 9)]);
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
+    fn for_each_row_stamp(&self, _f: impl FnMut(&[u8], u32)) {}
+}
+
+/// Hand `f` the entry with a vlog stub decoded into a transient hot value
+/// (dropped after the callback — memory bound = one value), so it sees
+/// exactly what the hot value would have given; a row-segment stub is
+/// passed as it is.
+fn emit_hot(
+    store: &Store,
+    k: &[u8],
+    v: &Value,
+    t: Option<u64>,
+    f: &mut impl FnMut(&[u8], &Value, Option<u64>),
+) {
+    if is_seg_stub(v) {
+        return f(k, v, t);
+    }
+    match store.try_materialize_cold(k, v) {
+        Ok(Some(hot)) => f(k, &hot, t),
+        Ok(None) => f(k, v, t),
+        Err(_) => COLD_UNREADABLE.set(true),
+    }
+}
+
+/// [`emit_hot`] for a view: a vlog stub is resolved against the view's
+/// pinned files, so the serializer thread never touches the store.
+fn emit_view_hot(
+    view: &kevy_store::SnapshotView,
+    k: &[u8],
+    v: &Value,
+    t: Option<u64>,
+    f: &mut impl FnMut(&[u8], &Value, Option<u64>),
+) {
+    if is_seg_stub(v) {
+        return f(k, v, t);
+    }
+    match view.try_materialize_cold(k, v) {
+        Ok(Some(hot)) => f(k, &hot, t),
+        Ok(None) => f(k, v, t),
+        Err(_) => COLD_UNREADABLE.set(true),
+    }
+}
+
+std::thread_local! {
+    /// A cold value [`emit_hot`] or [`emit_view_hot`] could not read back
+    /// during the iteration running on this thread: the value was not
+    /// handed on, so the image being written is incomplete.
+    static COLD_UNREADABLE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// Run an iteration over a [`SnapshotSource`], failing it when a cold
+/// value could not be read back: a writer then writes no image that lacks
+/// a key.
+pub(crate) fn iterate_checked<R>(iterate: impl FnOnce() -> R) -> std::io::Result<R> {
+    COLD_UNREADABLE.set(false);
+    let r = iterate();
+    if COLD_UNREADABLE.replace(false) {
+        return Err(std::io::Error::other("a cold value could not be read back from the tier"));
+    }
+    Ok(r)
 }
 
 /// Whether `v` is a row-segment stub (persisted as a reference).
@@ -251,19 +357,10 @@ pub(crate) fn is_seg_stub(v: &Value) -> bool {
 
 impl SnapshotSource for Store {
     fn for_each_entry(&self, mut f: impl FnMut(&[u8], &Value, Option<u64>)) {
-        self.snapshot_each(|k, v, ttl| {
-            if is_seg_stub(v) {
-                return f(k, v, ttl);
-            }
-            match self.materialize_cold(k, v) {
-                // Vlog stub: decode the record into a transient hot
-                // value (dropped after the callback — memory bound =
-                // one value) and emit exactly what the hot value
-                // would have.
-                Some(hot) => f(k, &hot, ttl),
-                None => f(k, v, ttl),
-            }
-        });
+        self.snapshot_each(|k, v, ttl| emit_hot(self, k, v, ttl, &mut f));
+    }
+    fn for_each_entry_at(&self, mut f: impl FnMut(&[u8], &Value, Option<u64>)) {
+        self.snapshot_each_at(|k, v, at| emit_hot(self, k, v, at, &mut f));
     }
     fn for_each_hash_ttl(&self, f: impl FnMut(&[u8], &[u8], u64)) {
         self.hash_ttl_each(f);
@@ -271,27 +368,26 @@ impl SnapshotSource for Store {
     fn row_seg_files(&self) -> Vec<(u32, String)> {
         self.row_seg_files()
     }
+    fn for_each_row_stamp(&self, f: impl FnMut(&[u8], u32)) {
+        Store::for_each_row_stamp(self, f);
+    }
 }
 
 impl SnapshotSource for kevy_store::SnapshotView {
     fn for_each_entry(&self, mut f: impl FnMut(&[u8], &Value, Option<u64>)) {
-        self.each(|k, v, ttl| {
-            if is_seg_stub(v) {
-                return f(k, v, ttl);
-            }
-            match self.materialize_cold(k, v) {
-                // Vlog stub: resolve against the view's pinned files —
-                // the serializer thread never touches the store.
-                Some(hot) => f(k, &hot, ttl),
-                None => f(k, v, ttl),
-            }
-        });
+        self.each(|k, v, ttl| emit_view_hot(self, k, v, ttl, &mut f));
+    }
+    fn for_each_entry_at(&self, mut f: impl FnMut(&[u8], &Value, Option<u64>)) {
+        self.each_at(|k, v, at| emit_view_hot(self, k, v, at, &mut f));
     }
     fn row_seg_files(&self) -> Vec<(u32, String)> {
         kevy_store::SnapshotView::row_seg_files(self)
     }
     fn for_each_hash_ttl(&self, f: impl FnMut(&[u8], &[u8], u64)) {
         self.each_hash_ttl(f);
+    }
+    fn for_each_row_stamp(&self, f: impl FnMut(&[u8], u32)) {
+        self.each_row_stamp(f);
     }
 }
 
@@ -322,6 +418,12 @@ mod tests;
 #[cfg(test)]
 mod tests_aof;
 #[cfg(test)]
+mod tests_array;
+#[cfg(test)]
+mod tests_deadlines;
+#[cfg(test)]
+mod tests_dump_cold;
+#[cfg(test)]
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod tests_fail;
 #[cfg(test)]
@@ -335,7 +437,11 @@ mod tests_mapped;
 #[cfg(test)]
 mod tests_policy;
 #[cfg(test)]
+mod tests_resync_txn;
+#[cfg(test)]
 mod tests_rewrite;
+#[cfg(test)]
+mod tests_rewrite_scores;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod tests_stage;

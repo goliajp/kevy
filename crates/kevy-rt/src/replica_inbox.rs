@@ -3,10 +3,10 @@
 //! thread (it does blocking `TcpStream` reads from the upstream
 //! primary via `ReplicaClient`); applying mutations to the shard's
 //! `Store` must happen on the shard's reactor thread, so the runner
-//! drops events into this channel and the shard drains it once per
-//! tick.
+//! drops events into this channel and the shard drains it on every
+//! reactor loop iteration.
 //!
-//! The kevy server (the embedder) creates one [`ReplicaInbox`] pair
+//! The kevy server (the embedder) creates one [`replica_inbox_pair`]
 //! per shard before `Runtime::run`, hands the receivers to the
 //! runtime via `with_replica_inboxes`, and keeps the senders to wire
 //! into the runner threads. One runner is spawned per shard
@@ -15,18 +15,14 @@
 //!
 //! Known cap: events are unbounded. Each [`ReplicaApply::Frame`]
 //! carries an owned [`Argv`] (snapshot path is `Vec<u8>` chunks); for
-//! a slow shard this can grow. Backpressure / capping is tracked as a
-//! follow-up. The unbounded channel never blocks the runner thread, so
+//! a slow shard this can grow. The unbounded channel never blocks the runner thread, so
 //! a stuck shard never stalls the runner's TCP read (it just buffers).
 //!
 //! Wake contract: a send signals the shard's [`Waker`] so a reactor
 //! parked in `Poller::wait` drains promptly — the flag in
 //! [`InboxSignal`] collapses a burst into one self-pipe write. Without
-//! this, drain only ran when *other* traffic happened to wake the
-//! reactor, and a fast upstream buried a quiet replica in backlog
-//! (found by repligate: ~7s of undrained frames after the primary
-//! froze, unmasked when `frames_from` went O(B) → O(log B) and the
-//! primary started feeding at full speed).
+//! the wake, a quiet replica would drain only when other traffic woke
+//! its reactor.
 
 // Wakes and poller edits are advisory: a wake that does not land
 // delays the work to the next natural wakeup, and deleting an fd
@@ -50,8 +46,7 @@ use crate::Argv;
 /// Aligned to a cache line: eight shards' signals are allocated
 /// back-to-back at startup, and an unaligned flag shares its line with
 /// a neighbouring shard's — every reactor iteration polls the flag, so
-/// a shared line ping-pongs across cores at reactor frequency (the
-/// sadd L1-miss A/B that caught it).
+/// a shared line would ping-pong across cores at reactor frequency.
 #[repr(align(64))]
 #[derive(Debug)]
 pub(crate) struct InboxSignal {
@@ -141,12 +136,11 @@ pub enum ReplicaApply {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     SnapshotChunk(Vec<u8>),
-    /// Upstream finished the snapshot. The shard hands its buffered
-    /// bytes to `kevy_persist::load_snapshot_from` (replacing the
-    /// `Store` contents) and resumes at `ack_offset` for live frames.
-    /// `routed = true` (single-source mode) means the payload is
-    /// the WHOLE upstream keyspace broadcast to every shard — each
-    /// shard loads only its own hash slice.
+    /// Upstream finished the snapshot. The shard loads its buffered
+    /// bytes (replacing the `Store` contents) and resumes at
+    /// `ack_offset` for live frames. `routed = true` (single-source mode)
+    /// means the payload is the WHOLE upstream keyspace broadcast to every
+    /// shard — each shard keeps only the keys it owns.
     /// `gate`: dropped by the shard after the load lands (see
     /// [`SnapshotGate`]); `None` when the runner has nothing to hang
     /// on the completion.
@@ -170,15 +164,15 @@ pub enum ReplicaApply {
         /// }
         /// ```
         ack_offset: u64,
-        /// `true` when each shard received only its own hash slice;
-        /// `false` when the whole keyspace was broadcast and each shard
-        /// must filter.
+        /// `true` when the whole keyspace was broadcast and each shard
+        /// keeps only the keys it owns (single-source mode); `false` when
+        /// each shard received exactly its own keys from its own upstream.
         ///
         /// ```
         /// use kevy_rt::ReplicaApply;
-        /// // single-source mode broadcasts the whole keyspace: each shard keeps only its slice
-        /// let broadcast = ReplicaApply::SnapshotEnd { ack_offset: 0, routed: false, gate: None };
-        /// assert!(matches!(broadcast, ReplicaApply::SnapshotEnd { routed: false, .. }));
+        /// // single-source mode broadcasts the whole keyspace: each shard keeps only its keys
+        /// let broadcast = ReplicaApply::SnapshotEnd { ack_offset: 0, routed: true, gate: None };
+        /// assert!(matches!(broadcast, ReplicaApply::SnapshotEnd { routed: true, .. }));
         /// ```
         routed: bool,
         /// Dropped by the shard once the load completes, which is how the
@@ -256,6 +250,11 @@ impl ReplicaInboxSender {
     /// may be parked. Fails only when the shard has dropped its
     /// receiver (the runtime stopped or the shard crashed) — the
     /// runner should treat that as "no more apply possible" and exit.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`SendError`] carrying `ev` back when the shard has dropped
+    /// its receiver.
     pub fn send(&self, ev: ReplicaApply) -> Result<(), SendError<ReplicaApply>> {
         self.inner.send(ev)?;
         // One self-pipe write per drain cycle, not per frame: the flag

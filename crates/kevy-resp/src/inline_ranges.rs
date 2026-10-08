@@ -1,10 +1,7 @@
-//! 0-dep small-vector for ArgvBorrowed's `(start, end)` range table.
+//! Small-vector for ArgvBorrowed's `(start, end)` range table.
 //!
 //! Most commands have ≤4 args (PING, GET k, SET k v, MGET k1 k2 k3, …). A
-//! plain `Vec<(u32, u32)>` heap-allocates once per parsed command — at ~76 k
-//! req/s on a single-connection hot path that's a steady malloc/free per
-//! request that `perf c2c` confirmed shows up as cross-thread libc cfree
-//! contention.
+//! plain `Vec<(u32, u32)>` would heap-allocate once per parsed command.
 //! Storing the first 4 ranges inline (one cache line: 4 × 8 = 32 bytes plus a
 //! `usize` len) drops the per-command alloc to zero for the common shape and
 //! spills to a `Vec` only when argc > 4.

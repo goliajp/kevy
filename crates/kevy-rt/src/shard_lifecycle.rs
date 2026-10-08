@@ -1,6 +1,5 @@
-//! Connection-lifecycle helpers split out of [`crate::shard`] so that
-//! file stays under the 500-LOC project ceiling. Still the same
-//! `impl Shard` — same private state, called from `run()` and the
+//! Connection-lifecycle helpers on the same `impl Shard` as
+//! [`crate::shard`] — same private state, called from `run()` and the
 //! conn-close paths in [`crate::inbox`].
 
 // Wakes and poller edits are advisory: a wake that does not land
@@ -41,10 +40,8 @@ impl<C: Commands> Shard<C> {
 
     /// Drain one listener's accept queue.
     ///
-    /// The selector is an enum rather than the `cluster: bool` it used to
-    /// be: there are three listeners now, and the unix one arrived after
-    /// the boolean did — which is how it ended up bound but never
-    /// accepted on this reactor for a whole release.
+    /// The selector names one of the three listeners (client TCP, cluster,
+    /// unix socket).
     pub(crate) fn accept_ready(&mut self, from: Accepted) -> io::Result<()> {
         let cluster = from == Accepted::Cluster;
         loop {
@@ -66,6 +63,15 @@ impl<C: Commands> Shard<C> {
         Ok(())
     }
 
+    /// Refuse a client past `maxclients` as Redis does: one error line,
+    /// then the connection closes.
+    pub(crate) fn refuse_client(&mut self, sock: &kevy_sys::Socket) {
+        self.rejected_connections = self.rejected_connections.saturating_add(1);
+        self.balance.left(self.id);
+        // the client may already be gone; the close follows either way
+        if sock.write(b"-ERR max number of clients reached\r\n").is_err() {}
+    }
+
     /// Register an accepted (or passed-in) connection with this shard's poller.
     pub(crate) fn install_polled(
         &mut self,
@@ -73,15 +79,9 @@ impl<C: Commands> Shard<C> {
         cluster: bool,
         unix: bool,
     ) -> io::Result<()> {
-        // Refuse client conns past max_clients_per_shard
-        // (cluster-bus links exempt; they're infra, not user-counted).
-        if !cluster
-            && self.max_clients_per_shard > 0
-            && self.conns.len() >= self.max_clients_per_shard
-        {
-            self.rejected_connections = self.rejected_connections.saturating_add(1);
-            self.balance.left(self.id);
-            drop(sock); // close immediately; client sees EOF/RST.
+        // cluster-bus links are infrastructure, not counted clients
+        if !cluster && !self.clients.admit(self.max_clients) {
+            self.refuse_client(&sock);
             return Ok(());
         }
         sock.set_nonblocking()?;
@@ -92,10 +92,18 @@ impl<C: Commands> Shard<C> {
         let fd = sock.raw();
         let id = self.next_conn_id;
         self.next_conn_id += self.conn_id_step;
-        self.poller.add(fd, kevy_sys::Interest::READ)?;
+        if let Err(e) = self.poller.add(fd, kevy_sys::Interest::READ) {
+            if !cluster {
+                self.clients.give_back();
+            }
+            return Err(e);
+        }
         self.fd_to_conn.insert(fd, id);
         let mut conn = Conn::new(sock);
         conn.cluster = cluster;
+        if !cluster {
+            self.clients.open(id, conn.peer);
+        }
         self.conns.insert(id, conn);
         // Client connections only — cluster-bus links are internal.
         if !cluster {

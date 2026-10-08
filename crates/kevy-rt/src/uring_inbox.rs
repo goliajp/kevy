@@ -1,7 +1,6 @@
 //! The cross-core drain + connection-reap half of the io_uring reactor.
-//! Split out of [`crate::uring_reactor`] to keep that file under the
-//! 500-LOC house rule — every method here is on the same
-//! `impl<C: Commands> Shard<C>` and only ever called from `run_uring`.
+//! Every method here is on the same `impl<C: Commands> Shard<C>` and only
+//! ever called from `run_uring`.
 
 use crate::Commands;
 use crate::shard::Shard;
@@ -15,11 +14,9 @@ impl<C: Commands> Shard<C> {
     /// loop flushes it). The message handling itself is
     /// [`Shard::drain_inbound_core_slow`], shared with the epoll reactor.
     ///
-    /// Fast-path split: a perf
-    /// diagnostic showed this at 3.59 % self — almost all from the per-iter
-    /// fn call overhead despite the cheap Acquire load inside. Now the
-    /// Acquire load lives here in a tiny `#[inline]` wrapper that LLVM
-    /// folds into the reactor loop body; the cold drain body is
+    /// Fast-path split: the Acquire load lives here in a tiny `#[inline]`
+    /// wrapper that folds into the reactor loop body, so an idle iteration
+    /// pays no call; the cold drain body is
     /// `#[inline(never)]` so its bulk stays off the hot iTLB pages.
     #[inline]
     pub(crate) fn uring_drain_inbound(&mut self) -> usize {
@@ -33,28 +30,12 @@ impl<C: Commands> Shard<C> {
 
     /// Close connections that are done: EOF/QUIT seen, all output flushed, no
     /// SQE in flight. Dropping the `Conn` closes the fd.
-    ///
-    /// An earlier attempt tried a two-`any()`-scan fast-path bail (skip
-    /// the Vec collect when no conn carries a closing flag) and reverted —
-    /// at c100 the 2×N pre-scan added more cost than the avoided alloc
-    /// saved (measured -2.9 % on the bench box's c100 SET shape), and
-    /// the only sound way to use a
-    /// single scan is to keep io.closing + conn.closing in sync (which
-    /// requires plumbing the io map down into the dispatch QUIT path).
-    /// Left for a future iteration that's willing to take that plumb.
     // LOC-WAIVER: closing ready-set reap state machine (classify / requeue /
-    // shared teardown) — io_uring-only path, unverifiable on darwin;
-    // waived rather than split without a runnable test surface.
+    // shared teardown) — one io_uring-only state machine.
     pub(crate) fn uring_reap_closed(&mut self, io: &mut KevyMap<u64, UringConn>) {
-        // Drain the closing ready-set instead of
-        // walking the whole io map. perf-record-dwarf at c=10 000 -P 1
-        // SET sustained showed the prior `io.iter().filter(...).map(
-        // |(cid, _)| (cid, self.conns.get(cid))).collect::<Vec<u64>>()`
-        // body at 36.74 % of CPU — pure O(N) scan + per-entry second
-        // hash lookup into `self.conns`. With the ready-set populated
-        // by `uring_mark_closing` + the QUIT dispatch sites, this is
-        // O(closing) per reap pass — typically 0-few entries at any
-        // moment.
+        // Drain the closing ready-set instead of walking the whole io map:
+        // with the set populated by `uring_mark_closing` + the QUIT
+        // dispatch sites, this is O(closing) per reap pass.
         //
         // A conn that is not yet quiet goes back on the set's tail.
         let candidates: Vec<u64> = std::mem::take(&mut self.closing_uring_conns);
@@ -90,10 +71,8 @@ impl<C: Commands> Shard<C> {
         for cid in done {
             // Use the shared teardown (not a local conns.remove): it also
             // cancels block waiters (local + cross-shard arbiter) and drops
-            // pub/sub + pattern subscriptions. Skipping it leaked a parked
-            // BLPOP/XREAD waiter and psub registrations on every io_uring
-            // disconnect — a waiter left behind could consume a later push
-            // meant for a live client. The epoll-only `poller.delete` /
+            // pub/sub + pattern subscriptions; a waiter left behind could
+            // consume a later push meant for a live client. The epoll-only `poller.delete` /
             // `fd_to_conn` steps inside are harmless no-ops here (io_uring
             // never registered the fd with the readiness poller).
             self.close_conn(cid);
@@ -109,30 +88,20 @@ impl<C: Commands> Shard<C> {
 /// Whether a closing conn is finished with the ring and can be torn
 /// down: nothing of it still in flight, nothing of it still unsent.
 ///
-/// The recv term is the one that was missing. [`Shard::uring_arm_conns`]
-/// cancels a closing conn's multishot recv precisely so that `close(fd)`
-/// sends a FIN, and its comment ends "the next reap closes cleanly" —
-/// but the next reap did not look at `recv_armed`. A reap landing in the
-/// window between the cancel being submitted and its terminal CQE
-/// arriving tore the conn down with the multishot still armed; the
-/// socket stayed pinned in the kernel, `close(fd)` sent nothing, and a
-/// client the server had decided to disconnect waited on a live socket
-/// forever.
-///
-/// Measured rather than reasoned. The query-buffer cell failed 5-7 times
-/// in 100 on Linux/io_uring, and in every one of those the reactor's own
-/// stall dump reported `conns=0` for all 121 heartbeats spanning the
-/// client's 30-second wait: the conn was already fully reaped while the
-/// client still saw the socket open. That rules out everything upstream
-/// of the reap and leaves the teardown itself.
+/// The recv term matters: [`Shard::uring_arm_conns`] cancels a closing
+/// conn's multishot recv so that `close(fd)` sends a FIN. A reap in the
+/// window between the cancel being submitted and its terminal CQE would
+/// tear the conn down with the multishot still armed; the socket would
+/// stay pinned in the kernel, `close(fd)` would send nothing, and the
+/// client would wait on a live socket forever.
 ///
 /// Waiting here is bounded. The arm loop re-issues the cancel on every
 /// visit to a closing conn (idempotent — a redundant one returns
 /// `-ENOENT`) and keeps closing conns queued, and `recv_armed` clears on
 /// either that cancel's `-ECANCELED` or a multishot that stops
 /// delivering. If it somehow did not clear, the conn stays in
-/// `self.conns` and the stall dump names it — which is the failure worth
-/// having, the alternative being the silent half-open leak this fixes.
+/// `self.conns` and the stall dump names it, rather than leaking a silent
+/// half-open socket.
 fn closing_conn_is_quiet(uc: &UringConn, conn: Option<&crate::conn::Conn>) -> bool {
     let drained =
         conn.is_none_or(|c| c.output.is_empty() && c.pending.is_empty() && c.write_pos == 0);

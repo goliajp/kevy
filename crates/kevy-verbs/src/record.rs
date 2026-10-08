@@ -5,8 +5,11 @@
 //!
 //! * [`Effect::RecordId`] — an `XADD` whose ID was generated (`*`, `ms-*`):
 //!   the argv with that one argument replaced by the ID it gave. The trim
-//!   options stay and run again on replay, with the same result: a trim
-//!   here is exact, `~` included, and depends only on the entries.
+//!   options stay and run again on replay, with the same result: an
+//!   exact trim depends only on the entries.
+//! * [`Effect::RecordAdd`] — an `XADD` that trimmed approximately (`~`):
+//!   recorded as the exact trim it made, since where an approximate trim
+//!   cuts depends on the stream's history.
 //! * [`Effect::RecordClaim`] — an `XCLAIM` / `XAUTOCLAIM`, which picks by
 //!   idle time and stamps with the clock, recorded as its outcome in the
 //!   form Redis documents for carrying a claim to the AOF and replicas:
@@ -25,8 +28,10 @@
 //!     [`Effect::RecordSeen`]): replayed, the frames before it stamp the
 //!     consumer with the replay's clock, and this sets them back.
 //!
-//!   `LASTID` is not used: a claim here never moves the group's
-//!   last-delivered ID, and the parser does not take the option.
+//!   - when its `LASTID` moved the group's last-delivered ID, the frames
+//!     that set the group there, first of all.
+//! * [`Effect::Records`] — frames the command built as it ran, handed
+//!   over as they are.
 //!
 //! ```
 //! use kevy_verbs::{Effect, aof::deferred_frames};
@@ -181,6 +186,27 @@ impl Claim {
     }
 }
 
+/// For each stream a group read (or the one a claim took from) touched,
+/// in order, whether the command made the consumer — what Redis announces
+/// as `xgroup-createconsumer`.
+///
+/// ```
+/// use kevy_verbs::{Effect, aof::{Consumer, consumers_made}};
+/// let read = Effect::RecordRead(kevy_store::StreamId::MIN, Consumer::Created);
+/// assert_eq!(consumers_made(&read), [true]);
+/// assert!(consumers_made(&Effect::Write).is_empty());
+/// ```
+pub fn consumers_made(effect: &Effect) -> Vec<bool> {
+    let made = |c: &Consumer| *c == Consumer::Created;
+    match effect {
+        Effect::RecordRead(_, c) => vec![made(c)],
+        Effect::RecordReads(marks) => marks.iter().map(|m| made(&m.1)).collect(),
+        Effect::RecordHistory(h) => h.marks.iter().map(|m| made(&m.1)).collect(),
+        Effect::RecordClaim(c) => vec![made(&c.consumer)],
+        _ => Vec::new(),
+    }
+}
+
 /// `ms-seq` into `buf`, without a heap allocation: two `u64` in decimal
 /// and a dash fit in 41 bytes.
 ///
@@ -200,13 +226,14 @@ pub fn id_bytes(buf: &mut [u8; 41], id: StreamId) -> &[u8] {
 }
 
 /// The frames to record for `effect`, the effect of `args` run against
-/// `store` just now: one for [`Effect::RecordId`], one or more for
-/// [`Effect::RecordClaim`], [`Effect::RecordRead`] and
-/// [`Effect::RecordReads`], one for [`Effect::RecordSeen`], none for every
-/// other effect. It only reads
-/// `store`, and with no side effects: recording a write never changes
-/// what the write left (a stream is never spilled to the cold tier, so
-/// the groups it reads are resident).
+/// `store` just now: one for [`Effect::RecordId`] and
+/// [`Effect::RecordAdd`]; one or more for [`Effect::RecordClaim`],
+/// [`Effect::RecordSeen`], [`Effect::RecordGroup`], [`Effect::RecordRead`],
+/// [`Effect::RecordReads`] and [`Effect::RecordHistory`]; the frames
+/// themselves for [`Effect::Records`]; none for every other effect. It
+/// only reads `store`, and with no side effects: recording a write never
+/// changes what the write left (the stream the write just ran against is
+/// resident, so the groups it reads are too).
 ///
 /// ```
 /// let store = kevy_store::Store::new();
@@ -236,6 +263,7 @@ pub fn deferred_frames<A: ArgvView + ?Sized>(
             frames
         }
         Effect::RecordGroup => group_frames(store, args),
+        Effect::Records(frames) => frames.iter().map(|f| Argv::from(f.clone())).collect(),
         Effect::RecordRead(prev, consumer) => {
             crate::record_read::read_frames(store, args, &[(*prev, *consumer)], &[])
         }
@@ -334,8 +362,8 @@ pub const INTERNAL_REFUSAL: &str = "ERR the XINTERNAL verbs are written by kevy 
 
 /// Apply an internal record frame, one kevy writes and no client may send
 /// (see [`kevy_resp::ops_table::CONSUMER_SEEN`] and
-/// [`kevy_resp::ops_table::PENDING`]), appending its reply to `out`. `false` = `args` is not an internal record frame; `out` is
-/// untouched. Only a caller applying a record — a replay, a replica —
+/// [`kevy_resp::ops_table::PENDING`]), appending its reply to `out`.
+/// `false` = `args` is not an internal record frame; `out` is untouched. Only a caller applying a record — a replay, a replica —
 /// calls this; a client's command goes through [`crate::exec`], which does
 /// not answer these verbs.
 ///
@@ -362,6 +390,14 @@ pub fn apply_internal<A: ArgvView + ?Sized>(
     };
     if verb.eq_ignore_ascii_case(PENDING.as_bytes()) {
         apply_pending(store, args, out);
+        return true;
+    }
+    if verb.eq_ignore_ascii_case(kevy_resp::ops_table::CLOCK.as_bytes()) {
+        crate::record_stamps::apply_clock(store, args, out);
+        return true;
+    }
+    if verb.eq_ignore_ascii_case(kevy_resp::ops_table::STAMPS.as_bytes()) {
+        crate::record_stamps::apply_stamps(store, args, out);
         return true;
     }
     if !verb.eq_ignore_ascii_case(CONSUMER_SEEN.as_bytes()) {

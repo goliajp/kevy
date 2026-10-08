@@ -11,9 +11,12 @@ use super::{VerbMeta, v};
 
 #[rustfmt::skip]
 pub(super) const ROWS: &[VerbMeta] = &[
-    // ---- stream ----------------------------------------------------
+    // stream
     v("XACK",        "stream", -4, W, "Acknowledge pending entries for a consumer group.", "1.0.0", "XACK key group id [id ...]",
       "O(A log P)",
+      "full"),
+    v("XACKDEL",     "stream", -6, W, "Acknowledge pending entries for a consumer group and delete them, minding the other groups' references.", "7.6.0", "XACKDEL key group [KEEPREF | DELREF | ACKED] IDS numids id [id ...]",
+      "O(N) ids, each O(log N) plus O(G) groups for DELREF / ACKED",
       "full"),
     v("XADD",        "stream", -5, W, "Append an entry to a stream, with optional trim.", "1.0.0", "XADD key [NOMKSTREAM] [KEEPREF | DELREF | ACKED] [MAXLEN|MINID [=|~] threshold [LIMIT count]] id|* field value [field value ...]",
       "O(log N) to insert; O(N*F) whenever a MAXLEN / MINID clause actually evicts, because the trim triggers a full weight recompute",
@@ -27,6 +30,9 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("XDEL",        "stream", -3, W, "Delete entries from a stream by ID.", "1.0.0", "XDEL key id [id ...]",
       "O(D log N + N*F) for D ids — NOT O(1): the trailing weight recompute is linear in the whole stream",
       "full"),
+    v("XDELEX",      "stream", -5, W, "Delete entries from a stream, minding the consumer groups' references to them.", "7.6.0", "XDELEX key [KEEPREF | DELREF | ACKED] IDS numids id [id ...]",
+      "O(N) ids, each O(log N) plus O(G) groups for DELREF / ACKED",
+      "full"),
     v("XGROUP",      "stream", -2, W, "Manage stream consumer groups.", "1.0.0", "XGROUP CREATE key group id|$ [MKSTREAM] [ENTRIESREAD entries-read] | DESTROY key group | SETID key group id|$ [ENTRIESREAD entries-read] | CREATECONSUMER key group consumer | DELCONSUMER key group consumer | HELP",
       "CREATE / DESTROY: O(1) plus an O(N*F) reweigh. SETID / CREATECONSUMER: O(1). DELCONSUMER: O(P)",
       "full"),
@@ -35,6 +41,9 @@ pub(super) const ROWS: &[VerbMeta] = &[
       "differs: answers field for field as valkey 9.1 does; against Redis 8.10, XINFO STREAM lacks the six idmp-* / pids-* / iids-* fields of an XADD option kevy does not have, radix-tree-keys and radix-tree-nodes are the nodes and tree nodes valkey's layout would hold for the same history (kevy keeps no radix tree), and where the two disagree on 'lag' and 'entries-read' — an ENTRIESREAD above entries-added, a group before the first entry with a deletion behind it — kevy answers as valkey does"),
     v("XLEN",        "stream", 2,  R, "Return the number of entries in a stream.", "1.0.0", "XLEN key",
       "O(1)",
+      "full"),
+    v("XNACK",       "stream", -7, W, "Release pending entries back to their consumer group unacknowledged, for another consumer to claim.", "7.6.0", "XNACK key group SILENT | FAIL | FATAL IDS numids id [id ...] [RETRYCOUNT count] [FORCE]",
+      "O(N log P) for N ids over a pending list of P entries",
       "full"),
     v("XPENDING",    "stream", -3, R, "Inspect pending entries of a consumer group (summary or extended form).", "1.0.0", "XPENDING key group [[IDLE min-idle-time] start end count [consumer]]",
       "summary: O(P*C + C log C) — the per-consumer tally is a linear find per PEL row, then sorted by name. extended: O(log P + K)",
@@ -57,7 +66,7 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("XTRIM",       "stream", -4, W, "Trim a stream by length or minimum ID.", "1.0.0", "XTRIM key MAXLEN|MINID [=|~] threshold [LIMIT count] [KEEPREF | DELREF | ACKED]",
       "O(R log N + N*F) for R evicted entries; DELREF adds O(R log P) per group, ACKED O(G log P) per entry looked at",
       "differs: answers as valkey 9.1 does, an approximate '~' KEEPREF trim removing only whole nodes as XADD's does; with DELREF or ACKED it goes entry by entry, as Redis 8.10 does"),
-    // ---- geo -------------------------------------------------------
+    // geo
     v("GEOADD",      "geo", -5, W, "Add geospatial members (longitude/latitude) to a geo set.", "1.0.0", "GEOADD key [NX|XX] [CH] longitude latitude member [longitude latitude member ...]",
       "O(M log N); CH adds an O(M^2) term",
       "full"),
@@ -76,6 +85,12 @@ pub(super) const ROWS: &[VerbMeta] = &[
     v("GEORADIUSBYMEMBER", "geo", -5, W, "Legacy radius search around an existing member, with optional STORE writes.", "1.0.0", "GEORADIUSBYMEMBER key member radius m|km|mi|ft [WITHCOORD] [WITHDIST] [WITHHASH] [COUNT count [ANY]] [ASC|DESC] [STORE key | STOREDIST key]",
       "O(log N + C) — the seeked nine-cell fetch, same as GEORADIUS; the anchor lookup is O(1)",
       "differs: the destination is written on its own shard, so a STORE across shards is not atomic with the search; a STOREDIST distance is computed in Redis's order with the platform's sin and cos, so it matches a Redis built for the same platform to the last digit, while Redis's own aarch64 Linux builds fuse multiply-adds and can differ there"),
+    v("GEORADIUSBYMEMBER_RO", "geo", -5, R, "Legacy radius search around an existing member, read-only: STORE is refused.", "7.6.0", "GEORADIUSBYMEMBER_RO key member radius m|km|mi|ft [WITHCOORD] [WITHDIST] [WITHHASH] [COUNT count [ANY]] [ASC|DESC]",
+      "O(log N + C), as GEORADIUSBYMEMBER",
+      "full"),
+    v("GEORADIUS_RO", "geo", -6, R, "Legacy radius search around a coordinate, read-only: STORE is refused.", "7.6.0", "GEORADIUS_RO key longitude latitude radius m|km|mi|ft [WITHCOORD] [WITHDIST] [WITHHASH] [COUNT count [ANY]] [ASC|DESC]",
+      "O(log N + C), as GEORADIUS",
+      "full"),
     v("GEOSEARCH",   "geo", -7, R, "Search members within a radius or box from a member or coordinate.", "1.0.0", "GEOSEARCH key FROMMEMBER member|FROMLONLAT longitude latitude BYRADIUS radius m|km|mi|ft|BYBOX width height m|km|mi|ft [ASC|DESC] [COUNT count [ANY]] [WITHCOORD] [WITHDIST] [WITHHASH]",
       "O(log N + C) — up to nine neighbour ranges, each a seeked slice of the score tree; C = members inside the matched geohash cells (the block bound now prunes iteration too, not just distance maths)",
       "full"),

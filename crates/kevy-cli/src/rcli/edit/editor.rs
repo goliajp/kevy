@@ -9,6 +9,7 @@ use super::keys::{Decoder, Key};
 use super::line::Line;
 use super::search::{self, Direction, Found};
 use super::view::{Body, Frame, View};
+use super::width::{chars, columns};
 use std::io::{self, BufRead, Write};
 
 /// How reading a line ended.
@@ -354,10 +355,13 @@ impl Session<'_> {
                 Body::Match { line, start, len: self.line.bytes().len() },
                 start + self.line.cursor(),
             ),
-            None if self.mask => (Body::Masked(self.line.bytes().len()), self.line.cursor()),
+            None if self.mask => {
+                let (line, at) = (self.line.bytes(), self.line.cursor());
+                (Body::Masked(chars(line)), chars(&line[..at]))
+            }
             None => (Body::Text(self.line.bytes()), self.line.cursor()),
         };
-        let hint = self.hint_for(prompt.len(), assist);
+        let hint = self.hint_for(prompt, assist);
         let frame = Frame { prompt, body, cursor, hint: hint.as_deref() };
         let bytes = self.view.draw(&frame, self.cols);
         self.quiet_hint = false;
@@ -367,11 +371,11 @@ impl Session<'_> {
 
     /// The hint, cut to what fits on the row; none while searching, masking,
     /// or right after a search match was taken.
-    fn hint_for(&self, prompt_len: usize, assist: &Assist<'_>) -> Option<Vec<u8>> {
+    fn hint_for(&self, prompt: &[u8], assist: &Assist<'_>) -> Option<Vec<u8>> {
         if self.search.is_some() || self.mask || self.quiet_hint {
             return None;
         }
-        let used = prompt_len + self.line.bytes().len();
+        let used = columns(prompt) + columns(self.line.bytes());
         if used >= self.cols {
             return None;
         }

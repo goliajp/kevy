@@ -22,7 +22,7 @@ fn open_with_empty_channels_rejected() {
     assert!(matches!(err, KevyError::InvalidInput(_)));
 }
 
-// The RESP wire-frame classifier is canonical in `kevy_resp_client`
+// The RESP wire-frame classifier is defined in `kevy_resp`
 // (`PubsubEvent::try_from`) and unit-tested there; the sync `recv` path just
 // routes through it. Only the embedded-only + URL-routing surface is
 // tested locally.
@@ -71,9 +71,8 @@ fn embed_different_url_names_are_isolated() {
 
 #[test]
 fn subscriber_is_send_and_sync() {
-    // kevy_embedded::Subscription is now Send + Sync (Mutex-wrapped
-    // mpsc receiver/sender — see kevy-embedded 1.x release notes for
-    // the trade-off). TcpStream is also Send + Sync. Therefore
+    // kevy_embedded::Subscription is Send + Sync (a Mutex-wrapped mpsc
+    // receiver/sender), and TcpStream is too. Therefore
     // kevy_client::Subscriber must also be Send + Sync — Arc<Subscriber>
     // works across async tasks / spawn_blocking jobs.
     fn require_send_sync<T: Send + Sync>() {}

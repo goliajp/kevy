@@ -29,6 +29,7 @@ pub(super) fn dispatch(s: &Store, up: &[u8], argv: &[Vec<u8>], out: &mut Vec<u8>
         }
         b"VIEW.LIST" => cmd_view_list(s, out),
         b"VIEW.QUERY" => cmd_view_query(s, argv, out),
+        b"VIEW.COUNT" => cmd_view_count(s, argv, out),
         _ => return false,
     }
     true
@@ -37,9 +38,8 @@ pub(super) fn dispatch(s: &Store, up: &[u8], argv: &[Vec<u8>], out: &mut Vec<u8>
 /// One leaf of a view tree: an index name, a shape, and the literals the
 /// shape needs — `RANGE min max` or `EQ value`.
 ///
-/// Split from `parse_tree` for the 50-line rule, at the boundary the function
-/// already had: everything above parses a node and recurses, everything
-/// here parses a leaf and does not.
+/// `parse_tree` parses a node and recurses; this parses a leaf and does
+/// not.
 fn parse_leaf(s: &Store, argv: &[Vec<u8>], i: usize) -> Result<(Tree, usize), &'static str> {
     let tok = argv.get(i).ok_or("ERR truncated view tree")?;
     let index = tok.to_vec();
@@ -203,9 +203,9 @@ fn cmd_view_list(s: &Store, out: &mut Vec<u8>) {
     }
 }
 
-/// `VIEW.QUERY name [LIMIT n] [CURSOR c]` — `[cursor, [member,
-/// order, …]]`; `FIELDS` requires VIA, which embedded views never
-/// declare, so it answers the server's exact requires-VIA error.
+/// `VIEW.QUERY name [FILTER …]… [LIMIT n] [CURSOR c]` — `[cursor,
+/// [member, order, …]]`; `FIELDS` requires VIA, which embedded views
+/// never declare, so it answers the server's exact requires-VIA error.
 fn cmd_view_query(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
     let Some(name) = argv.get(1) else {
         // Too few arguments, not wrong ones: the server names the verb here
@@ -213,12 +213,15 @@ fn cmd_view_query(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
         // present and will not parse.
         return wrong_args(out, &verb_name(argv));
     };
-    let (limit, after) = match parse_query_opts(argv) {
+    let (limit, after, filters) = match parse_query_opts(argv, true) {
         Ok(t) => t,
         Err(e) => return encode_error(out, e),
     };
-    match s.view_query(name, after.as_ref(), limit) {
+    let filters: Vec<crate::ValueFilter<'_>> =
+        filters.iter().map(|f| f.as_value_filter()).collect();
+    match s.view_query_filtered(name, &filters, after.as_ref(), limit) {
         Err(crate::KevyError::NotFound(_)) => encode_error(out, "ERR no such view"),
+        Err(crate::KevyError::InvalidInput(m)) => clause_err(out, b"VIEW.QUERY", name, &m),
         Err(e) => kevy_err(out, &e),
         Ok((rows, next)) => {
             encode_array_len(out, 2);
@@ -235,18 +238,53 @@ fn cmd_view_query(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
     }
 }
 
-/// `[LIMIT n] [CURSOR c]` — the VIEW.QUERY option tail; `FIELDS`
-/// answers the server's requires-VIA error.
-type QueryOpts = (usize, Option<(IndexValue, Vec<u8>)>);
+/// `VIEW.COUNT name [FILTER …]…` — the members `VIEW.QUERY` with the
+/// same filters would page through.
+fn cmd_view_count(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
+    let Some(name) = argv.get(1) else {
+        return wrong_args(out, &verb_name(argv));
+    };
+    let filters = match parse_query_opts(argv, false) {
+        Ok((_, _, f)) => f,
+        Err(e) => return encode_error(out, e),
+    };
+    let filters: Vec<crate::ValueFilter<'_>> =
+        filters.iter().map(|f| f.as_value_filter()).collect();
+    match s.view_count_filtered(name, &filters) {
+        Err(crate::KevyError::NotFound(_)) => encode_error(out, "ERR no such view"),
+        Err(crate::KevyError::InvalidInput(m)) => clause_err(out, b"VIEW.COUNT", name, &m),
+        Err(e) => kevy_err(out, &e),
+        Ok(n) => encode_integer(out, i64::try_from(n).unwrap_or(i64::MAX)),
+    }
+}
 
-fn parse_query_opts(argv: &[Vec<u8>]) -> Result<QueryOpts, &'static str> {
+/// A FILTER the view cannot answer, worded as the server words it.
+fn clause_err(out: &mut Vec<u8>, verb: &[u8], name: &[u8], msg: &str) {
+    let msg =
+        format!("ERR {} '{}': {msg}", String::from_utf8_lossy(verb), String::from_utf8_lossy(name));
+    encode_error(out, &msg);
+}
+
+/// `[FILTER …]… [LIMIT n] [CURSOR c]` — the VIEW.QUERY option tail
+/// (`paging` false: VIEW.COUNT's, FILTER alone); `FIELDS` answers the
+/// server's requires-VIA error.
+type QueryOpts = (usize, Option<(IndexValue, Vec<u8>)>, Vec<super::idx_query::tail::FilterClause>);
+
+fn parse_query_opts(argv: &[Vec<u8>], paging: bool) -> Result<QueryOpts, &'static str> {
     const BAD: &str = "ERR bad VIEW arguments";
     let mut limit = 100usize;
     let mut after: Option<(IndexValue, Vec<u8>)> = None;
+    let mut filters = Vec::new();
     let mut i = 2;
     while i < argv.len() {
         let t = &argv[i];
-        if t.eq_ignore_ascii_case(b"LIMIT") {
+        if t.eq_ignore_ascii_case(b"FILTER") {
+            let (f, next) = super::idx_query::tail::parse_filter(argv, i).ok_or(BAD)?;
+            filters.push(f);
+            i = next;
+        } else if !paging {
+            return Err(BAD);
+        } else if t.eq_ignore_ascii_case(b"LIMIT") {
             limit = argv
                 .get(i + 1)
                 .and_then(|v| std::str::from_utf8(v).ok())
@@ -265,5 +303,5 @@ fn parse_query_opts(argv: &[Vec<u8>]) -> Result<QueryOpts, &'static str> {
             return Err(BAD);
         }
     }
-    Ok((limit.clamp(1, 10_000), after))
+    Ok((limit.clamp(1, 10_000), after, filters))
 }

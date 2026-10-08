@@ -8,7 +8,7 @@
 
 ## 中心となる考え方
 
-Cargoフィーチャでランタイム（`tokio`、`smol`、`async-std`）をちょうど1つ選びます。クレートはそのランタイムの`TcpStream`アダプタだけにコンパイルされ、ほかは一切含まれません。公開APIはブロッキングクライアントを1:1でミラーしているため（`AsyncConnection::connect(url).await?`、`conn.set(k, v).await?`、`conn.get(k).await?`）、ブロッキングからの移植は`Connection`を`AsyncConnection`に替えて各呼び出しに`.await`を付けるだけで済みます。レイテンシが問題になる場面では、pipelineビルダーがNコマンドを1回のTCP往復にまとめます。
+Cargoフィーチャでランタイムをちょうど1つ選びます（デフォルトは`tokio`。`smol`や`async-std`はデフォルトフィーチャを切って選びます）。クレートはそのランタイムの`TcpStream`アダプタだけにコンパイルされ、ほかは一切含まれません。公開APIはブロッキングクライアントを1:1でミラーしているため（`AsyncConnection::connect(url).await?`、`conn.set(k, v).await?`、`conn.get(k).await?`）、ブロッキングからの移植は`Connection`を`AsyncConnection`に替えて各呼び出しに`.await`を付けるだけで済みます。レイテンシが問題になる場面では、pipelineビルダーがNコマンドを1回のTCP往復にまとめます。
 
 ## 動かしてみる例
 
@@ -16,7 +16,7 @@ Cargoフィーチャでランタイム（`tokio`、`smol`、`async-std`）をち
 
 ```toml
 [dependencies]
-kevy-client-async = { version = "1", features = ["tokio"] }
+kevy-client-async = "7"   # デフォルトのランタイムは tokio
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ```
 
@@ -35,11 +35,11 @@ async fn main() -> std::io::Result<()> {
 
 ### Smol
 
-コードは同じで、ランタイムのフィーチャだけ入れ替えます。
+コードは同じで、デフォルトの`tokio`フィーチャを切り、`smol`を有効にします。
 
 ```toml
 [dependencies]
-kevy-client-async = { version = "1", features = ["smol"] }
+kevy-client-async = { version = "7", default-features = false, features = ["smol"] }
 smol = "2"
 ```
 
@@ -77,7 +77,7 @@ let replies = conn
 
 ## ランタイムフィーチャ
 
-以下のうちちょうど1つを有効にする必要があります。フィーチャなし、あるいは2つ以上の同時有効はコンパイルエラーになります。暗黙のデフォルトはありません。
+以下のうちちょうど1つを有効にする必要があります。デフォルトフィーチャは`tokio`です。`smol`か`async-std`を使うには`default-features = false`にしてそれを有効にします。ランタイムが1つもない（デフォルトを切って何も指定しない）場合と、2つ同時に有効な場合はコンパイルエラーになります。
 
 | フィーチャ    | トランスポートアダプタ              | 取り込まれるランタイムクレート |
 |--------------|------------------------------------|----------------------|
@@ -85,7 +85,7 @@ let replies = conn
 | `smol`       | `smol::net::TcpStream`             | `smol`               |
 | `async-std`  | `async_std::net::TcpStream`        | `async-std`          |
 
-各ランタイムクレートは`default-features = false`に、アダプタに必要な最小限のフィーチャだけを足して取り込まれます。kevyワークスペースのcrates.io依存はこれらだけです。純Rust・ゼロ依存ルールに対する意図的な例外であり、Rustのasyncエコシステムにはstdだけで成立する基盤が存在しないための措置です。
+各ランタイムクレートはアダプタに必要な分だけを取り込みます。`tokio`と`smol`は`default-features = false`で、`async-std`はデフォルトフィーチャのままです（1.xは`net`の型をデフォルトフィーチャの下でしか公開しないため）。サーバー、ブロッキングクライアント、組み込みライブラリにはサードパーティ依存がありません。非同期クライアントにはランタイムが要り、Rustのasyncエコシステムには`std`だけで成り立つランタイムがないので、これらのランタイムクレートが例外になっています。
 
 ## URLバックエンド
 
@@ -96,6 +96,7 @@ let replies = conn
 | `tcp://`     | kevyまたはRedis互換サーバー     | 対応                       |
 | `kevy://`    | kevyサーバー（`tcp://`のエイリアス） | 対応                       |
 | `redis://`   | RedisまたはRedis互換サーバー    | 対応                       |
+| `kevys://`   | kevyサーバーの暗号化クライアントポート | 対応（`AsyncConnection::connect_secure_url`経由） |
 | `mem://`     | プロセス内組み込みストア       | 非対応（ブロッキング版を使用）  |
 | `file:///`   | オンディスク組み込みストア          | 非対応（ブロッキング版を使用）  |
 

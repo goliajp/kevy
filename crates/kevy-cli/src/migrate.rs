@@ -1,14 +1,14 @@
 //! Migration toolchain: `export` / `import`.
 //!
-//! Wire format = a RESP command stream of rebuild frames (SET / HSET /
-//! RPUSH / SADD / ZADD / PEXPIREAT) — bidirectionally compatible with
+//! Wire format = a RESP command stream of rebuild frames (DEL, then SET /
+//! HSET / RPUSH / SADD / ZADD / ARMSET and ARSEEK, with PEXPIREAT for a
+//! key's TTL and HPEXPIREAT for hash field TTLs) — compatible with
 //! `redis-cli --pipe`. Export walks SCAN cursors (per-key
 //! point-in-time; SCAN-class consistency). Import pipelines 512
 //! commands per batch with a fsynced progress file for `--resume`.
 //! Every key's frames start with DEL, so replay REBUILDS the key from
-//! scratch — genuinely idempotent for every type (RPUSH would
-//! otherwise append on re-import; the round-trip test caught exactly
-//! that). No cross-batch atomicity to lose.
+//! scratch, so a re-import is idempotent for every type (RPUSH would
+//! otherwise append). No cross-batch atomicity to lose.
 //!
 //! ```
 //! use kevy_cli::migrate::{ImportStart, OnErrorReply, run_export, run_import};
@@ -45,10 +45,9 @@ pub(crate) use rebuild::{Rebuilt, rebuild_frames};
 
 const PIPELINE: usize = 512;
 
-/// What an export did — including what it did NOT do. The skipped map
-/// is the half that used to be invisible: a type with no rebuild verb
-/// produced no frames, no error and no mention, so a migration could
-/// report success while leaving a whole type behind.
+/// What an export did — including what it did NOT do: the skipped map
+/// counts the keys of a type with no rebuild verb, so a migration that
+/// leaves a type behind says so.
 ///
 /// ```
 /// use kevy_cli::migrate::run_export;
@@ -113,6 +112,12 @@ pub struct Export {
 /// assert!(text.starts_with("*2\r\n$3\r\nDEL\r\n$6\r\nuser:1\r\n*3\r\n$3\r\nSET\r\n"));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from creating or writing `out_path` or of the
+/// connection, and `InvalidData` when a `SCAN` reply, or a reply read to
+/// rebuild a key, has the wrong shape.
 pub fn run_export(
     client: &mut dyn Link,
     prefix: Option<&[u8]>,
@@ -120,8 +125,7 @@ pub fn run_export(
 ) -> io::Result<Export> {
     let mut out = BufWriter::new(File::create(out_path)?);
     let mut cursor: Vec<u8> = b"0".to_vec();
-    let mut pattern = prefix.unwrap_or_default().to_vec();
-    pattern.push(b'*');
+    let pattern = crate::bulk::prefix_pattern(prefix.unwrap_or_default());
     let mut n = 0u64;
     // Types with no rebuild verb, counted by name. Silence here is how
     // a migration loses a whole type and reports success.
@@ -358,6 +362,15 @@ pub enum OnErrorReply {
 /// assert_eq!(client.request_borrowed(&[b"GET", b"greet"])?, Reply::Bulk(b"hello".to_vec()));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from opening or reading `src`, writing the
+/// progress file, or the connection; `InvalidData` with the byte offset
+/// when `src` holds a malformed command or ends inside one; and
+/// `InvalidData` when the server refuses a command and `on_error` is
+/// [`OnErrorReply::Abort`]. The progress file records how far the import
+/// got.
 pub fn run_import(
     client: &mut dyn Link,
     src: &Path,
@@ -369,6 +382,7 @@ pub fn run_import(
     let (mut progress, start) = open_progress(src, start)?;
     f.seek(SeekFrom::Start(start))?;
     let mut pending: Vec<u8> = Vec::with_capacity(1 << 20);
+    let mut scratch = kevy_resp::Argv::default();
     let mut report = ImportReport { sent: 0, errors: 0, offset: start };
     let mut chunk = vec![0u8; 1 << 20];
     let mut batch_bytes = 0usize;
@@ -380,7 +394,9 @@ pub fn run_import(
         }
         pending.extend_from_slice(&chunk[..n]);
         // carve complete commands off `pending`
-        while let Some(used) = command_len(&pending[batch_bytes..]) {
+        while let Some(used) = command_len(&pending[batch_bytes..], &mut scratch)
+            .map_err(|e| at_byte(&e, report.offset + batch_bytes as u64))?
+        {
             batch_bytes += used;
             batch_cmds += 1;
             if batch_cmds == PIPELINE {
@@ -396,7 +412,16 @@ pub fn run_import(
         flush_batch(client, &pending[..batch_bytes], batch_cmds, on_error, &mut report)?;
         write_progress(&mut progress, report.offset)?;
     }
+    if !pending[batch_bytes..].iter().all(u8::is_ascii_whitespace) {
+        let e = io::Error::new(io::ErrorKind::InvalidData, "the file ends inside a command");
+        return Err(at_byte(&e, report.offset));
+    }
     Ok(report)
+}
+
+/// `e` with the source file's byte offset it happened at.
+fn at_byte(e: &io::Error, offset: u64) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("{e} (at byte {offset})"))
 }
 
 fn flush_batch(
@@ -426,16 +451,13 @@ fn flush_batch(
 
 /// The progress file, opened, and the offset to start from.
 ///
-/// The name is `<src>.progress`, APPENDED — the doc always said so, but
-/// `with_extension` turned dump.kevy into dump.progress, and everything
-/// written against the documented name (the migration drill's cleanup
-/// included) touched a file this code never read.
+/// The name is `<src>.progress`, appended to the full file name
+/// (`dump.kevy.progress`).
 ///
 /// A fresh (non-resume) import resets the file immediately, before any
-/// batch. A completed earlier import leaves offset = EOF on disk; kill a
-/// fresh import before its first batch lands and that stale EOF
-/// survives — a later `--resume` then seeks to the end, imports nothing,
-/// and reports success. The migration drill hit exactly that window.
+/// batch: a completed earlier import leaves offset = EOF on disk, and if
+/// that survived a fresh import killed before its first batch, a later
+/// `--resume` would seek to the end, import nothing, and report success.
 pub(crate) fn open_progress(src: &Path, start: ImportStart) -> io::Result<(File, u64)> {
     let resume = start == ImportStart::Resume;
     let path = {
@@ -461,37 +483,16 @@ pub(crate) fn write_progress(f: &mut File, offset: u64) -> io::Result<()> {
     f.sync_data()
 }
 
-/// Crate-visible alias for [`command_len`] (bulk copy counts frames).
+/// Crate-visible [`command_len`] for frames this crate encoded itself
+/// (bulk copy counts them); `None` past the last whole one.
 pub(crate) fn command_len_pub(b: &[u8]) -> Option<usize> {
-    command_len(b)
+    command_len(b, &mut kevy_resp::Argv::default()).ok().flatten()
 }
 
-/// Length of one complete RESP command at the head of `b`, or `None`.
-fn command_len(b: &[u8]) -> Option<usize> {
-    let mut pos = 0usize;
-    let line = take_line(b, &mut pos)?;
-    if line.first() != Some(&b'*') {
-        return None;
-    }
-    let n: usize = std::str::from_utf8(&line[1..]).ok()?.trim().parse().ok()?;
-    for _ in 0..n {
-        let hdr = take_line(b, &mut pos)?;
-        if hdr.first() != Some(&b'$') {
-            return None;
-        }
-        let len: usize = std::str::from_utf8(&hdr[1..]).ok()?.trim().parse().ok()?;
-        if b.len() < pos + len + 2 {
-            return None;
-        }
-        pos += len + 2;
-    }
-    Some(pos)
-}
-
-fn take_line<'b>(b: &'b [u8], pos: &mut usize) -> Option<&'b [u8]> {
-    let rest = &b[*pos..];
-    let idx = rest.windows(2).position(|w| w == b"\r\n")?;
-    let line = &rest[..idx];
-    *pos += idx + 2;
-    Some(line)
+/// Length of one complete command at the head of `b` — a RESP array or
+/// an inline line, as `redis-cli --pipe` takes either — or `Ok(None)`
+/// while it is incomplete. Bytes that are neither are an error.
+fn command_len(b: &[u8], scratch: &mut kevy_resp::Argv) -> io::Result<Option<usize>> {
+    kevy_resp::parse_command_into(b, scratch)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }

@@ -26,13 +26,10 @@ pub(crate) struct TableReg {
 /// Rows the per-shard column spot check samples (mirrors the server).
 const SPOTCHECK_ROWS: usize = 64;
 
-/// One `TABLE.VERIFY` result: per compiled index its name + six
-/// counters (entries, bytes, coerce_failures, duplicates, drift,
-/// checked), plus the `(rows, type_mismatches)` spot-check pair.
-/// The legacy verify shape: six unnamed counters per index and two for
-/// the spot check. Kept for semver; superseded by [`TableVerify`],
-/// whose fields carry the names and time semantics these arrays never
-/// could (dogfood F10).
+/// The legacy `TABLE.VERIFY` shape: per compiled index its name and six
+/// unnamed counters (entries, bytes, coerce_failures, duplicates, drift,
+/// checked), plus the `(rows, type_mismatches)` spot-check pair. Kept for
+/// semver; [`TableVerify`] names its fields.
 #[deprecated(since = "4.1.0", note = "use `table_verify_report`, whose fields are named")]
 pub type TableVerifyReport = (Vec<(Vec<u8>, [u64; 6])>, [u64; 2]);
 
@@ -41,6 +38,15 @@ impl Store {
     /// every compiled index synchronously. Atomic against catalog
     /// errors: names are dry-run against a catalog clone first, so a
     /// collision installs nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when recording the changed catalog in the
+    /// AOF fails; `KevyError::InvalidInput` when `spec` does not compile, a
+    /// table of that name exists, a compiled index name is taken, or the
+    /// index memory floor exceeds the tiering budget. A refused declaration
+    /// installs nothing.
     pub fn table_declare(&self, spec: TableSpec) -> KevyResult<()> {
         self.catalog_change(|| self.declare_table(spec))
     }
@@ -52,7 +58,7 @@ impl Store {
         #[cfg(all(feature = "tier", not(target_arch = "wasm32")))]
         crate::ops_index_sync::tier_floor_check(&self.shards)?;
         // TableSpec::compile validates for itself — a bad spec is a named
-        // refusal here, never a panic downstream (dogfood F9).
+        // refusal here, never a panic downstream.
         let compiled = spec.compile().map_err(|e| KevyError::InvalidInput(e.to_string()))?;
         {
             let g = self.tables.catalog.read().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -84,15 +90,17 @@ impl Store {
 
     /// `TABLE.ENSURE` equivalent — the boot verb.
     ///
-    /// The dogfood report's F8.2: declaring at boot is the steady
-    /// state, and plain `table_declare` punishes it — a re-declare is
-    /// an error, so the obvious code (declare, log the error at debug)
-    /// keeps running against whatever shape the *first* boot declared,
-    /// forever, silently. `ensure` gives the boot path its true verb:
-    /// an identical spec is a no-op success, a changed spec is a named
-    /// refusal carrying what changed — never a silent rebuild, because
-    /// a rebuild is a full backfill and must be asked for by name
-    /// ([`Self::table_replace`]).
+    /// Declaring at every boot is the steady state, and a re-declare
+    /// through `table_declare` is an error. Here an identical spec is a
+    /// no-op success and a changed spec is a named refusal carrying what
+    /// changed — never a silent rebuild, because a rebuild is a full
+    /// backfill and must be asked for by name ([`Self::table_replace`]).
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::table_declare`] when no table of that name
+    /// exists, and `KevyError::InvalidInput` naming what differs when one
+    /// with another declaration does.
     pub fn table_ensure(&self, spec: TableSpec) -> KevyResult<TableEnsure> {
         let existing = {
             let g = self.tables.catalog.read().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -116,6 +124,12 @@ impl Store {
     /// spec is compiled (and therefore validated) *before* the old
     /// table is dropped, so a bad replacement leaves the old one
     /// standing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::InvalidInput` when `spec` does not compile, which
+    /// leaves the old table standing; otherwise the errors of
+    /// [`Self::table_declare`].
     pub fn table_replace(&self, spec: TableSpec) -> KevyResult<()> {
         spec.compile().map_err(|e| KevyError::InvalidInput(e.to_string()))?;
         self.catalog_change(|| {
@@ -127,6 +141,12 @@ impl Store {
     /// `TABLE.DROP` equivalent — drops the table AND its compiled
     /// indexes; `false` if absent. Refused on a replica and after
     /// [`Store::shutdown`], like every write.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when recording the changed catalog in the
+    /// AOF fails.
     pub fn table_drop(&self, name: &[u8]) -> KevyResult<bool> {
         self.catalog_change(|| Ok(self.drop_table(name)))
     }
@@ -166,6 +186,10 @@ impl Store {
     /// recheck (the IDX.VERIFY discipline — composites re-derive their
     /// byte encoding) plus a bounded column-type spot check, both
     /// through the no-promote peek.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::table_verify_report`].
     #[deprecated(since = "4.1.0", note = "use `table_verify_report`, whose fields are named")]
     #[allow(deprecated)]
     pub fn table_verify(&self, name: &[u8]) -> KevyResult<TableVerifyReport> {
@@ -193,6 +217,10 @@ impl Store {
 
     /// `TABLE.VERIFY`, with every counter named and its time semantics
     /// documented on the field (see [`IndexVerify`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when no table named `name` is declared.
     pub fn table_verify_report(&self, name: &[u8]) -> KevyResult<TableVerify> {
         let spec = {
             let g = self.tables.catalog.read().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -230,21 +258,6 @@ impl Store {
     }
 }
 
-/// One shard's contribution to one compiled index's verify counters —
-/// both directions.
-///
-/// index→row (`drift`): every held entry re-derives from its row.
-/// row→index: every prefix row classifies against the spec,
-/// with the cause kept — `absent` (NULL, by design), `coerce_failures`
-/// (present-but-wrong-type, fresh: the 4.0 lifetime counter of this
-/// name also swallowed absences), `excluded` (composite oversize, the
-/// silent two-row gap of dogfood F8/F9, now a named number), and
-/// `missing` (derives a value, has no entry — the class a drift walk
-/// structurally cannot see, and the one behind F13/F14's forgotten
-/// writers).
-///
-/// Layout: [entries, bytes, coerce_fresh, duplicates, drift, checked,
-///          excluded, absent, rows, missing].
 /// The row→index half of the walk, under the no-promote peek: every
 /// prefix row classified by cause (the server's `classify_prefix_rows`
 /// is the byte-parity twin).
@@ -326,6 +339,18 @@ fn hot_floor_of(
     }
 }
 
+/// One shard's contribution to one compiled index's verify counters —
+/// both directions.
+///
+/// index→row (`drift`): every held entry re-derives from its row.
+/// row→index: every prefix row classifies against the spec,
+/// with the cause kept — `absent` (NULL, by design), `coerce_failures`
+/// (present-but-wrong-type, counted now), `excluded` (composite
+/// oversize), and `missing` (derives a value, has no entry — the class a
+/// drift walk cannot see).
+///
+/// Layout: [entries, bytes, coerce_fresh, duplicates, drift, checked,
+///          excluded, absent, rows, missing].
 fn shard_index_counts(
     inner: &mut crate::store_inner::Inner,
     ispec: &kevy_index::IndexSpec,
@@ -374,8 +399,8 @@ fn shard_index_counts(
 }
 
 /// Sample up to [`SPOTCHECK_ROWS`] rows on one shard: every PRESENT
-/// declared-typed column must coerce (absent = NULL — Law 3; a
-/// non-hash row counts as a row with no columns).
+/// declared-typed column must coerce (an absent column is NULL, not a
+/// failure; a non-hash row counts as a row with no columns).
 fn shard_spot_check(store: &mut kevy_store::Store, spec: &TableSpec) -> (u64, u64) {
     let mut pat = spec.prefix.clone();
     pat.push(b'*');

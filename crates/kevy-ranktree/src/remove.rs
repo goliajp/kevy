@@ -8,6 +8,12 @@ use crate::node::{MIN_KEYS, Node};
 impl<K: Ord> RankTree<K> {
     /// Remove `key`; returns `false` (and changes nothing) when it is not
     /// present. O(log N).
+    ///
+    /// # Panics
+    ///
+    /// Panics if an internal root with no keys has no child to take its
+    /// place, which the rebalancing on the way down never produces.
+    ///
     /// # Examples
     ///
     /// ```

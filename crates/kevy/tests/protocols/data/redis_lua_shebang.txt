@@ -1,0 +1,60 @@
+EVAL	#!lua\nreturn 1	0	=>	:1\r\n
+EVAL	#!lua flags=no-writes\nreturn 1	0	=>	:1\r\n
+EVAL	#!lua flags=no-writes,allow-oom\nreturn 1	0	=>	:1\r\n
+EVAL	#!lua flags=allow-oom,allow-stale,no-cluster,allow-cross-slot-keys\nreturn 1	0	=>	:1\r\n
+EVAL	#!lua flags=bogus\nreturn 1	0	=>	-ERR Unexpected flag in script shebang: bogus\r\n
+EVAL	#!lua flags=NO-WRITES\nreturn 1	0	=>	-ERR Unexpected flag in script shebang: NO-WRITES\r\n
+EVAL	#!lua flags=\nreturn 1	0	=>	:1\r\n
+EVAL	#!lua flags=,no-writes\nreturn 1	0	=>	-ERR Unexpected flag in script shebang: \r\n
+EVAL	#!lua flags=no-writes,\nreturn 1	0	=>	-ERR Unexpected flag in script shebang: \r\n
+EVAL	#!lua flags=no-writes,no-writes\nreturn 1	0	=>	:1\r\n
+EVAL	#!lua flags=no-writes flags=allow-oom\nreturn 1	0	=>	:1\r\n
+EVAL	#!lua name=x\nreturn 1	0	=>	-ERR Unknown lua shebang option: name=x\r\n
+EVAL	#!lua x\nreturn 1	0	=>	-ERR Unknown lua shebang option: x\r\n
+EVAL	#!lua flags\nreturn 1	0	=>	-ERR Unknown lua shebang option: flags\r\n
+EVAL	#!luajit\nreturn 1	0	=>	-ERR Unexpected engine in script shebang: #!luajit\r\n
+EVAL	#!LUA\nreturn 1	0	=>	-ERR Unexpected engine in script shebang: #!LUA\r\n
+EVAL	#!\nreturn 1	0	=>	-ERR Unexpected engine in script shebang: #!\r\n
+EVAL	#! \nreturn 1	0	=>	-ERR Unexpected engine in script shebang: #!\r\n
+EVAL	#! lua\nreturn 1	0	=>	-ERR Unexpected engine in script shebang: #!\r\n
+EVAL	#!lua	0	=>	-ERR Invalid script shebang\r\n
+EVAL	#!lua 	0	=>	-ERR Invalid script shebang\r\n
+EVAL	#!lua\n	0	=>	$-1\r\n
+EVAL	#!lua\r\nreturn 1	0	=>	:1\r\n
+EVAL	#!lua\tflags=no-writes\nreturn 1	0	=>	:1\r\n
+EVAL	#!lua  flags=no-writes\nreturn 1	0	=>	:1\r\n
+EVAL	#!lua flags=no-writes \nreturn 1	0	=>	:1\r\n
+EVAL	#!lua\x0bflags=no-writes\nreturn 1	0	=>	-ERR Unexpected engine in script shebang: #!lua\x0bflags=no-writes\r\n
+EVAL	#!lua "flags=no-writes"\nreturn 1	0	=>	:1\r\n
+EVAL	#!lua flags="no-writes,allow-oom"\nreturn 1	0	=>	:1\r\n
+EVAL	#!lua flags='no-writes'\nreturn 1	0	=>	:1\r\n
+EVAL	#!lua "flags=no-writes\nreturn 1	0	=>	-ERR Invalid engine in script shebang\r\n
+EVAL	#!lua "a"b\nreturn 1	0	=>	-ERR Invalid engine in script shebang\r\n
+EVAL	#!lua "\\x41"\nreturn 1	0	=>	-ERR Unknown lua shebang option: A\r\n
+EVAL	#!lua\n\nerror("z")	0	=>	-ERR user_script:3: z script: 4d181f5913b68721416f24c0457891f51279acad, on @user_script:3.\r\n
+EVAL	#!lua\r\nerror("z")	0	=>	-ERR user_script:2: z script: 49f2b6484a3c06d72e81cae7fc3172419deaad3f, on @user_script:2.\r\n
+EVAL	#!lua flags=no-writes\nerror("z")	0	=>	-ERR user_script:2: z script: dcac05a4437becd45e2b105eb06e8a0f6bf6a627, on @user_script:2.\r\n
+EVAL	#!lua\nreturn +	0	=>	-ERR Error compiling script (new function): user_script:2: unexpected symbol near '+'\r\n
+EVAL	#!lua\n\nreturn redis.call("NOPE")	0	=>	-ERR Unknown Redis command called from script script: aa7b422934ddb6d9b26a8ad6c4748c079384365d, on @user_script:3.\r\n
+EVAL	#!lua flags=no-writes\nreturn redis.call("SET", "k", "v")	0	=>	-ERR Write commands are not allowed from read-only scripts. script: 8dd5f90a5c3b9cd36b78db7108eebeae57ee9bd7, on @user_script:2.\r\n
+EVAL	#!lua flags=no-writes\nreturn redis.pcall("SET", "k", "v")	0	=>	-ERR Write commands are not allowed from read-only scripts.\r\n
+EVAL	#!lua flags=no-writes\nreturn redis.call("GET", "k")	0	=>	$-1\r\n
+EVAL	#!lua\nreturn redis.call("SET", "k", "v")	0	=>	+OK\r\n
+EVAL	#!lua flags=no-writes\nreturn redis.call("PUBLISH", "c", "m")	0	=>	-ERR Write commands are not allowed from read-only scripts. script: 79c05a1b8c538070f2ba7cad5bd7f2f437e039a5, on @user_script:2.\r\n
+EVAL	#!lua flags=no-writes\nreturn redis.call("ECHO", "e")	0	=>	$1\r\ne\r\n
+EVAL_RO	#!lua\nreturn 1	0	=>	-ERR Can not execute a script with write flag using *_ro command.\r\n
+EVAL_RO	#!lua flags=no-writes\nreturn 1	0	=>	:1\r\n
+EVAL_RO	#!lua flags=allow-oom\nreturn 1	0	=>	-ERR Can not execute a script with write flag using *_ro command.\r\n
+EVAL_RO	return 1	0	=>	:1\r\n
+EVAL_RO	#!lua flags=no-writes\nreturn redis.call("SET", "k", "v")	0	=>	-ERR Write commands are not allowed from read-only scripts. script: 8dd5f90a5c3b9cd36b78db7108eebeae57ee9bd7, on @user_script:2.\r\n
+EVAL_RO	#!lua flags=bogus\nreturn 1	0	=>	-ERR Unexpected flag in script shebang: bogus\r\n
+SCRIPT	LOAD	#!lua\nreturn 2	=>	$40\r\n327e60b78547ebb77ec450ead371d5bd10cbdd69\r\n
+EVALSHA_RO	327e60b78547ebb77ec450ead371d5bd10cbdd69	0	=>	-ERR Can not execute a script with write flag using *_ro command.\r\n
+EVALSHA	327e60b78547ebb77ec450ead371d5bd10cbdd69	0	=>	:2\r\n
+SCRIPT	LOAD	#!lua flags=no-writes\nreturn 3	=>	$40\r\n50ad2340de91fe7294d5c746ad721ff185c16fc5\r\n
+EVALSHA_RO	50ad2340de91fe7294d5c746ad721ff185c16fc5	0	=>	:3\r\n
+EVALSHA	50ad2340de91fe7294d5c746ad721ff185c16fc5	0	=>	:3\r\n
+SCRIPT	LOAD	#!lua flags=bogus\nreturn 1	=>	-ERR Unexpected flag in script shebang: bogus\r\n
+SCRIPT	EXISTS	2c629bb5a96608e69af706765b522dcf69f1375e	=>	*1\r\n:0\r\n
+SCRIPT	LOAD	#!lua name=x\nreturn 1	=>	-ERR Unknown lua shebang option: name=x\r\n
+SCRIPT	EXISTS	bc3246f1bda56a5d691777b46ed81af189ba4cdd	=>	*1\r\n:0\r\n

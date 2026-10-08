@@ -57,6 +57,7 @@ pub mod message;
 pub mod persist;
 #[cfg(test)]
 pub mod sim;
+mod snapshot;
 pub mod transport;
 mod transport_loops;
 pub mod wire;
@@ -64,6 +65,8 @@ pub mod wire;
 pub use link::SecureLinks;
 pub use transport::{ElectorSnapshot, PeerAddr, TopologyCallback, Transport};
 
+#[cfg(test)]
+mod elector_peer_tests;
 #[cfg(test)]
 #[path = "elector_tests.rs"]
 mod elector_tests;

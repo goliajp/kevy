@@ -8,19 +8,17 @@
 //! spent husk rides back to the origin with the reply batch, where it
 //! re-enters the origin's pool. Returning to the *origin* (rather than
 //! pooling at the owner) keeps each shard's pool level matched to its own
-//! conn demand by construction — recycle-at-the-owner measurably starved
-//! conn-heavy shards (accept skew) while overfilling quiet ones, leaving
-//! the malloc rate unchanged.
+//! connections' demand.
 
 use crate::argv::Argv;
 use crate::argv_view::ArgvView;
 
 /// Most argvs a pool retains. With husks returning to their origin the
 /// steady-state pool level equals the shard's own forwarded in-flight
-/// (conns × pipeline depth — ≈1600 at the 50-conn × P256 bench corner),
-/// so the cap is headroom, not a working limit; it only bounds memory
-/// when a conn burst comes and goes. 8192 ≈ ~1 MiB worst case per shard
-/// at typical small-argv buffer sizes.
+/// commands (connections × pipeline depth), so the cap is headroom, not a
+/// working limit; it only bounds memory when a connection burst comes and
+/// goes. With buffers capped at `MAX_POOLED_BYTES`, the worst case is
+/// 8192 × 4 KiB = 32 MiB per shard.
 const MAX_POOLED: usize = 8192;
 
 /// Largest arg-bytes buffer worth retaining. A one-off `SET k <1 MB>`

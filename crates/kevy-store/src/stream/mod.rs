@@ -4,9 +4,7 @@
 //! range queries are O(log n + k) and the iterator natural order is the
 //! ID order (ascending).
 //!
-//! Sprint A scope: bare stream (no consumer groups). The `StreamData`
-//! type carries a `groups` slot reserved for sprint B; this file only
-//! implements the entry-side ops.
+//! This file holds the entry-side ops; consumer groups live in `group.rs`.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -29,12 +27,10 @@ pub use id::{
     parse_xadd_id,
 };
 
-// ───────────── StreamData ─────────────
-
 /// One stream's storage: every entry in `entries` plus the per-stream
 /// scalar state Redis exposes via `XINFO STREAM`, plus the consumer
-/// groups map (sprint B). An empty `groups` map costs ~8 bytes and
-/// makes the no-group fast path (sprint A XADD/XREAD) zero-overhead.
+/// groups map. An empty `groups` map costs ~8 bytes and adds nothing to
+/// XADD / XREAD on a stream with no groups.
 ///
 /// ```
 /// use kevy_store::{MissingStream, Store, StreamId, XAddIdSpec};
@@ -58,7 +54,7 @@ pub struct StreamData {
     /// Cumulative number of entries ever added — never decreases. Used
     /// by XINFO STREAM's `entries-added`.
     pub(super) entries_added: u64,
-    /// Consumer groups keyed by name (sprint B). Boxed so the
+    /// Consumer groups keyed by name. Boxed so the
     /// `StreamData` struct stays compact when no groups are attached.
     pub(super) groups: KevyMap<SmallBytes, Box<group::ConsumerGroup>>,
     /// Where the entries would sit in a Redis server's nodes, for the
@@ -78,7 +74,9 @@ impl StreamData {
         self.last_id
     }
 
-    /// XINFO STREAM helpers.
+    /// How many entries were ever added to the stream, deleted or trimmed
+    /// ones included; it never decreases. XINFO STREAM reports it as
+    /// `entries-added`.
     pub fn entries_added(&self) -> u64 {
         self.entries_added
     }
@@ -155,6 +153,12 @@ impl StreamData {
     /// Translate XADD's `XAddIdSpec` into a concrete `StreamId`,
     /// rejecting any spec that would not be strictly greater than
     /// `self.last_id`. `now_ms` is injected so tests can pin wall-clock.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::StreamExhausted`] if the last ID is already the largest;
+    /// [`StoreError::OutOfRange`] if the ID `spec` gives is not above the last
+    /// one (or is `0-0`), or `<ms>-*` names an earlier or exhausted millisecond.
     pub fn resolve_xadd_id(&self, spec: XAddIdSpec, now_ms: u64) -> Result<StreamId, StoreError> {
         let last = self.last_id;
         if last == StreamId::MAX {
@@ -257,20 +261,27 @@ impl StreamData {
 }
 
 mod claim;
+mod delex;
 mod group;
 mod lag;
 mod load;
 mod modes;
+mod nack;
 mod nodes;
 mod pending;
 mod restore;
 mod store;
 mod store_add;
+mod store_claim;
 mod trim_refs;
 pub use claim::{AutoclaimResult, XClaimOpts};
-pub use group::{ConsumerGroup, ConsumerState, GroupCreateMode, PelEntry, ReadGroupId};
+pub use delex::DroppedRef;
+pub use group::{
+    ConsumerGroup, ConsumerState, GroupCreateMode, PelEntry, RELEASED_DELIVERY, ReadGroupId,
+};
 pub use load::{LoadedGroup, LoadedPelEntry};
 pub use modes::{AckMode, ClaimMode, MissingStream};
+pub use nack::{NackMode, NackUnpending};
 pub use nodes::{APPROX_TRIM_LIMIT, TrimMode, TrimTo};
 pub use pending::{PendingExtended, PendingExtendedRow, PendingSummary};
 pub use store::{EntryBatch, GroupBatch};
@@ -290,13 +301,12 @@ pub use trim_refs::{TrimRefs, Trimmed};
 /// ```
 pub type LoadedStreamEntry = (u64, u64, Vec<(Vec<u8>, Vec<u8>)>);
 
-// ───────────── small helpers (shared with `store.rs`) ─────────────
-
 /// Wall-clock millis. Shared with dispatchers so every XADD on a shard uses
 /// the same clock source. On native targets reads `SystemTime::now()` (falls
 /// back to 0 on a pre-UNIX-EPOCH clock — impossible on supported platforms);
-/// on `wasm32-unknown-unknown`, where `SystemTime::now()` traps, reads the
-/// host-fed wall clock (see `crate::set_wall_clock_ms`, wasm-only).
+/// on `wasm32-unknown-unknown`, where `SystemTime::now()` traps, and with
+/// the `external-clock` feature, reads the host-fed wall clock (see
+/// `crate::set_wall_clock_ms`).
 ///
 /// ```
 /// let now = kevy_store::now_unix_ms();

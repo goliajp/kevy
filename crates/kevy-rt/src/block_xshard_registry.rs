@@ -1,5 +1,4 @@
-//! Target-side registry of cross-shard block waiters, split from
-//! `block_xshard.rs` for the 500-LOC house rule.
+//! Target-side registry of cross-shard block waiters.
 //!
 //! Owns the two waiter indexes and the serve escrow. The protocol that
 //! drives it lives in `block_xshard.rs`; this file is only bookkeeping.

@@ -64,6 +64,25 @@ macro_rules! registry {
                 _ => None,
             }
         }
+
+        /// Look up an uppercase verb: its row as [`VERBS`] holds it. One
+        /// `match` over the rows, like [`is_write`] — a search over the
+        /// sorted table cost a dozen times as much, on every replayed
+        /// record and every embedded command.
+        ///
+        /// ```
+        /// assert!(kevy_verbs::verb(b"HSET").is_some_and(|v| v.write));
+        /// assert!(kevy_verbs::verb(b"PING").is_none());
+        /// ```
+        pub fn verb(upper: &[u8]) -> Option<&'static Verb> {
+            match upper {
+                $($(#[$cfg])* $name => {
+                    const ROW: Verb = v(name($name), $write);
+                    Some(&ROW)
+                })*
+                _ => None,
+            }
+        }
     };
 }
 
@@ -79,11 +98,30 @@ const fn name(bytes: &'static [u8]) -> &'static str {
 // LOC-WAIVER: pure data table — one row per shared verb.
 registry! {
     b"APPEND" WR,
+    b"ARCOUNT" RD,
+    b"ARDEL" WR,
+    b"ARDELRANGE" WR,
+    b"ARGET" RD,
+    b"ARGETRANGE" RD,
+    b"ARGREP" RD,
+    b"ARINFO" RD,
+    b"ARINSERT" WR,
+    b"ARLASTITEMS" RD,
+    b"ARLEN" RD,
+    b"ARMGET" RD,
+    b"ARMSET" WR,
+    b"ARNEXT" RD,
+    b"AROP" RD,
+    b"ARRING" WR,
+    b"ARSCAN" RD,
+    b"ARSEEK" WR,
+    b"ARSET" WR,
     b"BITCOUNT" RD,
     b"BITFIELD" WR,
     b"BITFIELD_RO" RD,
     b"BITPOS" RD,
     b"BLMOVE" WR,
+    b"BLMOVEM" WR,
     b"BLMPOP" WR,
     b"BLPOP" WR,
     b"BRPOP" WR,
@@ -95,6 +133,7 @@ registry! {
     b"DECR" WR,
     b"DECRBY" WR,
     b"DEL" WR,
+    b"DELEX" WR,
     b"DIGEST" RD,
     b"EXISTS" RD,
     b"EXPIRE" WR,
@@ -131,6 +170,8 @@ registry! {
     b"HEXPIRETIME" RD,
     b"HGET" RD,
     b"HGETALL" RD,
+    b"HGETDEL" WR,
+    b"HGETEX" WR,
     b"HINCRBY" WR,
     b"HINCRBYFLOAT" WR,
     b"HKEYS" RD,
@@ -145,6 +186,7 @@ registry! {
     b"HRANDFIELD" RD,
     b"HSCAN" RD,
     b"HSET" WR,
+    b"HSETEX" WR,
     b"HSETNX" WR,
     b"HSTRLEN" RD,
     b"HTTL" RD,
@@ -152,11 +194,13 @@ registry! {
     b"INCR" WR,
     b"INCRBY" WR,
     b"INCRBYFLOAT" WR,
+    b"INCREX" WR,
     b"LCS" RD,
     b"LINDEX" RD,
     b"LINSERT" WR,
     b"LLEN" RD,
     b"LMOVE" WR,
+    b"LMOVEM" WR,
     b"LMPOP" WR,
     b"LPOP" WR,
     b"LPOS" RD,
@@ -167,6 +211,7 @@ registry! {
     b"LSET" WR,
     b"LTRIM" WR,
     b"MSET" WR,
+    b"MSETEX" WR,
     b"MSETNX" WR,
     b"PERSIST" WR,
     b"PEXPIRE" WR,
@@ -185,6 +230,7 @@ registry! {
     b"RPUSHX" WR,
     b"SADD" WR,
     b"SCARD" RD,
+    b"SDIFFCARD" RD,
     b"SET" WR,
     b"SETBIT" WR,
     b"SETEX" WR,
@@ -203,12 +249,15 @@ registry! {
     b"SSCAN" RD,
     b"STRLEN" RD,
     b"SUBSTR" RD,
+    b"SUNIONCARD" RD,
     b"TOUCH" RD,
     b"TTL" RD,
     b"TYPE" RD,
     b"UNLINK" WR,
     #[cfg(feature = "streams-geo")]
     b"XACK" WR,
+    #[cfg(feature = "streams-geo")]
+    b"XACKDEL" WR,
     #[cfg(feature = "streams-geo")]
     b"XADD" WR,
     #[cfg(feature = "streams-geo")]
@@ -218,11 +267,15 @@ registry! {
     #[cfg(feature = "streams-geo")]
     b"XDEL" WR,
     #[cfg(feature = "streams-geo")]
+    b"XDELEX" WR,
+    #[cfg(feature = "streams-geo")]
     b"XGROUP" WR,
     #[cfg(feature = "streams-geo")]
     b"XINFO" RD,
     #[cfg(feature = "streams-geo")]
     b"XLEN" RD,
+    #[cfg(feature = "streams-geo")]
+    b"XNACK" WR,
     #[cfg(feature = "streams-geo")]
     b"XPENDING" RD,
     #[cfg(feature = "streams-geo")]
@@ -266,16 +319,6 @@ registry! {
     b"ZSCAN" RD,
     b"ZSCORE" RD,
     b"ZUNION" RD,
-}
-
-/// Look up an uppercase verb in [`VERBS`].
-///
-/// ```
-/// assert!(kevy_verbs::verb(b"HSET").is_some_and(|v| v.write));
-/// assert!(kevy_verbs::verb(b"PING").is_none());
-/// ```
-pub fn verb(upper: &[u8]) -> Option<&'static Verb> {
-    VERBS.binary_search_by(|v| v.name.as_bytes().cmp(upper)).ok().map(|i| &VERBS[i])
 }
 
 /// Whether a logged frame of an uppercase verb is applied on replay: the

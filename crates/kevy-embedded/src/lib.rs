@@ -5,9 +5,11 @@
 //! kevy's data structures + persistence in the same address space as your
 //! app — caches, embedded databases, WASM blobs, sidecar tools.
 //!
-//! Zero crates.io dependencies: only `kevy-store` (the keyspace)
-//! and `kevy-persist` (snapshot + AOF). The whole network layer
-//! (`kevy-rt`, `kevy-sys`, `kevy-uring`) is intentionally NOT pulled in.
+//! Zero crates.io dependencies: only kevy's own crates, the keyspace
+//! (`kevy-store`), persistence (`kevy-persist`) and the indexes, verbs and
+//! codecs behind them, with `kevy-sys` as the OS boundary when `persist`
+//! or `tier` is on. The network runtime (`kevy-rt`, `kevy-uring`) is not
+//! pulled in.
 //!
 //! # Quick start
 //!
@@ -81,8 +83,7 @@
 //! **Known limitation:** the sibling reads (`hget`, `exists`, `smembers`,
 //! `zscore`, `llen`, `scard`, `zcard`, `type_of`, `ttl_ms`, …) currently still
 //! take the shard's *write* lock even though the underlying keyspace methods
-//! are read-only. Moving them onto the shared lane is a tracked follow-up
-//! (bench-gated separately from the `GET` lane above).
+//! are read-only.
 //!
 //! # Cargo features
 //!
@@ -99,9 +100,12 @@
 //! | `replicate` | embed-as-replica / embed-as-writer + CDC feed (implies `persist`) |
 //! | `listener` | the read-only RESP listener |
 //! | `host-log` | `Store::dispatch_argv_recorded`: the frames a command's write records, for a host that keeps the log itself |
+//! | `tier` | transparent tiering: `with_tier_budget` and the cold value log under `<data_dir>/tier/` (implies `persist`) |
+//! | `streams-geo` | the stream (`X*`) and geo (`GEO*`) commands on `dispatch_argv`, and in the replay of a log or a primary's stream that carries them |
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod assert_traits;
 mod config;
 #[cfg(feature = "replicate")]
 mod config_secure;
@@ -110,12 +114,12 @@ mod dispatch;
 #[cfg(feature = "host-log")]
 mod host_log;
 mod info;
-// Unconditional: `OpenReport` rides the DropGuard and the Store
-// handle in every archetype (a no-persist open reports zeros); only
-// the sink WIRING stays persist-gated in config.rs.
-mod assert_traits;
+mod info_compression;
 #[cfg(all(feature = "listener", not(target_arch = "wasm32")))]
 mod listener;
+// Unconditional: `OpenReport` rides the DropGuard and the Store
+// handle in every archetype (a no-persist open reports zeros); only
+// the sink wiring stays persist-gated in config.rs.
 mod metric;
 mod modes;
 mod op_manifest;
@@ -125,9 +129,11 @@ mod ops_atomic_all;
 #[cfg(feature = "index")]
 mod ops_atomic_all_index;
 mod ops_atomic_all_reads;
+mod ops_atomic_txn;
 mod ops_bitmap;
 mod ops_blocking;
 mod ops_bonus;
+mod ops_coll;
 #[cfg(all(feature = "replicate", not(target_arch = "wasm32")))]
 mod ops_feed;
 mod ops_hash_ttl;
@@ -157,15 +163,16 @@ mod ops_snapshot_view;
 #[cfg(feature = "index")]
 mod ops_table;
 #[cfg(feature = "index")]
+mod ops_table_stamps;
+#[cfg(feature = "index")]
 mod ops_view;
 mod ops_zset_algebra;
 mod ops_zset_flags;
 mod store_glue;
 pub use ops_atomic::AtomicCtx;
 pub use ops_atomic_all::AtomicAllShards;
-// BITOP's operator now lives with its arithmetic in kevy-store, so
-// the server's wire path can reach the same one. Re-exported here
-// because it has been part of this crate's surface since 1.x.
+// BITOP's operator lives with its arithmetic in kevy-store, so the
+// server's wire path reaches the same one; the embedded API names it too.
 pub use kevy_store::BitOp;
 pub use ops_pipeline::Pipeline;
 mod pubsub;
@@ -210,7 +217,7 @@ pub use kevy_index::SortOrder;
 pub use kevy_index::{AggBy, AnnSpec, GroupStats, Leaf as ViewLeaf, Tree as ViewTree, ViewMode};
 #[cfg(feature = "index")]
 pub use kevy_index::{
-    Cursor as IndexCursor, IndexKind, IndexValue, SegmentStats as IndexStats,
+    Cursor as IndexCursor, IndexKind, IndexSpec, IndexValue, SegmentStats as IndexStats,
     ValType as IndexValType,
 };
 #[cfg(feature = "persist")]
@@ -219,7 +226,7 @@ pub use kevy_persist::RewriteStats;
 pub use kevy_replicate::feed::FeedPosition;
 pub use kevy_store::{
     ExpireStats, GetShared, HExpireCode, HExpireCond, InsertPosition, KevyError, KevyResult,
-    ScoreBound, StoreError, ZAggregate, ZaddFlags, ZaddReport,
+    ScoreBound, ScoreCompare, SetCondition, StoreError, ZAggregate, ZaddFlags, ZaddReport,
 };
 #[cfg(feature = "persist")]
 pub use metric::KevyMetric;
@@ -245,13 +252,12 @@ pub use ops_reconcile::ReconcileReport;
 pub use ops_snapshot_view::{Snapshot, SnapshotEntry};
 #[cfg(feature = "index")]
 pub use ops_view::ViewPage;
-// The TABLE face — the dogfood report's F7: `Store::table_declare` takes
-// a `TableSpec` the facade did not export, so the typed face of a
-// flagship v4 feature was uncallable without depending on kevy-index
-// directly. The consumer gate (tools/facadegate) now builds against
-// these from outside the workspace, which is what would have caught it.
+// The types `Store::table_declare` and the TABLE methods take and return,
+// so a caller needs no direct kevy-index dependency.
 #[cfg(feature = "index")]
 pub use kevy_index::{IndexVerify, OrderPath, TableEnsure, TableIndex, TableSpec, TableVerify};
+#[cfg(feature = "index")]
+pub use kevy_store::RowFreshness;
 // `each_prefix` hands the callback a `kevy_store::Value` — same class of
 // gap: a public signature whose type the facade could not name.
 pub use kevy_store::Value;

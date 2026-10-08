@@ -45,7 +45,7 @@ TABLE.ENSURE ...       # TABLE.DECLARE の起動時イディオム——下記�
 TABLE.REPLACE ...      # 明示の drop + declare + 再構築
 TABLE.DROP name        # drops the table + its compiled indexes; 1|0
 TABLE.LIST             # name/prefix/pk + column/index/orderpath counts
-TABLE.VERIFY name      # component fsck + a bounded column spot check
+TABLE.VERIFY name [SINCE unix-ms]  # component fsck + a bounded column spot check (+ row freshness)
 ```
 
 ## スライディング窓
@@ -75,12 +75,14 @@ TABLE.VERIFY name      # component fsck + a bounded column spot check
 - `PK` は宣言済みカラムを指します。これはドキュメントであり、`VERIFY` の面です——行はこれまでどおりキーで指されます。`serial` 式の id 割り当てはレシピ（[シーケンスのレシピ](cookbook.md#3-シーケンス)）であって、エンジンの機能ではありません。
 - テーブルは最大 64 個。構造上の拒否はすべて名前つきです（重複カラム、未知の `VALUES` カラム、名前衝突、……）。黙って通ることはありません。
 
-`TABLE.VERIFY` は**すべてのカウンタを、呼び出しの瞬間に、双方向で**再計算します（4.1——以前の `coerce_failures` は累積値で、しかも欠落カラムまで呑み込んでいたため、隣の新鮮な `drift` と読み合わせられませんでした）。
+`TABLE.VERIFY` は**すべてのカウンタを、呼び出しの瞬間に、双方向で**再計算します。
 
 - **index→row**：`entries` / `bytes` / `duplicates` / `drift` / `checked`——保持している全エントリを行から再導出。
 - **row→index**：プレフィックス配下の全行を原因つきで分類——歩いた `rows`、`coerce_failures`（存在するのに型変換に失敗）、`excluded`（複合の `str` 成分が 255 バイト超）、`absent`（成分カラムの欠落：設計上の NULL であってエラーではない）、そして **`missing`**（値を導出できるのにエントリがない行——このテーブルの存在を忘れた writer。ドリフト走査には構造的に見えない唯一のクラス）。
 
 何も壊れていなければ `entries = rows − excluded − absent − coerce_failures` が成り立ち、除外の各原因は「説明のつかない entries の差」ではなく、それぞれの名前を持ちます。加えて有界の抜き取り検査（shard ごとに最大 64 行）が、*存在する*宣言済みカラムの型変換可能性を表明します。構成インデックスのどれかがまだ埋め戻し中なら、`-INDEXBUILDING` を答えます。
+
+**行の鮮度。** `TABLE.VERIFY name SINCE <unix-ms>` は 1 行を追加します：`rows`、`not_written_since`（その秒より前に最後に書かれた行）、`unstamped`（書き込み時刻を持たない行：テーブル宣言の前、またはこのバージョンより前に書かれたもの）、`oldest_write_ms`。宣言されたテーブルのすべての行は、最後に書かれた秒を持ちます。AOF、書き直した AOF、スナップショット、レプリケーションストリームのどれもがそれを保つので、再起動後もレプリカでも同じ数字になります。これは上のカウンタには答えられない問いに答えます：*別の場所から導出された*行が、いまも書かれ続けているか。読み取りをテーブルへ切り替えた時刻を渡してください。書かれていない行の数は writer が触れるにつれて減るはずで、減らない部分があれば、それはこのテーブルを書かない writer です（[table-migration.md](table-migration.md) を参照）。時刻は行ごと・秒単位で、その時刻と同じ秒の書き込みは「以後に書かれた」と数えます。組み込み版：`Store::table_freshness(name, since_ms)`。
 
 ## 複合 ORDERPATH の意味論
 

@@ -100,6 +100,10 @@ impl Codec {
         let mut c = self.clone();
         if !key.starts_with(&self.prefix) {
             c.prefix = Box::default();
+            // stored keys now carry the prefix in their suffix
+            if !self.prefix.iter().all(u8::is_ascii_digit) {
+                c.digits = false;
+            }
         }
         if !key[c.prefix.len()..].iter().all(u8::is_ascii_digit) {
             c.digits = false;

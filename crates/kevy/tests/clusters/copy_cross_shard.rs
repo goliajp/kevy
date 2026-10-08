@@ -327,3 +327,41 @@ fn a_cross_shard_copy_survives_a_restart() {
         pairs.len()
     );
 }
+
+/// A deadline carried by a cross-shard COPY or RENAME, and by the log
+/// across a restart, reads back on the millisecond it was set to, as in
+/// Redis — deadlines past what nanoseconds since the epoch can hold
+/// included. Carried as the milliseconds left, rounded down and added to
+/// a later now, a deadline moved by one about half the time.
+#[test]
+fn a_moved_deadline_keeps_its_millisecond() {
+    const AT: [&str; 3] = ["4102444800123", "99999999999999", "9223372036854775807"];
+    let server = Server::start();
+    let mut w = server.wire();
+    let mut kept = Vec::new();
+    for (src, dst) in PAIRS {
+        for at in AT {
+            let (a, b, c) = (format!("dl-{src}"), format!("dl-{dst}-c"), format!("dl-{dst}-r"));
+            for _ in 0..20 {
+                assert_eq!(s(&w.call(&["SET", &a, "v", "PXAT", at])), "+OK\\r\\n");
+                w.call(&["DEL", &b, &c]);
+                assert_eq!(s(&w.call(&["COPY", &a, &b])), ":1\\r\\n");
+                assert_eq!(s(&w.call(&["RENAME", &a, &c])), "+OK\\r\\n");
+                for k in [&b, &c] {
+                    assert_eq!(s(&w.call(&["PEXPIRETIME", k])), format!(":{at}\\r\\n"), "{k}");
+                }
+            }
+            let (kb, kc) = (format!("{b}-{at}"), format!("{c}-{at}"));
+            w.call(&["RENAME", &b, &kb]);
+            w.call(&["RENAME", &c, &kc]);
+            kept.push((kb, at));
+            kept.push((kc, at));
+        }
+    }
+    drop(w);
+    let server = server.restart();
+    let mut r = server.wire();
+    for (k, at) in &kept {
+        assert_eq!(s(&r.call(&["PEXPIRETIME", k])), format!(":{at}\\r\\n"), "{k} after a restart");
+    }
+}

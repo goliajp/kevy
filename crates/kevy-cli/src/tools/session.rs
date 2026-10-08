@@ -1,6 +1,6 @@
 //! `--kevy <shipped tool>`: the tool on the session's connection, so it
 //! authenticates, speaks unix sockets and URIs, and selects a database
-//! exactly as a command does (RFC §13.2 I4).
+//! exactly as a command does.
 
 use super::dispatch;
 use super::shipped::Shipped;

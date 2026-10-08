@@ -1,6 +1,5 @@
 //! Per-shard restore: segment directory, snapshot, AOF replay (with
-//! the SEGMENTED stitch), then what the staging ring owes. Split from `shard.rs` for the
-//! 500-LOC house rule.
+//! the SEGMENTED stitch), then what the staging ring owes.
 
 use std::io;
 use std::path::Path;

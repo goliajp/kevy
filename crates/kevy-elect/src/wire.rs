@@ -107,7 +107,7 @@ impl Message {
     /// Encode a [`Message`] as a RESP2 multi-bulk array.
     ///
     /// Numeric fields ride as decimal bulk strings — matches kevy-
-    /// replicate's `REPLICATE FROM <offset> ID <id>` handshake
+    /// replicate's `REPLICATE FROM <generation> <offset> ID <id>` handshake
     /// convention. Pre-sized: every message ≤ 6 fields ≤ 32 bytes
     /// each, so a 256-byte buffer suffices for every variant.
     ///
@@ -166,6 +166,14 @@ impl Message {
     /// let bytes = Message::Accept { epoch: 1, accepter_id: "x".to_string() }.encode();
     /// assert_eq!(Message::decode(&bytes[..4]), Err(DecodeError::Truncated));
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DecodeError::Truncated`] when `buf` holds only part of a
+    /// frame, [`DecodeError::Bad`] when it is not a RESP multi-bulk,
+    /// [`DecodeError::WrongShape`] for an unknown verb or a wrong argument
+    /// count, [`DecodeError::BadNumeric`] for a number field that is not a
+    /// `u64`, and [`DecodeError::BadRole`] for an unknown role.
     pub fn decode(buf: &[u8]) -> Result<(Message, usize), DecodeError> {
         let (argv, used) = match parse_command_borrowed(buf) {
             Ok(Some(pair)) => pair,

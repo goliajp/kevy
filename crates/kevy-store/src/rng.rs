@@ -1,22 +1,8 @@
-//! The engine's random source.
-//!
-//! There has been one here since the eviction sampler needed it — a splitmix32
-//! buried in `evict.rs`, private, and seeded from the clock on each call. So
-//! when SPOP and SRANDMEMBER needed randomness, they did not reach for it. They
-//! returned the first members in hash-bucket order instead, which for a fixed
-//! set is the same answer every single time.
-//!
-//! That is not a design decision anyone made. It is a gap that got written down
-//! as a compatibility note and then left alone. `SPOP` exists to take an
-//! ARBITRARY member — it is how you hand work out, sample a population, or
-//! assign a bucket — and a deterministic SPOP breaks all three silently, which
-//! is the worst way for something to break.
-//!
-//! So the generator moves here, becomes a real stream with state, and both
-//! verbs use it. No OS entropy, no `getrandom`, nothing that would close the
-//! `no_std` door: the state advances on every draw and is seeded from the
-//! monotonic clock the store already keeps. It is not cryptographic and does not
-//! need to be — nobody should be picking a session token with SPOP.
+//! The engine's random source: one splitmix64 stream per store, used by
+//! every random pick (SPOP, SRANDMEMBER, HRANDFIELD, ZRANDMEMBER,
+//! RANDOMKEY). The state advances on every draw
+//! and is seeded from the monotonic clock the store already keeps — no OS
+//! entropy, so it stays `no_std`. It is not cryptographic.
 
 /// A splitmix64 stream. Small, fast, and good enough that a caller cannot
 /// predict the next member of a set without doing arithmetic on purpose.

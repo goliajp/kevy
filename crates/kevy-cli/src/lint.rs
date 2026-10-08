@@ -1,23 +1,18 @@
 //! `lint` — the two questions worth asking about a shape, before and
 //! after the table exists.
 //!
-//! Lessons 1 and 6 of the migration playbook. They are one deliverable
-//! in the plan and two commands here, because they run at different
-//! moments and answer differently.
+//! Two commands, because they run at different moments and answer
+//! differently.
 //!
-//! **`lint overlap`** is lesson 1, and it is not the check the plan
-//! first described. That plan said to sample a candidate column and see
-//! whether it is single-valued — but a hash field holds one value by
-//! construction, so that check passes forever. The lesson says where
-//! the answer really lives: *"the answer is usually in your
-//! id-derivation or key-construction code, not in the row itself — a
-//! thread can live in several mailboxes."* The symptom of that **is**
-//! in the data, just not in the row: the same name appears under more
-//! than one owner. So this reads the family of owner-keyed collections
+//! **`lint overlap`** asks whether a dimension is single-valued. A hash
+//! field holds one value by construction, so sampling a candidate column
+//! cannot tell; the answer is in how ids and keys are built — a thread
+//! can live in several mailboxes — and it shows in the data as the same
+//! name under more than one owner. So this reads the family of owner-keyed collections
 //! and asks whether they intersect. They do ⇒ no column can carry that
 //! dimension, and a membership row is the shape.
 //!
-//! **`lint columns`** is lesson 6, and it can only run **after** the
+//! **`lint columns`** can only run **after** the
 //! table is declared — it reads rows. Two columns whose values coincide
 //! on nearly every row are one column copied to get a second sort
 //! order; the answer is another ORDERPATH, which `IDX.ADVISE` names.
@@ -149,6 +144,11 @@ pub struct Overlap {
 /// assert_eq!(overlap(&mut client, "box:")?.shared, 0, "a column can carry this");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection, and an error when a `SCAN` or
+/// `TYPE` reply has the wrong shape.
 pub fn overlap(client: &mut dyn Link, prefix: &str) -> io::Result<Overlap> {
     let keys = crate::collections::scan_prefix(client, prefix)?;
     let mut owners_of: BTreeMap<Vec<u8>, Vec<String>> = BTreeMap::new();
@@ -306,15 +306,20 @@ impl Coincidence {
 /// assert!(column_pairs(&mut client, "post:", 100, 90)?.1.is_empty());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection, and an error when a `SCAN`
+/// reply has the wrong shape.
 pub fn column_pairs(
     client: &mut dyn Link,
     prefix: &str,
     sample: usize,
     threshold: u32,
 ) -> io::Result<(usize, Vec<Coincidence>)> {
-    let keys = crate::collections::scan_prefix(client, prefix)?;
+    let keys = crate::collections::scan_prefix_up_to(client, prefix, sample)?;
     let mut rows = Vec::new();
-    for k in keys.iter().take(sample) {
+    for k in &keys {
         let row = hgetall(client, k)?;
         if !row.is_empty() {
             rows.push(row);

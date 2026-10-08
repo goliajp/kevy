@@ -24,13 +24,10 @@ fn select_zero_ok_others_rejected() {
     assert_eq!(d(&mut s, &[b"SELECT", b"0"]), b"+OK\r\n");
     assert_eq!(d(&mut s, &[b"select", b"0"]), b"+OK\r\n");
 
-    // Any other index returns an explicit kevy-only-DB-0 error (NOT the
-    // valkey "DB index is out of range" — that one would mislead callers
-    // into thinking they could just config their way around it).
-    let r1 = d(&mut s, &[b"SELECT", b"1"]);
-    assert!(r1.starts_with(b"-ERR kevy only supports DB 0"), "got: {:?}", std::str::from_utf8(&r1));
-    let r15 = d(&mut s, &[b"SELECT", b"15"]);
-    assert!(r15.starts_with(b"-ERR kevy only supports DB 0"));
+    // kevy has one database, so any other index is out of range
+    for db in [&b"1"[..], b"15", b"-1"] {
+        assert_eq!(d(&mut s, &[b"SELECT", db]), b"-ERR DB index is out of range\r\n");
+    }
 
     // Non-numeric and out-of-range get Redis's "value is not an integer".
     assert_eq!(

@@ -5,9 +5,10 @@
 //!
 //! - **`feed-{i}.gen`** — the generation high-water mark. Written +
 //!   fsynced at every generation bump (rare: FLUSHALL, restore,
-//!   unclean-boot recovery). Survives crashes, so a new generation is
-//!   always numerically above every generation ever served from this
-//!   data dir — the uniqueness half of the contract.
+//!   unclean-boot recovery). A new generation is drawn at random and
+//!   differs from the one it replaces, so two histories — on this node
+//!   or on another — do not share an identity; this file records which
+//!   one this data dir serves.
 //! - **`feed-{i}.meta`** — the clean-shutdown continuity marker:
 //!   `generation offset` on one line. Written on clean shutdown,
 //!   **deleted at boot**. Present + valid at boot = the previous
@@ -19,10 +20,10 @@
 //!
 //! | feed-{i}.gen | feed-{i}.meta        | result                     |
 //! |--------------|----------------------|----------------------------|
-//! | absent       | absent               | gen 1, offset 0 (fresh)    |
-//! | G            | absent               | gen G+1, offset 0 (bumped) |
-//! | G            | `G off` (matching)   | gen G, offset off (resume) |
-//! | G            | mismatched/corrupt   | gen G+1, offset 0 (bumped) |
+//! | absent       | any                  | random gen, offset 0 (fresh)  |
+//! | G            | absent               | random gen ≠ G, offset 0      |
+//! | G            | `G off` (matching)   | gen G, offset off (resume)    |
+//! | G            | mismatched/corrupt   | random gen ≠ G, offset 0      |
 //!
 //! ```
 //! use kevy_persist::feed_meta::{boot_position, write_feed_meta};
@@ -68,6 +69,11 @@ fn meta_path(dir: &Path, shard: usize) -> PathBuf {
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from writing or syncing the temp file, or
+/// renaming it into place.
 pub fn write_feed_gen(dir: &Path, shard: usize, generation: u64) -> io::Result<()> {
     let tmp = dir.join(format!("feed-{shard}.gen.tmp"));
     {
@@ -92,6 +98,11 @@ pub fn write_feed_gen(dir: &Path, shard: usize, generation: u64) -> io::Result<(
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from writing or syncing the temp file, or
+/// renaming it into place.
 pub fn write_feed_meta(dir: &Path, shard: usize, tail: FeedPosition) -> io::Result<()> {
     let tmp = dir.join(format!("feed-{shard}.meta.tmp"));
     {
@@ -124,19 +135,21 @@ fn read_meta(dir: &Path, shard: usize) -> Option<(u64, u64)> {
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from persisting a new generation; a missing or
+/// malformed marker or generation file is not an error.
 pub fn boot_position(dir: &Path, shard: usize) -> io::Result<FeedPosition> {
     let highwater: Option<u64> =
         fs::read_to_string(gen_path(dir, shard)).ok().and_then(|s| s.trim().parse().ok());
     let marker = read_meta(dir, shard);
     let _ = fs::remove_file(meta_path(dir, shard));
     let at = match (highwater, marker) {
-        // Fresh dir and unclean boot both DRAW a random generation —
-        // a generation is a history identity, not a counter. Fixed
-        // starts (1) or increments (g+1) collide across nodes: every
-        // fresh node called its history "1", a startup election and a
-        // failover promotion both called theirs "2", and a replica's
-        // stale cursor then passed the generation fence into offset
-        // aliasing (the availgate failover wedge).
+        // fresh dir and unclean boot both draw a random generation: a
+        // generation is a history identity, not a counter, and fixed
+        // starts or increments would collide across nodes, letting a
+        // replica's stale cursor pass the generation fence
         (None, _) => FeedPosition::new(fresh_generation(0), 0),
         (Some(g), Some((mg, off))) if mg == g => FeedPosition::new(g, off),
         (Some(g), _) => FeedPosition::new(fresh_generation(g), 0),

@@ -55,6 +55,13 @@ pub struct Folded {
 /// assert!(e.message.starts_with("FROM is not foldable"));
 /// # Ok::<(), kevy_sql::SqlError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns a [`SqlError`] at the offending token when `sql` does not lex,
+/// does not start with `SELECT`, has an expression that does not parse or
+/// fold to a constant, or has anything after the select list, such as a
+/// `FROM` clause.
 pub fn fold_select(sql: &str, now_micros: i64) -> Result<Folded, SqlError> {
     let toks = lex(sql)?;
     let mut p = Parser { t: &toks, i: 0, now: now_micros };
@@ -135,41 +142,51 @@ impl<'a> Parser<'a> {
     }
 
     /// `expr := and_expr (OR and_expr)*` — the top of the operator
-    /// pyramid (PG precedence: OR < AND < NOT < comparison < `+ -` <
-    /// `* /`), three-valued logic in kevy-scalar.
+    /// pyramid (PG precedence: OR < AND < NOT < comparison < `||` <
+    /// `+ -` < `* /`), three-valued logic in kevy-scalar.
     pub(crate) fn expr(&mut self) -> Result<Scalar, SqlError> {
         let mut acc = self.and_expr()?;
-        while self.eat_kw("or") {
+        loop {
+            let at = self.peek();
+            let (line, col) = (at.line, at.col);
+            if !self.eat_kw("or") {
+                return Ok(acc);
+            }
             let rhs = self.and_expr()?;
-            acc =
-                kevy_scalar::logic_or(&acc, &rhs).map_err(|e| SqlError::at(0, 0, e.to_string()))?;
+            acc = kevy_scalar::logic_or(&acc, &rhs)
+                .map_err(|e| SqlError::at(line, col, e.to_string()))?;
         }
-        Ok(acc)
     }
 
     fn and_expr(&mut self) -> Result<Scalar, SqlError> {
         let mut acc = self.not_expr()?;
-        while self.eat_kw("and") {
+        loop {
+            let at = self.peek();
+            let (line, col) = (at.line, at.col);
+            if !self.eat_kw("and") {
+                return Ok(acc);
+            }
             let rhs = self.not_expr()?;
             acc = kevy_scalar::logic_and(&acc, &rhs)
-                .map_err(|e| SqlError::at(0, 0, e.to_string()))?;
+                .map_err(|e| SqlError::at(line, col, e.to_string()))?;
         }
-        Ok(acc)
     }
 
     fn not_expr(&mut self) -> Result<Scalar, SqlError> {
+        let at = self.peek();
+        let (line, col) = (at.line, at.col);
         if self.eat_kw("not") {
             let v = self.not_expr()?;
-            return kevy_scalar::logic_not(&v).map_err(|e| SqlError::at(0, 0, e.to_string()));
+            return kevy_scalar::logic_not(&v).map_err(|e| SqlError::at(line, col, e.to_string()));
         }
         self.cmp_expr()
     }
 
-    /// One optional comparison: `add (op add)?` — SQL comparisons do
+    /// One optional comparison: `concat (op concat)?` — SQL comparisons do
     /// not chain (`a < b < c` is a type error in PG too). The lexer
     /// already folds the two-character forms into single Op tokens.
     fn cmp_expr(&mut self) -> Result<Scalar, SqlError> {
-        let lhs = self.add_expr()?;
+        let lhs = self.concat_expr()?;
         let t = self.peek();
         let (line, col) = (t.line, t.col);
         let op: &str = match t.tok {
@@ -177,14 +194,14 @@ impl<'a> Parser<'a> {
             _ => return Ok(lhs),
         };
         self.i += 1;
-        let rhs = self.add_expr()?;
+        let rhs = self.concat_expr()?;
         kevy_scalar::cmp_op(op, &lhs, &rhs).map_err(|e| SqlError::at(line, col, e.to_string()))
     }
 
-    /// `add_expr := concat (('+'|'-') concat)*` — evaluated left to
-    /// right; `||` binds tighter (PG precedence), `* /` one level below.
+    /// `add_expr := term (('+'|'-') term)*` — evaluated left to right;
+    /// `* /` bind tighter, `||` looser (PG: `1 || 2 + 3` is `'15'`).
     fn add_expr(&mut self) -> Result<Scalar, SqlError> {
-        let mut acc = self.concat_expr()?;
+        let mut acc = self.term()?;
         loop {
             let t = self.peek();
             let op = match t.tok {
@@ -193,19 +210,19 @@ impl<'a> Parser<'a> {
             };
             let (line, col) = (t.line, t.col);
             self.i += 1;
-            let rhs = self.concat_expr()?;
+            let rhs = self.term()?;
             acc = kevy_scalar::binop(op, &acc, &rhs)
                 .map_err(|e| SqlError::at(line, col, e.to_string()))?;
         }
     }
 
-    /// `concat := term ('||' term)*` — SQL string concatenation with
+    /// `concat := add ('||' add)*` — SQL string concatenation with
     /// strict NULL propagation ('a' || NULL is NULL, unlike concat()).
     fn concat_expr(&mut self) -> Result<Scalar, SqlError> {
-        let mut acc = self.term()?;
+        let mut acc = self.add_expr()?;
         while matches!(self.peek().tok, Tok::Op("||")) {
             self.i += 1;
-            let rhs = self.term()?;
+            let rhs = self.add_expr()?;
             acc = match (&acc, &rhs) {
                 (Scalar::Null, _) | (_, Scalar::Null) => Scalar::Null,
                 (a, b) => Scalar::Text(format!("{}{}", a.render(), b.render())),

@@ -10,8 +10,11 @@ use crate::error::ValueError;
 /// a mask test.
 ///
 /// Parse it from the flag string with [`str::parse`]; the `A` alias sets
-/// [`NotificationFlags::ALL_CLASSES`], and any letter outside the Redis set
-/// is refused rather than dropped.
+/// [`NotificationFlags::ALL_CLASSES`]. A letter kevy fires no events for is
+/// refused rather than dropped, so a subscriber never waits for events that
+/// will not come: that is any letter outside Redis's set, and Redis's `m`
+/// (keymiss), `o` (overwritten), `c` (type_changed), `d` (module) and `S`,
+/// `T`, `I`, `V`, whose events kevy does not produce.
 ///
 /// ```
 /// use kevy_config::NotificationFlags;
@@ -27,7 +30,7 @@ use crate::error::ValueError;
 pub struct NotificationFlags(u16);
 
 /// Flag letters in bit order, for parsing and display.
-const LETTERS: [(char, NotificationFlags); 12] = [
+const LETTERS: [(char, NotificationFlags); 13] = [
     ('K', NotificationFlags::KEYSPACE),
     ('E', NotificationFlags::KEYEVENT),
     ('g', NotificationFlags::GENERIC),
@@ -40,6 +43,7 @@ const LETTERS: [(char, NotificationFlags); 12] = [
     ('x', NotificationFlags::EXPIRED),
     ('e', NotificationFlags::EVICTED),
     ('n', NotificationFlags::NEW_KEY),
+    ('a', NotificationFlags::ARRAY),
 ];
 
 impl NotificationFlags {
@@ -71,7 +75,10 @@ impl NotificationFlags {
     /// `n` — `new` events, fired when a key is added to the keyspace. Not
     /// part of [`NotificationFlags::ALL_CLASSES`] (Redis convention).
     pub const NEW_KEY: Self = Self(1 << 11);
-    /// `A` — every event class except `n`: the Redis alias for `g$lshztxe`.
+    /// `a` — ARSET / ARMSET / ARINSERT / ARRING / ARSEEK / ARDEL /
+    /// ARDELRANGE.
+    pub const ARRAY: Self = Self(1 << 12);
+    /// `A` — every event class except `n`: the Redis alias for `g$lshztxea`.
     pub const ALL_CLASSES: Self = Self(
         Self::GENERIC.0
             | Self::STRING.0
@@ -81,7 +88,8 @@ impl NotificationFlags {
             | Self::ZSET.0
             | Self::STREAM.0
             | Self::EXPIRED.0
-            | Self::EVICTED.0,
+            | Self::EVICTED.0
+            | Self::ARRAY.0,
     );
     const CHANNELS: u16 = Self::KEYSPACE.0 | Self::KEYEVENT.0;
     const CLASSES: u16 = Self::ALL_CLASSES.0 | Self::NEW_KEY.0;
@@ -148,6 +156,48 @@ impl NotificationFlags {
     #[must_use]
     pub const fn is_active(self) -> bool {
         self.0 & Self::CHANNELS != 0 && self.0 & Self::CLASSES != 0
+    }
+
+    /// The flags as Redis's `CONFIG GET` writes them: `A` when every class
+    /// is on (and then no `n`, as Redis leaves it out), otherwise the class
+    /// letters in Redis's order; then `K` and `E`.
+    ///
+    /// ```
+    /// use kevy_config::NotificationFlags;
+    /// let text = |s: &str| s.parse::<NotificationFlags>().map(|f| f.redis_text());
+    /// assert_eq!(text("Eanx")?, "xanE");
+    /// assert_eq!(text("KEA")?, "AKE");
+    /// assert_eq!(text("AKEn")?, "AKE");
+    /// assert_eq!(text("Kag$")?, "g$aK");
+    /// # Ok::<(), kevy_config::ValueError>(())
+    /// ```
+    #[must_use]
+    pub fn redis_text(self) -> String {
+        const ORDER: [(char, NotificationFlags); 11] = [
+            ('g', NotificationFlags::GENERIC),
+            ('$', NotificationFlags::STRING),
+            ('l', NotificationFlags::LIST),
+            ('s', NotificationFlags::SET),
+            ('h', NotificationFlags::HASH),
+            ('z', NotificationFlags::ZSET),
+            ('x', NotificationFlags::EXPIRED),
+            ('e', NotificationFlags::EVICTED),
+            ('t', NotificationFlags::STREAM),
+            ('a', NotificationFlags::ARRAY),
+            ('n', NotificationFlags::NEW_KEY),
+        ];
+        let mut s = String::new();
+        if self.contains(Self::ALL_CLASSES) {
+            s.push('A');
+        } else {
+            s.extend(ORDER.iter().filter(|(_, bit)| self.contains(*bit)).map(|(l, _)| l));
+        }
+        for (l, bit) in [('K', Self::KEYSPACE), ('E', Self::KEYEVENT)] {
+            if self.contains(bit) {
+                s.push(l);
+            }
+        }
+        s
     }
 }
 
@@ -218,12 +268,12 @@ mod tests {
 
     #[test]
     fn every_letter_round_trips_and_a_is_everything_but_n() {
-        for c in "KEg$lshztxen".chars() {
+        for c in "KEg$lshztxena".chars() {
             let f: F = c.to_string().parse().expect("a known letter");
             assert_eq!(f.to_string(), c.to_string());
         }
         let a: F = "A".parse().expect("the alias");
-        assert_eq!(a.to_string(), "g$lshztxe");
+        assert_eq!(a.to_string(), "g$lshztxea");
         assert_eq!(a, F::ALL_CLASSES);
         let all: F = "KEA n".replace(' ', "").parse().expect("all letters");
         assert!(all.contains(F::NEW_KEY) && all.is_active());

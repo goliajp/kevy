@@ -47,6 +47,11 @@ impl Store {
     /// assert_eq!((next, got), (0, vec![(b"f".to_vec(), b"v".to_vec())]));
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a hash.
     pub fn hscan(
         &mut self,
         key: &[u8],
@@ -81,6 +86,11 @@ impl Store {
     /// assert_eq!(got, vec![b"a".to_vec()]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a set.
     pub fn sscan(
         &mut self,
         key: &[u8],
@@ -88,7 +98,7 @@ impl Store {
         count: usize,
         mut f: impl FnMut(&[u8]),
     ) -> Result<u64, StoreError> {
-        let Some(e) = self.live_entry(key) else { return Ok(0) };
+        let Some(e) = self.read_entry(key, crate::value_cold::COLD_TAG_SET)? else { return Ok(0) };
         Ok(match &e.value {
             Value::Set(s) => {
                 let mut c = if cursor & SEG_CURSOR != 0 { 0 } else { cursor };
@@ -122,6 +132,11 @@ impl Store {
     /// assert_eq!(got, vec![(b"a".to_vec(), 1.5)]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a sorted set.
     pub fn zscan(
         &mut self,
         key: &[u8],
@@ -129,7 +144,7 @@ impl Store {
         count: usize,
         mut f: impl FnMut(&[u8], f64),
     ) -> Result<u64, StoreError> {
-        let Some(e) = self.live_entry(key) else { return Ok(0) };
+        let Some(e) = self.read_entry(key, crate::value_cold::COLD_TAG_ZSET)? else { return Ok(0) };
         Ok(match &e.value {
             Value::ZSet(z) => flat_page(&z.by_member, cursor, count, |m, sc| f(m.as_slice(), *sc)),
             Value::SegZSet(z) => z.by_member().scan_page(cursor, count, |m, sc| f(m, *sc)),

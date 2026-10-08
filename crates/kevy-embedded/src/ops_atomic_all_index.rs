@@ -1,18 +1,15 @@
 //! Index reads for [`AtomicAllShards`].
 //!
-//! A consumer asked to check uniqueness inside a transaction against a
-//! declared index instead of a parallel set of claim keys. Claim keys
+//! Checking uniqueness inside a transaction against a declared index
+//! replaces a parallel set of claim keys. Claim keys
 //! are a second source of truth that has to be reconciled at boot; an
 //! index is derived by construction and cannot drift.
 //!
-//! **Only the all-shards context gets these, deliberately.** An index
-//! entry lives on the shard of the key it indexes, so "does any row
-//! have this email" is a question about every shard. `atomic()` holds
-//! one shard's lock and can answer only for its own slice — and a
-//! uniqueness check that silently consults 1/N of the keyspace is worse
-//! than no uniqueness check, because it returns "unique" most of the
-//! time. `atomic_all_shards()` already holds every shard's write lock,
-//! so the same read is both complete and consistent there.
+//! **Only the all-shards context gets these.** An index entry lives on
+//! the shard of the key it indexes, so "does any row have this email"
+//! is a question about every shard, and `atomic_all_shards()` holds
+//! every shard's write lock, so the read is both complete and
+//! consistent there.
 //!
 //! **These see the transaction's own writes.** Every read brings the
 //! indexes up to date with the rows written so far, so a closure that
@@ -32,6 +29,11 @@ impl AtomicAllShards<'_> {
     /// shard in `(value, key)` order.
     ///
     /// Sees the transaction's own writes; see the module note.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when no shard has a range or unique
+    /// index named `name`.
     pub fn idx_query(
         &mut self,
         name: &[u8],
@@ -51,6 +53,11 @@ impl AtomicAllShards<'_> {
 
     /// `IDX.COUNT name min max` without materialising keys — the cheap
     /// form of an existence check.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when no shard has a range or unique
+    /// index named `name`.
     pub fn idx_count(
         &mut self,
         name: &[u8],

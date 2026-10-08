@@ -31,6 +31,7 @@
 
 /// Distance metric. Scores are "smaller = closer" for every variant
 /// (cosine → `1 - cos`, ip → `-dot`), so one ascending merge works.
+/// Each variant's number is fixed, since stored catalogs keep it.
 ///
 /// # Examples
 ///
@@ -60,7 +61,7 @@ pub enum Distance {
     /// assert!(hit[0].1 < 0.01, "score is 1 - cos");
     /// ```
     #[default]
-    Cosine,
+    Cosine = 0,
     /// Squared euclidean.
     ///
     /// ```
@@ -73,7 +74,7 @@ pub enum Distance {
     /// assert_eq!(hit[0].0, b"diagonal");
     /// assert_eq!(hit[0].1, 1.0);
     /// ```
-    L2,
+    L2 = 1,
     /// Negative inner product.
     ///
     /// ```
@@ -86,16 +87,18 @@ pub enum Distance {
     /// assert_eq!(hit[0].0, b"large");
     /// assert_eq!(hit[0].1, -5.0);
     /// ```
-    Ip,
+    Ip = 2,
 }
 
 impl Distance {
-    /// Tag for sidecar round-trip.
+    /// The name `DISTANCE` takes and [`Self::parse`] reads back. Stored
+    /// forms use the variant's number instead (`Cosine = 0`, `L2 = 1`,
+    /// `Ip = 2`, fixed).
     /// # Examples
     ///
     /// ```
     /// use kevy_vector::Distance;
-    /// // Round-trips through `parse`, which is what IDX.LIST relies on.
+    /// assert_eq!((Distance::Cosine as u8, Distance::L2 as u8, Distance::Ip as u8), (0, 1, 2));
     /// for d in [Distance::Cosine, Distance::L2, Distance::Ip] {
     ///     assert_eq!(Distance::parse(d.tag().as_bytes()), Some(d));
     /// }

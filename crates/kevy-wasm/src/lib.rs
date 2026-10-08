@@ -20,7 +20,10 @@
 //!   next call on the same handle, so callers copy out immediately.
 //! - **Status codes**: `>= 0` is success (meaning is per-function),
 //!   `-1` is an operation error (UTF-8 message in the result buffer),
-//!   `-2` is an invalid handle.
+//!   `-2` is an invalid handle. Two exceptions: `kevy_subscribe` and
+//!   `kevy_psubscribe` return `0` for an invalid handle (their success
+//!   value is a subscription id, never 0), and `kevy_unsubscribe` returns
+//!   `-2` for an unknown subscription id as well.
 //! - **Numbers** cross as `f64` where the JS side works with plain
 //!   `Number` values (clocks, TTLs, counts). All are well inside the
 //!   2^53 exact-integer range.
@@ -132,10 +135,10 @@ pub(crate) struct Instance {
     /// Whether the inbound AOF stream is past its optional magic header.
     pub(crate) aof_in_started: bool,
     /// Format of the host's stored log — set from the magic when the
-    /// host feeds its log back (v1 read-forever contract), flipped to
-    /// V2 by `kevy_aof_dump` (the image replaces the log). Outbound
-    /// frames encode in THIS format so the host's verbatim appends
-    /// never mix formats within one log. Fresh logs are V2.
+    /// host feeds its log back (a v1 log stays readable for good),
+    /// flipped to V2 by `kevy_aof_dump` (the image replaces the log).
+    /// Outbound frames encode in this format so the host's verbatim
+    /// appends never mix formats within one log. Fresh logs are V2.
     pub(crate) aof_format: kevy_persist::AofFormat,
     /// Whether the host's log already carries its format marker — true
     /// once the host fed any log bytes or a dump image replaced the
@@ -183,10 +186,10 @@ impl Instance {
     /// store-semantic errors, then return [`ERR`].
     ///
     /// The engine keeps errors structured (`KevyError::Store(WrongType)`),
-    /// and its `Display` prints the internal Debug spelling
-    /// (`store error: WrongType`) — an implementation detail that must not
-    /// leak to a JS caller. At the door boundary we translate store
-    /// variants to the exact messages a real Redis emits (`WRONGTYPE …`),
+    /// and its `Display` prints the engine's own wording (`store error:
+    /// wrong type for this operation`), which is not what a JS caller of a
+    /// Redis-shaped API expects. At the ABI boundary store variants become
+    /// the exact messages a real Redis emits (`WRONGTYPE …`),
     /// so the JS-visible error reads like a genuine server error. Non-store
     /// variants keep their `Display` text.
     pub(crate) fn fail_kevy(&mut self, e: &KevyError) -> i32 {
@@ -228,8 +231,8 @@ impl Instance {
 }
 
 /// Redis-canonical message for a store-semantic error: the same text the
-/// server and the embedded dispatcher send, so this door surfaces exactly
-/// the wording a native kevy would.
+/// server and the embedded dispatcher send, so the wasm ABI surfaces
+/// exactly the wording a native kevy would.
 fn store_err_canonical(e: &StoreError) -> &'static str {
     e.as_wire()
 }

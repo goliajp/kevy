@@ -24,10 +24,11 @@
 //! # Ok::<(), std::io::Error>(())
 //! ```
 //!
-//! Single-threaded; one client per thread. Holds an incremental read buffer
-//! so multi-segment replies reassemble across `read` calls.
+//! A request takes `&mut self`, so one thread at a time uses a client. Holds
+//! an incremental read buffer so multi-segment replies reassemble across
+//! `read` calls.
 //!
-//! Pure Rust, only deps are `std` + [`kevy_resp`].
+//! Pure Rust, with no third-party dependencies.
 //!
 //! # Example
 //!
@@ -115,6 +116,13 @@ impl ClientStream {
     /// assert!(matches!(ClientStream::connect_url(&url)?, ClientStream::Secure(_)));
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the error from [`ParsedUrl::parse`] or [`SecureUrl::parse`] for
+    /// a URL it cannot use, the I/O error from reading or parsing a
+    /// `client_key_file`, the connect error (such as `ConnectionRefused`), and
+    /// for `kevys://` the errors of [`SecureStream::handshake`].
     pub fn connect_url(url: &str) -> io::Result<Self> {
         Ok(Self::open(url)?.0)
     }
@@ -184,7 +192,8 @@ impl Write for ClientStream {
 /// A blocking RESP2 connection over `TcpStream`.
 ///
 /// Holds the stream plus an incremental read buffer so multi-segment replies
-/// reassemble across `read` calls. Not `Sync`; one client per thread.
+/// reassemble across `read` calls. `Send` and `Sync`; a request takes
+/// `&mut self`.
 ///
 /// ```
 /// use kevy_resp_client::{Reply, RespClient};
@@ -205,9 +214,7 @@ pub struct RespClient {
     /// Reused per-request encode buffer. Zero-allocation for steady-state
     /// command traffic — the buffer grows once during the first SET, then
     /// the same allocation backs every subsequent encode (truncated to 0
-    /// at the top of each `request*` call). Added after profiling showed
-    /// Rust-client `Vec<Vec<u8>>` argv + per-call `Vec<u8>::new()` was a
-    /// measurable per-op tax even on a single connection.
+    /// at the top of each `request*` call).
     write_buf: Vec<u8>,
     /// Reused read scratch chunk — hoisted out of `read_one_reply` so the
     /// hot path doesn't zero-init an 8 KiB stack array on every call.
@@ -227,6 +234,11 @@ impl RespClient {
     /// assert!(RespClient::connect("127.0.0.1", 1).is_err());
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from resolving `host` or connecting, such as
+    /// `ConnectionRefused` when nothing listens on `port`.
     pub fn connect(host: &str, port: u16) -> io::Result<Self> {
         let stream = TcpStream::connect((host, port))?;
         stream.set_nodelay(true).ok();
@@ -246,6 +258,11 @@ impl RespClient {
     /// assert_eq!(c.request_borrowed(&[b"PING"])?, Reply::Simple(b"PONG".to_vec()));
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`SecureStream::connect`]: the connect error, and a
+    /// handshake refused by the server or failing authentication.
     pub fn connect_secure(
         host: &str,
         port: u16,
@@ -283,6 +300,13 @@ impl RespClient {
     /// assert_eq!(reply, Reply::Int(3));
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from writing the command or reading the reply,
+    /// `UnexpectedEof` when the server closes the connection before a whole
+    /// reply arrives, and `InvalidData` when the reply is not valid RESP. A
+    /// server error reply is `Ok(Reply::Error(..))`, not an `Err`.
     pub fn request(&mut self, args: &[Vec<u8>]) -> io::Result<Reply> {
         self.write_buf.clear();
         encode_command(&mut self.write_buf, args);
@@ -308,6 +332,10 @@ impl RespClient {
     /// assert_eq!(c.request_borrowed(&[b"BOOM"])?, Reply::Error(b"ERR unknown command 'BOOM'".to_vec()));
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::request`].
     pub fn request_borrowed(&mut self, args: &[&[u8]]) -> io::Result<Reply> {
         self.write_buf.clear();
         encode_command_borrowed(&mut self.write_buf, args);
@@ -318,7 +346,7 @@ impl RespClient {
     /// Pipelined batch: send every pre-encoded command in
     /// `raw` as one write, then read exactly `n` replies. The caller
     /// encodes with [`encode_command`]/[`encode_command_borrowed`]
-    /// into one buffer (migration import path: 512-deep batches).
+    /// into one buffer.
     ///
     /// ```
     /// use kevy_resp::encode_command_borrowed;
@@ -333,6 +361,11 @@ impl RespClient {
     /// assert_eq!(c.pipeline_raw(&raw, 2)?, vec![Reply::Int(1), Reply::Int(2)]);
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::request`], for the write and for each of the `n`
+    /// replies; replies read before the error are dropped.
     pub fn pipeline_raw(&mut self, raw: &[u8], n: usize) -> io::Result<Vec<Reply>> {
         self.stream.write_all(raw)?;
         let mut out = Vec::with_capacity(n);
@@ -371,12 +404,13 @@ impl RespClient {
     /// - `tcp://host[:port]` — plain TCP with no leading SELECT round-trip.
     ///
     /// Auth and TLS schemes (`redis://user:pass@…`, `rediss://`) are NOT
-    /// supported — kevy itself ships without AUTH/TLS. Including a userinfo
-    /// component or using `rediss://` returns [`io::ErrorKind::Unsupported`].
+    /// supported: kevy has no AUTH, and its encrypted port speaks Noise, not
+    /// TLS (`kevys://`, below). Including a userinfo component or using
+    /// `rediss://` returns [`io::ErrorKind::Unsupported`].
     ///
     /// If a `/db` path segment is present, an explicit `SELECT <db>` is
     /// issued before returning the client. For non-zero indices kevy will
-    /// reply with its "only supports DB 0" error and `connect_url`
+    /// reply "DB index is out of range" and `connect_url`
     /// propagates that as [`io::ErrorKind::Other`].
     ///
     /// `kevys://host:port?server_key=<hex>[&client_key_file=<path>]`
@@ -393,6 +427,12 @@ impl RespClient {
     /// assert_eq!(e.kind(), std::io::ErrorKind::Unsupported); // no TLS
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`ClientStream::connect_url`], the errors of
+    /// [`Self::request`] for the `SELECT` a `/db` path sends, and an error
+    /// when the server refuses that `SELECT`.
     pub fn connect_url(url: &str) -> io::Result<Self> {
         let (stream, db) = ClientStream::open(url)?;
         let mut client = Self::over(stream);

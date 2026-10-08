@@ -1,8 +1,6 @@
 //! Multi-target route builders — translate a multi-shard [`crate::Route`] into
 //! the `(targets, aggregator)` pair that [`crate::exec`] dispatches and folds.
-//!
-//! Split out of `exec.rs` so that file stays under the 500-LOC house rule.
-//! Everything here is still on the same `impl<C: Commands> Shard<C>`.
+//! Same `impl<C: Commands> Shard<C>` as `exec.rs`.
 
 use crate::Commands;
 use crate::Route;
@@ -56,6 +54,8 @@ impl<C: Commands> Shard<C> {
             | Route::StoreFromCopies { .. }
             | Route::SetMove
             | Route::MSetNx
+            | Route::MSetEx
+            | Route::ListMoveMany
             | Route::PubSub
             | Route::Slowlog(_) => {
                 eprintln!(
@@ -69,12 +69,17 @@ impl<C: Commands> Shard<C> {
             Route::Dbsize => ((0..self.nshards).map(|s| (s, Op::Dbsize)).collect(), Agg::SumInt(0)),
             Route::Flush => {
                 let lazy = args.get(1).is_some_and(|a| a.eq_ignore_ascii_case(b"ASYNC"));
-                ((0..self.nshards).map(|s| (s, Op::Flush(lazy))).collect(), Agg::AllOk)
+                ((0..self.nshards).map(|s| (s, Op::Flush(lazy))).collect(), Agg::AllOk(None))
             }
-            Route::Save => ((0..self.nshards).map(|s| (s, Op::Save)).collect(), Agg::AllOk),
-            Route::BgSave => ((0..self.nshards).map(|s| (s, Op::BgSave)).collect(), Agg::AllOk),
+            Route::Save => ((0..self.nshards).map(|s| (s, Op::Save)).collect(), Agg::AllOk(None)),
+            Route::BgSave => {
+                ((0..self.nshards).map(|s| (s, Op::BgSave(false))).collect(), Agg::Persist(None))
+            }
+            Route::BgSaveSchedule => {
+                ((0..self.nshards).map(|s| (s, Op::BgSave(true))).collect(), Agg::Persist(None))
+            }
             Route::RewriteAof => {
-                ((0..self.nshards).map(|s| (s, Op::RewriteAof)).collect(), Agg::AllOk)
+                ((0..self.nshards).map(|s| (s, Op::RewriteAof)).collect(), Agg::Persist(None))
             }
             Route::MSet => self.build_mset_targets(args),
             Route::Gather(op) => match op {
@@ -218,7 +223,7 @@ impl<C: Commands> Shard<C> {
                 .push((args[i].to_vec(), args[i + 1].to_vec()));
             i += 2;
         }
-        (by_shard.into_iter().map(|(s, p)| (s, Op::MSet(p))).collect(), Agg::AllOk)
+        (by_shard.into_iter().map(|(s, p)| (s, Op::MSet(p))).collect(), Agg::AllOk(None))
     }
 
     /// Group `args[1..]` keys by shard for a cross-shard gather.
@@ -281,10 +286,9 @@ impl<C: Commands> Shard<C> {
         (targets, Agg::Gather { op: MultiOp::ZInterCard, limit, keys, got: HashMap::new() })
     }
 
-    /// Fan a key-collection out to every shard — KEYS, and only KEYS now.
-    /// SCAN pages one shard at a time through its own builder, and RANDOMKEY
-    /// draws one weighted candidate per shard; the KeyShape enum this used to
-    /// dispatch on retired with them.
+    /// Fan a key-collection out to every shard — KEYS only. SCAN pages one
+    /// shard at a time through its own builder, and RANDOMKEY draws one
+    /// weighted candidate per shard.
     fn fanout_keys(&self, pat: Option<Vec<u8>>) -> (Vec<(usize, Op)>, Agg) {
         let targets = (0..self.nshards).map(|s| (s, Op::CollectKeys(pat.clone(), None))).collect();
         (targets, Agg::Keys { acc: Vec::new() })

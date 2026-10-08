@@ -20,6 +20,8 @@ pub(crate) struct Collected {
     pub(crate) pages: usize,
     /// The cursor to continue from when `--max-rows` stopped it.
     pub(crate) stopped_at: Option<Vec<u8>>,
+    /// The cursor of the rows after the one page read without `--all`.
+    pub(crate) more: Option<Vec<u8>>,
 }
 
 /// Run `query`; the exit code.
@@ -34,6 +36,13 @@ pub(crate) fn run(s: &mut Session, common: &Common) -> u8 {
                 .as_bytes(),
             &cursor,
             b"\n",
+        ]);
+    }
+    if let Some(cursor) = collected.more {
+        eprint_bytes(&[
+            b"kevy-cli: more rows follow; continue with CURSOR ",
+            &cursor,
+            b", or use --all\n",
         ]);
     }
     0
@@ -73,7 +82,7 @@ pub(crate) fn collect(s: &mut Session, argv: &[Vec<u8>], paging: &Paging) -> Opt
     let value_column: &[u8] =
         if argv[0].eq_ignore_ascii_case(b"VIEW.QUERY") { b"order_value" } else { b"value" };
     let mut words = argv.to_vec();
-    let mut out = Collected { rows: Rows::default(), pages: 0, stopped_at: None };
+    let mut out = Collected { rows: Rows::default(), pages: 0, stopped_at: None, more: None };
     loop {
         let refs: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
         let reply = match s.request(&refs) {
@@ -90,7 +99,11 @@ pub(crate) fn collect(s: &mut Session, argv: &[Vec<u8>], paging: &Paging) -> Opt
         };
         append(&mut out.rows, page);
         out.pages += 1;
-        if cursor == b"0" || !paging.all {
+        if cursor == b"0" {
+            return Some(out);
+        }
+        if !paging.all {
+            out.more = Some(cursor);
             return Some(out);
         }
         // Whole pages only: the cursor continues after the last row shown.

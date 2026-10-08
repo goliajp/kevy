@@ -27,41 +27,38 @@ kevy ships in three forms, all built from the same engine:
   network. Drop it into a Rust binary and call `Store` directly. Pure
   Rust, zero dependencies, feature-tiered from a bare `core` KV up to
   the full index/replication surface — and it reaches both extremes:
-  the browser ([`@goliapkg/kevy`](docs/wasm.md) on npm) and 655 KB IoT
-  builds ([docs/iot.md](docs/iot.md)).
+  the browser ([`@goliapkg/kevy`](docs/wasm.md) on npm) and static IoT
+  builds under 600 KB ([docs/iot.md](docs/iot.md)).
 - **Clients** — `kevy-client` (blocking) and `kevy-client-async` (one
-  feature flag per runtime: tokio / smol / async-std). Both accept a
-  URL so the same code targets a TCP server (`kevy://host:port`) or an
-  in-process bus (`mem://name`).
+  feature flag per runtime: tokio / smol / async-std). Both take a
+  server URL (`kevy://host:port`); the blocking client also opens an
+  in-process store from the same kind of URL (`mem://name`), so the
+  same code runs against either.
 
-## kevy 4 — a serving engine, set in stone
+## A serving engine
 
-3.x declared kevy a **serving engine**: the primary store for
-applications that would otherwise run an RDS with a cache in front.
-On top of full Redis parity you get declared secondary indexes
-(range / unique / CJK full-text / vector ANN, with server-side hybrid
-BM25 + KNN fusion) with one-hop hydration, composable views (virtual
-and materialized top-K), a CDC feed with exact recovery points (the
-built-in outbox), and a migration toolchain with checksummed
-verification — all derived-by-construction (maintained in the write
-path, never drifting, rebuilt from data). The 3.x mainline adds the
-machine faces — a self-describing verb contract (`COMMAND DOCS`,
-generated references, an official MCP server in `kevy-mcp`) — and the
-availability arc: streaming replication with heartbeat/ACK lag truth,
-planned zero-loss handover (`FAILOVER`) plus quorum crash elections,
-and an opt-in consistency ladder (`WAIT`, read-your-writes tokens,
-bounded staleness, quorum-fenced writes) — see
+kevy is built to be the primary store for applications that would
+otherwise run an RDS with a cache in front. On top of Redis parity it
+has declared secondary indexes (range / unique / CJK full-text /
+vector ANN, with server-side hybrid BM25 + KNN fusion) with one-hop
+hydration, composable views (virtual and materialized top-K), a CDC
+feed with exact recovery points (the built-in outbox), and a migration
+toolchain with checksummed verification. Indexes and views are
+maintained in the write path and can be rebuilt from the data, so they
+do not drift from it. The verb contract describes itself
+(`COMMAND DOCS`, generated references, an MCP server in `kevy-mcp`).
+For availability there is streaming replication with heartbeat/ACK lag
+reporting, planned zero-loss handover (`FAILOVER`), quorum crash
+elections, and an opt-in consistency ladder (`WAIT`, read-your-writes
+tokens, bounded staleness, quorum-fenced writes) — see
 [docs/availability.md](docs/availability.md).
-4.0 sets it in stone: the public Rust API was consolidated once —
-one error type (`KevyError`), one builder, borrowed write faces
-([docs/UPGRADING.md](docs/UPGRADING.md)) — and stayed add-only through
-6.x (7.0 changed it once more, to follow the Rust API Guidelines:
-[docs/rust-api-7.0.md](docs/rust-api-7.0.md));
-the runtime is instance-scoped, so one process can run several
-independent kevys; and the same engine now ships to the browser and
-to the edge (the two sections below).
-4.0 also raises the capacity ceiling: your dataset no longer has to
-fit in RAM. **Transparent tiering** gives the store a RAM budget —
+The public Rust API has one error type (`KevyError`) and one builder,
+and follows the Rust API Guidelines
+([docs/rust-api-7.0.md](docs/rust-api-7.0.md)). The runtime is
+instance-scoped, so one process can run several independent kevys, and
+the same engine ships to the browser and to the edge (the two sections
+below).
+The dataset does not have to fit in RAM. **Transparent tiering** gives the store a RAM budget —
 cold values spill to a disposable on-disk value log and page back on
 access, every command keeps its exact semantics on a cold key, and
 the AOF durability contract is untouched, so RAM bounds your keys
@@ -72,8 +69,7 @@ indexes at declare time, so the single-table read path stays a
 lookup and index-only queries answer from RAM even when every row is
 cold. See [docs/tiering.md](docs/tiering.md) and
 [docs/tables.md](docs/tables.md).
-Every headline number is gated and re-measured on every train:
-hydrated row-list pages p99 < 1ms, write fan-out p99 < 200µs, ANN
+The headline numbers are re-measured before every release: hydrated row-list pages p99 < 1ms, write fan-out p99 < 200µs, ANN
 recall ≥ 0.9 — see [the design map](docs/designing-on-kevy.md),
 [the cookbook](docs/cookbook.md), and
 [the performance page](PERFORMANCE.md).
@@ -221,8 +217,11 @@ let v = conn.get(b"k").await?;
 # }
 ```
 
-Pick exactly one of `tokio`, `smol`, or `async-std` as a Cargo feature;
-the crate refuses to compile on zero or more than one.
+`tokio` is the default runtime feature. For `smol` or `async-std`, set
+`default-features = false` and enable that one feature; with no runtime
+feature, or with two, the crate does not compile. The async client
+talks to servers only (`kevy://`, `redis://`, `tcp://`, and `kevys://`
+through `connect_secure_url`).
 
 ## In the browser
 
@@ -262,16 +261,18 @@ backend.
 
 The same embedded library scales down. `kevy-embedded` is
 feature-tiered (`core` / `persist` / `index` / `text` / `vector` /
-`replicate` / `listener`; the default is everything), and the `core`
-tier compiles to a **655 KB** binary (budget ≤ 700 KB) that opens an
-empty store in under 2 MB of RSS — both lines enforced as a ratchet
-by [`bench/iotgate.sh`](bench/iotgate.sh).
+`replicate` / `listener` / `tier` / `streams-geo`, plus the opt-in
+`host-log`; the default is everything except `host-log`). A program
+that uses only the `core` tier builds to a static musl binary of at
+most 600 KB (454 KB measured on x86_64) that opens an empty store in
+under 2 MB of RSS; [`bench/iotgate.sh`](bench/iotgate.sh) fails when
+either number is exceeded.
 
 - Static musl cross-builds for `aarch64` and `armv7` are gated in CI.
-- Below Linux entirely: five foundation crates (`kevy-store`,
-  `kevy-hash`, `kevy-bytes`, `kevy-map`, `kevy-madvise`) build
-  `no_std` + `alloc`, proven on a Cortex-M target
-  (`thumbv7em-none-eabihf`).
+- Below Linux entirely: `kevy-store` and the crates it depends on
+  (`kevy-hash`, `kevy-bytes`, `kevy-map`, `kevy-ranktree`,
+  `kevy-sparse`, `kevy-num`), plus `kevy-madvise`, build `no_std` +
+  `alloc`; CI checks them on a Cortex-M target (`thumbv7em-none-eabihf`).
 
 See [docs/iot.md](docs/iot.md) for the tier table, the budgets, and a
 sensor-cache example.
@@ -351,31 +352,27 @@ as-is across majors in the upgrade direction.
 
 ## Compatibility
 
-150 commands are reply-checked byte-for-byte against valkey 9.1,
-covering all five Redis data types (String, Hash, List, Set, Sorted
-Set) plus Streams, Pub/Sub (channel + pattern), Transactions (`MULTI` /
-`EXEC` / `WATCH` / `UNWATCH`), Blocking pops, and the standard
-operations and persistence verbs. Each check also asks Redis; where
-valkey and Redis answer differently, kevy must give one of their two
-answers. The full command list is in
-[`MIGRATION-FROM-VALKEY.md`](MIGRATION-FROM-VALKEY.md).
+150 commands are reply-checked byte-for-byte against valkey 9.1.2,
+covering strings, keys, hashes, lists, sets, sorted sets, streams, geo,
+HyperLogLog and the blocking pops; each check also asks Redis 8.10.2,
+and where valkey and Redis answer differently, kevy must give one of
+their two answers. Transactions and pub/sub are covered by kevy's own
+tests rather than this comparison. The full list, and how to run it, is
+in [`MIGRATION-FROM-VALKEY.md`](MIGRATION-FROM-VALKEY.md).
 
-Client libraries verified end-to-end against kevy:
+Client libraries run end to end against a kevy server by
+[`bench/clientgate.sh`](bench/clientgate.sh) — typed commands for each
+data type, a pub/sub round trip, and a kevy-specific verb through the
+library's raw-command call:
 
 | Language | Library | Version |
 |---|---|---|
-| Java | [Jedis](https://github.com/redis/jedis) | 5.x |
-| .NET | [StackExchange.Redis](https://stackexchange.github.io/StackExchange.Redis/) | 2.x |
-| Go | [go-redis](https://github.com/redis/go-redis) | v9 |
-| Python | [redis-py](https://github.com/redis/redis-py) | 5.x |
-| Python | [Celery](https://docs.celeryq.dev/) | 5.6 |
-| Ruby | [Sidekiq](https://sidekiq.org/) | 6.5 |
-| Node.js | [ioredis](https://github.com/redis/ioredis) | 5.7 |
-| Node.js | [BullMQ](https://github.com/taskforcesh/bullmq) | 5.79 |
-| Node.js | [Bee Queue](https://github.com/bee-queue/bee-queue) | 1.7 |
-| Node.js | [node-redlock](https://github.com/mike-marcacci/node-redlock) | 5 |
-
-All run unmodified against a default `kevy --port 6379` instance.
+| Node.js | [node-redis](https://github.com/redis/node-redis) | 6.3.0 |
+| Node.js | [ioredis](https://github.com/redis/ioredis) | latest at test time |
+| Go | [go-redis](https://github.com/redis/go-redis) | 9.22.0 |
+| .NET | [StackExchange.Redis](https://stackexchange.github.io/StackExchange.Redis/) | 3.x (3.2.1 or later) |
+| Python | [redis-py](https://github.com/redis/redis-py) | 8.1.0 |
+| C | [hiredis](https://github.com/redis/hiredis) | the system package |
 
 ## Crates
 
@@ -386,7 +383,7 @@ All run unmodified against a default `kevy --port 6379` instance.
 | [`kevy-client`](crates/kevy-client) | Blocking RESP client; URL facade for server or in-process backend — **carries the workspace version since 6.2.1** (was a 2.x line of its own; see [docs/upgrading-6.2.0-to-6.2.1.md](docs/upgrading-6.2.0-to-6.2.1.md)) |
 | [`kevy-client-async`](crates/kevy-client-async) | Async mirror of `kevy-client` for tokio / smol / async-std — **workspace version since 6.2.1**, like `kevy-client` |
 | [`kevy-cluster-rw`](crates/kevy-cluster-rw) | Primary-write / replica-read client wrapper |
-| [`kevy-cli`](crates/kevy-cli) | Operator CLI: backup, restore, smoke tests |
+| [`kevy-cli`](crates/kevy-cli) | redis-cli-compatible REPL, plus operator tools after `--kevy`: backup and restore, the migration toolchain (import / export / verify / diff / inspect / digest), SQL schema compilation |
 | [`kevy-config`](crates/kevy-config) | TOML config schema with CLI/env/file precedence |
 | [`kevy-resp-client`](crates/kevy-resp-client) | Low-level RESP2 client primitive |
 | [`kevy-bytes`](crates/kevy-bytes) | Owned byte string with inline-or-heap small-string optimization |
@@ -400,15 +397,20 @@ All run unmodified against a default `kevy --port 6379` instance.
 | [`kevy-wasm`](crates/kevy-wasm) | The browser build: hand-written C ABI + the `@goliapkg/kevy` loader |
 | [`kevy-lua`](crates/kevy-lua) | Lua scripting bridge (backed by the [luna](https://github.com/goliajp/luna) runtime) |
 
-The remaining crates (`kevy-store`, `kevy-verbs`, `kevy-rt`, `kevy-persist`,
-`kevy-sys`, `kevy-elect`, `kevy-replicate`, `kevy-scope`,
-`kevy-lua-host`, `kevy-chaos`, `kevy-bench`, `kevy-pubsub-bench`) are
-internal infrastructure for the server and embedded library — they are
-published so the workspace builds reproducibly, but end users typically
-reach for the surfaces above.
+The other published crates are the parts the server and the embedded
+library are built from: `kevy-store`, `kevy-verbs`, `kevy-rt`,
+`kevy-persist`, `kevy-sys`, `kevy-elect`, `kevy-replicate`,
+`kevy-scope`, `kevy-lua-host`, `kevy-index`, `kevy-text`,
+`kevy-vector`, `kevy-window`, `kevy-sql`, `kevy-mcp` (the MCP server),
+`kevy-alloc`, `kevy-compress`, `kevy-crypto`, `kevy-noise`, `kevy-num`,
+`kevy-ranktree`, `kevy-scalar`, `kevy-seg`, `kevy-sparse`, `kevy-time`,
+`kevy-vlog`, `kevy-tmpdir` and `kevy-bench`. Most programs use only the
+crates in the table. `kevy-ffi`, `kevy-jni` and `kevy-napi` (the
+native side of the language bindings), `kevy-chaos`,
+`kevy-pubsub-bench` and `kevy-testnet` are not published.
 
 **For AI agents & tools**: [`llms.txt`](llms.txt) (machine-first index) ·
-[verb reference](docs/verb-reference.md) (all 251 verbs, generated from the
+[verb reference](docs/verb-reference.md) (all 287 verbs, generated from the
 server's own metadata — the same rows `COMMAND DOCS` serves).
 
 ## Topic guides
@@ -474,14 +476,12 @@ build for `wasm32-unknown-unknown` and `wasm32-wasip1`.
 The workspace is on the 7.x line. Persistence format, RESP wire
 protocol, public Rust API, CLI flags, env vars, TOML schema, and
 eviction semantics are add-only across each major line — and the
-on-disk formats carry across majors in the upgrade direction: a
-snapshot or AOF written by v2.0 loads as-is on every 3.x and 4.x
-build, and 7.0 opens a 6.4 directory as it is (see
+on-disk formats carry across majors in the upgrade direction: each
+major opens the snapshots and AOF of the one before it as they are
+(7.0 opens a 6.4 directory as it is; see
 [docs/UPGRADING.md](docs/UPGRADING.md) and each hop's guide). Going
 back a major is a documented step, not a guarantee. Additive features
-land in minor releases without breaking earlier code. The full stability
-contract is in
-[`MIGRATION-FROM-VALKEY.md`](MIGRATION-FROM-VALKEY.md#v1x-stability-commitment).
+land in minor releases without breaking earlier code.
 
 ## License
 

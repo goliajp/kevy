@@ -25,8 +25,9 @@ use std::time::Instant;
 
 use crate::state::RuntimeState;
 
-/// Spawn the metrics HTTP listener if `metrics.listen_port > 0`.
-/// Returns immediately; the listener runs on a daemon thread.
+/// Spawn the metrics HTTP listener if `metrics.listen_port > 0`. It
+/// binds `127.0.0.1` only, whatever `server.bind` is. Returns
+/// immediately; the listener runs on a daemon thread.
 pub fn spawn_if_enabled(state: &Arc<RuntimeState>) {
     let port = state.config().metrics.listen_port;
     if port == 0 {

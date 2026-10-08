@@ -50,6 +50,10 @@ pub struct Poller {
 impl Poller {
     /// Creates a fresh epoll instance (`EPOLL_CLOEXEC`, closed on drop).
     /// Errors surface the raw OS error from `epoll_create1(2)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `epoll_create1(2)`, such as `EMFILE`.
     pub fn new() -> io::Result<Self> {
         // SAFETY: `epoll_create1(2)` takes one integer by value and dereferences nothing.
         // A negative return is checked below before the fd is wrapped.
@@ -84,16 +88,31 @@ impl Poller {
     }
 
     /// Register `fd`, enabling the read/write filters per `interest`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `epoll_ctl(2)`, such as `EEXIST` when `fd` is
+    /// already registered or `EBADF` when it is not open.
     pub fn add(&self, fd: i32, interest: Interest) -> io::Result<()> {
         self.ctl(ep::EPOLL_CTL_ADD, fd, interest)
     }
 
     /// Change the read/write interest of an already-registered `fd`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `epoll_ctl(2)`, such as `ENOENT` when `fd` is
+    /// not registered.
     pub fn modify(&self, fd: i32, interest: Interest) -> io::Result<()> {
         self.ctl(ep::EPOLL_CTL_MOD, fd, interest)
     }
 
     /// Deregister `fd` from the epoll set.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `epoll_ctl(2)`, such as `ENOENT` when `fd` is
+    /// not registered.
     pub fn delete(&self, fd: i32) -> io::Result<()> {
         // SAFETY: `self.epfd` is open for the life of this `Poller` — `Drop` is the only
         // close. `epoll_ctl(2)` with `EPOLL_CTL_DEL` ignores the event
@@ -106,6 +125,11 @@ impl Poller {
     }
 
     /// Wait for readiness, filling `out`. `timeout_ms == None` blocks forever.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `epoll_wait(2)` other than `EINTR`, which
+    /// returns `Ok(0)` instead.
     pub fn wait(&self, out: &mut Vec<Event>, timeout_ms: Option<i32>) -> io::Result<usize> {
         out.clear();
         // Stack, not heap: this runs on every iteration of the shard's

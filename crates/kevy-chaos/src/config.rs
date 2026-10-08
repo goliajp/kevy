@@ -74,7 +74,7 @@ pub enum KillSignal {
     /// ```
     Sigkill,
     /// `SIGTERM` — graceful. For comparison tests asserting that
-    /// graceful shutdown loses NOTHING even at `everysec` fsync.
+    /// graceful shutdown loses nothing even at `everysec` fsync.
     ///
     /// ```
     /// # use std::io::{Read, Write};
@@ -159,7 +159,7 @@ pub enum KillSignal {
 #[derive(Debug, Clone)]
 pub struct HarnessConfig {
     /// Path to the kevy binary. Default: `$KEVY_BIN` env var or
-    /// `target/release/kevy` relative to the workspace root.
+    /// `target/release/kevy` relative to the current directory.
     ///
     /// ```
     /// use kevy_chaos::HarnessConfig;
@@ -173,7 +173,9 @@ pub struct HarnessConfig {
     /// assert_eq!(cfg.kevy_bin, std::path::PathBuf::from("/opt/kevy/bin/kevy"));
     /// ```
     pub kevy_bin: PathBuf,
-    /// TCP port for kevy to bind. Default: ephemeral via `pick_free_port`.
+    /// TCP port for kevy to bind, as passed to [`HarnessConfig::new`]
+    /// (typically from [`crate::pick_free_port`], which hands out ports
+    /// from this process's own block).
     ///
     /// ```
     /// use kevy_chaos::HarnessConfig;
@@ -362,6 +364,6 @@ fn default_kevy_bin() -> PathBuf {
     if let Ok(p) = std::env::var("KEVY_BIN") {
         return PathBuf::from(p);
     }
-    // Fall back to release binary at workspace root. Caller can override.
+    // the release binary, relative to the current directory
     PathBuf::from("target/release/kevy")
 }

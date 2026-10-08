@@ -2,13 +2,10 @@
 `BRPOPLPUSH src dst timeout`, once the blocking form has an element
 to serve.
 
-These MUST be routed, not left to `Route::Single(1)`. The source and
-the destination are different keys and can live on different shards;
-the catch-all route hashes `args[1]` (the source), so the destination
-push executed on the SOURCE's shard and the element was written into
-a keyspace nobody would ever read it from. It returned the moved
-value, so the caller believed it had worked. Measured on an 8-shard
-server: 11 of 12 moves silently lost the element.
+These must be routed, not left to `Route::Single(1)`: the source and
+the destination are different keys and can live on different shards,
+and the catch-all route hashes `args[1]` (the source), which would run
+the destination push on the source's shard.
 
 Same-shard pairs are one atomic Op on the owning shard. Cross-shard
 pairs run the Take→Push orchestrator (mirroring [`Self::Rename`]),

@@ -133,6 +133,8 @@ impl Big {
     }
 
     /// `|self - o|` and whether `o` was the larger.
+    // only the test reference sums by big integer now
+    #[cfg(test)]
     pub(crate) fn abs_diff(&self, o: &Big) -> (Big, bool) {
         if self.cmp(o) == Ordering::Less {
             let mut d = o.clone();

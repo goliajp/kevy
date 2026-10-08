@@ -58,8 +58,7 @@ fn info_memory_reports_process_rss() {
     assert!(rss > 0, "the probe must answer on dev platforms, got {rss}");
 }
 
-/// v4.1-V6 (the smix ask's server twin): the AOF on-disk format is
-/// a readable state. This harness runs no reactor tick, so the
+/// The AOF on-disk format is a readable state. This harness runs no reactor tick, so the
 /// gauge holds its default — `off` — which is also the truthful
 /// answer for a store with no AOF.
 #[test]

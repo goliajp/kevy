@@ -1,24 +1,23 @@
 //! Replication barriers — the deferred all-shard waiters behind
-//! `WAIT numreplicas timeout` (D1) and `REPL.WAIT token… [TIMEOUT ms]`
-//! (D2).
+//! `WAIT numreplicas timeout` and `REPL.WAIT token… [TIMEOUT ms]`.
 //!
 //! Shape: the origin shard registers ONE pending slot (`Agg::MinInt` /
 //! `Agg::ReplBarrier`) with `remaining == nshards`, then arms every
 //! shard. A shard whose condition already holds answers immediately;
 //! otherwise it parks a [`ReplWaiter`] and answers later — from the
-//! ACK-parse path (D1: a replica's `REPLCONF ACK` advanced its slot),
-//! from the replica-apply drain (D2: the apply position moved), or
+//! ACK-parse path (WAIT: a replica's `REPLCONF ACK` advanced its slot),
+//! from the replica-apply drain (REPL.WAIT: the apply position moved), or
 //! from the reactor's timeout tick. Answers ride
 //! [`Inbound::ReplDone`], NOT `Inbound::Response`: they may land
 //! seconds later and must not touch `xshard_inflight` (which would pin
 //! the origin core in the busy-poll rung for the whole wait).
 //!
 //! Wake truth:
-//! - D1 counts a replica as "acked" when a LIVE replication conn's
+//! - WAIT counts a replica as "acked" when a LIVE replication conn's
 //!   slot has `acked_offset ≥` the shard's `master_repl_offset` frozen
 //!   at arm receipt (`SlotTable` is the ack source of truth; liveness
 //!   filters out a recently-dead replica's residual slot).
-//! - D2 compares the shard's own replication-apply position
+//! - REPL.WAIT compares the shard's own replication-apply position
 //!   (`Shard::replica_applied_next`, advanced on the reactor thread as
 //!   frames apply) — NOT the runner's ACK cursor, which counts frames
 //!   *enqueued* into the shard inbox and would let a REPL.WAIT `+OK`
@@ -50,10 +49,10 @@ pub(crate) struct ReplWaiter {
 
 #[derive(Clone, Copy)]
 pub(crate) enum ReplWaiterKind {
-    /// D1 `WAIT`: answer the acked-replica count once it reaches
+    /// `WAIT`: answer the acked-replica count once it reaches
     /// `need` (target = this shard's `master_repl_offset` at arm).
     AckCount { target_offset: u64, need: u32 },
-    /// D2 `REPL.WAIT`: answer 1 once `replica_applied_next ≥
+    /// `REPL.WAIT`: answer 1 once `replica_applied_next ≥
     /// min_offset` (0 on deadline).
     Applied { min_offset: u64 },
 }
@@ -212,7 +211,7 @@ impl<C: Commands> Shard<C> {
         })
     }
 
-    /// Re-check parked D1 waiters. Called after `parse_replica_acks`
+    /// Re-check parked WAIT waiters. Called after `parse_replica_acks`
     /// advanced a slot; cheap no-op (one `is_empty`) otherwise.
     pub(crate) fn check_repl_ack_waiters(&mut self) {
         if self.repl_waiters.is_empty() {
@@ -248,7 +247,7 @@ impl<C: Commands> Shard<C> {
         }
     }
 
-    /// Re-check parked D2 waiters. Called after the replica-apply
+    /// Re-check parked REPL.WAIT waiters. Called after the replica-apply
     /// drain moved `replica_applied_next`.
     pub(crate) fn check_repl_apply_waiters(&mut self) {
         if self.repl_waiters.is_empty() {
@@ -271,7 +270,7 @@ impl<C: Commands> Shard<C> {
     }
 
     /// Deadline sweep — every expired waiter answers its CURRENT state
-    /// (D1: the achieved count; D2: 0 = barrier missed). Runs on the
+    /// (WAIT: the achieved count; REPL.WAIT: 0 = barrier missed). Runs on the
     /// same reactor cadence as `tick_blocked_timeouts`.
     pub(crate) fn tick_repl_waiters(&mut self) {
         if self.repl_waiters.is_empty() {

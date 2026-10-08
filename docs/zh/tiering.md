@@ -117,7 +117,7 @@ cold key ≈ 96 B (entry overhead) + key heap bytes     # value fully reclaimed
 - 冷 hash 的**字段级 TTL 留在 RAM 里**，并且能撑过一轮 demote / promote 往返；在冷期间过期的字段会在 promote 时被清除。
 - `WATCH` 不会被 demote 或 promote 触发——层间移动不是写入。
 
-这些不是叙事性的说法：**透明性测试套件**对一个分层 store 和一个未分层 store 重放同一操作序列，并断言语义命令的回复逐字节相同——按契约无序的回复（`HGETALL`、`KEYS`、`SCAN`、`RANDOMKEY`，它们的元素顺序就是 map 顺序）改为形状比较——（内存报告类命令做形状比较——它们理应不同），demote 时机由确定性强制注入，从不依赖时序。
+这些不是叙事性的说法：**透明性测试套件**对一个分层 store 和一个未分层 store 重放同一操作序列，并断言语义命令的回复逐字节相同——按契约无序的回复（`HGETALL`、`KEYS`、`SCAN`、`RANDOMKEY`，它们的元素顺序就是 map 顺序）改为形状比较——（内存报告类命令做形状比较——它们理应不同），demote 时机由确定性强制注入，从不依赖时序。list、set、sorted set、stream、array 用同样的方法逐条命令检查：每条命令执行前把所有键压到磁盘，每条命令执行两次，所以第一次读（只读不装回）和第二次读（装回）都会比较，写命令记录下来的内容也一起比较。
 
 ### 换回（promotion）策略
 
@@ -126,9 +126,15 @@ cold key ≈ 96 B (entry overhead) + key heap bytes     # value fully reclaimed
 - 零拷贝共享通道（C ABI 上的 `kevy_get_shared`）每次调用读一次冷值、从不 promote——共享通道的读者要一直付这笔读，直到某条正常访问路径把键换回。
 - 对冷键的 `MEMORY USAGE` 报告的是 **stub** 的 RAM 占用（这个键现在真实花掉你多少）；原始值的大小随 stub 一起保存，promote 时重新入账。
 
-## v1 里什么会下沉
+## 什么会下沉
 
-字符串（高于 64 字节门槛的）和 **hash**——一个 hash 作为一条携带全部字段的记录下沉，这正是一行冷表数据只花一次读、而不是每字段一次读的原因。list、set、sorted set 和 stream 在 v1 里**留在热层**——这是一条具名的限制（集合类型的下沉在 post-v4 清单上），不是错误：它们只是不作为 demote 候选，预算算术把它们当作永久的热字节。
+所有类型都会下沉，每个值整个写成一条记录：
+
+- **字符串**：高于 64 字节门槛的
+- **hash**：一条记录携带全部字段，所以一行冷表数据只花一次读，而不是每个字段一次读
+- **list、set、sorted set、stream、array**：内存中的重量（`MEMORY USAGE`）不超过 **256 KiB** 的。stream 的记录带着消费组、待确认条目和消费者；array 的记录里数值仍按数值保存。这类值的编码和写入、之后的读回和解码，都是在 shard 线程上整个值一起做，参考机上每 KiB 约 1.5–2 µs（sorted set 读回更慢），所以这个上限让任何一步都不超过每个 tick 用于下沉的半毫秒。更重的集合留在内存；分段形式（超过 16,384 个元素）总是超过上限
+
+内联保存的小值（放在键自己的槽位里的短 list、短 set）不下沉。读一个冷值时，一次读记录就能回答，值不会被读回内存；第二次读才把它读回，写操作会先把它读回。类型不对的命令按桩里的类型标签直接拒绝，不读记录。
 
 ## `INFO`——`# Tiering` 段
 
@@ -151,6 +157,9 @@ cold key ≈ 96 B (entry overhead) + key heap bytes     # value fully reclaimed
 | `promotions_total` | 启动以来换回的值数 |
 | `peek_preads_total` | 不 promote 的冷读次数（每个冷**行**一次） |
 | `batch_submissions_total` | 批量冷读提交次数（hydration 页） |
+| `cold_read_errors_total` | 冷值无法从溢出文件读回的次数（该命令收到错误回复；不为零说明溢出文件损坏或丢失） |
+| `compact_errors_total` | 值日志压实失败的次数（下一轮重试） |
+| `staged_reads_total` | 在命令执行前读好的冷读次数：服务端在 io_uring 上不占用 shard 线程读，嵌入式在不持有 shard 锁时读 |
 | `vlog_raw_bytes` | 磁盘上各 vlog 文件里的值在压缩前的字节数 |
 | `vlog_payload_bytes` | 磁盘上压缩后的负载字节数 |
 | `vlog_frame_header_bytes` | 磁盘上每条记录的帧头（标记字节 + 原始长度） |
@@ -172,13 +181,14 @@ cold key ≈ 96 B (entry overhead) + key heap bytes     # value fully reclaimed
 
 - **热路径：结构不变。**热值读写路径只多出一个永远不会命中的 match 分支；分层编译进来但关闭时，perfgate 的 12 项指标按既有容差把关；分层打开且工作集全热时，新的 `tiered_hotset_*` 行以同样方式把关。**基线待专用基准机记录**——门禁行已经存在，在那之前显式跳过并提示。
 - **冷点读 = 一次定位读**加一次 CRC 校验和一次解码。`kevy-vlog` 微基准测得 `read_at` 在各记录大小下为 0.64–14 µs（开发机 NVMe）。门禁要压的端到端 SLA——标量 p99 嵌入式 ≤ 100 µs / 服务端 ≤ 300 µs，整行 hash 物化 ≤ 200 µs / ≤ 500 µs——**服务端已实测**：envelope 运行下标量 p99 落在 79–171 µs、整行 hash 145 µs，数据集从 20 GB 涨到 120 GB（6 倍）延迟基本持平。嵌入式那两个仍是目标——envelope 驱动的是服务端。
-- **嵌入式在冷读期间持有 shard 锁。**进程内没有 reactor 可以把读转交出去：一次冷物化在 shard 写锁下做 pread（1-shard 默认 = 整个 store），期间该 shard 的读者会被停住——NVMe 上是 µs 级，云块存储上可能到 ms 级，值越大按比例越久。嵌入式配置默认把可下沉的最大值封在 **256 KiB**（`max_spill_value`；`with_max_spill_value(bytes)`，0 = 不限），把这个窗口约束住——超限的值就留在热层。服务端不设上限（thread-per-core 的 shard 不共享锁）。彻底消掉这个窗口的 drop-lock / pread / relock 方案已有设计，明确排在 post-v4。
+- **嵌入式读单个键的冷记录时不持有 shard 锁。**针对一个键的命令先拿 shard 锁，发现这个键是冷的，记下记录的位置（并钉住文件，防止被整理掉），然后放锁读盘，再重新加锁；如果这期间键被改过，就改由锁内的读取来回答。读盘期间同一 shard 上的其他键照常服务。涉及多个键的命令和批量水合仍在锁内读盘，期间该 shard 的读者会被停住——NVMe 上是 µs 级，云块存储上可能到 ms 级。为此嵌入式配置默认把可下沉的最大值封在 **256 KiB**（`max_spill_value`；`with_max_spill_value(bytes)`，0 = 不限），超限的值就留在热层。服务端对字符串和 hash 不设这个上限（thread-per-core 的 shard 不共享锁）；list、set、sorted set、stream、array 在两边都有自己的 256 KiB 上限，原因见[什么会下沉](#什么会下沉)。
+- **服务端读单个键的冷记录时不占用 shard 线程。**针对一个键的命令发现这个键是冷的，就把读记录的请求交给 ring，shard 在读盘期间照常处理其他连接和其他 shard 转发来的请求；读完后这条命令带着读到的记录执行。键属于连接所在的 shard，还是请求由别的 shard 转发而来，都是这样。一个连接的回复顺序、每个 shard 转发来的请求的执行顺序都不变：排在等待中的命令后面的命令跟着一起等。如果读盘期间键被改过，这条命令照旧在 shard 线程上读。io_uring reactor 把读交给自己的 ring。epoll reactor（在用不了 io_uring 的环境里使用，比如 Docker 默认的 seccomp 配置下）把读交给每个 shard 的几个读盘线程，但只在进程可用的核数多于 shard 数时才这样做：每个核都被忙轮询的 shard 占着时，读盘线程要等调度器给它时间片，而 shard 又在等它，实测比在 shard 线程上直接读还慢。所以默认的 `--threads`（每个核一个 shard）下，epoll 仍在 shard 线程上读；想让这些读离开 shard 线程，就把 shard 数设得比核数少。`staged_reads_total` 统计不在 shard 线程上完成的读。
 - **批量 hydration：每行一次读。**一页 `FIELDS` hydration 或对冷行的 `VIEW.HYDRATE` 会按 log 位置合并读请求、作为一批提交（io_uring：副环上的链式读；poller / 嵌入式：有序定位读循环）。一次读解码一行**全部**被请求的字段——计数器断言 `preads == cold rows`，从不是 `rows × fields`。
 - **index-only 查询零行触达**——FILTER / SORT / COUNT 从常驻 RAM 的索引列作答，所以在一张全冷的表上它们做零次磁盘读（计数器断言）。这正是在分层表上声明 `VALUES` 列的理由：见 [tables.md](tables.md)。
 - **下沉从不无界地停住 reactor**：demote 每次调用限额、tick 上续跑；停顿钳制（下沉引发的 p99 ≤ 1 ms）是一条独立门禁行，同样待基准机实测。
-- **空闲成本收敛到近乎为零**（4.1）。两个机制，缺一不可——"幂等不等于收敛"，这是一位消费者实测分层打开后空闲 CPU 高出 300–500 倍、进而把功能关掉换来的教训：
+- **空闲成本收敛到近乎为零。** 两个机制，缺一不可——一个每次都重做同样工作的幂等 tick，并不会收敛：
   - 每 tick 的索引 / 视图地板馈送由**世代缓存**供给：空闲的 store 什么都不重算；写压之下，每个 segment 统计也都是 O(1) 的运行计数器，而不再走查索引结构。
-  - **demote 采样器指数退避**——当一个超目标却搬不动任何东西的 tick 出现时（包括此前保证每 tick 全量采样走查的 `effective_target = 0` 状态）。任何一次 demote 都重置退避；写路径自身永远立即采样，所以新出现的可下沉值不会等完窗口（上限 ~6 秒）。实测：空闲 30 秒 CPU 为关闭时的 **1.6 倍**（取代此前的 300–500 倍）。
+  - **demote 采样器指数退避**——当一个超目标却搬不动任何东西的 tick 出现时（包括此前保证每 tick 全量采样走查的 `effective_target = 0` 状态）。任何一次 demote 都重置退避；写路径自身永远立即采样，所以新出现的可下沉值不会等完窗口（上限 ~6 秒）。
 
 ## 运维须知
 
@@ -187,15 +197,13 @@ cold key ≈ 96 B (entry overhead) + key heap bytes     # value fully reclaimed
 - 每条记录携带 CRC32C；下沉区里的位腐坏在读取时被拒绝，而不是被端出去。
 - **数据集 > 预算的启动能工作**：重放一边走一边检查水位线、就地下沉，而不是在分层还没运转之前就 OOM。同样的就地 demote 也作用于 reshard 与副本快照装载。2026-08-05 实测——2.3 GB 的 AOF 对 64 MB 预算（36 倍）干净重放，30 万行全在，`used_memory` 稳定在 35 MB，离上限很远。
 
-  **RSS 是另一回事，本页此前把它说过头了。** 它声称启动全程 RSS ≤ 预算 × 1.05 并称其"有门禁"，两句都不成立：那次重放实测 RSS 峰值 **137 MB，是预算的 2.15 倍**——与容量扫描在稳态测到的是同一份分配器开销；而 `tiergate` 的 L11 行**根本还没有测量体**（显示 PENDING）。启动全程成立的是**逻辑**边界，那才是分层记的账；**按 RSS 配机器，别按预算配**。
+  那次重放的 RSS 峰值是 **137 MB，预算的 2.15 倍**。这个数字测于 kevy-alloc 和上文的进程级上限出现之前；而且重放发生在服务端接受写入之前，上限的拒写在启动期间不起作用：启动全程成立的是**逻辑**边界。`tiergate` 的 L11 行在专用机器上以 `TIERGATE_RUN_L11=1` 运行时测量启动期的 RSS。
 - 在大部分数据已冷的 store 上做快照 / `BGREWRITEAOF` / 复制全量同步，会从被 pin 住的 log 流式读出冷值而**不 promote 任何东西**——额外 RAM 峰值是一个值，且 rewrite 不丢任何冷值。**2026-08-05 实测，不是门禁**：60 000 个键其中 54 912 已冷，`BGREWRITEAOF` 后重启，60 000 个全部回来，跨区间抽检的每个键长度都对，AOF 重放干净。`tiergate` 对应的 L10 行仍是 `PENDING`，所以这条靠的是那次实测，不是 CI。
-- **持续保持 `used_memory` ≤ 预算 × 1.05** 是一条独立门禁行（`tiergate` L8），包括 auto 探测在 cgroup 容器内和裸机上都回答正确。它压的是**逻辑**边界——门禁把 RSS 报在旁边，而不是钳住它。2026-08-05 实测：`used_memory` 253 MB 对上限 281 MB，同时报告 RSS 488 MB（预算的 1.93 倍）。把这行读成 RSS 保证，正是本页上面两条曾经犯的错。
+- **持续保持 `used_memory` ≤ 预算 × 1.05** 是一条独立门禁行（`tiergate` L8），包括 auto 探测在 cgroup 容器内和裸机上都回答正确。它压的是**逻辑**边界——门禁把 RSS 报在旁边，而不是钳住它。2026-08-05 实测：`used_memory` 253 MB 对上限 281 MB，同时报告 RSS 488 MB（预算的 1.93 倍）——这是在 kevy-alloc 和上文的进程级上限出现之前测的。
 
-## 门禁状态（诚实账本）
+## 这些数字怎么测的
 
-上文所有机制性主张都由本树中运行的测试和门禁覆盖（透明性套件、分层持久化套件、`bench/memgate.sh`、`bench/tiergate.sh`）。**envelope 数字**由专用基准机上的 `bench/capacity-envelope.sh` 实测：冷读 p99、写入翻涌下的 vlog 空间放大、容量比，本页都有数。
-
-而 `bench/tiergate.sh` **在一份全新检出里仍然把那几行显示为待测**——这是设计而非自相矛盾：门禁消费的是基准机产出的结果文件，没拿到结果文件的树就是什么都没验证过。跑完 envelope、把 `bench/.capacity-envelope-results` 带回来、再 `TIERGATE_RUN_ENVELOPE=1 bash bench/tiergate.sh`，那几行才凭证据翻绿，而不是凭这段话。只跑一半会写进它自己的结果文件，理由相同：**绝不能把缺行的结果文件递给门禁**。
+本页的机制都有本仓库里运行的测试覆盖。envelope 数字（冷读 p99、写入翻涌下值日志的空间放大、容量比）由 `bench/capacity-envelope.sh` 在专用机器上测量。
 
 ## 参见
 

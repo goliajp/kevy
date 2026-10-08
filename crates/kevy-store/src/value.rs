@@ -21,9 +21,9 @@ use kevy_map::{KevyMap, KevySet};
 use kevy_ranktree::RankTree;
 
 /// Backing structure for a Hash value — [`KevyMap`] keyed by [`SmallBytes`]
-/// (22 B inline / heap-else). Field names ≤22B (the vast majority — `name`,
+/// (23 B inline / heap-else). Field names up to 23 B (the vast majority — `name`,
 /// `email`, etc.) live entirely inside the bucket, saving the 24 B Vec
-/// metadata + heap allocation per field on a 22-byte budget.
+/// metadata + heap allocation per field.
 ///
 /// ```
 /// use kevy_store::{HashData, SmallBytes};
@@ -62,14 +62,9 @@ pub type SetData = KevySet<SmallBytes>;
 /// Rust requires of an `Ord` key that `a == b` exactly when `a.cmp(b)` is
 /// `Equal`, and a `Score` that breaks that is a key whose container and
 /// whose callers disagree about which entries are the same one.
-///
-/// It was latent while nothing compared two `Score`s — `ZSetData::insert`
-/// reached the tree only through `Ord`, and its unconditional
-/// remove-then-insert never had to ask. `ZADD z -0 m` is accepted and
-/// `ZADD z2 -0 a; ZADD z2 0 b` really does order `a` first, so the first
-/// caller to write `old == score` would have skipped a live update and left
-/// `by_member` and `by_score` holding different scores for one member.
-/// NaN cannot arrive: the parser refuses it.
+/// ZADD folds `-0` to `0` before it stores a score, but a `Score` built
+/// elsewhere can still hold `-0.0`, so the equality here follows
+/// `total_cmp`. NaN cannot arrive: the parser refuses it.
 ///
 /// ```
 /// use kevy_store::Score;
@@ -189,7 +184,7 @@ impl ScoreBound {
 pub struct ZSetData {
     pub(crate) by_member: KevyMap<SmallBytes, f64>,
     /// The `(score, member)` order-statistic index. Member is a
-    /// [`SmallBytes`] (≤22 B inline in the node's key slot), ordered by
+    /// [`SmallBytes`] (up to 23 B inline in the node's key slot), ordered by
     /// byte-lexicographic `Ord` — the same order the old `Vec<u8>` gave.
     pub(crate) by_score: RankTree<(Score, SmallBytes)>,
 }
@@ -198,14 +193,9 @@ impl ZSetData {
     pub(crate) fn insert(&mut self, member: &[u8], score: f64) -> bool {
         let is_new = match self.by_member.insert(SmallBytes::from_slice(member), score) {
             Some(old) => {
-                // An unchanged score has nothing to reorder. Without this,
-                // the remove below takes (old, member) out of the index and
-                // the insert at the bottom puts (score, member) back — the
-                // same key, so the tree ends exactly where it began, having
-                // paid a descent, a removal, an insertion and two extra
-                // SmallBytes for it. Measured at 30.6% of the operation
-                // on an 8,000-member set — see the ZADD decomposition
-                // under bench/, which prices it against ZSCORE.
+                // an unchanged score has nothing to reorder: removing and
+                // reinserting the same key would cost a descent, a removal,
+                // an insertion and two SmallBytes for no change
                 //
                 // Through `Score`, never `f64`. The two disagree on -0.0,
                 // the tree keys on `Score`, and `==` here would skip a real
@@ -253,7 +243,10 @@ impl ZSetData {
     }
 }
 
-pub use crate::value_cold::{COLD_TAG_HASH, COLD_TAG_STRING, ColdRef};
+pub use crate::value_cold::{
+    COLD_TAG_ARRAY, COLD_TAG_HASH, COLD_TAG_LIST, COLD_TAG_SET, COLD_TAG_STREAM, COLD_TAG_STRING,
+    COLD_TAG_ZSET, ColdRef,
+};
 
 #[cfg(feature = "std")]
 pub use crate::value_enum::BioDropSender;
@@ -350,7 +343,7 @@ pub fn list_item_weight(value_cap: usize) -> u64 {
 
 /// Per-member delta a new zset member charges: hash slot for `by_member` +
 /// rank-tree slot for `by_score` + the member's heap bytes — twice, because
-/// a heap-spilling member (>22 B) is stored in both structures (inline
+/// a heap-spilling member (>23 B) is stored in both structures (inline
 /// members cost 0 here, matching [`Value::weight`]'s ZSet arm).
 ///
 /// ```

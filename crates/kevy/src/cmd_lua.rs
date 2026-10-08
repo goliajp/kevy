@@ -13,19 +13,17 @@
 //! dispatch closure captures `Arc<RuntimeState>` + the owning shard's
 //! id at build time.
 //!
-//! ## Re-entrancy: EVAL inside EVAL → `-ERR`
+//! ## Re-entrancy
 //!
-//! Nested EVAL (a Lua script calls `redis.call('EVAL', ...)` which
-//! routes back through `dispatch_lua`) finds the thread slot already
-//! borrowed and surfaces as
-//! an `-ERR EVAL inside EVAL is not supported…` error. Real Redis
-//! doesn't permit nested EVAL either (the inner call gets a similar
-//! error).
+//! A script's `redis.call('EVAL', ...)` is refused before it gets here,
+//! as Redis refuses it; a call that reaches `dispatch_lua` while this
+//! thread's VM is in use answers the same refusal.
 
 use crate::cmd::wrong_args;
-use crate::state::{Ctx, RuntimeState, ShardCtx};
+use crate::cmd_lua_hooks::{LOG_FLOOR, acl_check, apply_lua_config, log_rank, script_log};
+use crate::state::{Ctx, RuntimeState};
 use kevy_lua_host::LuaHost;
-use kevy_resp::{Argv, ArgvView, encode_error};
+use kevy_resp::{ArgvView, encode_error};
 use kevy_store::Store;
 use std::sync::Arc;
 
@@ -36,151 +34,17 @@ use std::sync::Arc;
 fn make_lua_host(state: Arc<RuntimeState>, my_shard: usize) -> LuaHost<Store> {
     let cfg = state.config();
     let mut host = LuaHost::<Store>::new(move |store, argv, read_only| {
-        lua_redis_call(&state, my_shard, store, argv, read_only)
+        crate::cmd_lua_call::lua_redis_call(&state, my_shard, store, argv, read_only)
     });
     apply_lua_config(&mut host, &cfg);
+    // os.clock is the process's CPU time, as C's clock() in Redis
+    host.set_os_clock(|| kevy_sys::process_cpu_ns().map_or(0.0, |ns| ns as f64 / 1e9));
+    LOG_FLOOR.store(log_rank(cfg.log.level), std::sync::atomic::Ordering::Relaxed);
+    host.set_log(script_log);
+    host.set_repl_hook(kevy_rt::propagation::script_set_repl);
+    host.set_command_check(acl_check);
+    host.set_redis_version(crate::ops::REDIS_COMPAT_VERSION);
     host
-}
-
-/// The `redis.call` dispatch closure body: enforcement checks, then
-/// route the inner argv through `crate::dispatch::dispatch_into`.
-/// EVAL_RO / EVALSHA_RO write rejection: a read-only script calling
-/// a write verb answers -READONLY (Redis semantics).
-fn read_only_violation(argv: &[&[u8]], read_only: bool) -> Option<Vec<u8>> {
-    if !read_only {
-        return None;
-    }
-    let cmd = argv.first()?;
-    let mut buf = [0u8; 32];
-    if crate::cmd::is_write_verb(crate::cmd::upper_verb(cmd, &mut buf)) {
-        return Some(b"-READONLY can't write against a read-only script\r\n".to_vec());
-    }
-    None
-}
-
-/// Cross-shard inner-call enforcement. Under `--threads > 1`, EVAL
-/// routes to KEYS[1]'s shard; the inner `redis.call` hits this same
-/// shard's Store. Calling on a key that lives on a different shard
-/// silently mis-routes — matches Redis Cluster's intended-disallowed
-/// behaviour, enforced loudly with CROSSSLOT instead of corrupting
-/// state (the same rule Redis Cluster applies via slot validation).
-fn cross_shard_violation(
-    state: &Arc<RuntimeState>,
-    my_shard: usize,
-    argv: &[&[u8]],
-) -> Option<Vec<u8>> {
-    let cfg = state.config();
-    let nshards = cfg.server.threads;
-    if nshards > 1
-        && let Some(target_key) = argv.get(1)
-    {
-        let routing = if cfg.cluster.enabled {
-            kevy_persist::Routing::Slots
-        } else {
-            kevy_persist::Routing::KevyHash
-        };
-        let target_shard = kevy_rt::shard_of_key(target_key, nshards, routing);
-        if target_shard != my_shard {
-            return Some(b"-CROSSSLOT Lua redis.call target key is on a different shard than the EVAL. Use {hashtag} to colocate keys, or run kevy --threads 1.\r\n".to_vec());
-        }
-    }
-    None
-}
-
-fn lua_redis_call(
-    state: &Arc<RuntimeState>,
-    my_shard: usize,
-    store: &mut Store,
-    argv: &[&[u8]],
-    read_only: bool,
-) -> Vec<u8> {
-    if let Some(err) = read_only_violation(argv, read_only) {
-        return err;
-    }
-    if let Some(err) = cross_shard_violation(state, my_shard, argv) {
-        return err;
-    }
-    let mut a = Argv::default();
-    for slice in argv {
-        a.push(slice);
-    }
-    let mut out = Vec::new();
-    // Inner calls dispatch with a fresh shard zone (the outer zone's
-    // Lua host is borrowed for the eval duration): the only shard-
-    // private state a redis.call-able verb can touch is the MOVE-
-    // SCOPE-INGEST prefix, and ingest bulks never contain EVAL. The
-    // shard id carries over so shard-identity readers (CLUSTER MYID)
-    // answer as the real shard.
-    let shard = ShardCtx::default();
-    shard.set_shard_id(my_shard);
-    let ctx = Ctx { state, shard: &shard };
-    crate::dispatch::dispatch_into(&ctx, store, &a, &mut out);
-    // The runtime logs/replicates the OUTER EVAL frame (whole-script
-    // propagation); an inner nondeterministic verb (SPOP) must not
-    // leak its effect-frame override into the EVAL's own post-write
-    // housekeeping — that would replace the whole script's frame with
-    // a single SREM. Drop it here, per inner call.
-    kevy_rt::propagation::discard_override();
-    bridge_lua_wake_keys(argv, &out);
-    out
-}
-
-/// Bridge inner-EVAL writes to the runtime's BLOCK
-/// wake hook. `dispatch_into` hits the Store directly and
-/// bypasses `post_write_housekeeping` where wake_key normally
-/// fires. Push the affected key to a thread-local buffer so
-/// the runtime drains + wakes after the outer EVAL returns
-/// (see kevy_rt::lua_wake_bridge). Cheap: one match + push.
-fn bridge_lua_wake_keys(argv: &[&[u8]], out: &[u8]) {
-    if !out.is_empty()
-        && out[0] != b'-'
-        && let Some(verb) = argv.first()
-    {
-        let mut buf = [0u8; 32];
-        let upper = crate::cmd::upper_verb(verb, &mut buf);
-        // Single source: the wake set lives in cmd_block (grounded
-        // against the OP_TABLE); this used to be a hand-copied list.
-        if crate::cmd_block::wake_idx_for_verb(upper).is_some()
-            && let Some(key) = argv.get(1)
-        {
-            kevy_rt::push_lua_wake_key(key);
-        }
-    }
-}
-
-/// Read `[lua] time_limit_ms` + `[lua] allow_dialects`
-/// from the live config at first-EVAL time. Operators who
-/// hot-reload `[lua]` settings after the first EVAL need to also
-/// SCRIPT FLUSH (drops the per-dialect Vm pool) or restart the
-/// server.
-fn apply_lua_config(host: &mut LuaHost<Store>, cfg: &kevy_config::Config) {
-    // Translate ms → instruction budget. Rough conservative
-    // calibration: 40 000 instr/ms on M-series hardware (the same
-    // ratio implied by the original 200 M / 5000 ms default).
-    if cfg.lua.time_limit_ms > 0 {
-        let budget = (cfg.lua.time_limit_ms as i64).saturating_mul(40_000);
-        host.set_instr_budget(budget);
-    } else {
-        host.set_instr_budget(0); // unlimited
-    }
-    if !cfg.lua.allow_dialects.is_empty() {
-        let versions: Vec<kevy_lua::LuaVersion> = cfg
-            .lua
-            .allow_dialects
-            .iter()
-            .filter_map(|s| match s.as_str() {
-                "5.1" | "51" => Some(kevy_lua::LuaVersion::Lua51),
-                "5.2" | "52" => Some(kevy_lua::LuaVersion::Lua52),
-                "5.3" | "53" => Some(kevy_lua::LuaVersion::Lua53),
-                "5.4" | "54" => Some(kevy_lua::LuaVersion::Lua54),
-                "5.5" | "55" => Some(kevy_lua::LuaVersion::Lua55),
-                _ => None,
-            })
-            .collect();
-        if !versions.is_empty() {
-            host.set_allowed_dialects(&versions);
-        }
-    }
 }
 
 /// Run `f` with the per-shard `LuaHost` (parked in the kevy-lua-host
@@ -189,39 +53,66 @@ fn apply_lua_config(host: &mut LuaHost<Store>, cfg: &kevy_config::Config) {
 fn with_host<R>(ctx: &Ctx<'_>, f: impl FnOnce(&mut LuaHost<Store>) -> R) -> Option<R> {
     kevy_lua_host::with_thread_host(
         || make_lua_host(Arc::clone(ctx.state), ctx.shard.shard_id()),
-        f,
+        |h| {
+            sync_with_catalog(ctx, h);
+            f(h)
+        },
     )
 }
 
+thread_local! {
+    /// The catalog's `(flushes, evictions)` this thread's host last saw.
+    static SEEN: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// After a `SCRIPT FLUSH` anywhere, drop this shard's VMs; after an
+/// eviction, the functions it compiled for scripts no longer cached.
+fn sync_with_catalog(ctx: &Ctx<'_>, h: &mut LuaHost<Store>) {
+    let scripts = &ctx.state.catalogs.scripts;
+    let now = scripts.epoch();
+    let seen = SEEN.get();
+    if now == seen {
+        return;
+    }
+    if now.0 != seen.0 {
+        h.script_flush(kevy_lua::FlushMode::Sync);
+    } else {
+        h.retain(|sha| scripts.contains(sha));
+    }
+    SEEN.set(now);
+}
+
 fn emit_reentry_err(out: &mut Vec<u8>) {
-    encode_error(out, "ERR EVAL inside EVAL is not supported in v1.27");
+    encode_error(out, "ERR This Redis command is not allowed from script");
 }
 
 /// Dispatch entry for Lua-scripting commands. Returns `true` when
 /// the command was recognised (handler ran, reply appended to
-/// `out`).
+/// `out`). `resp3` is set when the client speaks RESP3, which the
+/// script's result is written in.
 pub(crate) fn dispatch_lua<A: ArgvView + ?Sized>(
     ctx: &Ctx<'_>,
     cmd: &[u8],
     store: &mut Store,
     args: &A,
     out: &mut Vec<u8>,
+    resp3: bool,
 ) -> bool {
     match cmd {
         b"EVAL" => {
-            cmd_eval(ctx, store, args, out, /* read_only */ false);
+            cmd_eval(ctx, store, args, out, Mode { read_only: false, resp3 });
             true
         }
         b"EVAL_RO" => {
-            cmd_eval(ctx, store, args, out, /* read_only */ true);
+            cmd_eval(ctx, store, args, out, Mode { read_only: true, resp3 });
             true
         }
         b"EVALSHA" => {
-            cmd_evalsha(ctx, store, args, out, /* read_only */ false);
+            cmd_evalsha(ctx, store, args, out, Mode { read_only: false, resp3 });
             true
         }
         b"EVALSHA_RO" => {
-            cmd_evalsha(ctx, store, args, out, /* read_only */ true);
+            cmd_evalsha(ctx, store, args, out, Mode { read_only: true, resp3 });
             true
         }
         b"SCRIPT" => {
@@ -232,17 +123,24 @@ pub(crate) fn dispatch_lua<A: ArgvView + ?Sized>(
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // EVAL / EVAL_RO
-// ─────────────────────────────────────────────────────────────────────
+
+/// How a script runs: read-only (`_RO`), and in which protocol its result
+/// is written.
+#[derive(Clone, Copy)]
+struct Mode {
+    read_only: bool,
+    resp3: bool,
+}
 
 fn cmd_eval<A: ArgvView + ?Sized>(
     ctx: &Ctx<'_>,
     store: &mut Store,
     args: &A,
     out: &mut Vec<u8>,
-    read_only: bool,
+    mode: Mode,
 ) {
+    let read_only = mode.read_only;
     if args.len() < 3 {
         wrong_args(out, if read_only { "eval_ro" } else { "eval" });
         return;
@@ -251,17 +149,14 @@ fn cmd_eval<A: ArgvView + ?Sized>(
     let Some((keys, argv)) = parse_eval_keys_argv(ctx, args, out) else {
         return;
     };
-    // Also push the script into the shared SCRIPT cache so a
-    // subsequent EVALSHA from any shard finds it (matches Redis's
-    // auto-cache-on-EVAL semantics).
     let sha = kevy_lua::sha1::sha1(script);
-    scripts(ctx).insert(sha, script.to_vec());
     let reply = with_host(ctx, |h| {
-        if read_only {
-            h.eval_ro(store, script, &keys, &argv)
-        } else {
-            h.eval(store, script, &keys, &argv)
+        // Redis caches a script once it compiles, before it runs
+        if let Err(reply) = h.compile(sha, script) {
+            return reply;
         }
+        ctx.state.catalogs.scripts.note_eval(sha, script);
+        run(ctx, h, store, &Call { sha, script, keys: &keys, argv: &argv, mode })
     });
     match reply {
         Some(bytes) => out.extend_from_slice(&bytes),
@@ -269,75 +164,169 @@ fn cmd_eval<A: ArgvView + ?Sized>(
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────
+/// One script run: which script, its keys and arguments, and whether the
+/// command was the `_RO` form.
+struct Call<'a> {
+    sha: [u8; 20],
+    script: &'a [u8],
+    keys: &'a [&'a [u8]],
+    argv: &'a [&'a [u8]],
+    mode: Mode,
+}
+
+fn run(ctx: &Ctx<'_>, h: &mut LuaHost<Store>, store: &mut Store, c: &Call<'_>) -> Vec<u8> {
+    let flags = match kevy_lua::script_flags(c.script) {
+        Ok(f) => f,
+        Err(reply) => return reply,
+    };
+    let mut gates = match before_run(ctx, store, flags, c.mode.read_only) {
+        Ok(g) => g,
+        Err(reply) => return reply,
+    };
+    let bits = ctx.shard.gate_bits(ctx.state);
+    use crate::state::{IDX_NONEMPTY, TABLE_NONEMPTY, VIEW_NONEMPTY};
+    gates.upkeep = bits & (IDX_NONEMPTY | TABLE_NONEMPTY | VIEW_NONEMPTY) != 0;
+    let upkeep = gates.upkeep;
+    let read_only = c.mode.read_only || flags.is_some_and(|f| f.no_writes());
+    h.set_resp3_replies(c.mode.resp3);
+    // the script is recorded by what its writes did, not by its text
+    kevy_rt::propagation::script_begin();
+    let reply = crate::cmd_lua_call::with_gates(gates, || {
+        if read_only {
+            h.eval_known_ro(store, c.sha, c.script, c.keys, c.argv)
+        } else {
+            h.eval_known(store, c.sha, c.script, c.keys, c.argv)
+        }
+    });
+    kevy_rt::propagation::script_end();
+    if upkeep {
+        written_upkeep(ctx, store, bits);
+    }
+    reply
+}
+
+/// What a write does to the indexes, tables and views kept beside the
+/// data, done for every key the script wrote.
+fn written_upkeep(ctx: &Ctx<'_>, store: &mut Store, bits: u32) {
+    use crate::state::{IDX_NONEMPTY, TABLE_NONEMPTY, VIEW_NONEMPTY};
+    let keys = crate::cmd_lua_call::take_written();
+    for key in &keys {
+        if bits & IDX_NONEMPTY != 0 {
+            crate::index_runtime::on_write(ctx, store, key);
+        }
+        if bits & TABLE_NONEMPTY != 0 {
+            crate::table_runtime::on_write(ctx, store, key);
+        }
+    }
+    if bits & VIEW_NONEMPTY != 0 && !keys.is_empty() {
+        crate::view_runtime::on_write(ctx);
+    }
+}
+
+/// The replies a write and a read would get from the role gates now:
+/// each `None` when its gate is down, which is one atomic load.
+fn role_gates(ctx: &Ctx<'_>) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    let bits = ctx.shard.gate_bits(ctx.state);
+    let write = if bits & crate::state::WRITE_GATED == 0 {
+        None
+    } else {
+        let lag = ctx.state.config().replication.min_replicas_max_lag_ms;
+        ctx.state.write_refusal(|| ctx.shard.healthy_replica_count(lag))
+    };
+    let read = if bits & crate::state::READ_GATED == 0 {
+        None
+    } else {
+        ctx.state.replication.read_denied_reply()
+    };
+    (write, read)
+}
+
+/// The role gates as this shard sees them now and, for a script whose
+/// shebang declares its flags, Redis's checks before it runs, in Redis's
+/// order. A script without a shebang meets the gates command by command.
+fn before_run(
+    ctx: &Ctx<'_>,
+    store: &mut Store,
+    flags: Option<kevy_lua::ScriptFlags>,
+    read_only: bool,
+) -> Result<crate::cmd_lua_call::ScriptGates, Vec<u8>> {
+    // a script the primary sent is applied as it ran there
+    if kevy_rt::ReplicatedApplyGuard::active() {
+        return Ok(crate::cmd_lua_call::ScriptGates::default());
+    }
+    let (write, read) = role_gates(ctx);
+    let Some(f) = flags else {
+        return Ok(crate::cmd_lua_call::ScriptGates { write, read, ..Default::default() });
+    };
+    if f.no_cluster() && ctx.state.config().cluster.enabled {
+        return Err(b"-ERR Can not run script on cluster, 'no-cluster' flag is set.\r\n".to_vec());
+    }
+    if let (false, Some(r)) = (f.allow_stale(), &read) {
+        return Err(r.clone());
+    }
+    if !f.no_writes() {
+        if let Some(w) = write.as_ref().filter(|w| w.starts_with(b"-READONLY")) {
+            return Err(w.clone());
+        }
+        if read_only {
+            return Err(
+                b"-ERR Can not execute a script with write flag using *_ro command.\r\n".to_vec()
+            );
+        }
+        if let Some(w) = &write {
+            return Err(w.clone());
+        }
+        if !f.allow_oom() && store.precheck_needed() && store.precheck_for_write().is_err() {
+            let text = if store.memory_refused() {
+                crate::mem_guard::OVER_BUDGET_ERR
+            } else {
+                crate::cmd::OOM_ERR
+            };
+            return Err(format!("-{text}\r\n").into_bytes());
+        }
+    }
+    Ok(crate::cmd_lua_call::ScriptGates {
+        write,
+        read,
+        allow_oom: f.allow_oom(),
+        ..Default::default()
+    })
+}
+
 // EVALSHA / EVALSHA_RO
-// ─────────────────────────────────────────────────────────────────────
-
-/// The script cache, which every shard shares.
-///
-/// A poisoned lock is taken rather than refused. Poisoning only records
-/// that some thread panicked while holding this mutex; what it guards is
-/// a map of sha to source, whose `insert` / `get` / `clear` cannot leave
-/// it half-written. Refusing here would turn an unrelated panic into a
-/// dead EVALSHA for the life of the process.
-fn scripts<'a>(
-    ctx: &'a Ctx<'_>,
-) -> std::sync::MutexGuard<'a, std::collections::HashMap<[u8; 20], Vec<u8>>> {
-    ctx.state.catalogs.scripts.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// The source behind a sha, from the cache any shard's `SCRIPT LOAD` or
-/// `EVAL` filled.
-///
-/// Deliberately not `LuaHost::evalsha`: that one reads a per-Bridge cache
-/// which only ever saw the local shard's history, so a script loaded on
-/// one shard would be NOSCRIPT on the next.
-fn script_source(ctx: &Ctx<'_>, sha: &[u8; 20]) -> Option<Vec<u8>> {
-    scripts(ctx).get(sha).cloned()
-}
 
 fn cmd_evalsha<A: ArgvView + ?Sized>(
     ctx: &Ctx<'_>,
     store: &mut Store,
     args: &A,
     out: &mut Vec<u8>,
-    read_only: bool,
+    mode: Mode,
 ) {
+    let read_only = mode.read_only;
     if args.len() < 3 {
         wrong_args(out, if read_only { "evalsha_ro" } else { "evalsha" });
         return;
     }
     let sha_hex: &[u8] = args.get(1).unwrap_or(b"");
-    let sha = match kevy_lua::sha1::parse_hex(sha_hex) {
-        Some(s) => s,
-        None => {
-            encode_error(out, "NOSCRIPT No matching script. Please use EVAL.");
-            return;
-        }
+    let Some(sha) = kevy_lua::sha1::parse_hex(sha_hex) else {
+        encode_error(out, "NOSCRIPT No matching script. Please use EVAL.");
+        return;
     };
     let Some((keys, argv)) = parse_eval_keys_argv(ctx, args, out) else {
         return;
     };
-    let Some(source) = script_source(ctx, &sha) else {
+    let Some(source) = ctx.state.catalogs.scripts.get(&sha) else {
         encode_error(out, "NOSCRIPT No matching script. Please use EVAL.");
         return;
     };
-    let reply = with_host(ctx, |h| {
-        if read_only {
-            h.eval_ro(store, &source, &keys, &argv)
-        } else {
-            h.eval(store, &source, &keys, &argv)
-        }
-    });
-    match reply {
+    let call = Call { sha, script: &source, keys: &keys, argv: &argv, mode };
+    match with_host(ctx, |h| run(ctx, h, store, &call)) {
         Some(bytes) => out.extend_from_slice(&bytes),
         None => emit_reentry_err(out),
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // SCRIPT subcommands
-// ─────────────────────────────────────────────────────────────────────
 
 fn cmd_script<A: ArgvView + ?Sized>(ctx: &Ctx<'_>, args: &A, out: &mut Vec<u8>) {
     if args.len() < 2 {
@@ -346,10 +335,6 @@ fn cmd_script<A: ArgvView + ?Sized>(ctx: &Ctx<'_>, args: &A, out: &mut Vec<u8>) 
     }
     let sub_upper: Vec<u8> =
         args.get(1).unwrap_or(b"").iter().map(|b| b.to_ascii_uppercase()).collect();
-    // SCRIPT LOAD / EXISTS / FLUSH operate on the shared
-    // cache; no per-shard LuaHost touched, so no re-entrancy guard
-    // needed and no shard-local state to worry about under
-    // multi-shard configs.
     match sub_upper.as_slice() {
         b"LOAD" => script_load(ctx, args, out),
         b"EXISTS" => script_exists(ctx, args, out),
@@ -365,7 +350,12 @@ fn script_load<A: ArgvView + ?Sized>(ctx: &Ctx<'_>, args: &A, out: &mut Vec<u8>)
     }
     let source = args.get(2).unwrap_or(b"");
     let sha = kevy_lua::sha1::sha1(source);
-    scripts(ctx).insert(sha, source.to_vec());
+    // compiled here so a syntax error answers now, as in Redis
+    match with_host(ctx, |h| h.compile(sha, source)) {
+        None => return emit_reentry_err(out),
+        Some(Err(reply)) => return out.extend_from_slice(&reply),
+        Some(Ok(())) => ctx.state.catalogs.scripts.note_load(sha, source),
+    }
     let hex = kevy_lua::sha1::hex(&sha);
     out.push(b'$');
     out.extend_from_slice(b"40\r\n");
@@ -378,22 +368,17 @@ fn script_exists<A: ArgvView + ?Sized>(ctx: &Ctx<'_>, args: &A, out: &mut Vec<u8
         wrong_args(out, "script|exists");
         return;
     }
-    let cache =
-        ctx.state.catalogs.scripts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let count = args.len() - 2;
     out.extend_from_slice(format!("*{count}\r\n").as_bytes());
     for i in 2..args.len() {
         let hit = kevy_lua::sha1::parse_hex(args.get(i).unwrap_or(b""))
-            .is_some_and(|sha| cache.contains_key(&sha));
+            .is_some_and(|sha| ctx.state.catalogs.scripts.contains(&sha));
         out.extend_from_slice(if hit { b":1\r\n" } else { b":0\r\n" });
     }
 }
 
 fn script_flush<A: ArgvView + ?Sized>(ctx: &Ctx<'_>, args: &A, out: &mut Vec<u8>) {
-    // Accept both `SCRIPT FLUSH` and `SCRIPT FLUSH SYNC|ASYNC`. The
-    // mode tag is parsed/validated but currently both run
-    // synchronously (an in-memory cache clear is instant, so there is
-    // nothing to defer).
+    // `SYNC` and `ASYNC` both clear at once: there is nothing to defer
     if args.len() == 3 {
         let mode = args.get(2).unwrap_or(b"");
         if !mode.eq_ignore_ascii_case(b"SYNC") && !mode.eq_ignore_ascii_case(b"ASYNC") {
@@ -404,27 +389,30 @@ fn script_flush<A: ArgvView + ?Sized>(ctx: &Ctx<'_>, args: &A, out: &mut Vec<u8>
         wrong_args(out, "script|flush");
         return;
     }
-    ctx.state.catalogs.scripts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    // every shard drops its VMs before its next script (see `with_host`)
+    ctx.state.catalogs.scripts.flush();
     out.extend_from_slice(b"+OK\r\n");
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // helpers
-// ─────────────────────────────────────────────────────────────────────
 
-/// Shared EVAL / EVALSHA prelude: parse `numkeys`, collect the
-/// `KEYS` / `ARGV` slices, and run the cluster cross-slot check.
 /// KEYS / ARGV borrowed slices for one EVAL invocation.
 type KeysArgv<'a> = (Vec<&'a [u8]>, Vec<&'a [u8]>);
 
+/// Shared EVAL / EVALSHA prelude: parse `numkeys`, collect the
+/// `KEYS` / `ARGV` slices, and run the cluster cross-slot check.
 /// `None` = an error reply was already appended to `out`.
 fn parse_eval_keys_argv<'a, A: ArgvView + ?Sized>(
     ctx: &Ctx<'_>,
     args: &'a A,
     out: &mut Vec<u8>,
 ) -> Option<KeysArgv<'a>> {
-    let numkeys: usize = match parse_uint(args.get(2).unwrap_or(b"")) {
-        Some(n) => n,
+    let numkeys = match kevy_verbs::args::arg_i64(args.get(2).unwrap_or(b"")) {
+        Some(n) if n < 0 => {
+            encode_error(out, "ERR Number of keys can't be negative");
+            return None;
+        }
+        Some(n) => n as usize,
         None => {
             encode_error(out, "ERR value is not an integer or out of range");
             return None;
@@ -443,12 +431,6 @@ fn parse_eval_keys_argv<'a, A: ArgvView + ?Sized>(
         return None;
     }
     Some((keys, argv))
-}
-
-fn parse_uint(bytes: &[u8]) -> Option<usize> {
-    let s = std::str::from_utf8(bytes).ok()?;
-    let n: i64 = s.parse().ok()?;
-    if n < 0 { None } else { Some(n as usize) }
 }
 
 /// Cluster-mode cross-slot check.

@@ -1,5 +1,4 @@
-//! The `INFO` section builders (split from `mod.rs` for the 500-LOC
-//! house rule; behaviour unchanged). Each renders one `# Section`
+//! The `INFO` section builders. Each renders one `# Section`
 //! block in the canonical valkey order `build_info_body` walks.
 
 use std::time::SystemTime;
@@ -12,7 +11,8 @@ use crate::state::Ctx;
 pub(super) fn info_server(cfg: &Config, b: &mut String) {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     b.push_str("# Server\r\n");
-    b.push_str("redis_version:7.4.0\r\n"); // valkey-compat byte-for-byte sniffing
+    // valkey-compat byte-for-byte sniffing
+    b.push_str(&format!("redis_version:{}\r\n", REDIS_COMPAT_VERSION));
     b.push_str(&format!("kevy_version:{}\r\n", env!("CARGO_PKG_VERSION")));
     b.push_str("redis_mode:standalone\r\n");
     b.push_str(&format!("process_id:{}\r\n", std::process::id()));
@@ -26,16 +26,22 @@ pub(super) fn info_clients(cfg: &Config, totals: &crate::state::Totals, b: &mut 
     // Live client conns summed over every shard's per-tick gauge
     // (stale by at most one tick interval).
     b.push_str(&format!("connected_clients:{}\r\n", totals.clients_connected));
-    // Redis reports this in `# Clients` and kevy did not, which also left
-    // a blocking test with no condition to wait on: six of them slept a
-    // fixed 50 ms hoping the client had parked, and under a loaded
-    // machine that is a race rather than a wait.
+    // as in Redis; tests wait on it to know a client has parked
     b.push_str(&format!("blocked_clients:{}\r\n", totals.blocked_clients));
     b.push_str(&format!("maxclients:{}\r\n", cfg.server.max_clients));
     b.push_str("\r\n");
 }
 
-pub(super) fn info_memory(cfg: &Config, totals: &crate::state::Totals, b: &mut String) {
+/// The Redis version kevy reports to clients that sniff for one: `INFO`'s
+/// `redis_version` and a script's `redis.REDIS_VERSION`.
+pub(crate) const REDIS_COMPAT_VERSION: &str = "7.4.0";
+
+pub(super) fn info_memory(
+    cfg: &Config,
+    totals: &crate::state::Totals,
+    cached_scripts: usize,
+    b: &mut String,
+) {
     let used = totals.used_memory;
     let peak = totals.used_memory_peak;
     b.push_str("# Memory\r\n");
@@ -50,6 +56,7 @@ pub(super) fn info_memory(cfg: &Config, totals: &crate::state::Totals, b: &mut S
     ));
     b.push_str(&format!("maxmemory_policy:{}\r\n", eviction_str(cfg.memory.maxmemory_policy)));
     b.push_str(&format!("evicted_keys:{}\r\n", totals.evicted_keys));
+    b.push_str(&format!("number_of_cached_scripts:{cached_scripts}\r\n"));
     // The process, not the store size containers
     // from RSS — indexes, buffers and allocator overhead live outside
     // `used_memory`. 0 on platforms without a probe.
@@ -82,7 +89,10 @@ pub(super) fn info_tiering(
     b.push_str(&format!("demotions_total:{}\r\n", t.demotions_total));
     b.push_str(&format!("promotions_total:{}\r\n", t.promotions_total));
     b.push_str(&format!("peek_preads_total:{}\r\n", t.peek_preads_total));
+    b.push_str(&format!("staged_reads_total:{}\r\n", t.staged_reads_total));
     b.push_str(&format!("batch_submissions_total:{}\r\n", t.batch_submissions_total));
+    b.push_str(&format!("cold_read_errors_total:{}\r\n", t.cold_read_errors_total));
+    b.push_str(&format!("compact_errors_total:{}\r\n", t.compact_errors_total));
     b.push_str(&format!("vlog_raw_bytes:{}\r\n", t.vlog_raw_bytes));
     b.push_str(&format!("vlog_payload_bytes:{}\r\n", t.vlog_payload_bytes));
     b.push_str(&format!("vlog_frame_header_bytes:{}\r\n", t.vlog_frame_header_bytes));
@@ -109,10 +119,6 @@ pub(super) fn info_tiering(
 /// `alloc_mapped` rather than as a difference, because the two agreeing
 /// is the check — a reader compares them instead of trusting a residual
 /// somebody else computed.
-///
-/// This is the instrument the resident-ratio work needed and did not
-/// have: the one workload where this allocator loses to glibc could be
-/// measured, but not attributed to a term.
 pub(super) fn info_allocator(totals: &crate::state::Totals, b: &mut String) {
     // Nothing reported: write nothing. An all-zero `# Allocator` under
     // the system allocator would name an allocator that is not running,
@@ -158,9 +164,8 @@ pub(super) fn info_persistence(ctx: &Ctx<'_>, cfg: &Config, b: &mut String) {
     // a BGSAVE/BGREWRITEAOF starting or finishing.
     b.push_str(&format!("aof_rewrite_in_progress:{}\r\n", i32::from(in_flight)));
     b.push_str(&format!("aof_rewrites_total:{rewrites}\r\n"));
-    // The on-disk format this shard's AOF speaks (the smix
-    // ask's server twin): v1 = a pre-4.0 file still being appended, so
-    // a 3.x binary swap-back still works; v2 closes that window.
+    // the on-disk format this shard's AOF speaks: v1 is a pre-4.0 file
+    // still being appended, which a 3.x binary can still read; v2 is not
     b.push_str(&format!(
         "aof_format:{}\r\n",
         match ctx.shard.aof_format() {
@@ -170,6 +175,8 @@ pub(super) fn info_persistence(ctx: &Ctx<'_>, cfg: &Config, b: &mut String) {
         }
     ));
     b.push_str("aof_last_rewrite_time_sec:-1\r\n");
+    let status = if ctx.state.aof_faults.any() { "err" } else { "ok" };
+    b.push_str(&format!("aof_last_write_status:{status}\r\n"));
     info_replay_verdict(ctx, b);
     b.push_str("\r\n");
 }
@@ -197,6 +204,7 @@ pub(super) fn info_stats(ctx: &Ctx<'_>, totals: &crate::state::Totals, b: &mut S
     // `# Memory`. Emitted in both so tools reading the Redis location
     // see it (additive — the Memory line stays where it was).
     b.push_str(&format!("evicted_keys:{}\r\n", totals.evicted_keys));
+    b.push_str(&format!("evicted_scripts:{}\r\n", ctx.state.catalogs.scripts.evicted()));
     // Redis's name for it. The count is of DECISIONS to close, which is
     // what makes "the server never noticed the cap" tellable from "it
     // noticed and the close had not reached the client yet".
@@ -205,8 +213,7 @@ pub(super) fn info_stats(ctx: &Ctx<'_>, totals: &crate::state::Totals, b: &mut S
         totals.query_buffer_disconnections
     ));
     // kevy extension: the reactor's single-iteration stall upper
-    // bound, as the tick's worst observed lateness (µs). The tailgate
-    // reads this for its "reactor single-loop <= 100ms" line.
+    // bound, as the tick's worst observed lateness (µs)
     b.push_str(&format!("reactor_tick_gap_max_us:{}\r\n", totals.tick_gap_max_us));
     // The gauge above is a high-water mark; this counter is the other
     // half of the pair. One late tick and a chronically starved cadence

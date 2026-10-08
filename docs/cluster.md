@@ -6,7 +6,7 @@ kevy's cluster surface has two independent layers — **single-node multi-shard 
 
 **Single-node cluster mode.** One kevy process partitions its keyspace across N shards and exposes each shard as a virtual cluster node on a deterministic per-shard port. `CLUSTER SLOTS / SHARDS / NODES` report the real CRC16 partition; key-aware clients (`redis-cli -c`, `redis-benchmark --cluster`, stock cluster-aware libraries, and the bundled [`ClusterClient`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-client/examples/cluster.rs)) hash each key and connect straight to the owning shard. The win is mechanical — removing the server-side cross-shard hop translates directly into higher throughput and lower tail latency.
 
-**Multi-node cluster.** A kevy server can act as a **primary** streaming a write log to one or more **replicas** (either kevy servers or in-process [`kevy-embedded`](https://github.com/goliajp/kevy/tree/develop/crates/kevy-embedded) stores). A primary can also delegate **scoped writes** by prefix: `[cluster] scopes` declares which node owns writes for `app:billing:*`, which owns `app:auth:*`, etc.; writes that land on the wrong node receive `-MISDIRECTED writer is <host:port>` so the client follows. [`kevy-elect`](https://github.com/goliajp/kevy/tree/develop/crates/kevy-elect) provides the quorum control plane: it flags a dead node DOWN, elects a replacement primary for the replication topology (v3.15), and promotes a scope's declared fallback. Operator-issued `MOVE-SCOPE` migrates a prefix under a quiesce window.
+**Multi-node cluster.** A kevy server can act as a **primary** streaming a write log to one or more **replicas** (either kevy servers or in-process [`kevy-embedded`](https://github.com/goliajp/kevy/tree/develop/crates/kevy-embedded) stores). A primary can also delegate **scoped writes** by prefix: `[cluster] scopes` declares which node owns writes for `app:billing:*`, which owns `app:auth:*`, etc.; writes that land on the wrong node receive `-MISDIRECTED writer is <host:port>` so the client follows. [`kevy-elect`](https://github.com/goliajp/kevy/tree/develop/crates/kevy-elect) provides the quorum control plane: it flags a dead node DOWN, elects a replacement primary for the replication topology, and promotes a scope's declared fallback. Operator-issued `MOVE-SCOPE` migrates a prefix under a quiesce window.
 
 ## When you need this
 
@@ -104,7 +104,7 @@ On a 16-core Linux box with GET at concurrency 64, removing the cross-shard hop 
 
 ### Cross-slot multi-key commands
 
-Unlike Redis Cluster, kevy does **not** return `-CROSSSLOT` when a multi-key command (`MGET`, `MSET`, `SUNION`, transactions, blocking fan-outs) spans shards on a single-node cluster: the server fulfils the request across shards. kevy is a superset of Redis Cluster on a single machine — every Redis Cluster client works, plus the surface you would have hit `-CROSSSLOT` on still works. A shared `{hashtag}` is still the right tool when you need data co-located for atomicity, but it is no longer required for correctness.
+On a per-shard cluster port, a multi-key command whose keys span slots (`MGET`, `MSET`, `DEL`, `EXISTS`, `SUNION`, `ZUNIONSTORE`, a `GEO*STORE`) answers `-CROSSSLOT`, as Redis Cluster does, so a cluster-aware client sees the behaviour it was written for. On the main port, kevy fulfils the same command across shards: a client that does not route by slot can still send it, and `{hashtag}` co-location is then needed only for atomicity.
 
 ### `CLUSTER` commands supported on a cluster port
 
@@ -118,7 +118,8 @@ Unlike Redis Cluster, kevy does **not** return `-CROSSSLOT` when a multi-key com
 | `CLUSTER COUNTKEYSINSLOT <slot>` | Live count by walking the owning shard's index. |
 | `CLUSTER COUNT-FAILURE-REPORTS <id>` | Always 0 — there is no failure detector on this layer. |
 | `CLUSTER INFO` | Reports `cluster_enabled:1`, `cluster_state:ok`, slot coverage. |
-| `CLUSTER RESET`, `CLUSTER FORGET`, `CLUSTER MEET`, `CLUSTER FAILOVER`, `MIGRATE`, `ASK` | Not implemented — see *Out of scope*. |
+| `CLUSTER RESET`, `CLUSTER FORGET`, `CLUSTER MEET`, `CLUSTER FAILOVER` | Accepted and answered `+OK`, with no effect. |
+| `MIGRATE`, `ASK` | Not implemented — see *Out of scope*. |
 
 ### Falling back to raw routed helpers
 
@@ -201,7 +202,7 @@ Scoped multi-writer splits writes by key prefix across nodes. Every node knows t
 # Same config block on every member.
 [cluster]
 node_id = "embed-billing-1"
-peers   = "embed-billing-1@10.0.0.1:6004,server-eu-1@10.0.0.2:6004,reader-1@10.0.0.3:6004"
+peers   = "embed-billing-1@10.0.0.1:16100:6004,server-eu-1@10.0.0.2:16100:6004,reader-1@10.0.0.3:16100:6004"
 
 # prefix=writer[|fallback], comma-separated.
 # The first `=` splits prefix from owner spec, so `app:billing:` (with `:`) is fine.
@@ -210,7 +211,7 @@ scopes  = "app:billing:=embed-billing-1|server-eu-1, app:auth:=embed-auth-1"
 elect_port_base = 16100    # kevy-elect listens here
 ```
 
-`peers` is a flat string of `<node_id>@<host>:<port>` entries — no nested structure, easy to template. `scopes` is parsed `prefix=writer[|fallback]`, comma-separated. A node with no scope ownership simply forwards writes; a node that does own a scope accepts writes for it and rejects others.
+`peers` is a flat string of `<node_id>@<host>:<elect_port>:<client_port>` entries — no nested structure, easy to template. `scopes` is parsed `prefix=writer[|fallback]`, comma-separated. A node with no scope ownership simply forwards writes; a node that does own a scope accepts writes for it and rejects others.
 
 Reads are independent of scope ownership — any node holding the data (typically a read-replica) can serve them. The scope mechanism is for write attribution only.
 
@@ -237,7 +238,7 @@ The embed exposes a replication listener on the address passed to `with_embed_wr
 
 It drives two failover surfaces:
 
-**Replication primary election (v3.15).** When the current primary is DOWN, an eligible replica — the one holding the highest applied replication offset among alive peers, lowest `node_id` breaking ties — starts a candidacy and needs quorum (`N/2 + 1`) ACCEPTs within `election_timeout`. Epoch and vote are persisted to `<data_dir>/elect.meta` *before* any answer leaves the node, so a crash-restart can never double-vote. The winner opens writes; losers retarget their replication upstream automatically. Three clamps back this up: a **cold start** with no known primary elects after one `down_after` grace window; a **restarted** quorum member holds writes until an election settles (config `role = "primary"` is only a preference); and a primary that cannot see a strict majority **fences its own writes** within one lease window (`-NOREPLICAS primary lost quorum; writes fenced`). The operational walkthrough is [`docs/availability.md`](https://github.com/goliajp/kevy/blob/develop/docs/availability.md).
+**Replication primary election.** When the current primary is DOWN, an eligible replica — the one holding the highest applied replication offset among alive peers, lowest `node_id` breaking ties — starts a candidacy and needs quorum (`N/2 + 1`) ACCEPTs within `election_timeout`. Epoch and vote are persisted to `<data_dir>/elect.meta` *before* any answer leaves the node, so a crash-restart can never double-vote. The winner opens writes; losers retarget their replication upstream automatically. Three clamps back this up: a **cold start** with no known primary elects after one `down_after` grace window; a **restarted** quorum member holds writes until an election settles (config `role = "primary"` is only a preference); and a primary that cannot see a strict majority **fences its own writes** within one lease window (`-NOREPLICAS primary lost quorum; writes fenced`). The operational walkthrough is [`docs/availability.md`](https://github.com/goliajp/kevy/blob/develop/docs/availability.md).
 
 **Scope fallback.** A scope's declared fallback consults the DOWN set on every accepted write: if its writer is DOWN, the fallback treats itself as the active owner and accepts the write; the next write on every other node now MISDIRECTs to the fallback. When the original writer's HBs resume, it leaves the DOWN set and the fallback steps down implicitly on the next decision.
 
@@ -290,7 +291,7 @@ Aborting mid-ship reverts to the source writer; no partial-apply state is left o
 | TOML | CLI | Env | Default | Meaning |
 |------|-----|-----|---------|---------|
 | `[cluster] enabled` | `--cluster` | `KEVY_CLUSTER=1` | `false` | Expose each shard at a per-shard port. |
-| `[cluster] port_base` | — | — | value of `port` | Shard `i` binds `port_base + 1 + i`. TOML-only. |
+| `[cluster] port_base` | — | — | `port` + 1 | Shard `i` binds `port_base + i`. TOML-only. |
 
 ## Replication
 
@@ -299,7 +300,7 @@ TOML-only — there are no replication CLI flags or env vars:
 | TOML | Default | Meaning |
 |------|---------|---------|
 | `[replication] role` | `"standalone"` | `"primary"` streams to replicas; `"replica"` pulls from `upstream`; `"standalone"` = subsystem dormant. |
-| `[replication] listen_port_base` | `0` (= `port` + 10000) | Shard `i` binds replication at base + `i`; replicas bind it too (v3.15 promotion symmetry). |
+| `[replication] listen_port_base` | `0` (= `port` + 10000) | Shard `i` binds replication at base + `i`; replicas bind it too. |
 | `[replication] upstream` | unset | Replica-only: `host:port` of the primary's replication port base. |
 
 The full key list (backlog sizing, `replica_read_only`, `replica_max_staleness_ms`, `min_replicas_to_write`, `single_source`) is in [`docs/replication.md`](https://github.com/goliajp/kevy/blob/develop/docs/replication.md).
@@ -323,7 +324,7 @@ Election timings (heartbeat 200 ms, DOWN after 5 s, election timeout 3 s) are fi
 
 - **Single-node cluster mode is a single process.** It buys client-side key routing, not host-level fault tolerance. Add replicas for that.
 - **The proxy port stays available.** It will keep working for non-cluster clients and remains correct, just with the cross-shard hop.
-- **Membership is static; roles are dynamic.** `peers` and `scopes` are read from config at startup — a membership change is "push new config, restart", and there is no gossip, by design. Within that static table, elections move the primary role around at runtime (v3.15); failed nodes are never auto-replaced.
+- **Membership is static; roles are dynamic.** `peers` and `scopes` are read from config at startup — a membership change is "push new config, restart", and there is no gossip, by design. Within that static table, elections move the primary role around at runtime; failed nodes are never auto-replaced.
 - **`MOVE-SCOPE` quiesces writes for the prefix.** The window is bounded by slice-ship time, which is single-digit seconds for GB-class scopes over LAN. For prefixes much larger than that, schedule during a maintenance window.
 - **Embed as scoped writer is sized for service-shape workloads** (a billing service, an auth service), not multi-TB datasets.
 - **Manual rejoin recovery after fallback acceptance.** Copy the fallback's data dir into the writer's before re-enabling; no automatic consensus catch-up.
@@ -353,7 +354,7 @@ No. Single-node cluster mode and the replication / multi-node layer are independ
 Yes. `CLUSTER SLOTS / SHARDS / NODES` advertise a real partition and `-MOVED` fires on a wrong-shard hit, which is the entire surface those libraries depend on. Stick to the per-shard ports (not the main proxy port) so the client's routing is what reaches the shards.
 
 **What happens to a multi-key command across shards in single-node cluster mode?**
-It succeeds. kevy executes cross-slot `MGET`, `MSET`, `SUNION`, transactions, and blocking fan-outs server-side rather than returning `-CROSSSLOT`. `{hashtag}` co-location is still useful for atomicity-sensitive cases but is no longer a correctness requirement.
+On a per-shard cluster port it answers `-CROSSSLOT`, as Redis Cluster does. On the main port, kevy executes cross-slot `MGET`, `MSET`, `DEL`, `SUNION`, transactions and blocking fan-outs server-side; `{hashtag}` co-location is then needed only for atomicity.
 
 **How do I survive a writer crash without an operator?**
 For the replication primary: configure the `[cluster]` block (`node_id`, `elect_port_base`, `peers`) on every node — a dead primary is detected after `down_after` (5 s) and the most-advanced replica is elected in its place; a rejoining ex-primary demotes and resyncs automatically (see [`docs/availability.md`](https://github.com/goliajp/kevy/blob/develop/docs/availability.md)). For a scoped writer: declare a fallback (`prefix=writer|fallback`) — when the writer misses heartbeats past `down_after`, the fallback starts accepting that prefix's writes, clients receive `-MISDIRECTED writer is <fallback>` and follow, and when the original writer comes back you run the manual rejoin recovery.

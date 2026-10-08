@@ -32,6 +32,18 @@ impl<C: Commands> Shard<C> {
         shards.all(|s| Some(s) == first)
     }
 
+    /// Whether the keys of the key-value pairs at `pairs` all live on one
+    /// shard; the values are not keys and say nothing.
+    pub(crate) fn pairs_one_shard<A: ArgvView + ?Sized>(
+        &self,
+        args: &A,
+        pairs: std::ops::Range<usize>,
+    ) -> bool {
+        let mut shards = pairs.step_by(2).map(|i| self.shard_of(&args[i]));
+        let first = shards.next();
+        shards.all(|s| Some(s) == first)
+    }
+
     /// The keys are spread over shards (see [`Self::one_shard`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_first_hit<A: ArgvView + ?Sized>(
@@ -72,7 +84,7 @@ impl<C: Commands> Shard<C> {
             slot.remaining = 1;
             slot.agg = Some(Box::new(Agg::FirstHit { tries, next: next + 1, got: None }));
         }
-        let op = Op::FirstHitTry { argv, proto };
+        let op = Op::FirstHitTry { conn: conn_id, argv, proto };
         if shard == self.id {
             self.exec_local(conn_id, seq, op);
         } else {

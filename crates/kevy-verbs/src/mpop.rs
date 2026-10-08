@@ -53,11 +53,23 @@ pub struct MPopArgs {
 }
 
 /// `[B]ZMPOP`'s tail, with the key count at argument `at`.
+///
+/// # Errors
+///
+/// Returns `ERR numkeys should be greater than 0` when the key count is not
+/// a positive integer, a syntax error when the word after the keys is not
+/// `MIN` or `MAX` or the tail is not empty or `COUNT <n>`, and `ERR count
+/// should be greater than 0` for a count that is not a positive integer.
 pub fn parse_zmpop<A: ArgvView + ?Sized>(args: &A, at: usize) -> Result<MPopArgs, CmdError> {
     parse(args, at, [b"MIN", b"MAX"])
 }
 
 /// `[B]LMPOP`'s tail, with the key count at argument `at`.
+///
+/// # Errors
+///
+/// The same as [`parse_zmpop`], with `LEFT` and `RIGHT` in place of `MIN`
+/// and `MAX`.
 pub fn parse_lmpop<A: ArgvView + ?Sized>(args: &A, at: usize) -> Result<MPopArgs, CmdError> {
     parse(args, at, [b"LEFT", b"RIGHT"])
 }

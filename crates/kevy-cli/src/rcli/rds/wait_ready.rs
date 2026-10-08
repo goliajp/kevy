@@ -82,15 +82,13 @@ fn parse(args: &[Vec<u8>]) -> Option<(Which, Option<Duration>)> {
 }
 
 /// Names of the chosen indexes whose state is not `ready` (a named index
-/// that does not exist yet counts as pending).
+/// that does not exist yet, or a table with no index yet, counts as
+/// pending).
 fn pending(rows: &Rows, which: &Which) -> Vec<Vec<u8>> {
     let col = |name: &[u8]| rows.columns.iter().position(|c| c == name);
     let (Some(name_at), Some(state_at)) = (col(b"name"), col(b"state")) else {
-        // An empty catalog: a named index is not there yet.
-        return match which {
-            Which::Index(n) => vec![n.clone()],
-            _ => Vec::new(),
-        };
+        // an empty catalog: a named index or table is not there yet
+        return missing(which).into_iter().collect();
     };
     let text = |cell: &Cell| match cell {
         Cell::Text(t) => t.clone(),
@@ -107,10 +105,17 @@ fn pending(rows: &Rows, which: &Which) -> Vec<Vec<u8>> {
         .filter(|r| chosen(&text(&r[name_at])) && text(&r[state_at]) != b"ready")
         .map(|r| text(&r[name_at]))
         .collect();
-    if let Which::Index(n) = which
-        && !rows.rows.iter().any(|r| text(&r[name_at]) == *n)
-    {
-        out.push(n.clone());
+    if !rows.rows.iter().any(|r| chosen(&text(&r[name_at]))) {
+        out.extend(missing(which));
     }
     out
+}
+
+/// What to wait for when the catalog holds nothing `which` chooses.
+fn missing(which: &Which) -> Option<Vec<u8>> {
+    match which {
+        Which::Index(n) => Some(n.clone()),
+        Which::Table(t) => Some([t.as_slice(), b".*"].concat()),
+        Which::All => None,
+    }
 }

@@ -20,7 +20,7 @@ keywords = ["kevy", "redis", "kv", "client", "embedded"]
 categories = ["database", "caching", "api-bindings"]
 
 
-# v6 — not packaged: these reference a dependency the published manifest
+# not packaged: these reference a dependency the published manifest
 # cannot declare, and `cargo package` would ship source that does not
 # compile. They use kevy-testnet (a live server, or a mock that reads whole
 # requests), which is never published.

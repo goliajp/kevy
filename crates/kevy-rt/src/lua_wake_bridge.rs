@@ -8,22 +8,16 @@
 //! `Commands::dispatch_into(&mut Store, ...)` directly — that hits the
 //! shard's `Store`, but it does NOT go through the runtime's
 //! `commit_write` path which is where [`Shard::wake_key`] fires for
-//! parked `BLPOP` / `BRPOP` / `XREAD BLOCK` / `BZPOPMIN` waiters.
-//!
-//! Net effect without the bridge: BullMQ Worker's `BZPOPMIN` on the
-//! marker key, and `QueueEvents`' `XREAD BLOCK` on the events stream,
-//! both fail to wake when an EVAL script writes the trigger value.
-//! Jobs still complete (visible in `getJobCounts`) but the wake-driven
-//! pipeline is missing, leaving listeners hanging until their own
-//! timeout cycle.
+//! parked blocking-command waiters. Without the bridge, a client blocked
+//! on a key would not wake when an EVAL script writes it, and would wait
+//! out its own timeout.
 //!
 //! ## The bridge
 //!
 //! Pure thread-local buffer. The dispatch closure pushes affected
 //! write keys here after each wake-triggering `redis.call`; the
 //! runtime drains and fires `wake_key` for each after the EVAL
-//! returns. Single-threaded per shard so a `Cell<Vec<...>>` would
-//! suffice, but `RefCell<Vec<...>>` gives a cleaner `take` shape.
+//! returns.
 //!
 //! Zero overhead when no Lua write happens this dispatch: a push also
 //! sets the propagation module's armed flag, and the post-write step
@@ -36,7 +30,7 @@ thread_local! {
 }
 
 /// Lua's `redis.call` dispatch closure calls this after every
-/// wake-triggering write (LPUSH / RPUSH / XADD / ZADD / ZINCRBY).
+/// write in the wake set (any write that can feed a blocked client).
 /// The runtime drains the buffer after the outer
 /// EVAL dispatch returns and fires `wake_key` for each.
 ///

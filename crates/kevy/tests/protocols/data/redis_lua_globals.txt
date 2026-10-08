@@ -1,0 +1,78 @@
+EVAL	return type(getfenv)	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'getfenv' script: d2c7282719af3bf866eec648f4592730ecb3a75f, on @user_script:1.\r\n
+EVAL	return type(setfenv)	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'setfenv' script: ceaddaad3558d2f10cbb8082ea10e1b63f3ac0ea, on @user_script:1.\r\n
+EVAL	return type(newproxy)	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'newproxy' script: 2db8cbf73e97a4b7d8d1a7ce472bf57302f0f369, on @user_script:1.\r\n
+EVAL	return type(print)	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'print' script: 296aa29e565df267b5e30e498f3872c9f9e8e8cc, on @user_script:1.\r\n
+EVAL	return type(dofile)	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'dofile' script: f14b399205539f5db37113032a1a25c72b8c6743, on @user_script:1.\r\n
+EVAL	return type(require)	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'require' script: a10ff9bcfafac54cee41502b0e65e31ab05862c3, on @user_script:1.\r\n
+EVAL	return type(module)	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'module' script: ec1c6cc4fb3e3178e6b741a3338324a32a935d97, on @user_script:1.\r\n
+EVAL	return type(loadfile)	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'loadfile' script: dc6fbc079d0e6ef2af8c376dda4f3d362fa30d87, on @user_script:1.\r\n
+EVAL	return type(io)	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'io' script: 918bbded8bab006be53c3db116d9c93508fc799a, on @user_script:1.\r\n
+EVAL	return type(debug)	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'debug' script: 21bcbd6f0f3639ee18732cb6907e65a4859b9625, on @user_script:1.\r\n
+EVAL	return type(os)	0	=>	$5\r\ntable\r\n
+EVAL	return type(coroutine)	0	=>	$5\r\ntable\r\n
+EVAL	return type(gcinfo)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(collectgarbage)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(unpack)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(loadstring)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(load)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(select)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(xpcall)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(pcall)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(rawequal)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(rawget)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(rawset)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(next)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(ipairs)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(pairs)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(tonumber)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(tostring)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(type)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(assert)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(error)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(getmetatable)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(setmetatable)	0	=>	$8\r\nfunction\r\n
+EVAL	return type(_G)	0	=>	$5\r\ntable\r\n
+EVAL	return type(_VERSION)	0	=>	$6\r\nstring\r\n
+EVAL	return type(string)	0	=>	$5\r\ntable\r\n
+EVAL	return type(table)	0	=>	$5\r\ntable\r\n
+EVAL	return type(math)	0	=>	$5\r\ntable\r\n
+EVAL	return type(cjson)	0	=>	$5\r\ntable\r\n
+EVAL	return type(cmsgpack)	0	=>	$5\r\ntable\r\n
+EVAL	return type(redis)	0	=>	$5\r\ntable\r\n
+EVAL	return type(KEYS)	0	=>	$5\r\ntable\r\n
+EVAL	return type(ARGV)	0	=>	$5\r\ntable\r\n
+EVAL	x = 1	0	=>	-ERR user_script:1: Attempt to modify a readonly table script: 34bce5f775de97f557a34088509c8bfe1ea17e52, on @user_script:1.\r\n
+EVAL	\n\ny = nil	0	=>	-ERR user_script:3: Attempt to modify a readonly table script: f6cb52fc3214cbf0cd1e218a847587b6a9fdba46, on @user_script:3.\r\n
+EVAL	_G.x = 1	0	=>	-ERR user_script:1: Attempt to modify a readonly table script: e5cf4a26667af1721988fe8c9829d5cd2e26c62e, on @user_script:1.\r\n
+EVAL	local function f() z = 2 end\nf()	0	=>	-ERR user_script:1: Attempt to modify a readonly table script: afd2040389ad626c7fe9f90c376617783de97021, on @user_script:1.\r\n
+EVAL	return z	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'z' script: 7759db76e486b8ca9a2d88e7cb329716d47d1fe3, on @user_script:1.\r\n
+EVAL	return _G.nope	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'nope' script: e05ea468a5d60e49cf9aab6a5f99119f1e4cd465, on @user_script:1.\r\n
+EVAL	return rawget(_G, "nope")	0	=>	$-1\r\n
+EVAL	local t = {} t.x = 1 return t.x	0	=>	:1\r\n
+EVAL	KEYS[1] = "a" return KEYS[1]	0	=>	$1\r\na\r\n
+EVAL	ARGV[1] = "a" return ARGV[1]	0	=>	$1\r\na\r\n
+EVAL	return getmetatable(_G) == nil	0	=>	$-1\r\n
+EVAL	local ok, e = pcall(function() q = 1 end) return e	0	=>	$49\r\nuser_script:1: Attempt to modify a readonly table\r\n
+EVAL	local ok, e = pcall(function() return nope end) return e	0	=>	$76\r\nuser_script:1: Script attempted to access nonexistent global variable 'nope'\r\n
+EVAL	return type(os.clock())	0	=>	$6\r\nnumber\r\n
+EVAL	return os.clock() >= 0	0	=>	:1\r\n
+EVAL	local a = os.clock() local b = os.clock() return b >= a	0	=>	:1\r\n
+EVAL	local co = coroutine.create(function(a) local b = coroutine.yield(a + 1) return b * 2 end)\nlocal _, x = coroutine.resume(co, 1)\nlocal _, y = coroutine.resume(co, 10)\nreturn {x, y, coroutine.status(co)}	0	=>	*3\r\n:2\r\n:20\r\n$4\r\ndead\r\n
+EVAL	return coroutine.wrap(function() coroutine.yield(7) end)()	0	=>	:7\r\n
+EVAL	return type(coroutine.running())	0	=>	$3\r\nnil\r\n
+EVAL	return _VERSION	0	=>	$7\r\nLua 5.1\r\n
+EVAL	return type(os.time)	0	=>	$3\r\nnil\r\n
+EVAL	return type(os.getenv)	0	=>	$3\r\nnil\r\n
+EVAL	return type(io)	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'io' script: 918bbded8bab006be53c3db116d9c93508fc799a, on @user_script:1.\r\n
+EVAL	return math.huge > 0	0	=>	:1\r\n
+EVAL	return select("#", 1, 2, 3)	0	=>	:3\r\n
+EVAL	return unpack({1, 2, 3})	0	=>	:1\r\n
+EVAL	return loadstring("return 5")()	0	=>	:5\r\n
+EVAL	return load("return 6")()	0	=>	-ERR user_script:1: bad argument #1 to 'load' (function expected, got string) script: 01689dba4f6d8622eef82d27393d79b9303f1fa0, on @user_script:1.\r\n
+EVAL	return table.getn({1, 2})	0	=>	:2\r\n
+EVAL	return math.mod(7, 3)	0	=>	:1\r\n
+EVAL	return string.gfind ~= nil	0	=>	:1\r\n
+
+EVAL	leak = 1	0	=>	-ERR user_script:1: Attempt to modify a readonly table script: ccd157cd64f4730362f79df48b612334409be85d, on @user_script:1.\r\n
+EVAL	return type(rawget(_G, "leak"))	0	=>	$3\r\nnil\r\n
+EVAL	return leak	0	=>	-ERR user_script:1: Script attempted to access nonexistent global variable 'leak' script: e3339d19af770f82ca3b88d5bd51d26ba1ad5af5, on @user_script:1.\r\n

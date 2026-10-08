@@ -1,11 +1,8 @@
 //! The table catalog's own write hook.
 //!
-//! Split from the index hook because the two conditions differ: a table that
-//! declares columns and no index is legal, and its rows are as declared as
-//! any other. Hanging the representation off `IDX_NONEMPTY` made a
-//! convenience of implementation into a precondition of the feature — the
-//! rows silently kept the general form, and the end-to-end measurement read
-//! as "the packed row barely helps" when nothing had been packed at all.
+//! Separate from the index hook because the two conditions differ: a table
+//! that declares columns and no index is legal, and its rows are as declared
+//! as any other, so the representation does not hang off `IDX_NONEMPTY`.
 
 use kevy_store::Store;
 use kevy_store::packed_row::ColumnNames;
@@ -21,9 +18,8 @@ use crate::state::Ctx;
 /// costs one comparison per table and nothing else.
 ///
 /// Off unless `Store::set_packed_rows` is on. The conversion reads the row
-/// back and builds a buffer, so it is paid once per row — at its FIRST write,
-/// which for a bulk load is every row. That is where the cost shows, and it
-/// is measured on the load axis rather than argued about.
+/// back and builds a buffer, so it is paid once per row — at its first write,
+/// which for a bulk load is every row.
 pub(crate) fn on_write(ctx: &Ctx<'_>, store: &mut Store, key: &[u8]) {
     if !store.packed_rows_enabled() {
         return;
@@ -57,6 +53,8 @@ pub(crate) struct PackBackfill {
     tables: Vec<(Vec<u8>, ColumnNames)>,
     /// The generation `tables` was built from; `None` before the first.
     tables_generation: Option<u64>,
+    /// The generation the store's stamped prefixes were set from.
+    stamps_generation: Option<u64>,
 }
 
 impl PackBackfill {
@@ -103,6 +101,27 @@ pub(crate) fn on_tick(ctx: &Ctx<'_>, store: &mut Store) {
     drop(bf);
     for key in &keys {
         store.pack_row(key, &names);
+    }
+}
+
+/// Keep a write stamp for the rows of every declared table, dated by the
+/// wall clock as each is written.
+///
+/// Runs every tick whether or not a table exists, so dropping the last
+/// table stops the stamping. A replica leaves the clock to the primary's
+/// clock records, which arrive in its stream ahead of the writes they
+/// date: a replica catching up dates rows by when they were written, not
+/// by when it caught up.
+pub(crate) fn sync_stamps(ctx: &Ctx<'_>, store: &mut Store, replica: bool) {
+    let mut bf = ctx.shard.packing.borrow_mut();
+    let generation = ctx.state.catalogs.table_gen();
+    if bf.stamps_generation != Some(generation) {
+        let prefixes: Vec<Vec<u8>> = bf.tables(ctx).iter().map(|(p, _)| p.clone()).collect();
+        store.set_stamped_prefixes(prefixes);
+        bf.stamps_generation = Some(generation);
+    }
+    if !replica {
+        store.set_stamp_clock_live();
     }
 }
 

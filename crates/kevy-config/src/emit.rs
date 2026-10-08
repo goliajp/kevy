@@ -4,10 +4,9 @@
 //! re-emit in [`crate::preserve`].
 //!
 //! BOTH serializers must cover EVERY schema section — a section missing
-//! here silently drops the user's settings on the next `CONFIG REWRITE`
-//! (a fuzz run once found [cluster]/[replication]/[lua]/[metrics]/
-//! [audit]/[feed] missing, plus `server.max_clients`). The
-//! whole-config round-trip tests below lock the coverage.
+//! here silently drops the user's settings on the next `CONFIG REWRITE`.
+//! The whole-config round-trip tests lock the coverage, and a test checks
+//! that their config leaves no field at its default.
 
 // `write!` into a `String` returns a `Result` because `fmt::Write` must,
 // not because it can fail: `String`'s impl is infallible. Discarding it
@@ -54,6 +53,7 @@ impl Config {
             let _ = writeln!(out, "accept_shards = {n}");
         }
         let _ = writeln!(out, "max_clients = {}", self.server.max_clients);
+        let _ = writeln!(out, "packed_rows = {}", self.server.packed_rows);
         let _ = writeln!(
             out,
             "data_dir = \"{}\"",
@@ -65,9 +65,8 @@ impl Config {
         let _ = writeln!(out, "maxmemory_policy  = \"{}\"", self.memory.maxmemory_policy.as_str(),);
     }
 
-    /// The `[persistence]` section — split from
-    /// [`Self::write_toml_storage_sections`] when the durability arc's
-    /// new rewrite/resync knobs pushed it past the fn-length rule.
+    /// The `[persistence]` section, called from
+    /// [`Self::write_toml_storage_sections`].
     fn write_toml_persistence_section(&self, out: &mut String) {
         use std::fmt::Write;
         let _ = writeln!(out);
@@ -139,7 +138,7 @@ impl Config {
     }
 
     /// `[cluster]` / `[replication]` / `[lua]` / `[metrics]` / `[audit]`
-    /// / `[feed]` — emitted from [`canonical_pairs`] so this list can
+    /// / `[feed]` / `[tiering]` / `[secure]` — emitted from [`canonical_pairs`] so this list can
     /// never drift from the preserving path.
     fn write_toml_service_sections(&self, out: &mut String) {
         use std::fmt::Write;
@@ -154,16 +153,21 @@ impl Config {
     }
 }
 
-/// Escape a string for use inside a TOML basic (double-quoted) string.
-/// `\` and `"` need backslash escape; other ASCII passes through. The
-/// values we emit (paths, enum names) never contain control characters,
-/// so this is sufficient for our serialiser.
+/// Escape a string for use inside a TOML basic (double-quoted) string:
+/// `\\`, `"` and the control characters TOML does not allow raw are
+/// escaped; tab and everything else passes through.
 fn escape_toml_basic_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\t' => out.push('\t'),
+            c if c.is_ascii_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
             other => out.push(other),
         }
     }
@@ -217,6 +221,7 @@ fn push_server(v: &mut Vec<CanonicalPair>, cfg: &Config) {
         push(v, "server", "accept_shards", n.to_string());
     }
     push(v, "server", "max_clients", cfg.server.max_clients.to_string());
+    push(v, "server", "packed_rows", cfg.server.packed_rows.to_string());
     push(v, "server", "data_dir", toml_string(&cfg.server.data_dir.display().to_string()));
 }
 

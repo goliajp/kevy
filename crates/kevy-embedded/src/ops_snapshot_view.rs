@@ -5,7 +5,7 @@
 //! deterministic-order discipline as `atomic_all_shards`, so the two
 //! can't deadlock against each other), every shard's O(n)-shallow
 //! view is collected inside that single window, then the locks drop.
-//! Writers block only for the collection (~8 ns/entry), not for the
+//! Writers block only for the collection, not for the
 //! caller's subsequent iteration.
 //!
 //! The primary consumer: rebuilding derived state after a
@@ -69,17 +69,83 @@ pub struct SnapshotEntry {
 
 impl Snapshot {
     /// Visit every entry under `prefix` as `(key, value, ttl_ms)` —
-    /// the raw [`kevy_store::Value`] borrow, for callers that want the
-    /// typed payload without copies.
+    /// the [`kevy_store::Value`] borrow, for callers that want the typed
+    /// payload without copies. A value that was on disk at freeze time is
+    /// read back for the visit, so a callback always sees the value itself.
+    ///
+    /// ```
+    /// use kevy_embedded::{Config, Store};
+    /// # let dir = kevy_tmpdir::TmpDir::new("each-prefix-cold-doc");
+    /// let s = Store::open(Config::default().with_persist(dir.path()).with_tier_budget(1 << 20))?;
+    /// s.set(b"u:1", &[b'x'; 4096])?;
+    /// assert!(s.debug_force_demote(b"u:1"));
+    /// let mut seen = Vec::new();
+    /// s.snapshot().each_prefix(b"u:", |_, v, _| seen.push(matches!(v, kevy_store::Value::Cold(_))));
+    /// assert_eq!(seen, [false]);
+    /// # Ok::<(), kevy_embedded::KevyError>(())
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// If a value on disk cannot be read back;
+    /// [`Self::try_each_prefix`] reports that as an error instead.
     pub fn each_prefix<F: FnMut(&[u8], &kevy_store::Value, Option<u64>)>(
         &self,
         prefix: &[u8],
+        f: F,
+    ) {
+        self.try_each_prefix(prefix, f).expect("a cold value could not be read back");
+    }
+
+    /// [`Self::each_prefix`], reporting a value on disk it cannot read
+    /// back: every value it can read is visited, the rest are skipped.
+    ///
+    /// # Errors
+    ///
+    /// `StoreError::ColdUnreadable` when a value on disk could not be
+    /// read back; the callback did not see it.
+    pub fn try_each_prefix<F: FnMut(&[u8], &kevy_store::Value, Option<u64>)>(
+        &self,
+        prefix: &[u8],
         mut f: F,
+    ) -> crate::KevyResult<()> {
+        let mut failed = None;
+        self.each_prefix_read(prefix, |k, v, ttl| match v {
+            Ok(v) => f(k, v, ttl),
+            Err(e) => {
+                failed.get_or_insert(e);
+            }
+        });
+        failed.map_or(Ok(()), |e| Err(crate::store::store_err(e)))
+    }
+
+    /// Every entry under `prefix`, a value on disk read back, or the error
+    /// that stopped it.
+    pub(crate) fn each_prefix_read(
+        &self,
+        prefix: &[u8],
+        mut f: impl FnMut(&[u8], Result<&kevy_store::Value, kevy_store::StoreError>, Option<u64>),
     ) {
         for view in &self.views {
             view.each(|k, v, ttl| {
+                if !k.starts_with(prefix) {
+                    return;
+                }
+                match view.try_materialize_cold(k, v) {
+                    Ok(Some(back)) => f(k, Ok(&back), ttl),
+                    Ok(None) => f(k, Ok(v), ttl),
+                    Err(e) => f(k, Err(e), ttl),
+                }
+            });
+        }
+    }
+
+    /// Every key under `prefix` and its TTL, nothing read back from disk.
+    pub(crate) fn each_prefix_keys(&self, prefix: &[u8], mut f: impl FnMut(&[u8], Option<u64>)) {
+        for view in &self.views {
+            view.each(|k, _, ttl| {
                 if k.starts_with(prefix) {
-                    f(k, v, ttl);
+                    f(k, ttl);
                 }
             });
         }
@@ -89,7 +155,7 @@ impl Snapshot {
     /// shards.
     pub fn keys_prefix(&self, prefix: &[u8]) -> Vec<SnapshotEntry> {
         let mut out = Vec::new();
-        self.each_prefix(prefix, |k, _, ttl| {
+        self.each_prefix_keys(prefix, |k, ttl| {
             out.push(SnapshotEntry { key: k.to_vec(), ttl_ms: ttl });
         });
         out

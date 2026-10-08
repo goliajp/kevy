@@ -1,6 +1,5 @@
 //! Store administration: the coarse cached clock, memory accounting
-//! and eviction entrypoints, and the WATCH version ledger. Split from
-//! `lib.rs` to keep that file under the 500-LOC house rule.
+//! and eviction entrypoints, and the WATCH version ledger.
 
 use crate::value::SmallBytes;
 use crate::{Entry, EvictionPolicy, Store, StoreError, evict, now_ns};
@@ -71,9 +70,11 @@ impl Store {
         Store::default()
     }
 
-    /// Refresh the coarse cached clock (`Self::cached_ns`) from a single
-    /// `Instant::now()`. Call once per reactor-loop batch / reaper tick; the
-    /// per-access read path then skips its own clock read. Lazy expiry is
+    /// Refresh the store's cached monotonic clock from a single
+    /// `Instant::now()`. Lazy expiry compares deadlines against this cached
+    /// reading when [`Self::set_cached_clock`] is on, as Redis compares
+    /// against its cached `mstime`. Call once per reactor-loop batch /
+    /// reaper tick; the per-access read path then skips its own clock read. Lazy expiry is
     /// coarse to this cadence (a key expires ≤ one refresh-interval late,
     /// never early — writes stamp deadlines from a fresh clock).
     #[inline]
@@ -81,8 +82,8 @@ impl Store {
         self.cached_ns = now_ns();
     }
 
-    /// Enable/disable trusting the cached clock for lazy expiry (see
-    /// `Self::cached_ns`). Call with `true` only when something refreshes the
+    /// Enable/disable trusting the cached clock ([`Self::refresh_clock`])
+    /// for lazy expiry; when off, each access reads a fresh clock. Call with `true` only when something refreshes the
     /// clock regularly (the server reactor per batch, the embedded background
     /// reaper per tick); leave `false` for manual-reaper mode. Seeds the cache
     /// when enabling so the first access is accurate.
@@ -155,7 +156,8 @@ impl Store {
         self.write_gate
     }
 
-    /// Live byte estimate (see field doc).
+    /// Live byte estimate: the weight of every entry plus the keyspace
+    /// table at its real size. Eviction compares it against `maxmemory`.
     #[inline]
     pub fn used_memory(&self) -> u64 {
         self.used_memory
@@ -234,6 +236,20 @@ impl Store {
         self.watch_versions.get(key).copied().unwrap_or(0)
     }
 
+    /// Whether any connection watches a key here: with none, a writer
+    /// need not work out which keys to bump.
+    ///
+    /// ```
+    /// let mut s = kevy_store::Store::new();
+    /// assert!(!s.watching());
+    /// s.record_watch(b"k");
+    /// assert!(s.watching());
+    /// ```
+    #[must_use]
+    pub fn watching(&self) -> bool {
+        !self.watch_versions.is_empty()
+    }
+
     /// Bump the version of `key` if (and only if) it has been `WATCH`-ed at
     /// least once. Write-side call after every mutation. The empty check
     /// runs BEFORE the key is hashed — the common nothing-watched case
@@ -265,10 +281,24 @@ impl Store {
     /// Weight of `key` plus its share of the keyspace table (the
     /// table's bytes over its keys). Returns `None` when the key is absent
     /// or expired (no implicit reap).
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// let mut s = kevy_store::Store::new();
+    /// s.set(b"k", b"v".to_vec(), None, kevy_store::SetCondition::Always);
+    /// assert!(s.estimate_key_bytes(b"k").is_some());
+    /// s.set(b"gone", b"v".to_vec(), Some(Duration::from_millis(1)), kevy_store::SetCondition::Always);
+    /// std::thread::sleep(Duration::from_millis(5));
+    /// assert_eq!(s.estimate_key_bytes(b"gone"), None);
+    /// assert_eq!(s.estimate_key_bytes(b"absent"), None);
+    /// ```
     pub fn estimate_key_bytes(&self, key: &[u8]) -> Option<u64> {
         let share = self.map.footprint().div_ceil(self.map.len().max(1)) as u64;
         let slot = self.map.find_slot(key)?;
         let (k, e) = self.map.slot(slot)?;
+        if e.is_expired_at(crate::now_ns()) {
+            return None;
+        }
         let value = crate::entry_weight::value_weight(&e.value, self.map.aux(slot));
         Some(k.heap_bytes() as u64 + value + share)
     }
@@ -279,6 +309,12 @@ impl Store {
     /// budget is already over, AND the policy is `NoEviction` (Redis
     /// behaviour). All other policies let the write proceed and recover via
     /// [`Self::try_evict_after_write`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::OutOfMemory`] when writes are being refused, or
+    /// when `maxmemory` is set, already exceeded and the policy is
+    /// [`EvictionPolicy::NoEviction`].
     #[inline]
     pub fn precheck_for_write(&self) -> Result<(), StoreError> {
         if self.memory_refused {

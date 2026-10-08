@@ -8,6 +8,9 @@
 use kevy_resp::{ArgvView, CmdError};
 use kevy_store::{BitOp, ZAggregate};
 
+use crate::args::{arg_i64, arg_u64};
+use crate::reply::ERR_NOT_INT;
+
 /// A parsed zset combination: `[dst] numkeys key… [WEIGHTS w…]
 /// [AGGREGATE SUM|MIN|MAX] [WITHSCORES]`. The `*STORE` forms put the
 /// destination at argument 1 and the keys at `3..3 + numkeys`; the reply
@@ -43,6 +46,14 @@ struct Form {
 /// assert_eq!((z.numkeys, z.weights), (2, Some(vec![1.0, 2.0])));
 /// # Ok::<(), kevy_resp::CmdError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the not-an-integer error or `at least 1 input key is needed`
+/// for a bad key count, a syntax error when the keys run past the end, a
+/// `WEIGHTS` list is short or an option is unknown, `ERR weight value is
+/// not a float` for a bad weight, and a syntax error for an unknown
+/// `AGGREGATE` mode.
 pub fn parse_zstore<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, CmdError> {
     let inter = args[0].eq_ignore_ascii_case(b"ZINTERSTORE");
     let name = if inter { "zinterstore" } else { "zunionstore" };
@@ -59,6 +70,11 @@ pub fn parse_zstore<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, CmdErr
 /// assert!(parse_zdiffstore(&a(&["ZDIFFSTORE", "d", "1", "a", "WEIGHTS", "1"])).is_err());
 /// # Ok::<(), kevy_resp::CmdError>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`parse_zstore`], except that `WEIGHTS` and `AGGREGATE` are
+/// syntax errors here.
 pub fn parse_zdiffstore<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, CmdError> {
     combine(args, Form { name: "zdiffstore", store: true, diff: true })
 }
@@ -73,6 +89,10 @@ pub fn parse_zdiffstore<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, Cm
 /// assert_eq!((z.numkeys, z.withscores), (2, true));
 /// # Ok::<(), kevy_resp::CmdError>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`parse_zstore`], counting the keys from argument 1.
 pub fn parse_zcombine<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, CmdError> {
     let name = if args[0].eq_ignore_ascii_case(b"ZINTER") { "zinter" } else { "zunion" };
     combine(args, Form { name, store: false, diff: false })
@@ -86,6 +106,10 @@ pub fn parse_zcombine<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, CmdE
 /// let a = |v: &[&str]| Argv::from(v.iter().map(|s| s.as_bytes().to_vec()).collect::<Vec<_>>());
 /// assert!(parse_zdiff(&a(&["ZDIFF", "1", "a", "AGGREGATE", "MIN"])).is_err());
 /// ```
+///
+/// # Errors
+///
+/// The same as [`parse_zdiffstore`], counting the keys from argument 1.
 pub fn parse_zdiff<A: ArgvView + ?Sized>(args: &A) -> Result<ZStoreArgs, CmdError> {
     combine(args, Form { name: "zdiff", store: false, diff: true })
 }
@@ -109,9 +133,8 @@ fn combine<A: ArgvView + ?Sized>(args: &A, form: Form) -> Result<ZStoreArgs, Cmd
             if args.len() < i + 1 + numkeys {
                 return Err(syntax());
             }
-            let w: Option<Vec<f64>> = (0..numkeys)
-                .map(|j| std::str::from_utf8(&args[i + 1 + j]).ok()?.parse::<f64>().ok())
-                .collect();
+            let w: Option<Vec<f64>> =
+                (0..numkeys).map(|j| crate::args::arg_f64(&args[i + 1 + j])).collect();
             weights = Some(w.ok_or("ERR weight value is not a float")?);
             i += 1 + numkeys;
         } else if !form.diff && a.eq_ignore_ascii_case(b"AGGREGATE") {
@@ -154,11 +177,19 @@ fn at_least_one(name: &str) -> &'static str {
 /// assert!(parse_zintercard(&a(&["ZINTERCARD", "0", "a"])).is_err());
 /// # Ok::<(), kevy_resp::CmdError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the wrong-number-of-arguments error for fewer than three
+/// arguments, the key-count error of the verb (`SINTERCARD` and
+/// `ZINTERCARD` word it differently), an error when the keys run past the
+/// end, a syntax error for anything but `LIMIT <n>` after them, and `ERR
+/// LIMIT can't be negative` for a limit that is not a non-negative integer.
 pub fn parse_zintercard<A: ArgvView + ?Sized>(args: &A) -> Result<(usize, usize), CmdError> {
     if args.len() < 3 {
         return Err(CmdError::Wire("ERR wrong number of arguments"));
     }
-    let numkeys = parse_numkeys(&args[1])?;
+    let numkeys = intercard_numkeys(args)?;
     if args.len() < 2 + numkeys {
         return Err(CmdError::Wire("ERR Number of keys can't be greater than number of args"));
     }
@@ -170,20 +201,28 @@ pub fn parse_zintercard<A: ArgvView + ?Sized>(args: &A) -> Result<(usize, usize)
         }
         limit = args
             .get(i + 1)
-            .and_then(|v| std::str::from_utf8(v).ok())
-            .and_then(|s| s.parse().ok())
+            .and_then(arg_u64)
+            .and_then(|n| usize::try_from(n).ok())
             .ok_or("ERR LIMIT can't be negative")?;
         i += 2;
     }
     Ok((numkeys, limit))
 }
 
-fn parse_numkeys(b: &[u8]) -> Result<usize, CmdError> {
-    Ok(std::str::from_utf8(b)
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .filter(|&n| n > 0)
-        .ok_or("ERR numkeys should be greater than 0")?)
+/// The key count of `SINTERCARD` / `ZINTERCARD`, each refusing it in its
+/// own words.
+fn intercard_numkeys<A: ArgvView + ?Sized>(args: &A) -> Result<usize, CmdError> {
+    let n = arg_i64(&args[1]);
+    if !args[0].eq_ignore_ascii_case(b"ZINTERCARD") {
+        return Ok(n.filter(|&n| n > 0).ok_or("ERR numkeys should be greater than 0")? as usize);
+    }
+    match n {
+        None => Err(CmdError::Wire(ERR_NOT_INT)),
+        Some(n) if n <= 0 => {
+            Err(CmdError::Wire("ERR at least 1 input key is needed for 'zintercard' command"))
+        }
+        Some(n) => Ok(n as usize),
+    }
 }
 
 /// `BITOP <AND|OR|XOR|NOT|DIFF|DIFF1|ANDOR|ONE> dst src [src …]`: the
@@ -198,6 +237,13 @@ fn parse_numkeys(b: &[u8]) -> Result<usize, CmdError> {
 /// assert!(parse_bitop(&a(&["BITOP", "NOT", "d", "a", "b"])).is_err(), "NOT takes one source");
 /// # Ok::<(), kevy_resp::CmdError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the wrong-number-of-arguments error for fewer than four
+/// arguments, a syntax error for an unknown operation, and the error Redis
+/// gives when `NOT` has other than one source or `DIFF`, `DIFF1` or `ANDOR`
+/// has fewer than two.
 pub fn parse_bitop<A: ArgvView + ?Sized>(args: &A) -> Result<BitOp, CmdError> {
     if args.len() < 4 {
         return Err(CmdError::Wire("ERR wrong number of arguments for 'bitop' command"));
@@ -236,6 +282,12 @@ pub fn parse_bitop<A: ArgvView + ?Sized>(args: &A) -> Result<BitOp, CmdError> {
 /// assert!(parse_copy(&a(&["COPY", "a", "a"])).is_err(), "a key onto itself");
 /// # Ok::<(), kevy_resp::CmdError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the wrong-number-of-arguments error for other than three or four
+/// arguments, a syntax error when the fourth is not `REPLACE`, and `ERR
+/// source and destination objects are the same` when the two keys match.
 pub fn parse_copy<A: ArgvView + ?Sized>(args: &A) -> Result<bool, CmdError> {
     let replace = match args.len() {
         3 => false,

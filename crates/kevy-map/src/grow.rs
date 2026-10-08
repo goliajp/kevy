@@ -26,8 +26,8 @@ impl<K: KevyHash + Eq, V> KevyMap<K, V> {
                 .expect("a capacity that overflows usize could not have been allocated")
         };
         let mut new_table = Self::alloc_table(new_cap);
-        if self.aux.is_some() {
-            new_table.aux = Some(crate::aux::lane(new_cap));
+        if let Some(lanes) = &self.aux {
+            new_table.aux = Some(lanes.like(new_cap));
         }
         // Move every live entry over. After ptr::read'ing a slot we mark its
         // metadata DELETED, so any subsequent Drop (incl. panic unwind) won't
@@ -77,7 +77,7 @@ impl<K: KevyHash + Eq, V> KevyMap<K, V> {
         let hash = k.kevy_hash();
         let at = to.insert_known_unique(hash, k, v);
         if let (Some(old), Some(new)) = (&self.aux, &mut to.aux) {
-            new[at] = old[i];
+            old.carry(i, new, at);
         }
     }
 

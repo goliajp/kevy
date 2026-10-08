@@ -1,7 +1,7 @@
 //! Consumer-group exchange types + the `XSETID` scalar setter — the
 //! pieces persistence (snapshot v4, AOF rewrite, reshard's `load_value`
 //! redistribution) needs to carry group/PEL state across a dump/load
-//! boundary. Split from `stream/mod.rs` to stay under the 500-LOC cap.
+//! boundary.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -232,16 +232,18 @@ impl StreamData {
             let mut pel: BTreeMap<StreamId, PelEntry> = BTreeMap::new();
             for (ms, seq, consumer, delivery_time_ms, delivery_count) in lg.pel {
                 let consumer = SmallBytes::from_vec(consumer);
-                if consumers.get(consumer.as_slice()).is_none() {
-                    consumers.insert(consumer.clone(), ConsumerState::new(consumer.as_slice(), 0));
+                let row = PelEntry { consumer: consumer.clone(), delivery_time_ms, delivery_count };
+                // a released entry has no owner to make or to count it toward
+                if !row.is_released() {
+                    if consumers.get(consumer.as_slice()).is_none() {
+                        consumers
+                            .insert(consumer.clone(), ConsumerState::new(consumer.as_slice(), 0));
+                    }
+                    if let Some(cs) = consumers.get_mut(consumer.as_slice()) {
+                        cs.pel_count += 1;
+                    }
                 }
-                if let Some(cs) = consumers.get_mut(consumer.as_slice()) {
-                    cs.pel_count += 1;
-                }
-                pel.insert(
-                    StreamId::new(ms, seq),
-                    PelEntry { consumer, delivery_time_ms, delivery_count },
-                );
+                pel.insert(StreamId::new(ms, seq), row);
             }
             for (name, at) in lg.active {
                 if let Some(cs) = consumers.get_mut(name.as_slice()) {
@@ -263,6 +265,11 @@ impl StreamData {
     /// `XSETID key last-id [ENTRIESADDED n] [MAXDELETEDID id]` — overwrite
     /// the stream's scalar state. Rejects a `last_id` below the current
     /// top entry (Redis: "smaller than the target stream top item").
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::OutOfRange`] if `last_id` is below the stream's top
+    /// entry; nothing changes then.
     pub fn xsetid(
         &mut self,
         last_id: StreamId,

@@ -20,12 +20,7 @@ pub(crate) fn range_bounds(start: i64, stop: i64, len: usize) -> Option<(usize, 
     if s > e || s >= len { None } else { Some((s as usize, e as usize)) }
 }
 
-/// Strict base-10 `i64` parse over raw bytes (allows a leading `+`/`-`).
-pub(crate) fn parse_i64(b: &[u8]) -> Option<i64> {
-    core::str::from_utf8(b).ok()?.parse::<i64>().ok()
-}
-
-/// L2: try to parse `b` as a CANONICAL `i64` ASCII representation — the same
+/// Try to parse `b` as a CANONICAL `i64` ASCII representation — the same
 /// bytes that `i64::to_string` would produce. Returns the i64 only when the
 /// formatted i64 round-trips byte-for-byte to `b`. Rejects leading `+`,
 /// leading zeros (except `"0"`), and any non-canonical form so SET → GET
@@ -50,7 +45,7 @@ pub(crate) fn parse_canonical_i64(b: &[u8]) -> Option<i64> {
     if s == b { Some(n) } else { None }
 }
 
-/// L2: format `n` as ASCII bytes into `buf` and return the written slice.
+/// Format `n` as ASCII bytes into `buf` and return the written slice.
 /// Uses `i64::MIN` (20 chars including sign) as the worst-case length.
 pub(crate) fn format_i64_into(n: i64, buf: &mut [u8; 20]) -> &[u8] {
     // Standard digit-by-digit unroll: faster + no alloc vs `n.to_string()`.
@@ -76,7 +71,7 @@ pub(crate) fn format_i64_into(n: i64, buf: &mut [u8; 20]) -> &[u8] {
     &buf[i..]
 }
 
-/// L2: stack scratch for [`format_i64_into`]. 20 bytes = i64::MIN's digit
+/// Stack scratch for [`format_i64_into`]. 20 bytes = i64::MIN's digit
 /// count incl sign.
 #[inline]
 pub(crate) fn itoa_i64_stack() -> [u8; 20] {
@@ -128,17 +123,36 @@ fn bulk_headers_match_the_formatted_length() {
 /// assert!(glob_match(b"a\\*", b"a*"), "an escaped star is literal");
 /// ```
 pub fn glob_match(pat: &[u8], s: &[u8]) -> bool {
-    glob(pat, s)
+    glob::<false>(pat, s)
+}
+
+/// [`glob_match`] ignoring ASCII case, as Redis matches with `nocase`: the
+/// pattern byte, the string byte and both ends of a range are folded to
+/// lower case before they are compared (a range's ends are put in order
+/// first, then folded).
+///
+/// ```
+/// use kevy_store::glob_match_nocase;
+/// assert!(glob_match_nocase(b"MAXMEM*", b"maxmemory-policy"));
+/// assert!(glob_match_nocase(b"[A-C]at", b"bat"));
+/// assert!(!glob_match_nocase(b"[Z-a]", b"q"), "folded ends 'z'..'a' hold nothing");
+/// ```
+pub fn glob_match_nocase(pat: &[u8], s: &[u8]) -> bool {
+    glob::<true>(pat, s)
+}
+
+#[inline(always)]
+fn fold<const NOCASE: bool>(b: u8) -> u8 {
+    if NOCASE { b.to_ascii_lowercase() } else { b }
 }
 
 /// Iterative two-pointer glob with a single backtrack anchor for `*`.
-/// O(n·m) worst case — the earlier recursive `(0..=s.len()).any(glob(tail,
-/// …))` form was exponential for patterns with several literal-separated
-/// `*`s (e.g. `*a*a*a…*!`), a remote ReDoS on any `MATCH`-taking verb
-/// (`SCAN`/`KEYS`/`PSUBSCRIBE`/`CONFIG GET`). This algorithm records the
+/// O(n·m) worst case: a recursive matcher is exponential for patterns with
+/// several literal-separated `*`s (e.g. `*a*a*a…*!`), a remote ReDoS on any
+/// `MATCH`-taking verb (`SCAN`/`KEYS`/`PSUBSCRIBE`/`CONFIG GET`). It records the
 /// position just past the last `*` plus the string index to resume from,
 /// and on a mismatch lets that `*` swallow one more character.
-fn glob(p: &[u8], s: &[u8]) -> bool {
+fn glob<const NOCASE: bool>(p: &[u8], s: &[u8]) -> bool {
     let (mut pi, mut si) = (0usize, 0usize);
     let mut star_pi: Option<usize> = None;
     let mut star_si = 0usize;
@@ -153,7 +167,7 @@ fn glob(p: &[u8], s: &[u8]) -> bool {
             continue;
         }
         if pi < p.len()
-            && let Some(width) = match_token(&p[pi..], s[si])
+            && let Some(width) = match_token::<NOCASE>(&p[pi..], s[si])
         {
             pi += width;
             si += 1;
@@ -176,23 +190,24 @@ fn glob(p: &[u8], s: &[u8]) -> bool {
 }
 
 /// Match one non-`*` pattern token at `p[0..]` against `ch`; returns the
-/// token's byte width on a match. Mirrors the per-arm semantics of the
-/// old recursive matcher (`?` any / `[...]` class / `\x` escaped literal /
-/// plain literal).
-fn match_token(p: &[u8], ch: u8) -> Option<usize> {
+/// token's byte width on a match: `?` any / `[...]` class / `\x` escaped
+/// literal / plain literal.
+fn match_token<const NOCASE: bool>(p: &[u8], ch: u8) -> Option<usize> {
+    let ch = fold::<NOCASE>(ch);
     match p[0] {
         b'?' => Some(1),
         b'[' => {
-            let (matched, rest) = match_class(&p[1..], ch);
+            let (matched, rest) = match_class::<NOCASE>(&p[1..], ch);
             matched.then(|| p.len() - rest.len())
         }
-        b'\\' if p.len() >= 2 => (p[1] == ch).then_some(2),
-        c => (c == ch).then_some(1),
+        b'\\' if p.len() >= 2 => (fold::<NOCASE>(p[1]) == ch).then_some(2),
+        c => (fold::<NOCASE>(c) == ch).then_some(1),
     }
 }
 
-/// Match one char against a `[...]` class; return `(matched, pattern_after_class)`.
-fn match_class(p: &[u8], ch: u8) -> (bool, &[u8]) {
+/// Match one char (already folded) against a `[...]` class; return
+/// `(matched, pattern_after_class)`.
+fn match_class<const NOCASE: bool>(p: &[u8], ch: u8) -> (bool, &[u8]) {
     let mut i = 0;
     let negate = p.first() == Some(&b'^');
     if negate {
@@ -201,14 +216,14 @@ fn match_class(p: &[u8], ch: u8) -> (bool, &[u8]) {
     let mut matched = false;
     while i < p.len() && p[i] != b']' {
         if p[i] == b'\\' && i + 1 < p.len() {
-            matched |= p[i + 1] == ch;
+            matched |= fold::<NOCASE>(p[i + 1]) == ch;
             i += 2;
         } else if i + 2 < p.len() && p[i + 1] == b'-' && p[i + 2] != b']' {
             let (lo, hi) = if p[i] <= p[i + 2] { (p[i], p[i + 2]) } else { (p[i + 2], p[i]) };
-            matched |= (lo..=hi).contains(&ch);
+            matched |= (fold::<NOCASE>(lo)..=fold::<NOCASE>(hi)).contains(&ch);
             i += 3;
         } else {
-            matched |= p[i] == ch;
+            matched |= fold::<NOCASE>(p[i]) == ch;
             i += 1;
         }
     }
@@ -231,11 +246,8 @@ pub(crate) fn apply_delta(v: &mut u64, delta: i64) {
 }
 
 /// Heap bytes a `SmallBytes`-encoded key would own.
-///
-/// Delegates rather than mirroring. It used to be `if key.len() <= 22`,
-/// with the boundary copied out of `kevy-bytes` as a literal — so moving
-/// the inline threshold there would have mis-charged every key here with
-/// nothing failing to say so.
+/// Asks `kevy-bytes`, which owns the inline threshold, rather than
+/// copying the boundary here.
 #[inline]
 pub(crate) fn key_heap_bytes_for(key: &[u8]) -> u64 {
     kevy_bytes::SmallBytes::heap_bytes_for(key) as u64

@@ -34,10 +34,11 @@ struct Opts<'a> {
     no_values: bool,
 }
 
-/// A cursor as Redis reads one: an unsigned decimal, a leading `+`, blanks
-/// or `-0` allowed as `strtoull` allows them, a negative refused unless it
-/// is out of `i64` range, where `strtoull`'s wrap-around applies.
-fn cursor(raw: &[u8]) -> Option<u64> {
+/// A cursor as Redis reads one: an integer in its canonical spelling must
+/// not be negative; any other spelling — a leading `+`, blanks, leading
+/// zeros, `-0`, `-05`, past `i64` — is read as `strtoull` reads it,
+/// negatives wrapping around.
+pub(crate) fn cursor(raw: &[u8]) -> Option<u64> {
     if let Some(n) = arg_i64(raw) {
         return u64::try_from(n).ok();
     }

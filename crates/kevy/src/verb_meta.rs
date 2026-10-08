@@ -8,20 +8,9 @@
 //! decides what must never reach a read-only replica. That is a different
 //! question from `kevy_resp::ops_table::OP_TABLE`'s `write` column, which
 //! is the AOF/propagation gate: does the verb ITSELF produce the
-//! replayable effect. They agree on 138 of the 152 verbs carrying both
-//! rows, and deliberately differ on fourteen — RENAME/RENAMENX (routed at
-//! the runtime Op level), BLPOP/BRPOP (the blocked-serve path logs the
-//! LPOP/RPOP), and the IDX./VIEW./TABLE. catalog mutations
-//! (sidecar-persisted, not data writes). Each of those is a write to a
-//! client and not a write to the AOF, and `tests_verb_meta.rs` holds that
-//! set exactly, in both directions.
-//!
-//! An earlier version of this note said the doc face mirrors OP_TABLE's
-//! column **literally**, and named those same quirks as classifying here
-//! as reads. They never have. Nothing checked it either: the sibling
-//! parity test asks whether every OP_TABLE verb HAS a doc row, never
-//! whether the two rows agree. Following the old note would have told
-//! every client that IDX.CREATE and BLPOP are readonly.
+//! replayable effect. They agree on every verb carrying both rows, and
+//! `tests_verb_meta.rs` holds that agreement with an exact ledger of
+//! divergences, which is empty.
 //!
 //! Verbs without an OP_TABLE row (connection/admin/tx/pubsub/script/_RO
 //! twins) are classified here directly.
@@ -167,10 +156,10 @@ const fn v(
 
 /// The registry, assembled from the per-family tables in `verb_meta/`.
 ///
-/// Split by family because one file with 183 rows would blow the 500-LOC house
-/// cap, and a `const fn` concat keeps `VERB_META` a plain `&[VerbMeta]` so no
-/// caller has to know it was split.
+/// Split by family; a `const fn` concat keeps `VERB_META` a plain
+/// `&[VerbMeta]` so no caller has to know it was split.
 mod admin;
+mod arrays;
 mod collections;
 mod extensions;
 mod keyspace;
@@ -193,12 +182,19 @@ pub(crate) mod flags {
     pub(crate) const WX: &[&str] = &["write", "extension"];
 }
 
-const FAMILIES: [&[VerbMeta]; 5] =
-    [keyspace::ROWS, collections::ROWS, streams_geo::ROWS, admin::ROWS, extensions::ROWS];
+const FAMILIES: [&[VerbMeta]; 6] = [
+    keyspace::ROWS,
+    collections::ROWS,
+    streams_geo::ROWS,
+    arrays::ROWS,
+    admin::ROWS,
+    extensions::ROWS,
+];
 
 const TOTAL: usize = keyspace::ROWS.len()
     + collections::ROWS.len()
     + streams_geo::ROWS.len()
+    + arrays::ROWS.len()
     + admin::ROWS.len()
     + extensions::ROWS.len();
 
@@ -265,6 +261,7 @@ mod tests {
             keyspace::ROWS.len()
                 + collections::ROWS.len()
                 + streams_geo::ROWS.len()
+                + arrays::ROWS.len()
                 + admin::ROWS.len()
                 + extensions::ROWS.len()
         );
@@ -324,13 +321,20 @@ mod tests {
     /// itself.
     #[test]
     fn the_fixed_deviations_stay_fixed() {
-        for name in ["SPOP", "SRANDMEMBER", "RANDOMKEY", "HSCAN", "SSCAN", "ZSCAN"] {
+        for name in ["SPOP", "RANDOMKEY", "HSCAN", "SSCAN", "ZSCAN"] {
             let m = verb_meta(name).expect(name);
             assert_eq!(
                 m.compat, "full",
                 "{name} is fixed (random draws, cursors that page); the old note must not come back"
             );
         }
+        // its one difference is the bound on picks with repeats
+        let srandmember = verb_meta("SRANDMEMBER").expect("SRANDMEMBER");
+        assert!(
+            srandmember.compat.starts_with("differs: a negative count below -1048576 is refused"),
+            "{}",
+            srandmember.compat
+        );
         let zrank = verb_meta("ZRANK").expect("ZRANK");
         assert!(
             zrank.complexity.contains("O(log N)"),

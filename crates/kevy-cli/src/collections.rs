@@ -1,8 +1,6 @@
 //! Reading a family of keys: scan a prefix, read a collection's members.
-//!
-//! Extracted when the second caller appeared rather than when it looked
-//! extractable. `backfill-keys` unions these families; `lint overlap`
-//! asks whether they intersect. Same reading, opposite questions.
+//! `backfill-keys` unions these families; `lint overlap` asks whether
+//! they intersect.
 
 use std::io;
 
@@ -23,12 +21,21 @@ pub(crate) fn bulks(reply: Reply) -> Vec<Vec<u8>> {
 
 /// Every key under a prefix, via SCAN so the server is never blocked.
 pub(crate) fn scan_prefix(client: &mut dyn Link, prefix: &str) -> io::Result<Vec<Vec<u8>>> {
-    let pattern = format!("{prefix}*");
+    scan_prefix_up_to(client, prefix, usize::MAX)
+}
+
+/// The first `limit` keys SCAN finds under a prefix; the scan stops there.
+pub(crate) fn scan_prefix_up_to(
+    client: &mut dyn Link,
+    prefix: &str,
+    limit: usize,
+) -> io::Result<Vec<Vec<u8>>> {
+    let pattern = crate::bulk::prefix_pattern(prefix.as_bytes());
     let mut cursor = String::from("0");
     let mut out = Vec::new();
     loop {
         let argv: Vec<&[u8]> =
-            vec![b"SCAN", cursor.as_bytes(), b"MATCH", pattern.as_bytes(), b"COUNT", b"500"];
+            vec![b"SCAN", cursor.as_bytes(), b"MATCH", &pattern, b"COUNT", b"500"];
         let Reply::Array(parts) = client.request_borrowed(&argv)? else {
             return Err(io::Error::other("SCAN did not answer with a cursor and a batch"));
         };
@@ -37,7 +44,8 @@ pub(crate) fn scan_prefix(client: &mut dyn Link, prefix: &str) -> io::Result<Vec
         };
         out.extend(bulks(batch.clone()));
         cursor = String::from_utf8_lossy(next).into_owned();
-        if cursor == "0" {
+        if cursor == "0" || out.len() >= limit {
+            out.truncate(limit);
             return Ok(out);
         }
     }

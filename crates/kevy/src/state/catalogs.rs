@@ -11,16 +11,12 @@ use kevy_index::{
 };
 
 use super::RuntimeState;
+use super::scripts::ScriptCatalog;
 
 #[derive(Debug)]
 pub(crate) struct CatalogState {
-    /// Script cache shared across all shards: SCRIPT LOAD / EVAL write
-    /// here, EVALSHA reads here and forwards the source to the
-    /// per-shard `LuaHost` (so the per-shard VM pool still runs the
-    /// script — thread-locality preserved). Cross-shard by design:
-    /// a `SCRIPT LOAD` served on shard X must satisfy an `EVALSHA`
-    /// routed to shard Y.
-    pub(crate) scripts: Mutex<HashMap<[u8; 20], Vec<u8>>>,
+    /// The script cache every shard shares (see [`ScriptCatalog`]).
+    pub(crate) scripts: ScriptCatalog,
     /// The index catalog (IDX.CREATE / IDX.DROP / sidecar boot).
     /// `None` = never installed. Cold-path lock: the per-command hot
     /// path reads the generation below and each shard's cached
@@ -35,11 +31,10 @@ pub(crate) struct CatalogState {
     view_gen: AtomicU64,
     /// The table catalog (TABLE.DECLARE / TABLE.DROP / sidecar boot).
     table: RwLock<Option<Arc<TableCatalog>>>,
-    /// Bumped (Release) on every table-catalog install. A table used to
-    /// carry no per-shard state — its runtime footprint was its compiled
-    /// indexes — but the packed representation gave it one: a declaration
-    /// has to reach the rows that were already there, and a shard learns a
-    /// new declaration exists by this moving.
+    /// Bumped (Release) on every table-catalog install. A declaration has
+    /// to reach the rows that were already there (the packed
+    /// representation), and a shard learns a new declaration exists by
+    /// this moving.
     table_gen: AtomicU64,
     /// The refusal log (the auto-declaration loop's observation
     /// face): written at the origin reduce when a query is refused
@@ -110,7 +105,7 @@ pub(crate) type UsageRow = (Vec<u8>, u64, i64, i64, Option<i64>);
 impl CatalogState {
     pub(crate) fn new() -> Self {
         Self {
-            scripts: Mutex::new(HashMap::new()),
+            scripts: ScriptCatalog::default(),
             index: RwLock::new(None),
             index_gen: AtomicU64::new(0),
             view: RwLock::new(None),
@@ -330,8 +325,8 @@ impl RuntimeState {
 
     /// Swap in a new index catalog (IDX.CREATE / IDX.DROP / sidecar
     /// boot). Bumps the generation (shards refresh their segment
-    /// lists lazily), then the control epoch (writer protocol step ②
-    /// — every shard's gate bits re-derive `IDX_NONEMPTY` on their
+    /// lists lazily), then the control epoch (every
+    /// shard's gate bits re-derive `IDX_NONEMPTY` on their
     /// next command).
     pub(crate) fn install_index_catalog(&self, c: Catalog) {
         let names: Vec<Vec<u8>> = c.iter().map(|(s, _)| s.name().to_vec()).collect();

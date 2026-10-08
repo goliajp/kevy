@@ -82,7 +82,7 @@ port = 6379
 | 逐连接的读 / 写成本 | 本地，无跳 | 不适用（不持有连接） |
 | 跨 shard 分派成本 | 每跳一次 channel send | 一次 channel recv + 执行 + 回复 send |
 | 键空间归属 | 持有自己那片 | 持有自己那片 |
-| 空闲时的 CPU 下限 | 挂着 accept，阻塞在 `io_uring_enter` | 自旋到 `URING_SPIN_LIMIT` 后阻塞 |
+| 空闲时的 CPU 下限 | 挂着 accept，阻塞在 `io_uring_enter` | 自旋到 `[advanced] spin_limit` 后阻塞 |
 | 对尾延迟的影响 | accept SQE 给热循环加活 | 热循环更干净；跨 shard 一跳多一个 channel |
 
 具体地说：`N` 选得越小，每条连接从“热的 accept shard”里得到的收益越大，但要走跨 shard 一跳的写入占比也越高（全部键里的 `(threads - N) / threads`）。每 shard 15–25 连接这片平台区，正是 busy-poll 的收益付得起额外跳数的地方；明显低于它，分派成本占了上风；明显高于它，你又退回到不设置的默认状态了。
@@ -93,7 +93,7 @@ port = 6379
 不是。如果平均下来 `concurrent_conns / threads >= 1`，默认（每个 shard 都 accept）已经是最优——busy-poll 循环不用人帮就能摊平。`--accept-shards` 是给稀疏连接这个区间用的，那里加 shard 反而伤吞吐。
 
 **怎么给我的负载挑 `N`？**
-从拇指规则 `ceil(conns / 20)` 起步。在 perfgate 里把 `N` 在 `{ceil(conns/25), ceil(conns/20), ceil(conns/15)}` 之间扫一遍，在你的目标尾延迟预算下挑吞吐最高的那个。落在 15–25 连接/shard 这片平台区上的任何取值，都是安全的生产设置。
+从拇指规则 `ceil(conns / 20)` 起步。用你的负载分别在 `N` 取 `{ceil(conns/25), ceil(conns/20), ceil(conns/15)}` 时跑基准，在你的目标尾延迟预算下挑吞吐最高的那个。落在 15–25 连接/shard 这片平台区上的任何取值，都是安全的生产设置。
 
 **它会不会破坏复制、AOF 或持久化？**
 不会。集合外的 shard 跑的是同一条 reactor 循环、同一个 TTL reaper、同一个 AOF writer、同样的复制 tick。它们唯一跳过的，就是绑定 listener 和挂 `accept`。复制 follower 以及快照 / AOF 恢复的行为，与 `N` 取什么值无关。

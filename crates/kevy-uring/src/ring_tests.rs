@@ -476,3 +476,17 @@ fn a_bounded_wait_returns_when_a_completion_arrives() {
     ring.for_each_completion(|c| seen.push(c.user_data));
     assert_eq!(seen, vec![0x77]);
 }
+
+/// A buffer id past the ring is refused before the kernel sees its address.
+#[test]
+fn recycling_a_buffer_id_past_the_ring_panics() {
+    let Some(ring) = ring_or_skip(8) else {
+        return;
+    };
+    let Ok(mut bufs) = ring.register_buf_ring(8, 64, 7) else {
+        return;
+    };
+    bufs.recycle(7);
+    let past = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bufs.recycle(8)));
+    assert!(past.is_err(), "buffer id 8 of an 8-buffer ring was taken");
+}

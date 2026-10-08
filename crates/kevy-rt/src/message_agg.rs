@@ -1,8 +1,7 @@
 //! The origin-shard aggregation half of [`crate::message`]: how a
 //! command's (possibly multi-shard) result is accumulated ([`Agg`]) and
-//! held awaiting sub-results ([`PendingSlot`]). Split out of `message.rs`
-//! (500-LOC house rule); `message` re-exports everything, so paths are
-//! unchanged. All crate-private.
+//! held awaiting sub-results ([`PendingSlot`]). `message` re-exports
+//! everything. All crate-private.
 
 use crate::message::{Gathered, MultiOp, Op, SmallReply, ZCombine};
 use kevy_resp::{Argv, RespVersion};
@@ -23,6 +22,16 @@ pub(crate) enum Agg {
     /// set, by shard, once none does, and how many existed so far.
     MSetNx {
         pairs: Vec<(usize, crate::message::KvPairs)>,
+        existing: i64,
+    },
+    /// A cross-shard `MSETEX` asking whether its keys exist: the pairs to
+    /// write, by shard, the deadline, the condition, how many keys there
+    /// are and how many existed so far.
+    MSetEx {
+        pairs: Vec<(usize, crate::message::KvPairs)>,
+        ttl: kevy_verbs::msetex::MsetTtl,
+        cond: kevy_verbs::msetex::MsetCond,
+        keys: i64,
         existing: i64,
     },
     /// A cross-shard `SMOVE`: which step it is in, the keys and member,
@@ -59,7 +68,12 @@ pub(crate) enum Agg {
     ReplTokens {
         slots: Vec<Option<(u64, u64)>>,
     },
-    AllOk,
+    /// Every shard answers `+OK`; the first error any shard answers
+    /// instead is the reply.
+    AllOk(Option<SmallReply>),
+    /// BGSAVE / BGREWRITEAOF: an error from any shard wins, then
+    /// "scheduled" over "started".
+    Persist(Option<SmallReply>),
     /// Gathered per-key payloads, reduced by `op` over `keys` (request order).
     Gather {
         op: MultiOp,
@@ -170,10 +184,9 @@ pub(crate) enum Agg {
     /// `EXEC` pre-execution accumulator: a non-empty WATCH set fans
     /// `CheckWatch` out to every shard that owns a watched key. Each
     /// reply ORs into `dirty`. When the last reply arrives, the origin
-    /// shard either aborts (dirty → header = `*-1\r\n`, every queued
-    /// placeholder slot emits 0 bytes) or commits (clean → header =
-    /// `*N\r\n`, then dispatches each `queued` cmd at its pre-allocated
-    /// seq via `start_command_at_seq`).
+    /// shard either aborts (dirty → header = `*-1\r\n`, nothing runs) or
+    /// commits (clean → header = `*N\r\n`, then runs the `queued` cmds
+    /// through `run_queued`).
     ExecPrep {
         dirty: bool,
         queued: Vec<Argv>,
@@ -218,8 +231,8 @@ pub(crate) enum Agg {
         dst: Vec<u8>,
         dst_shard: usize,
         /// Step 1's clone, populated by fold when `Part::CopyRead`
-        /// lands. `Some(None)` = the source was absent.
-        read: Option<Option<(kevy_store::Value, Option<u64>)>>,
+        /// lands. `Some(Ok(None))` = the source was absent.
+        read: Option<crate::message_part::CopyReadResult>,
         /// Step 2's result, populated when `Part::CopyPutDone` lands.
         stored: Option<bool>,
     },
@@ -244,7 +257,12 @@ pub(crate) enum Agg {
         /// `Some(false)` = NX-blocked, `None` = step 2 hasn't run yet
         /// (we're still in Take phase).
         put_stored: Option<bool>,
+        /// Step 1 found the source but could not read its value back
+        /// from the cold tier; the source stays where it was.
+        unreadable: bool,
     },
+    /// Cross-shard `LMOVEM` orchestrator (see [`crate::exec_listmovem`]).
+    ListMoveMany(Box<crate::exec_listmovem::ManyMove>),
     /// Cross-shard `RPOPLPUSH` / `LMOVE` / `BRPOPLPUSH` orchestrator.
     ///
     /// Three steps, and the third only on failure:
@@ -345,7 +363,6 @@ pub(crate) struct PendingSlot {
     pub(crate) proto: RespVersion,
 }
 
-// A slot rides every pipelined command; it was 168 bytes while the
-// largest aggregator sat inline.
+// a slot rides every pipelined command, so its size is pinned
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(core::mem::size_of::<PendingSlot>() == 48);

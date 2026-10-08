@@ -26,7 +26,7 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
         b"GETBIT" => {
             if args.len() != 3 {
                 wrong_args(out, "getbit");
-            } else if let Some(off) = arg_u64(args, 2) {
+            } else if let Some(off) = bit_offset(args) {
                 emit_int_result(store.getbit(&args[1], off).map(i64::from), out);
             } else {
                 encode_error(out, "ERR bit offset is not an integer or out of range");
@@ -49,11 +49,16 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
     })
 }
 
+/// The bit offset at `args[2]`, below the bits a string may hold.
+fn bit_offset<A: ArgvView + ?Sized>(args: &A) -> Option<u64> {
+    arg_u64(args, 2).filter(|&o| o < kevy_store::STRING_MAX_BYTES as u64 * 8)
+}
+
 fn setbit<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) {
     if args.len() != 4 {
         return wrong_args(out, "setbit");
     }
-    let Some(off) = arg_u64(args, 2) else {
+    let Some(off) = bit_offset(args) else {
         return encode_error(out, "ERR bit offset is not an integer or out of range");
     };
     let Some(v @ (0 | 1)) = arg_u64(args, 3) else {

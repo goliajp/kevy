@@ -1,4 +1,4 @@
-//! Connection-URL parsing shared by every kevy client crate.
+//! Connection-URL parsing for kevy-resp-client and kevy-client-async.
 //!
 //! Accepts the TCP schemes `kevy://`, `redis://`, and `tcp://` (wire-
 //! protocol identical — RESP over TCP), an optional `/N` db path on
@@ -68,6 +68,14 @@ impl ParsedUrl {
     /// assert_eq!((u.host.as_str(), u.port, u.db), ("10.0.0.5", 6004, Some(2)));
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidInput` when the URL has no `://`, an unknown scheme, an
+    /// empty host, a port that is not a number up to 65535, or a `/db` path
+    /// that is not a non-negative integer; `Unsupported` for `rediss://`, for
+    /// `kevys://` (which [`SecureUrl::parse`](crate::SecureUrl::parse) reads)
+    /// and for a `user:pass@` part.
     pub fn parse(url: &str) -> io::Result<ParsedUrl> {
         let (scheme, rest) = split_scheme(url)?;
         if rest.contains('@') {

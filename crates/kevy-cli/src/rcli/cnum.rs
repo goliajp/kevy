@@ -6,7 +6,7 @@
 //! there are none. Using Rust's strict parsers instead would turn a value
 //! redis-cli accepts into an error.
 
-/// `atoi` / `strtol` base 10: blanks, sign, digits; saturates like glibc.
+/// `atoll`: blanks, sign, base-10 digits; saturates like glibc's `strtoll`.
 pub(crate) fn atoll(s: &[u8]) -> i64 {
     let (value, _) = strtoll(s);
     value

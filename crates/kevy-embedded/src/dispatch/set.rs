@@ -37,13 +37,8 @@ fn cmd_algebra_read(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>, name: &str, 
 
 /// `S*STORE dst key [key …]` — replies with the stored cardinality.
 ///
-/// The arity error used to mirror `kevy-rt`'s `parse_setstore_args`, a bare
-/// "ERR wrong number of arguments" with no verb interpolation. That mirror
-/// was aimed at the wrong reflection: a short S*STORE never reaches that
-/// parser, because `cmd_resolve` guards the route with
-/// `if args.len() >= 3` and a shorter call falls through to the dispatch
-/// chain, which names the verb the way Redis does. The wire differential
-/// found twelve verbs split this way.
+/// A short call answers the arity error naming the verb, as the server
+/// and Redis do.
 fn cmd_algebra_store(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>, op: AlgebraStoreOp) {
     if argv.len() < 3 {
         return wrong_args(out, &verb_name(argv));

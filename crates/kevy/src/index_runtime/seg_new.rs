@@ -6,13 +6,11 @@ use kevy_index::{IndexSpec, Segment};
 /// A fresh scalar segment for `spec` — with the stored-value
 /// side-channel iff a scalar kind declared `VALUES` (text keeps its
 /// values in the text segment; without the declaration this is the
-/// plain `Segment::new()`, byte-identical to before — A5).
+/// plain `Segment::new()`).
 pub(super) fn new_scalar_seg(spec: &IndexSpec) -> Segment {
     Segment::for_spec(spec)
 }
 
-/// A fresh text segment for `spec` when it is a text index — with the
-/// positional side-channel iff it was created WITH POSITIONS.
 /// A fresh HNSW graph shaped by the spec (None for non-ann kinds) —
 /// shared by the catalog refresh and the FLUSH reset.
 pub(super) fn new_ann_seg(spec: &kevy_index::IndexSpec) -> Option<kevy_vector::Hnsw> {
@@ -31,6 +29,8 @@ pub(super) fn new_ann_seg(spec: &kevy_index::IndexSpec) -> Option<kevy_vector::H
     })
 }
 
+/// A fresh text segment for `spec` when it is a text index — with the
+/// positional side-channel iff it was created WITH POSITIONS.
 pub(super) fn new_text_seg(spec: &kevy_index::IndexSpec) -> Option<kevy_text::TextSegment> {
     (spec.kind() == kevy_index::IndexKind::Text).then(|| {
         // The declared field count decides whether the segment keeps the

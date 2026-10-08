@@ -39,10 +39,12 @@ drop(unsafe { OwnedFd::from_raw_fd(fd) });
 
 ## Why a separate crate
 
-Carved out of [`kevy-sys`](https://crates.io/crates/kevy-sys) so the
-engine can be reused independently of kevy's network internals (sockets,
-readiness pollers). The bindings are generic Linux infrastructure;
-nothing here is specific to kevy's command surface.
+The io_uring engine is its own crate so it can be used without kevy's
+reactor, sockets and readiness pollers. It depends only on
+[`kevy-sys`](https://crates.io/crates/kevy-sys), whose `os` module
+provides the C library calls it needs (`mmap`, `munmap`, `close`,
+`syscall`). The bindings are generic Linux infrastructure; nothing here
+is specific to kevy's command surface.
 
 Part of the [kevy](https://crates.io/crates/kevy) key–value server.
 
@@ -54,7 +56,8 @@ tail with `Release` and reads the SQ head with `Acquire`; the consumer
 reads the CQ tail with `Acquire` and publishes the CQ head with
 `Release`. `IoUring` owns its ring fd and three mappings, freed on drop.
 
-`unsafe` is confined to the FFI module's `extern "C"` declarations and
+`unsafe` is confined to the calls into `kevy-sys` (the io_uring syscalls
+go through `syscall`, since the C library has no wrapper for them) and
 the wrappers that read / write through the mmap'd ring memory. Every
 `unsafe` block carries a `SAFETY:` comment naming the kernel invariant
 it relies on.

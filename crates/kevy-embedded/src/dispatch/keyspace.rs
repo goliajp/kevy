@@ -14,14 +14,8 @@ use kevy_verbs::reply::wrong_args;
 // LOC-WAIVER: data-driven verb dispatch table — one arm per keyspace verb.
 pub(super) fn dispatch(s: &Store, up: &[u8], argv: &[Vec<u8>], out: &mut Vec<u8>) -> bool {
     match up {
-        // These three used to answer `:0` here, because that is what the
-        // server answered: its router sent a keyless call to the multi-key
-        // fan-out, which summed zero targets. The comment that stood here
-        // said to mirror it. It was mirroring a defect — redis 8.10.1
-        // answers all three with the arity sentence, and the two surfaces
-        // agreeing on a wrong answer is still agreement, which is why the
-        // differential harness could not tell. The server routes a keyless
-        // call locally now, and both say what Redis says.
+        // A call naming no key answers Redis's arity sentence, as the
+        // server does.
         b"DEL" | b"UNLINK" => {
             if argv.len() < 2 {
                 wrong_args(out, if up == b"DEL" { "del" } else { "unlink" });

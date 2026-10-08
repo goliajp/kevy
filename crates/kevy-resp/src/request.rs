@@ -62,6 +62,10 @@ pub const MAX_BULK_LEN: usize = 512 * 1024 * 1024;
 /// assert_eq!(parse_command(b"*1\r\n$4\r\nPI")?, None);
 /// # Ok::<(), kevy_resp::ProtocolError>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`parse_command_into`].
 pub fn parse_command(buf: &[u8]) -> Result<Option<(Command, usize)>, ProtocolError> {
     let mut argv = Argv::default();
     match parse_command_into(buf, &mut argv)? {
@@ -91,6 +95,14 @@ pub fn parse_command(buf: &[u8]) -> Result<Option<(Command, usize)>, ProtocolErr
 /// assert_eq!(scratch, vec![b"ECHO".to_vec(), b"hi".to_vec()]);
 /// # Ok::<(), kevy_resp::ProtocolError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`ProtocolError::Malformed`] for a frame that can never become
+/// a valid command: a bad multibulk count or bulk length, a count or
+/// length over its limit, a command larger than 4 GiB, a bulk not ended
+/// by CRLF, an element that is not a bulk string, an inline line over the
+/// inline limit, or unbalanced quotes. `dst` is left empty.
 pub fn parse_command_into(buf: &[u8], dst: &mut Argv) -> Result<Option<usize>, ProtocolError> {
     // Empty parses are consumed silently and parsing continues — the
     // Redis semantics the borrowed twin documents (see
@@ -115,20 +127,16 @@ pub fn parse_command_into(buf: &[u8], dst: &mut Argv) -> Result<Option<usize>, P
     }
 }
 
-// Signature mirrors `parse_multibulk_into` so `parse_command_into` can dispatch
-// on the leading byte without converting between Result and Option shapes —
-// the inline path can't actually fail, but the Result wrap is a price we pay
-// for arm symmetry, not a hidden error path.
-#[allow(clippy::unnecessary_wraps)]
 fn parse_inline_into(buf: &[u8], dst: &mut Argv) -> Result<Option<usize>, ProtocolError> {
-    let Some(eol) = find_crlf(buf, 0) else {
+    let Some((line, used)) = crate::inline::inline_line(buf)? else {
         return Ok(None);
     };
-    let line = &buf[..eol];
-    for tok in line.split(u8::is_ascii_whitespace).filter(|s| !s.is_empty()) {
-        dst.push(tok);
+    let args =
+        crate::split_args(line).ok_or(ProtocolError::Malformed("unbalanced quotes in request"))?;
+    for a in &args {
+        dst.push(a);
     }
-    Ok(Some(eol + 2))
+    Ok(Some(used))
 }
 
 /// Validate the multi-bulk frame is fully present and report `(end_pos,
@@ -169,6 +177,10 @@ pub(crate) fn validate_multibulk_frame(
         }
         total += len;
         pos = data_end + 2;
+    }
+    // argument offsets are u32
+    if total > u32::MAX as usize {
+        return Err(ProtocolError::Malformed("command larger than 4 GiB"));
     }
     Ok(Some((pos, total)))
 }
@@ -279,8 +291,7 @@ pub(crate) fn parse_bulk_len(
 ///
 /// Delegates to `kevy_bytes::find_crlf`, which picks
 /// AVX2 (x86_64 runtime-detected) / NEON (aarch64 baseline) / u64 SWAR
-/// fallback. An earlier in-crate SWAR loop is now the fallback tier
-/// of that dispatch. Pulling the SIMD path into kevy-bytes keeps this
+/// fallback. Keeping the SIMD path in kevy-bytes keeps this
 /// crate under #![forbid(unsafe_code)] — kevy-bytes already wraps
 /// SmallBytes' unsafe union work so it's the right home for arch
 /// intrinsics.

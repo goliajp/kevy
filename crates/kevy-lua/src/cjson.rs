@@ -1,33 +1,9 @@
-//! `cjson` Lua stdlib — Redis-compatible JSON encoder/decoder
-//! implemented in pure Rust. Unblocks BullMQ (whose scripts
-//! co-bundle cmsgpack and cjson usage).
-//!
-//! ## Surface
-//!
-//! - `cjson.encode(value)` → JSON string
-//! - `cjson.decode(json)` → Lua value
-//! - `cjson.null` — sentinel for "real JSON null vs missing key"
-//!
-//! ## Type mapping
-//!
-//! | Lua | JSON |
-//! |---|---|
-//! | nil | null (`null`) |
-//! | `cjson.null` (lightuserdata sentinel surrogate via empty table) | null |
-//! | bool | bool |
-//! | int / integral float | number (no decimal point) |
-//! | float | number (decimal form) |
-//! | string | string (escaped per RFC 8259) |
-//! | array-shape table | array |
-//! | mixed table | object |
-//!
-//! ## Implementation notes
-//!
-//! - Pure Rust, 0 third-party deps. RFC 8259 conformant encoder; a
-//!   recursive-descent decoder for the same surface.
-//! - Max recursion depth 32 (same as cmsgpack).
-//! - cjson.null is a constant table; encoder treats it as JSON null.
-//!   This matches the Redis cjson convention.
+//! The `cjson` library Redis gives scripts (lua-cjson 2.1.0): `encode`,
+//! `decode`, the settings that shape both, `new` for an instance with
+//! settings of its own, and `null`. Each instance's settings live in a
+//! userdata every one of its functions holds as its first upvalue; the
+//! settings last as long as the VM, as in Redis, where only `SCRIPT
+//! FLUSH` resets them.
 
 // Seeding a sandbox global. A VM that refuses one fails the script
 // anyway, with its own message — "attempt to index a nil value" says
@@ -37,441 +13,272 @@
     reason = "a VM that refuses a global fails the script with a better message"
 )]
 
+use std::cell::Cell;
+
+use crate::args;
+use crate::cjson_decode;
+use crate::cjson_encode;
 use luna_core::runtime::heap::Gc;
 use luna_core::runtime::table::Table;
-use luna_core::runtime::value::Value;
+use luna_core::runtime::value::{NativeFn, Value};
 use luna_core::vm::error::LuaError;
 use luna_core::vm::exec::Vm;
 
-const MAX_DEPTH: u32 = 32;
+/// One instance's settings, as lua-cjson keeps them.
+pub(crate) struct Config {
+    pub(crate) sparse_convert: Cell<i64>,
+    pub(crate) sparse_ratio: Cell<i64>,
+    pub(crate) sparse_safe: Cell<i64>,
+    pub(crate) encode_max_depth: Cell<i64>,
+    pub(crate) decode_max_depth: Cell<i64>,
+    /// 0 refuses NaN and infinities, 1 writes them as `nan`, `inf` and
+    /// `-inf`, 2 writes `null`.
+    pub(crate) encode_invalid_numbers: Cell<i64>,
+    pub(crate) decode_invalid_numbers: Cell<i64>,
+    pub(crate) keep_buffer: Cell<i64>,
+    pub(crate) precision: Cell<i64>,
+    pub(crate) array_mt: Cell<i64>,
+}
 
-// ─────────────────────────────────────────────────────────────────────
-// Public bindings
-// ─────────────────────────────────────────────────────────────────────
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            sparse_convert: Cell::new(0),
+            sparse_ratio: Cell::new(2),
+            sparse_safe: Cell::new(10),
+            encode_max_depth: Cell::new(1000),
+            decode_max_depth: Cell::new(1000),
+            encode_invalid_numbers: Cell::new(0),
+            decode_invalid_numbers: Cell::new(1),
+            keep_buffer: Cell::new(1),
+            precision: Cell::new(14),
+            array_mt: Cell::new(0),
+        }
+    }
+}
 
-pub(crate) fn cjson_encode(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
-    if nargs == 0 {
-        return Err(err(vm, "cjson.encode: argument required"));
+impl luna_core::vm::LuaUserdata for Config {}
+
+/// What every function of an instance holds: its settings, the metatable
+/// that marks a decoded array, and `setmetatable` to give it one.
+#[derive(Clone, Copy)]
+pub(crate) struct Upvals {
+    pub(crate) config: Value,
+    pub(crate) array_mt: Gc<Table>,
+    pub(crate) set_metatable: Value,
+}
+
+impl Upvals {
+    fn running(vm: &Vm) -> Option<Self> {
+        let Value::Table(array_mt) = vm.running_native_upvalue(1) else { return None };
+        Some(Self {
+            config: vm.running_native_upvalue(0),
+            array_mt,
+            set_metatable: vm.running_native_upvalue(2),
+        })
+    }
+
+    pub(crate) fn config(&self) -> Option<&Config> {
+        match &self.config {
+            Value::Userdata(u) => u.downcast::<Config>(),
+            _ => None,
+        }
+    }
+}
+
+/// The running function's instance, or lua-cjson's own complaint.
+fn instance(vm: &mut Vm) -> Result<Upvals, LuaError> {
+    match Upvals::running(vm).filter(|u| u.config().is_some()) {
+        Some(u) => Ok(u),
+        None => Err(args::raise(vm, "BUG: Unable to fetch CJSON configuration")),
+    }
+}
+
+/// `json_arg_init`: at most `n` arguments.
+fn at_most(vm: &mut Vm, nargs: u32, n: u32, name: &str) -> Result<(), LuaError> {
+    if nargs > n {
+        return Err(args::bad(vm, n, name, "found too many arguments"));
+    }
+    Ok(())
+}
+
+fn given(vm: &Vm, fs: u32, nargs: u32, i: u32) -> bool {
+    i < nargs && !matches!(vm.nat_arg(fs, nargs, i), Value::Nil)
+}
+
+/// `json_integer_option`: argument `i`, when given, an integer in
+/// `min..=max` stored in `cell`; the setting as it now stands.
+fn integer_option(
+    vm: &mut Vm,
+    (fs, nargs, i): (u32, u32, u32),
+    cell: &Cell<i64>,
+    (min, max): (i64, i64),
+    name: &str,
+) -> Result<Value, LuaError> {
+    if given(vm, fs, nargs, i) {
+        let n = args::integer(vm, fs, nargs, i, name)?;
+        if !(min..=max).contains(&n) {
+            let what = format!("expected integer between {min} and {max}");
+            return Err(args::bad(vm, 0, name, &what));
+        }
+        cell.set(n);
+    }
+    Ok(Value::Float(cell.get() as f64))
+}
+
+/// `json_enum_option`: argument `i`, when given, a boolean or one of
+/// `options` stored in `cell`; the setting as it now stands, a boolean
+/// for the first two options.
+fn enum_option(
+    vm: &mut Vm,
+    (fs, nargs, i): (u32, u32, u32),
+    cell: &Cell<i64>,
+    options: &[&str],
+    name: &str,
+) -> Result<Value, LuaError> {
+    if given(vm, fs, nargs, i) {
+        let set = match vm.nat_arg(fs, nargs, i) {
+            Value::Bool(b) => i64::from(b),
+            _ => args::option(vm, fs, nargs, i, name, options)? as i64,
+        };
+        cell.set(set);
+    }
+    Ok(match cell.get() {
+        n @ (0 | 1) => Value::Bool(n == 1),
+        n => Value::Str(vm.heap.intern(options[n as usize].as_bytes())),
+    })
+}
+
+const ON_OFF: [&str; 2] = ["off", "on"];
+const INT_MAX: i64 = i32::MAX as i64;
+
+/// A setting function: its name and how it reads its arguments.
+macro_rules! setting {
+    ($fn_name:ident, $name:literal, |$vm:ident, $at:ident, $c:ident| $body:expr) => {
+        fn $fn_name($vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
+            let u = instance($vm)?;
+            at_most($vm, nargs, 1, $name)?;
+            let $at = (fs, nargs, 0);
+            let $c = u.config().expect("checked by instance");
+            let v = $body?;
+            Ok($vm.nat_return(fs, &[v]))
+        }
+    };
+}
+
+setting!(encode_max_depth, "encode_max_depth", |vm, at, c| {
+    integer_option(vm, at, &c.encode_max_depth, (1, INT_MAX), "encode_max_depth")
+});
+setting!(decode_max_depth, "decode_max_depth", |vm, at, c| {
+    integer_option(vm, at, &c.decode_max_depth, (1, INT_MAX), "decode_max_depth")
+});
+setting!(encode_number_precision, "encode_number_precision", |vm, at, c| {
+    integer_option(vm, at, &c.precision, (1, 14), "encode_number_precision")
+});
+setting!(encode_keep_buffer, "encode_keep_buffer", |vm, at, c| {
+    enum_option(vm, at, &c.keep_buffer, &ON_OFF, "encode_keep_buffer")
+});
+setting!(encode_invalid_numbers, "encode_invalid_numbers", |vm, at, c| {
+    let options = ["off", "on", "null"];
+    enum_option(vm, at, &c.encode_invalid_numbers, &options, "encode_invalid_numbers")
+});
+setting!(decode_invalid_numbers, "decode_invalid_numbers", |vm, at, c| {
+    enum_option(vm, at, &c.decode_invalid_numbers, &ON_OFF, "decode_invalid_numbers")
+});
+setting!(decode_array_with_array_mt, "decode_array_with_array_mt", |vm, at, c| {
+    enum_option(vm, at, &c.array_mt, &ON_OFF, "decode_array_with_array_mt")
+});
+
+/// `encode_sparse_array([convert [, ratio [, safe]]])`.
+fn encode_sparse_array(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
+    let u = instance(vm)?;
+    let name = "encode_sparse_array";
+    at_most(vm, nargs, 3, name)?;
+    let c = u.config().expect("checked by instance");
+    let convert = enum_option(vm, (fs, nargs, 0), &c.sparse_convert, &ON_OFF, name)?;
+    let ratio = integer_option(vm, (fs, nargs, 1), &c.sparse_ratio, (0, INT_MAX), name)?;
+    let safe = integer_option(vm, (fs, nargs, 2), &c.sparse_safe, (0, INT_MAX), name)?;
+    Ok(vm.nat_return(fs, &[convert, ratio, safe]))
+}
+
+/// `encode(value)`.
+fn encode(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
+    let u = instance(vm)?;
+    if nargs != 1 {
+        return Err(args::bad(vm, 0, "encode", "expected 1 argument"));
     }
     let v = vm.nat_arg(fs, nargs, 0);
-    let mut out = String::with_capacity(64);
-    if let Err(e) = encode_value(vm, &v, &mut out, 0) {
-        return Err(err(vm, &format!("cjson.encode: {e}")));
-    }
-    let s = vm.heap.intern(out.as_bytes());
-    Ok(vm.nat_return(fs, &[Value::Str(s)]))
-}
-
-pub(crate) fn cjson_decode(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
-    if nargs == 0 {
-        return Err(err(vm, "cjson.decode: argument required"));
-    }
-    let bytes = match vm.nat_arg(fs, nargs, 0) {
-        Value::Str(s) => s.as_bytes().to_vec(),
-        _ => return Err(err(vm, "cjson.decode expects a string argument")),
-    };
-    let s = match std::str::from_utf8(&bytes) {
-        Ok(s) => s,
-        Err(_) => return Err(err(vm, "cjson.decode: input is not valid UTF-8")),
-    };
-    let mut p = Parser { bytes: s.as_bytes(), cur: 0 };
-    p.skip_ws();
-    let v = match p.parse_value(vm, 0) {
-        Ok(v) => v,
-        Err(e) => return Err(err(vm, &format!("cjson.decode: {e}"))),
-    };
-    p.skip_ws();
-    if p.cur != p.bytes.len() {
-        return Err(err(vm, "cjson.decode: trailing garbage after value"));
-    }
-    Ok(vm.nat_return(fs, &[v]))
-}
-
-// ─────────────────────────────────────────────────────────────────────
-// Encoder
-// ─────────────────────────────────────────────────────────────────────
-
-fn encode_value(vm: &Vm, v: &Value, out: &mut String, depth: u32) -> Result<(), String> {
-    if depth >= MAX_DEPTH {
-        return Err("max recursion depth".into());
-    }
-    match v {
-        Value::Nil => out.push_str("null"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Int(n) => out.push_str(&n.to_string()),
-        Value::Float(f) => encode_number(*f, out)?,
-        Value::Str(s) => encode_string(s.as_bytes(), out),
-        Value::Table(t) => encode_table(vm, *t, out, depth + 1)?,
-        _ => return Err("unsupported Lua type".into()),
-    }
-    Ok(())
-}
-
-fn encode_number(f: f64, out: &mut String) -> Result<(), String> {
-    if !f.is_finite() {
-        // JSON has no NaN/Infinity. Real cjson errors.
-        return Err("cannot serialize NaN or Infinity".into());
-    }
-    if f.fract() == 0.0 && (i64::MIN as f64..=i64::MAX as f64).contains(&f) {
-        // Integral float → render without decimal point so round-trip
-        // through decoder stays in Lua's Int subtype.
-        out.push_str(&(f as i64).to_string());
-    } else {
-        // Default Rust f64 Display gives shortest round-trippable
-        // form; matches JSON.stringify for finite numbers.
-        let s = format!("{f}");
-        out.push_str(&s);
-    }
-    Ok(())
-}
-
-fn encode_string(bytes: &[u8], out: &mut String) {
-    out.push('"');
-    for &b in bytes {
-        match b {
-            b'"' => out.push_str("\\\""),
-            b'\\' => out.push_str("\\\\"),
-            b'\n' => out.push_str("\\n"),
-            b'\r' => out.push_str("\\r"),
-            b'\t' => out.push_str("\\t"),
-            0x08 => out.push_str("\\b"),
-            0x0c => out.push_str("\\f"),
-            // Other control chars → \u escape.
-            0..=0x1f => out.push_str(&format!("\\u{b:04x}")),
-            _ => {
-                // Pass through everything else as-is. Non-UTF-8 byte
-                // sequences are written byte-for-byte; Redis cjson does
-                // the same (it's not strict UTF-8 either). Decoders
-                // tolerant of byte strings will round-trip; strict
-                // RFC-8259 consumers may reject, which is fine.
-                out.push(b as char);
-            }
+    let c = u.config().expect("checked by instance");
+    match cjson_encode::encode(v, c, u.array_mt) {
+        Ok(json) => {
+            let s = Value::Str(vm.heap.intern(&json));
+            Ok(vm.nat_return(fs, &[s]))
         }
-    }
-    out.push('"');
-}
-
-fn encode_table(vm: &Vm, t: Gc<Table>, out: &mut String, depth: u32) -> Result<(), String> {
-    let t_ref = &*t;
-    let len = t_ref.len();
-    let mut total = 0usize;
-    let mut k = Value::Nil;
-    while let Some((nk, _)) = t_ref.next(k).map_err(|e| format!("table iter: {e:?}"))? {
-        total += 1;
-        k = nk;
-    }
-    let n = len as usize;
-    let mut is_array = false;
-    if n > 0 && n == total {
-        let mut ok = true;
-        for i in 1..=n {
-            if matches!(t_ref.get(Value::Int(i as i64)), Value::Nil) {
-                ok = false;
-                break;
-            }
-        }
-        is_array = ok;
-    } else if total == 0 {
-        // Empty table — Redis cjson encodes as `{}` (object) by
-        // default. Most ecosystem code relies on this.
-        out.push_str("{}");
-        return Ok(());
-    }
-    if is_array {
-        out.push('[');
-        for i in 1..=n {
-            if i > 1 {
-                out.push(',');
-            }
-            let v = t_ref.get(Value::Int(i as i64));
-            encode_value(vm, &v, out, depth)?;
-        }
-        out.push(']');
-    } else {
-        encode_object(vm, t_ref, out, depth)?;
-    }
-    Ok(())
-}
-
-/// Encode a non-array table as a JSON object.
-fn encode_object(vm: &Vm, t_ref: &Table, out: &mut String, depth: u32) -> Result<(), String> {
-    out.push('{');
-    let mut first = true;
-    let mut k = Value::Nil;
-    while let Some((nk, v)) = t_ref.next(k).map_err(|e| format!("table iter: {e:?}"))? {
-        if !first {
-            out.push(',');
-        }
-        first = false;
-        // Object keys must be strings in JSON. Coerce non-string
-        // keys to their Lua-string repr (numbers → text).
-        match nk {
-            Value::Str(s) => encode_string(s.as_bytes(), out),
-            Value::Int(i) => encode_string(i.to_string().as_bytes(), out),
-            Value::Float(f) => encode_string(format!("{f}").as_bytes(), out),
-            Value::Bool(b) => encode_string(if b { b"true" } else { b"false" }, out),
-            _ => return Err("unsupported JSON object key type".into()),
-        }
-        out.push(':');
-        encode_value(vm, &v, out, depth)?;
-        k = nk;
-    }
-    out.push('}');
-    Ok(())
-}
-
-// No cjson.null sentinel detection — Lua nil ↔
-// JSON null is enough for BullMQ / Sidekiq Pro / most ecosystem
-// scripts. Full sentinel preservation (so {a=cjson.null} round-trips
-// as {"a":null} instead of `{}`) lands when a real need surfaces.
-
-// ─────────────────────────────────────────────────────────────────────
-// Decoder
-// ─────────────────────────────────────────────────────────────────────
-
-struct Parser<'a> {
-    bytes: &'a [u8],
-    cur: usize,
-}
-
-impl<'a> Parser<'a> {
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.cur).copied()
-    }
-    fn bump(&mut self) -> Option<u8> {
-        let b = self.peek()?;
-        self.cur += 1;
-        Some(b)
-    }
-    fn skip_ws(&mut self) {
-        while let Some(b) = self.peek() {
-            if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
-                self.cur += 1;
-            } else {
-                break;
-            }
-        }
-    }
-    fn expect(&mut self, want: u8) -> Result<(), String> {
-        match self.bump() {
-            Some(b) if b == want => Ok(()),
-            Some(b) => Err(format!("expected {:?}, got {:?}", want as char, b as char)),
-            None => Err(format!("expected {:?}, got EOF", want as char)),
-        }
-    }
-    fn parse_value(&mut self, vm: &mut Vm, depth: u32) -> Result<Value, String> {
-        if depth >= MAX_DEPTH {
-            return Err("max recursion depth".into());
-        }
-        self.skip_ws();
-        match self.peek() {
-            Some(b'n') => self.parse_keyword(b"null").map(|_| Value::Nil),
-            Some(b't') => self.parse_keyword(b"true").map(|_| Value::Bool(true)),
-            Some(b'f') => self.parse_keyword(b"false").map(|_| Value::Bool(false)),
-            Some(b'"') => self.parse_string(vm),
-            Some(b'[') => self.parse_array(vm, depth + 1),
-            Some(b'{') => self.parse_object(vm, depth + 1),
-            Some(b) if b == b'-' || b.is_ascii_digit() => self.parse_number(),
-            Some(b) => Err(format!("unexpected character {:?}", b as char)),
-            None => Err("unexpected EOF".into()),
-        }
-    }
-    fn parse_keyword(&mut self, kw: &[u8]) -> Result<(), String> {
-        for &k in kw {
-            match self.bump() {
-                Some(b) if b == k => {}
-                _ => {
-                    return Err(format!(
-                        "expected keyword {:?}",
-                        std::str::from_utf8(kw).expect("kw is an ASCII literal from this module")
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-    fn parse_string(&mut self, vm: &mut Vm) -> Result<Value, String> {
-        self.expect(b'"')?;
-        let mut buf = Vec::with_capacity(16);
-        loop {
-            let b = self.bump().ok_or("unterminated string")?;
-            match b {
-                b'"' => break,
-                b'\\' => {
-                    let esc = self.bump().ok_or("bad escape")?;
-                    match esc {
-                        b'"' => buf.push(b'"'),
-                        b'\\' => buf.push(b'\\'),
-                        b'/' => buf.push(b'/'),
-                        b'b' => buf.push(0x08),
-                        b'f' => buf.push(0x0c),
-                        b'n' => buf.push(b'\n'),
-                        b'r' => buf.push(b'\r'),
-                        b't' => buf.push(b'\t'),
-                        b'u' => self.parse_unicode_escape(&mut buf)?,
-                        other => return Err(format!("bad escape \\{}", other as char)),
-                    }
-                }
-                _ => buf.push(b),
-            }
-        }
-        let s = vm.heap.intern(&buf);
-        Ok(Value::Str(s))
-    }
-    /// Four hex digits after `\u`.
-    fn read_hex4(&mut self) -> Result<u32, String> {
-        let mut hex = [0u8; 4];
-        for h in &mut hex {
-            *h = self.bump().ok_or("bad \\u")?;
-        }
-        let s = std::str::from_utf8(&hex).map_err(|_| "bad \\u")?;
-        u32::from_str_radix(s, 16).map_err(|_| String::from("bad \\u"))
-    }
-    /// `\uXXXX` escape body (with surrogate-pair handling) → UTF-8
-    /// bytes appended to `buf`.
-    fn parse_unicode_escape(&mut self, buf: &mut Vec<u8>) -> Result<(), String> {
-        let cp = self.read_hex4()?;
-        // Surrogate pair handling
-        if (0xD800..=0xDBFF).contains(&cp) {
-            // High surrogate — expect low pair next.
-            self.expect(b'\\')?;
-            self.expect(b'u')?;
-            let cp2 = self.read_hex4()?;
-            if !(0xDC00..=0xDFFF).contains(&cp2) {
-                return Err("bad surrogate pair".into());
-            }
-            let full = 0x10000 + ((cp - 0xD800) << 10) + (cp2 - 0xDC00);
-            if let Some(c) = char::from_u32(full) {
-                let mut tmp = [0u8; 4];
-                let s = c.encode_utf8(&mut tmp);
-                buf.extend_from_slice(s.as_bytes());
-            }
-        } else if let Some(c) = char::from_u32(cp) {
-            let mut tmp = [0u8; 4];
-            let s = c.encode_utf8(&mut tmp);
-            buf.extend_from_slice(s.as_bytes());
-        } else {
-            return Err("bad codepoint".into());
-        }
-        Ok(())
-    }
-    fn parse_number(&mut self) -> Result<Value, String> {
-        let start = self.cur;
-        if self.peek() == Some(b'-') {
-            self.cur += 1;
-        }
-        // Integer part
-        while matches!(self.peek(), Some(b) if b.is_ascii_digit()) {
-            self.cur += 1;
-        }
-        let mut is_float = false;
-        if self.peek() == Some(b'.') {
-            is_float = true;
-            self.cur += 1;
-            while matches!(self.peek(), Some(b) if b.is_ascii_digit()) {
-                self.cur += 1;
-            }
-        }
-        if matches!(self.peek(), Some(b'e' | b'E')) {
-            is_float = true;
-            self.cur += 1;
-            if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.cur += 1;
-            }
-            while matches!(self.peek(), Some(b) if b.is_ascii_digit()) {
-                self.cur += 1;
-            }
-        }
-        let s = std::str::from_utf8(&self.bytes[start..self.cur]).map_err(|_| "bad number")?;
-        if is_float {
-            s.parse::<f64>().map(Value::Float).map_err(|_| "bad float".into())
-        } else {
-            // Try i64 first; if it overflows, fall back to f64.
-            if let Ok(n) = s.parse::<i64>() {
-                Ok(Value::Int(n))
-            } else {
-                s.parse::<f64>().map(Value::Float).map_err(|_| "bad integer".into())
-            }
-        }
-    }
-    fn parse_array(&mut self, vm: &mut Vm, depth: u32) -> Result<Value, String> {
-        self.expect(b'[')?;
-        self.skip_ws();
-        let mut entries: Vec<Value> = Vec::new();
-        if self.peek() == Some(b']') {
-            self.cur += 1;
-            // Empty array still gets a table; encoder treats `{}` as
-            // object, so an empty Lua table from `[]` round-trips
-            // as `{}`. Not perfectly preservable — same
-            // limitation as Redis cjson without extra hints.
-            let t = vm.new_table().build();
-            return Ok(Value::Table(t));
-        }
-        loop {
-            entries.push(self.parse_value(vm, depth)?);
-            self.skip_ws();
-            match self.bump() {
-                Some(b',') => {
-                    self.skip_ws();
-                }
-                Some(b']') => break,
-                _ => return Err("expected ',' or ']' in array".into()),
-            }
-        }
-        let mut b = vm.new_table();
-        for (i, v) in entries.into_iter().enumerate() {
-            b = b.with((i + 1) as i64, v);
-        }
-        Ok(Value::Table(b.build()))
-    }
-    fn parse_object(&mut self, vm: &mut Vm, depth: u32) -> Result<Value, String> {
-        self.expect(b'{')?;
-        self.skip_ws();
-        let mut kvs: Vec<(Value, Value)> = Vec::new();
-        if self.peek() == Some(b'}') {
-            self.cur += 1;
-            let t = vm.new_table().build();
-            return Ok(Value::Table(t));
-        }
-        loop {
-            self.skip_ws();
-            let key = self.parse_string(vm)?;
-            self.skip_ws();
-            self.expect(b':')?;
-            let val = self.parse_value(vm, depth)?;
-            kvs.push((key, val));
-            self.skip_ws();
-            match self.bump() {
-                Some(b',') => {}
-                Some(b'}') => break,
-                _ => return Err("expected ',' or '}' in object".into()),
-            }
-        }
-        let mut b = vm.new_table();
-        for (k, v) in kvs {
-            b = b.with(k, v);
-        }
-        Ok(Value::Table(b.build()))
+        Err(msg) => Err(args::raise(vm, &msg)),
     }
 }
 
-fn err(vm: &mut Vm, msg: &str) -> LuaError {
-    let s = vm.heap.intern(msg.as_bytes());
-    LuaError::new(Value::Str(s))
+/// `decode(json)`.
+fn decode(vm: &mut Vm, fs: u32, nargs: u32) -> Result<u32, LuaError> {
+    let u = instance(vm)?;
+    if nargs != 1 {
+        return Err(args::bad(vm, 0, "decode", "expected 1 argument"));
+    }
+    let json = args::string(vm, fs, nargs, 0, "decode")?;
+    match cjson_decode::decode(vm, &json, &u) {
+        Ok(v) => Ok(vm.nat_return(fs, &[v])),
+        Err(msg) => Err(args::raise(vm, &msg)),
+    }
 }
 
-// ─────────────────────────────────────────────────────────────────────
-// Installation
-// ─────────────────────────────────────────────────────────────────────
+/// `new()`: an instance with settings of its own.
+fn new(vm: &mut Vm, fs: u32, _nargs: u32) -> Result<u32, LuaError> {
+    let u = instance(vm)?;
+    let t = module(vm, u.array_mt, u.set_metatable);
+    Ok(vm.nat_return(fs, &[Value::Table(t)]))
+}
 
+/// A module table: the functions, bound to fresh settings, and the
+/// constants.
+fn module(vm: &mut Vm, array_mt: Gc<Table>, set_metatable: Value) -> Gc<Table> {
+    let config = vm.create_userdata(Config::default());
+    let fns: [(&str, NativeFn); 11] = [
+        ("encode", encode),
+        ("decode", decode),
+        ("encode_sparse_array", encode_sparse_array),
+        ("encode_max_depth", encode_max_depth),
+        ("decode_max_depth", decode_max_depth),
+        ("encode_number_precision", encode_number_precision),
+        ("encode_keep_buffer", encode_keep_buffer),
+        ("encode_invalid_numbers", encode_invalid_numbers),
+        ("decode_invalid_numbers", decode_invalid_numbers),
+        ("decode_array_with_array_mt", decode_array_with_array_mt),
+        ("new", new),
+    ];
+    let natives: Vec<(&str, Value)> = fns
+        .iter()
+        .map(|&(name, f)| {
+            let upvals: Box<[Value]> = Box::new([config, Value::Table(array_mt), set_metatable]);
+            (name, vm.native_with(f, upvals))
+        })
+        .collect();
+    let mut b = vm.new_table();
+    for (name, native) in natives {
+        b = b.with(name, native);
+    }
+    b.with("_NAME", "cjson").with("_VERSION", "2.1.0").with("null", null()).build()
+}
+
+/// `cjson.null`: a light userdata holding no address, as in Redis.
+pub(crate) fn null() -> Value {
+    Value::LightUserdata(std::ptr::null())
+}
+
+/// Install `cjson` as a global.
 pub(crate) fn install_cjson(vm: &mut Vm) {
-    let enc_fn = vm.native(cjson_encode);
-    let dec_fn = vm.native(cjson_decode);
-    // cjson.null = Lua nil. Scripts that do `obj.field = cjson.null`
-    // end up with `obj.field = nil` which Lua removes from the
-    // table, so encoding `obj` gives `{}` instead of `{"field":null}`.
-    // Matches the lossy behaviour of every Lua-without-sentinel
-    // setup. Full sentinel detection is a future patch.
-    let t = vm.table_of([("encode", enc_fn), ("decode", dec_fn), ("null", Value::Nil)]);
+    let array_mt = vm.new_table().build();
+    let key = Value::Str(vm.heap.intern(b"setmetatable"));
+    let set_metatable = vm.globals().get(key);
+    let t = module(vm, array_mt, set_metatable);
     let _ = vm.set_global("cjson", Value::Table(t));
 }

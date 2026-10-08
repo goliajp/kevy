@@ -60,4 +60,11 @@ pub enum NotifyKind {
     /// assert_eq!(spec("DEL").unwrap().notify, Some(NotifyKind::Generic));
     /// ```
     Generic,
+    /// Class `a` (ARSET / ARINSERT / ARDEL …).
+    ///
+    /// ```
+    /// use kevy_resp::ops_table::{NotifyKind, spec};
+    /// assert_eq!(spec("ARSET").unwrap().notify, Some(NotifyKind::Array));
+    /// ```
+    Array,
 }

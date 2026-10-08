@@ -43,13 +43,6 @@ kevy 5.4:
 | list page p99 (filter + range + order + limit) | 200 µs | **162 µs** |
 | memory per MB of CSV | 5,821 KB | **883 KB** |
 
-**These numbers replace a set that was not comparing like with like.** Until
-5.4 the kevy read shapes asked for no columns while the SQL they were timed
-against selected two or three, and the kevy table declared six of the seven
-columns its rows carried. Both are fixed, and both moved the answer: the
-index lookup was published as 212 µs against PostgreSQL's 126 and is now a
-tie within 4%.
-
 Read the rows as separate findings, because they point different ways. kevy
 absorbs writes **41× faster** if about one second of loss is acceptable — that is
 the pressure that puts a cache in front of an RDS in the first place. At
@@ -102,8 +95,8 @@ visible in `IDX.VERIFY`).
 kevy stores bytes; types are declared **where they matter — at index
 creation** (`TYPE i64|f64|str|vector`). A row whose field fails the
 declared coercion is excluded from that index and counted
-(`coerce_failures` in `IDX.VERIFY` / `IDX.LIST`) — a declarative
-fence, never a write error.
+(`coerce_failures` in `IDX.VERIFY`, the rows failing now) — a
+declarative fence, never a write error.
 
 | RDS type | kevy form | notes |
 |---|---|---|
@@ -164,8 +157,8 @@ Semantics and limits, honestly:
   reusable composition of up to 4 leaves. Wider ad-hoc conjunctions
   are the query-planner slope — refused. Filter residual predicates
   app-side after hydration.
-- **`RANGE`/`EQ`/`COMPOSE`**: default `LIMIT 100`, max `10000`, cursor
-  pagination (`[next-cursor, rows]`, `"0"` = start/exhausted).
+- **`RANGE`/`EQ`/`COMPOSE`**: default `LIMIT 100`, max `10000`;
+  `OFFSET` is capped at `10000` too; cursor pagination (`[next-cursor, rows]`, `"0"` = start/exhausted).
   Cursor contract is SCAN-class: rows stable across the traversal are
   seen exactly once; concurrent writes may or may not appear. No
   global snapshot — same envelope as `SCAN`/`DBSIZE`.
@@ -176,8 +169,10 @@ Semantics and limits, honestly:
   but walks the whole keyspace incrementally — use it for ops chores,
   never as a serving path.)
 - **`MATCH`** is OR-semantics over query tokens, BM25-ranked, CJK
-  bigrams built in; `LIMIT` caps at 1000, no cursor; no phrase
-  queries, no boolean syntax, no highlighting
+  bigrams built in; `"quoted phrases"` and `word*` prefixes go in the
+  query text, and `IN`, `FILTER`, `SORT`, `DISTINCT`, `FACET`,
+  `HIGHLIGHT` and `TYPO` refine it. `LIMIT` caps at 1000 and `OFFSET`
+  pages within that cap; there is no cursor and no boolean syntax
   ([text-search](text-search.md)).
 - **`FIELDS`** hydrates named hash fields on each row's owning shard
   in the same call — the one-hop replacement for the "index scan +
@@ -212,7 +207,7 @@ Covered today (names matched case-insensitively, PG's fold):
 The claims discipline behind that table:
 
 - Semantics are **probe-transcribed from PostgreSQL's own regression
-  corpus** and gated in CI (`funcgate`): a covered function answering
+  corpus** and checked by `bench/funcgate.sh`: a covered function answering
   differently from PG is a hard failure — the gate's wrong-answer count
   must be zero. The corpus-coverage ratio is a ratchet (currently
   ≥ 82 % of subset-foldable probes) that only moves up.
@@ -234,21 +229,12 @@ The claims discipline behind that table:
   integers, zero-padded strings for lexicographic composites
   (cookbook recipe 8).
 - **`OFFSET` exists on the claused surface, and you should still
-  paginate with the cursor.** This page used to say it did not exist;
-  that was wrong — `IDX.QUERY … OFFSET n` parses and runs (see
-  `docs/tables.md`). What is true is the cost: it is a "skip N rows",
-  linear in `n`, and — unlike every other axis here — **it gets worse
-  as you add shards**, because each shard must fetch `limit + offset`
-  (none of them can know which of its hits survive the global merge)
-  and the origin materialises `(limit + offset) × shards` hits to
-  return `limit`. Measured on 30 000 in-range rows returning
-  `LIMIT 20`: `OFFSET 1000` costs 1.53 ms on one shard and 6.90 ms on
-  eight; `OFFSET 10000` costs 11.5 ms and 20.1 ms.
+  paginate with the cursor.** `IDX.QUERY … OFFSET n` skips `n` rows:
+  linear in `n`, and worse with more shards
+  ([measured below](#offset-provided-and-linear-in-the-offset)).
   Paginate with the returned cursor (constant cost per page,
   position-stable under the SCAN-class contract). If your product
   needs "jump to page 47", precompute page anchors or rethink the UX.
-  kevy does not hide this cost — but until now it did not state it
-  either, which is worse than hiding it.
 
 ## GROUP BY and aggregates
 
@@ -321,7 +307,7 @@ VIEW.CREATE live_adults QUERY '( AND user_live EQ 0 user_age RANGE 18 200 )'
 VIEW.QUERY live_adults LIMIT 10 [FIELDS name] [VIA …]
 ```
 
-The killer app is the **hot list**: "top 100 ready jobs by priority"
+The typical use is a **hot list**: "top 100 ready jobs by priority"
 as a `TOPK` materialized view costs ~2% write tax and answers in
 microseconds, permanently fresh — the thing an RDS needs a covering
 index + a disciplined query + luck to approximate
@@ -470,7 +456,7 @@ answers `-FEEDRESYNC` with the cursor to rebuild from.
 ## What kevy will NOT do
 
 The refusals, in one place. Each is a charter decision
-([designing-on-kevy](designing-on-kevy.md), the project's scope log) —
+([designing-on-kevy](designing-on-kevy.md)) —
 not a roadmap gap:
 
 | Refused | Because | Use instead |
@@ -499,11 +485,11 @@ columns you declared, addition-only, and marked `auto` in `IDX.LIST`
 optimiser you cannot predict and a schema change you asked for are
 different things, and only the first one is refused here.
 
-**One entry that used to sit in that table and does not belong there:
-`OFFSET`.** It was listed as refused; the engine has always provided it
-on the claused surface (`docs/tables.md`), so the table was describing
-an intention rather than the behaviour. What is true, measured on
-30 000 rows in range returning `LIMIT 20` (p50 of 30 calls):
+### OFFSET: provided, and linear in the offset
+
+`OFFSET` is not refused: the claused surface provides it
+([tables.md](tables.md)), up to 10000. Its cost, measured on 30 000
+rows in range returning `LIMIT 20` (p50 of 30 calls):
 
 | OFFSET | 1 shard | 8 shards |
 |---|---:|---:|
@@ -530,7 +516,7 @@ the serving tier. Capacity planning in one line:
 > + Σ per-index formula + view members × entry size — then verify
 > against `MEMORY USAGE` / `IDX.LIST` bytes on a loaded sample.
 
-The per-subsystem formulas (each gated against measured RSS in CI):
+The per-subsystem formulas (each checked against measured RSS):
 range index ≈ `rows × (avg_key_len + string_value_len + 82…93)`; text and ANN
 formulas in [text-search](text-search.md) /
 [vector-search](vector-search.md) (1M × 1024d vectors ≈ 4.1 GiB);
@@ -544,11 +530,7 @@ rejected at admission — existing data is never corrupted).
 from each server's own command counter — `bench/ARENA-2026-07-19.txt`):
 GET 2.46×, SET 4.00×, INCR 2.86×, SADD 2.95×, HSET 2.17×, ZADD 1.78×,
 LPUSH 1.76× — 7/7 wins with the full replication/heartbeat pipeline
-landed. Some of these ratios are lower than the v3.18.0 figures they
-replace, because that run read `redis-benchmark`'s own rate, which is
-quantized low under `--threads`;
-counting server-side raised every engine's number, the competitors'
-by more. Against
+landed. Against
 a disk-first RDS on point reads the gap is larger still; the honest
 comparison there is "kevy replaces the cache tier AND the operational
 queries", not a per-query benchmark.
@@ -566,7 +548,7 @@ prefixes, not parse messages ([error-replies](error-replies.md)).
 
 This page is the **reference matrix** — SQL construct in, kevy shape
 out, deltas stated. The [cookbook](cookbook.md) is the **recipe book**
-— 20 runnable patterns (every command block CI-smoked), each tagged
+— 22 runnable patterns, each tagged
 with the SQL construct it replaces and cross-linked back to the matrix
 rows above. Migrating for real? The phased playbook is in
 [migration](migration.md).

@@ -5,7 +5,8 @@ on, rows under that table's prefix stop paying for a per-row hash table and
 store their column values in declared order behind a small offset table
 instead.
 
-It is **off by default**, and the section on ordering below is why.
+It is **on by default**. The section on ordering below says when it saves
+memory and when it does not.
 
 ## When you need this
 
@@ -38,21 +39,22 @@ value: a write to a column the table does not declare, and a row whose
 values exceed what `u16` offsets can address. A packed row is a size class
 and a declaration, not a type.
 
-## Turning it on
+## Turning it off
 
 ```toml
 [server]
-packed_rows = true
+packed_rows = false
 ```
 
-or `KEVY_PACKED_ROWS=1`, or at runtime:
+or `KEVY_PACKED_ROWS=0`, or at runtime:
 
 ```
-CONFIG SET packed-rows yes
+CONFIG SET packed-rows no
 ```
 
 `CONFIG SET` changes the running server, not the file — a restart reads the
-file, so a server told to pack at runtime comes back not packing.
+file, so a server told at runtime to stop packing packs again after a
+restart.
 
 Rows that already exist when a table is declared are converted by a
 backfill, in bounded batches on the shard tick, so declaring a table over a
@@ -97,61 +99,30 @@ gives back**.
 The peak is identical either way, which is the point: the representation is
 not what differs, the history is.
 
-**Two of the measurements on this page disagree, and the named explanation
-for it has been measured and is wrong.** The table above the ordering one is
-also the load-then-declare order, and it *saves* 13.5% — while this one costs
-3.5%. The obvious suspect was the index: the benchmark's table declares one,
-whose backfill allocates heavily right where the packing backfill has just
-freed, and an allocator reusing those tables rather than holding them would
-account for the difference.
-
-Measured, same probe with an index declared, median of three:
-
-| load-then-declare | packed off | packed on | |
-|---|---:|---:|---:|
-| no index | 1,663 | 1,721 | +3.4% |
-| **with an index** | **1,828** | **2,186** | **+19.6%** |
-
-The index makes it worse, scale gives the same +3.5% at two million rows,
-the shard count and AOF setting are identical on both sides, and loading
-one-at-a-time instead of in batches changes nothing (+3.6% against +3.5%).
-
-**The answer is the query phase.** The benchmark runs four query shapes 5,000
-times each after the load; no probe had ever run one. Adding them, median of
-three:
+Loading first can still end up saving memory, because a packed row gains
+when it is read. Reading a general hash walks a table and hands back one
+`SmallBytes` per field; a packed row's values are one contiguous run, and
+its reads allocate almost nothing. Measured at 500,000 rows, load then
+declare, with an index, median of three:
 
 | load-then-declare, with an index | packed off | packed on | |
 |---|---:|---:|---:|
 | no queries | 1,848 | 2,077 | +12.4% |
-| **with queries** | **2,207** | **2,133** | **−3.4%** |
+| **after 5,000 runs each of four query shapes** | **2,207** | **2,133** | **−3.4%** |
 
-The sign flips, and the asymmetry says why: the query phase adds **359 bytes
-a row** to the general form and **56** to the packed one — which lands on
-2,133 on every pass, to the byte, while the general arm scatters over 244.
-
-**The saving is collected when rows are read, not when they are written.** A
-write into a packed row costs: a buffer allocated beside the table it
-replaces, and whatever the allocator keeps. A *read* out of a general hash
-walks a table and hands back one `SmallBytes` per field; a packed row's
-values are one contiguous run and its reads allocate almost nothing. Over ten
-thousand reads that is 300 bytes a row of retained arena.
-
-So a row is written once and read many times, which is the case this form is
-for — and the case a load-only measurement never sees.
-
-Read the −23.4% as the representation's own effect. Read every load-first
-figure as saying that the backfill path's outcome depends on something this
-page has not identified, and that at half a million rows it costs memory in
-both configurations tested.
+The query phase adds 359 bytes a row to the general form and 56 to the
+packed one. The first table on this page is measured the same way (load,
+then declare, then queries), which is why it shows a saving.
 
 So:
 
 - **Declare the table before loading it** wherever you control the order.
   That is where the −23% lives.
-- **Adopting it on a keyspace you already have** is the other row, and it
-  can cost memory rather than save it until the allocator returns what the
-  backfill freed. How much it returns is a property of the platform, not of
-  kevy: the same experiment on macOS settles at +55% instead of +3.5%.
+- **Declaring a table over a keyspace you already have** is the other row:
+  until the rows are read, it can cost memory rather than save it, because
+  only what the allocator gives back after the backfill reaches the
+  process. How much it gives back depends on the platform: the same
+  experiment on macOS settles at +55% instead of +3.5%.
 
 ## Trade-offs
 
@@ -169,9 +140,9 @@ So:
 ## FAQ
 
 **Does the AOF or a snapshot change format?** No. The AOF is a command log,
-so a packed row is rebuilt by replaying the same `HSET` frames a 5.3 log
-already contains, and a 5.3 binary reads a 5.4 log unchanged. Snapshots
-re-emit the same payload shape.
+so a packed row is written to it as the same `HSET` frames as any hash,
+and a log written with packing on loads on a server with it off, and the
+other way round. Snapshots write the same payload shape either way.
 
 **Does a replica have to match its primary?** Yes, in practice: a failover
 onto a replica that stores rows the other way changes the memory profile of

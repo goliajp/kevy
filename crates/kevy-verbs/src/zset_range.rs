@@ -1,5 +1,5 @@
-//! Sorted-set range reads (by rank and by score, both directions), the
-//! pops, and `ZSCAN`.
+//! Sorted-set range reads (by rank, score and lex, both directions),
+//! `ZRANGESTORE`, `ZREMRANGEBYLEX`, `ZPOPMIN.BELOW` and `ZSCAN`.
 
 use kevy_resp::{ArgvView, RespVersion, encode_array_len, encode_bulk, encode_error};
 use kevy_store::{LexEnd, Store, StoreError, ZSpan};
@@ -77,7 +77,9 @@ fn lex<A: ArgvView + ?Sized>(
     let n = if remove {
         store.zremrange_by_lex_ends(&args[1], min, max)
     } else {
-        store.zrange_select(&args[1], ZSpan::Lex(min, max), false, None).map(|r| r.len())
+        store
+            .zrange_select(&args[1], ZSpan::Lex(min, max), kevy_store::ZOrder::Ascending, None)
+            .map(|r| r.len())
     };
     match n {
         Ok(n) => {

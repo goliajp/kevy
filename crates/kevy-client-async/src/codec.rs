@@ -1,4 +1,4 @@
-//! Async RESP3 codec — state machine mirroring the blocking
+//! Async RESP codec (parses RESP2 and RESP3) — a state machine mirroring the blocking
 //! [`kevy_resp_client::RespClient`] but with async IO.
 //!
 //! Reuses `kevy_resp::{encode_command, parse_reply}` for the pure parse
@@ -11,7 +11,8 @@
 //!
 //! 1. `encode_command(args)` → `write_all` over the transport.
 //! 2. Loop: `parse_reply(&buf)`; on `None` await one `read` chunk and
-//!    extend `buf`; on `Some((reply, used))` drain `used` and return.
+//!    extend `buf`; on `Some(reply)` advance the buffer's cursor past it
+//!    and return.
 //!
 //! No buffered allocations beyond what blocking does (one growable
 //! `buf` for partial replies + one boxed chunk for reads). Pipelining
@@ -131,6 +132,11 @@ impl<T: AsyncTransport> AsyncRespCodec<T> {
     /// assert_eq!(codec.request(&argv).await?, Reply::Simple(b"OK".to_vec()));
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::send`] and [`Self::read_reply`]. A server error
+    /// reply is `Ok(Reply::Error(..))`, not an `Err`.
     pub async fn request(&mut self, args: &[Vec<u8>]) -> io::Result<Reply> {
         self.send(args).await?;
         self.read_reply().await
@@ -156,6 +162,10 @@ impl<T: AsyncTransport> AsyncRespCodec<T> {
     /// assert_eq!(reply, Reply::Error(b"ERR unknown command".to_vec()));
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::request`].
     pub async fn request_borrowed(&mut self, args: &[&[u8]]) -> io::Result<Reply> {
         self.send_borrowed(args).await?;
         self.read_reply().await
@@ -179,6 +189,10 @@ impl<T: AsyncTransport> AsyncRespCodec<T> {
     /// assert_eq!(codec.read_reply().await?, Reply::Simple(b"PONG".to_vec()));
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the transport's write error.
     pub async fn send(&mut self, args: &[Vec<u8>]) -> io::Result<()> {
         self.write_buf.clear();
         encode_command(&mut self.write_buf, args);
@@ -202,6 +216,10 @@ impl<T: AsyncTransport> AsyncRespCodec<T> {
     /// assert_eq!(codec.read_reply().await?, Reply::Int(1));
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the transport's write error.
     pub async fn send_borrowed(&mut self, args: &[&[u8]]) -> io::Result<()> {
         self.write_buf.clear();
         encode_command_borrowed(&mut self.write_buf, args);
@@ -229,6 +247,12 @@ impl<T: AsyncTransport> AsyncRespCodec<T> {
     /// assert_eq!(codec.read_reply().await?, Reply::Int(2));
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidData` for a malformed frame, `UnexpectedEof` when the
+    /// server closes the connection before a whole reply arrives, and the
+    /// transport's read error.
     pub async fn read_reply(&mut self) -> io::Result<Reply> {
         // Destructure so the loop can borrow `transport` and `chunk`
         // disjointly from `buf`.
@@ -273,6 +297,11 @@ impl<T: AsyncTransport> AsyncRespCodec<T> {
     /// assert_eq!(replies, [Reply::Simple(b"OK".to_vec()), Reply::Bulk(b"v".to_vec())]);
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The transport's write error, then the errors of [`Self::read_reply`]
+    /// for each reply; the replies read before an error are dropped.
     pub async fn pipeline(&mut self, batch: &[Vec<Vec<u8>>]) -> io::Result<Vec<Reply>> {
         self.write_buf.clear();
         for args in batch {

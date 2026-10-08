@@ -48,6 +48,10 @@ pub struct Poller {
 impl Poller {
     /// Creates a fresh kqueue instance (closed on drop). Errors surface the
     /// raw OS error from `kqueue(2)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `kqueue(2)`, such as `EMFILE`.
     pub fn new() -> io::Result<Self> {
         // SAFETY: `kqueue(2)` takes no arguments and dereferences nothing. A negative
         // return is checked below before the descriptor is wrapped.
@@ -71,6 +75,11 @@ impl Poller {
     }
 
     /// Register `fd`, enabling the read/write filters per `interest`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `kevent(2)` for the first filter it fails to
+    /// add, such as `EBADF` when `fd` is not open.
     pub fn add(&self, fd: i32, interest: Interest) -> io::Result<()> {
         self.change(fd, kq::EVFILT_READ, kq::EV_ADD | toggle(interest.is_readable()))?;
         self.change(fd, kq::EVFILT_WRITE, kq::EV_ADD | toggle(interest.is_writable()))?;
@@ -78,6 +87,11 @@ impl Poller {
     }
 
     /// Change the read/write interest of an already-registered `fd`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `kevent(2)` for the first filter it fails to
+    /// change, such as `ENOENT` when `fd` is not registered.
     pub fn modify(&self, fd: i32, interest: Interest) -> io::Result<()> {
         self.change(fd, kq::EVFILT_READ, toggle(interest.is_readable()))?;
         self.change(fd, kq::EVFILT_WRITE, toggle(interest.is_writable()))?;
@@ -91,6 +105,11 @@ impl Poller {
     /// state being asked for. And both must be attempted: returning on
     /// the first leaves the write filter registered against an fd that
     /// is going away.
+    ///
+    /// # Errors
+    ///
+    /// Never returns an error: a filter that cannot be deleted is already
+    /// gone.
     #[expect(clippy::let_underscore_must_use, reason = "ENOENT here is the outcome wanted")]
     pub fn delete(&self, fd: i32) -> io::Result<()> {
         let _ = self.change(fd, kq::EVFILT_READ, kq::EV_DELETE);
@@ -111,6 +130,11 @@ impl Poller {
     /// `MaybeUninit` rather than a zeroed array: the kernel fills the
     /// first `n` entries and nothing reads past them, so zeroing 32 KB to
     /// satisfy the type system would cost more than what was removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `kevent(2)` other than `EINTR`, which
+    /// returns `Ok(0)` instead.
     pub fn wait(&self, out: &mut Vec<Event>, timeout_ms: Option<i32>) -> io::Result<usize> {
         out.clear();
         let mut raw = [const { core::mem::MaybeUninit::<ffi::Kevent>::uninit() }; WAIT_CAPACITY];

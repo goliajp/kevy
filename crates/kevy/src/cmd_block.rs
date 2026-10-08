@@ -1,13 +1,12 @@
 //! BLOCK reactor helpers: block-hint classification, wake-source verbs,
 //! and route overrides for the stream verbs whose routing key is not
-//! `args[1]`. Lifted out of `cmd.rs` to keep that file under the 500-LOC
-//! house rule.
+//! `args[1]`.
 //!
 //! These all run on the runtime's per-command hot path (one verb-table
 //! lookup each, folded into `KevyCommands::resolve`), so every match
 //! arm uses the caller's already-uppercased `upper` buffer — no per-cmd
 //! allocation. The classifications are deliberately conservative: anything
-//! the dispatcher can't safely park (multi-key BLPOP, malformed BLOCK ms,
+//! the dispatcher can't safely park (a malformed timeout or BLOCK ms,
 //! a missing STREAMS clause) returns `BlockHint::None` so the command's
 //! own `dispatch_into` gets to emit the precise error reply, and the
 //! dispatcher sees output and skips registration.
@@ -22,7 +21,7 @@ use kevy_store::AckMode;
 /// which key(s). `None` is the zero-cost answer for every non-blocking verb.
 ///
 /// Multi-key forms (`BLPOP k1 k2 … timeout`, `XREAD … STREAMS s1 s2 …`) are
-/// supported since v2-7e: the runtime parks the conn on its origin shard and
+/// supported: the runtime parks the conn on its origin shard and
 /// fans watch registrations out to each key's owning shard (see
 /// `kevy_rt::block_xshard`). The keys are returned in request order.
 pub(crate) fn block_hint_for_verb<A: ArgvView + ?Sized>(upper: &[u8], args: &A) -> BlockHint {
@@ -37,6 +36,7 @@ pub(crate) fn block_hint_for_verb<A: ArgvView + ?Sized>(upper: &[u8], args: &A) 
         b"BZMPOP" => mpop_hint(BlockKind::Bzmpop, args),
         b"BLMPOP" => mpop_hint(BlockKind::Blmpop, args),
         b"BLMOVE" => blmove_hint(args),
+        b"BLMOVEM" => blmovem_hint(args),
         // BRPOPLPUSH src dst timeout — single-key park on `src`.
         b"BRPOPLPUSH" => brpoplpush_hint(args),
         b"XREAD" => xread_block_hint(args),
@@ -45,9 +45,6 @@ pub(crate) fn block_hint_for_verb<A: ArgvView + ?Sized>(upper: &[u8], args: &A) 
     }
 }
 
-/// `BLPOP key [key …] timeout` — last arg is the timeout, the rest are
-/// watched list keys (≥ 1). Malformed timeout → `None` so `cmd_blpop`
-/// emits the precise error and the dispatcher skips registration.
 /// `BRPOPLPUSH source destination timeout` — argv shape is fixed-3,
 /// park on `source` only (single-key form). The replay reconstructs
 /// destination from the original argv via
@@ -88,6 +85,21 @@ fn blmove_hint<A: ArgvView + ?Sized>(args: &A) -> BlockHint {
     }
 }
 
+/// `BLMOVEM source destination from to timeout [COUNT n | EXACTLY n  OBO |
+/// BULK]` — parks on `source`, as `BLMOVE` does. A malformed call gets no
+/// hint, so its command answers the error.
+fn blmovem_hint<A: ArgvView + ?Sized>(args: &A) -> BlockHint {
+    if args.len() < 6 || kevy_verbs::lmovem::parse_lmovem(args, 6).is_err() {
+        return BlockHint::None;
+    }
+    match timeout_ms(&args[5]) {
+        Some(timeout_ms) => {
+            BlockHint::Block { kind: BlockKind::Blmove, keys: vec![args[1].to_vec()], timeout_ms }
+        }
+        None => BlockHint::None,
+    }
+}
+
 /// `BZMPOP` / `BLMPOP timeout numkeys key… end [COUNT n]` — every key, in
 /// request order. Anything malformed is the command's own error to answer.
 fn mpop_hint<A: ArgvView + ?Sized>(kind: BlockKind, args: &A) -> BlockHint {
@@ -114,6 +126,9 @@ fn timeout_ms(arg: &[u8]) -> Option<u64> {
     (secs.is_finite() && secs >= 0.0).then_some((secs * 1000.0) as u64)
 }
 
+/// `BLPOP key [key …] timeout` — last arg is the timeout, the rest are
+/// watched list keys (≥ 1). Malformed timeout → `None` so `cmd_blpop`
+/// emits the precise error and the dispatcher skips registration.
 fn blpop_hint<A: ArgvView + ?Sized>(kind: BlockKind, args: &A) -> BlockHint {
     if args.len() < 3 {
         return BlockHint::None;
@@ -242,9 +257,9 @@ fn xreadgroup_block_hint<A: ArgvView + ?Sized>(args: &A) -> BlockHint {
 /// Routing for `XREAD`. A `BLOCK` clause forces [`Route::Local`] so the
 /// conn parks on its own shard and the cross-shard arbiter fans watch
 /// registrations out (single- or multi-stream, any shard layout). A
-/// non-blocking `XREAD` still routes by the **first STREAMS key** —
-/// multi-stream non-blocking reads across shards remain a separate gather
-/// (out of v2-7e's blocking scope). Falls back to `Route::Single(1)` on
+/// non-blocking `XREAD` routes by its key when it reads one stream and
+/// becomes a cross-shard gather ([`Route::XReadGather`]) when it reads
+/// several. Falls back to `Route::Single(1)` on
 /// malformed input so `cmd_xread` emits the precise syntax error.
 pub(crate) fn xread_route<A: ArgvView + ?Sized>(args: &A) -> Route {
     let mut count: Option<usize> = None;
@@ -353,21 +368,23 @@ pub(crate) fn xreadgroup_route<A: ArgvView + ?Sized>(args: &A) -> Route {
     Route::Local
 }
 
-/// Verbs whose successful write may wake a waiter parked on the key at
-/// `args[idx]`. `Some(1)` for the small set that BLOCK readers watch
-/// (`LPUSH` / `RPUSH` feed `BLPOP` / `BRPOP`; `XADD` feeds `XREAD BLOCK` /
-/// `XREADGROUP BLOCK`); `None` for everything else. The runtime's wake
-/// hook is *also* gated on `BlockedClients::is_empty()`, so a `None`-only
-/// workload (the steady state) pays one inline `Option` discriminant
-/// check on every write.
+/// Verbs whose write may give a client blocked on a list, sorted set or
+/// stream its data, and where the fed key sits (see
+/// `kevy_resp::ops_table::wake_key`): anything that pushes, adds a member
+/// or entry, or puts a whole value at a key. Writes that only shrink a key
+/// cannot satisfy a waiter and are left out. The runtime's wake hook is
+/// also gated on `BlockedClients::is_empty()`, so the steady state pays
+/// one `Option` check per write.
 pub(crate) fn wake_idx_for_verb(upper: &[u8]) -> Option<u8> {
-    // LPUSH / RPUSH feed BLPOP / BRPOP; XADD feeds XREAD BLOCK / XREADGROUP
-    // BLOCK; ZADD / ZINCRBY feed BZPOPMIN (the only ways a sorted set gains
-    // a member from being empty / a smaller-scored member arrives at the
-    // front). ZREM / ZPOPMIN / ZREMRANGEBY* only shrink, so they can't
-    // satisfy a parked BZPOPMIN — leaving them out of the wake set.
-    matches!(upper, b"LPUSH" | b"RPUSH" | b"LPUSHX" | b"RPUSHX" | b"XADD" | b"ZADD" | b"ZINCRBY")
-        .then_some(1)
+    match upper {
+        b"LPUSH" | b"RPUSH" | b"LPUSHX" | b"RPUSHX" | b"XADD" | b"ZADD" | b"ZINCRBY"
+        | b"GEOADD" | b"ZUNIONSTORE" | b"ZINTERSTORE" | b"ZDIFFSTORE" | b"ZRANGESTORE"
+        | b"GEOSEARCHSTORE" => Some(1),
+        b"LMOVE" | b"RPOPLPUSH" | b"BLMOVE" | b"BRPOPLPUSH" | b"LMOVEM" | b"BLMOVEM"
+        | b"RENAME" | b"RENAMENX" | b"COPY" => Some(2),
+        b"SORT" | b"GEORADIUS" | b"GEORADIUSBYMEMBER" => Some(kevy_resp::ops_table::WAKE_AT_STORE),
+        _ => None,
+    }
 }
 
 /// Materialise the parked argv for an `XREAD BLOCK ... STREAMS k1 ...

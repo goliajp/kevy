@@ -43,9 +43,8 @@ fn stale_generation_resyncs_with_tail() {
     assert_eq!(frames.len(), 1);
 }
 
-/// The availgate failover wedge, distilled: generations are
-/// identities, not counters. A bump must never land on a
-/// PREDICTABLE next value (old+1 is what a peer node's own bump
+/// Generations are identities, not counters. A bump must never land on a
+/// predictable next value (old+1 is what a peer node's own bump
 /// would produce for a DIFFERENT history), and any mismatched
 /// cursor — including one "from the future" of a counter's view —
 /// resyncs instead of erroring.

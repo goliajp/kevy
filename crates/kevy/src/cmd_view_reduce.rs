@@ -5,7 +5,7 @@ use kevy_index::{IndexValue, Tree};
 use kevy_resp::{encode_array_len, encode_bulk, encode_error};
 use kevy_rt::ExtensionReduced;
 
-use crate::cmd_index_query::{ST_BUILDING, ST_NOINDEX};
+use crate::cmd_index_query::{ST_BUILDING, ST_CLAUSE, ST_NOINDEX};
 use crate::cmd_view::QueryArgs;
 use crate::state::CatalogState;
 
@@ -16,28 +16,10 @@ pub(crate) fn extension_reduce(
     chunks: Vec<Vec<u8>>,
 ) -> ExtensionReduced {
     let verb = argv.first().map(Vec::as_slice).unwrap_or(b"");
-    let mut out = Vec::new();
-    for c in &chunks {
-        match c.first().copied() {
-            Some(x) if x == crate::cmd_index_query::ST_BADARGS => {
-                encode_error(&mut out, "ERR bad VIEW arguments");
-                return ExtensionReduced::Reply(out);
-            }
-            Some(x) if x == ST_NOINDEX => {
-                encode_error(&mut out, "ERR no such view");
-                return ExtensionReduced::Reply(out);
-            }
-            Some(x) if x == ST_BUILDING => {
-                encode_error(&mut out, "INDEXBUILDING view's base index is still building");
-                return ExtensionReduced::Reply(out);
-            }
-            None => {
-                encode_error(&mut out, "ERR bad VIEW arguments");
-                return ExtensionReduced::Reply(out);
-            }
-            _ => {}
-        }
+    if let Some(out) = refusal(verb, argv, &chunks) {
+        return ExtensionReduced::Reply(out);
     }
+    let mut out = Vec::new();
     if verb.eq_ignore_ascii_case(b"VIEW.REBUILD") {
         out.extend_from_slice(b"+OK\r\n");
         return ExtensionReduced::Reply(out);
@@ -51,7 +33,52 @@ pub(crate) fn extension_reduce(
     if verb.eq_ignore_ascii_case(b"VIEW.EXPLAIN") {
         return ExtensionReduced::Reply(reduce_explain(catalogs, argv, &chunks));
     }
+    if verb.eq_ignore_ascii_case(b"VIEW.COUNT") {
+        let n: u64 = chunks
+            .iter()
+            .filter_map(|c| Some(u64::from_le_bytes(c.get(1..9)?.try_into().ok()?)))
+            .sum();
+        kevy_resp::encode_integer(&mut out, i64::try_from(n).unwrap_or(i64::MAX));
+        return ExtensionReduced::Reply(out);
+    }
     reduce_query(catalogs, argv, chunks)
+}
+
+/// The error reply when any shard refused, naming the first refusal.
+fn refusal(verb: &[u8], argv: &[Vec<u8>], chunks: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    for c in chunks {
+        match c.first().copied() {
+            Some(x) if x == crate::cmd_index_query::ST_BADARGS => {
+                encode_error(&mut out, "ERR bad VIEW arguments");
+                return Some(out);
+            }
+            Some(x) if x == ST_NOINDEX => {
+                encode_error(&mut out, "ERR no such view");
+                return Some(out);
+            }
+            Some(x) if x == ST_BUILDING => {
+                encode_error(&mut out, "INDEXBUILDING view's base index is still building");
+                return Some(out);
+            }
+            Some(x) if x == ST_CLAUSE => {
+                let name = String::from_utf8_lossy(argv.get(1).map_or(&[][..], Vec::as_slice));
+                let msg = format!(
+                    "ERR {} '{name}': {}",
+                    String::from_utf8_lossy(verb).to_ascii_uppercase(),
+                    String::from_utf8_lossy(&c[1..])
+                );
+                encode_error(&mut out, &msg);
+                return Some(out);
+            }
+            None => {
+                encode_error(&mut out, "ERR bad VIEW arguments");
+                return Some(out);
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn reduce_query(
@@ -196,10 +223,7 @@ fn reduce_stats(catalogs: &CatalogState, argv: &[Vec<u8>], chunks: &[Vec<u8>]) -
     out
 }
 
-/// One row per declared view; stats only for the requested…
-/// LIST takes no name: emit catalog + the queried view's stats
-/// aggregated per-view is a second fanout — v1 reports specs +
-/// this fanout's per-view stats only when a name is passed.
+/// `VIEW.LIST`: one row per declared view, from the catalog.
 fn render_view_list(catalogs: &CatalogState) -> Vec<u8> {
     let mut out = Vec::new();
     let cat = catalogs.view();

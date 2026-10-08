@@ -144,3 +144,18 @@ fn a_row_that_no_longer_coerces_counts_as_drift() {
     let chunk = encode_verify_chunk(&mut store, &spec(), &entries, &stats(), None);
     assert_eq!(drift_and_checked(&chunk), (1, 1));
 }
+
+/// VERIFY counts the rows failing coercion now: a row written badly
+/// three times is one, and a fixed row is none, whatever the segment's
+/// tally of failed writes says.
+#[test]
+fn verify_counts_rows_failing_coercion_now() {
+    let mut store = Store::new();
+    store.hset(b"u:1", &[(b"age".as_slice(), b"nope".as_slice())]).unwrap();
+    store.hset(b"u:2", &[(b"age".as_slice(), b"40".as_slice())]).unwrap();
+    let mut tally = stats();
+    tally.coerce_failures = 7;
+    let entries = vec![(b"u:2".to_vec(), IndexValue::I64(40))];
+    let chunk = encode_verify_chunk(&mut store, &spec(), &entries, &tally, None);
+    assert_eq!(field(&chunk, 2), 1);
+}

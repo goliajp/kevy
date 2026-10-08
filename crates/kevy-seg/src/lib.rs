@@ -144,7 +144,7 @@ pub struct SegMeta {
     pub max_key: Vec<u8>,
 }
 
-/// Why a segment file was refused at open. Corruption is a refusal,
+/// Why reading or writing a segment failed. Corruption is a refusal,
 /// never a silent partial read.
 ///
 /// ```
@@ -197,6 +197,19 @@ pub enum SegError {
     /// # Ok::<(), SegError>(())
     /// ```
     Unsorted,
+    /// A request the segment cannot take — a key too large for any page,
+    /// a record past the 4 GiB a length field holds, an empty segment, a
+    /// manifest change that contradicts the ledger. The file is fine; the
+    /// call was not.
+    ///
+    /// ```
+    /// use kevy_seg::{SegBuilder, SegError};
+    /// # let dir = kevy_tmpdir::TmpDir::new("segerror-invalid");
+    /// let b = SegBuilder::create(&dir.path().join("a.seg"))?;
+    /// assert!(matches!(b.finish(), Err(SegError::Invalid(_))));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    Invalid(&'static str),
 }
 
 impl std::fmt::Display for SegError {
@@ -205,6 +218,7 @@ impl std::fmt::Display for SegError {
             Self::Io(e) => write!(f, "io: {e}"),
             Self::Corrupt(why) => write!(f, "corrupt segment: {why}"),
             Self::Unsorted => write!(f, "keys must be strictly ascending"),
+            Self::Invalid(why) => write!(f, "invalid segment request: {why}"),
         }
     }
 }

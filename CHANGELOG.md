@@ -14,7 +14,7 @@ written holds log frames — and, after a process was killed, files — that
 A wire client needs no code change, and a 6.4 data directory opens as it
 is. Read [docs/upgrading-6.4-to-7.0.md](docs/upgrading-6.4-to-7.0.md)
 (also in Chinese and Japanese) before upgrading if you set `maxmemory`
-(`used_memory` reads about 1.5 times higher for the same data), run
+(`used_memory` reads about 1.3 times higher for the same data), run
 replicas (upgrade the primary first), may go back to 6.4, script kevy-cli
 tools as bare words, or use kevy as a Rust library. Every statement there
 about mixing versions was measured against the 6.4.0 release binary.
@@ -6039,7 +6039,7 @@ test result: ok. 77 passed; 0 failed (was 63 in v2.0.3; +14 P3 tests).
 
 ## [v2.0.3] — 2026-07-01 — **`kevy-embedded` 1.5.0**: Phase 2 ops surface (mailrs feedback)
 
-**Theme**: kevy-embedded 1.4.21 → 1.5.0 — adds 17 new methods on `Store` to round out the Phase 2 ops surface the mailrs `fastcore` workstream asked for in `kevy-feedback-zset-hash-multi-2026-07-01.md`. Every new method wraps an existing `kevy_store::Store` method that already exists at the keyspace level; this ship exposes them through the embedded facade with the standard `commit_write` AOF logging on write paths. No breaking change to the existing 1.4.21 surface — net-additive.
+**Theme**: kevy-embedded 1.4.21 → 1.5.0 — adds 17 new methods on `Store` to round out the Phase 2 ops surface the mailrs `fastcore` workstream asked for. Every new method wraps an existing `kevy_store::Store` method that already exists at the keyspace level; this ship exposes them through the embedded facade with the standard `commit_write` AOF logging on write paths. No breaking change to the existing 1.4.21 surface — net-additive.
 
 ### Added — Phase 2 ops on `kevy_embedded::Store`
 
@@ -6098,7 +6098,7 @@ Per mailrs's suggested release shape, this ships the methods that already had a 
 
 ### Cross-reference
 
-- mailrs's KV layout this ship enables: `/Users/doracawl/workspace/stables/mailrs/crates/mailbox-kevy/src/lib.rs:25-46`
+- the mailrs KV layout this ship enables.
 
 ## [v2.0.2] — 2026-07-01 — CI regression fix: unit test caught up to v1.57 `cluster_known_nodes` semantics
 
@@ -9125,14 +9125,11 @@ The blocking `kevy-client` stays the default and remains 0-dep;
 async is opt-in.
 
 - **new `kevy-client-async` crate** (v1.0.0, sole dep-rule
-  exemption — RFC F5). 3 feature-gated transports:
+  exemption). 3 feature-gated transports:
   - `tokio` — `tokio::net::TcpStream`, default-features = false,
     minimum surface `["net", "rt", "io-util"]`.
   - `smol` — `smol::net::TcpStream`, default-features = false.
-  - `async-std` — `async_std::net::TcpStream`. Each dep line
-    carries an inline `# EXEMPTION — see
-    feedback-pure-rust-no-c-principle.md` comment per the
-    project's audit rule. T4.8 enforces exactly-one-runtime at
+  - `async-std` — `async_std::net::TcpStream`. The crate enforces exactly-one-runtime at
     compile time (`compile_error!` on zero or more than one).
     `default = ["tokio"]` as a dev convenience; lib consumers
     should set `default-features = false`.

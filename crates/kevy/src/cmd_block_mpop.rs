@@ -31,8 +31,13 @@ pub(crate) fn serve_argv<A: ArgvView + ?Sized>(
             }
             a
         }
+        // BLMOVEM's count rides along after the timeout
         BlockKind::Blmove => {
-            argv(&[b"BLMOVE", key, args.get(2)?, args.get(3)?, args.get(4)?, b"0"])
+            let mut a = argv(&[&args[0], key, args.get(2)?, args.get(3)?, args.get(4)?, b"0"]);
+            for i in 6..args.len() {
+                a.push(&args[i]);
+            }
+            a
         }
         _ => return None,
     })
@@ -121,7 +126,13 @@ pub(crate) fn ready<A: ArgvView + ?Sized>(
     };
     let key = serve.get(at)?;
     let held = if zset { store.zcard(key) } else { store.llen(key) };
-    Some(held.map_or(true, |n| n > 0))
+    // a BLMOVEM asking for EXACTLY n waits until there are n
+    let exact = || kevy_verbs::lmovem::parse_lmovem(serve, 6).ok().filter(|p| p.2.exact);
+    let need = match kind {
+        BlockKind::Blmove if serve.len() > 6 => exact().map_or(1, |p| p.2.count),
+        _ => 1,
+    };
+    Some(held.map_or(true, |n| n >= need))
 }
 
 #[cfg(test)]

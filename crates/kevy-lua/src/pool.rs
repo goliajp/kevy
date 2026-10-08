@@ -2,10 +2,142 @@
 //! lives in, how a sandbox VM is built on first use, and how the
 //! bridge reports itself.
 
-use crate::{Bridge, DISPATCH_KEY, DispatchSlot, cjson, cmsgpack, host};
+use crate::{Bridge, Reply, ScriptSha1, cjson, cmsgpack, dispatch, errfmt};
+use luna_core::numeric::FloatFmt;
+use luna_core::runtime::value::Value;
 use luna_core::version::LuaVersion;
 use luna_core::vm::exec::Vm;
-use std::rc::Rc;
+use luna_core::vm::host_roots::HostRootTicket;
+use std::collections::HashMap;
+
+/// Redis's `pcall`: an error object caught with a string or number `err`
+/// field comes back as that field, the way pcall reported errors before
+/// error objects existed. Neither `pcall` nor `xpcall` catches a spent
+/// instruction budget: once it is spent they raise again, and an
+/// `xpcall` handler is not run.
+const PCALL: &str = r##"
+local raw, rawx, type, select, error, rawset = pcall, xpcall, type, select, error, rawset
+local spent = __kevy_budget_spent
+rawset(_G, "__kevy_budget_spent", nil)
+local function rethrow(ok, ...)
+  if not ok and spent() then error((...), 0) end
+  return ok, ...
+end
+xpcall = function(f, ...)
+  if select("#", ...) == 0 then error("bad argument #2 to 'xpcall' (value expected)", 2) end
+  local h = ...
+  if type(h) ~= "function" then return rethrow(rawx(f, ...)) end
+  return rethrow(rawx(f, function(e)
+    if spent() then return e end
+    return h(e)
+  end, select(2, ...)))
+end
+local function settle(ok, ...)
+  if ok then return true, ... end
+  local e = ...
+  if spent() then error(e, 0) end
+  if type(e) == "table" then
+    local m = e.err
+    local t = type(m)
+    if t == "string" or t == "number" then return false, m end
+  end
+  return false, e
+end
+pcall = function(...)
+  if select("#", ...) == 0 then error("bad argument #1 to 'pcall' (value expected)", 2) end
+  return settle(raw(...))
+end
+"##;
+
+/// One dialect's VM and the scripts compiled on it, by digest. A compiled
+/// function is pinned as a host root so the collector keeps it.
+pub(crate) struct VmSlot {
+    pub(crate) vm: Vm,
+    compiled: HashMap<ScriptSha1, HostRootTicket>,
+    pub(crate) fmt: FloatFmt,
+}
+
+impl VmSlot {
+    /// The compiled function for `sha`, compiling `body` on first use. A
+    /// script that had a shebang line compiles with that line left blank,
+    /// so its line numbers count the shebang as line 1.
+    pub(crate) fn function(
+        &mut self,
+        sha: &ScriptSha1,
+        body: &[u8],
+        shebang: bool,
+    ) -> Result<Value, Reply> {
+        if let Some(f) = self.compiled.get(sha).and_then(|t| self.vm.read_host(*t)) {
+            return Ok(f);
+        }
+        let loaded = if shebang {
+            let mut src = Vec::with_capacity(body.len() + 1);
+            src.push(b'\n');
+            src.extend_from_slice(body);
+            self.vm.load(&src, errfmt::CHUNK)
+        } else {
+            self.vm.load(body, errfmt::CHUNK)
+        };
+        let f = Value::Closure(loaded.map_err(|e| errfmt::compile_error(&e))?);
+        let ticket = self.vm.pin_host(f);
+        self.compiled.insert(*sha, ticket);
+        Ok(f)
+    }
+
+    /// Release the compiled functions `keep` refuses.
+    pub(crate) fn retain(&mut self, keep: &mut impl FnMut(&ScriptSha1) -> bool) {
+        let vm = &mut self.vm;
+        self.compiled.retain(|sha, t| {
+            let kept = keep(sha);
+            if !kept {
+                let _ = vm.unpin(*t);
+            }
+            kept
+        });
+    }
+}
+
+/// The globals Redis gives a script beyond the libraries: none of base
+/// Lua's that reach outside the script (`print`, `getfenv`, `setfenv`,
+/// `newproxy`), an `os` table with only `clock`, Redis's `pcall`, and a
+/// metatable on `_G` refusing a new global or a read of a missing one.
+fn install_globals(vm: &mut Vm) {
+    for name in ["print", "getfenv", "setfenv", "newproxy"] {
+        let _ = vm.set_global(name, Value::Nil);
+    }
+    let clock = vm.native(dispatch::os_clock);
+    let os = vm.table_of([("clock", clock)]);
+    let _ = vm.set_global("os", Value::Table(os));
+    crate::bit::install(vm);
+    crate::structlib::install(vm);
+    let spent = vm.native(dispatch::budget_spent);
+    let _ = vm.set_global("__kevy_budget_spent", spent);
+    let _ = vm.eval_chunk(PCALL, "=kevy");
+    let _ = vm.eval_chunk(GLOBALS, "=kevy");
+}
+
+/// Redis's guard on `_G`. Raised at level 2, the errors name the script's
+/// line, as Redis's do.
+const GLOBALS: &str = r##"
+local error, tostring, setmetatable = error, tostring, setmetatable
+setmetatable(_G, {
+  __index = function(_, k)
+    error("Script attempted to access nonexistent global variable '" .. tostring(k) .. "'", 2)
+  end,
+  __newindex = function()
+    error("Attempt to modify a readonly table", 2)
+  end,
+  __metatable = false,
+})
+"##;
+
+fn float_fmt(v: LuaVersion) -> FloatFmt {
+    match v {
+        LuaVersion::Lua51 | LuaVersion::Lua52 => FloatFmt::Legacy14,
+        LuaVersion::Lua53 | LuaVersion::Lua54 | LuaVersion::MacroLua => FloatFmt::G14,
+        LuaVersion::Lua55 => FloatFmt::TwoStage55,
+    }
+}
 
 pub(crate) fn dialect_slot(v: LuaVersion) -> usize {
     match v {
@@ -26,47 +158,30 @@ impl Bridge {
         self.vms.iter().filter(|s| s.is_some()).count()
     }
 
-    /// Lazily build the sandbox Vm for `version`. Conservative
-    /// default: base + math + string + table libraries, no JIT,
-    /// no bytecode loading, 200M instruction budget (~5 s on modern
-    /// hardware — Redis's default `lua-time-limit`). The `redis`
+    /// Lazily build the sandbox Vm for `version`: base + math + string +
+    /// table + coroutine libraries, plus Redis's `bit`, `struct`,
+    /// `cjson` and `cmsgpack` globals; no JIT, no bytecode loading; each script gets the instruction
+    /// budget when it starts (see [`Bridge::eval_known`]). The `redis`
     /// host table is installed once at Vm-construction time; KEYS /
     /// ARGV are re-bound per `eval` call (see [`Bridge::eval`]).
-    pub(crate) fn vm_for(&mut self, version: LuaVersion) -> &mut Vm {
+    pub(crate) fn vm_for(&mut self, version: LuaVersion) -> &mut VmSlot {
         let slot = &mut self.vms[dialect_slot(version)];
         if slot.is_none() {
-            let mut builder =
-                Vm::sandbox(version).open_base().open_math().open_string().open_table();
-            if self.instr_budget > 0 {
-                builder = builder.with_instr_budget(self.instr_budget);
-            }
-            let mut vm = builder.build();
-            host::install_redis_table(&mut vm);
-            // BullMQ + Sidekiq Pro require the `cmsgpack` global.
+            let mut vm = Vm::sandbox(version)
+                .open_base()
+                .open_math()
+                .open_string()
+                .open_table()
+                .open_coroutine()
+                .build();
+            crate::redislib::install(&mut vm, self.version);
             cmsgpack::install_cmsgpack(&mut vm);
             cjson::install_cjson(&mut vm);
-            // Install the dispatch handle as a userdata global.
-            // `redis.call` retrieves it via
-            // `vm.userdata_borrow::<DispatchSlot>(DISPATCH_KEY)`. We
-            // clone the Rc so each Vm holds an independent handle
-            // pointing at the shared closure.
-            let _ = vm.set_userdata(
-                DISPATCH_KEY,
-                DispatchSlot {
-                    f: Rc::clone(&self.dispatch),
-                    read_only: Rc::clone(&self.read_only),
-                },
-            );
-            *slot = Some(vm);
+            install_globals(&mut vm);
+            *slot = Some(VmSlot { vm, compiled: HashMap::new(), fmt: float_fmt(version) });
         }
         slot.as_mut().expect("just-inserted Vm")
     }
-}
-
-pub(crate) fn format_lua_error(e: &luna_core::vm::error::LuaError) -> String {
-    // luna-core impls `Display for LuaError` — embedders don't
-    // need to case-split on the inner Value type.
-    format!("{e}")
 }
 
 pub(crate) fn version_tag(v: LuaVersion) -> &'static str {

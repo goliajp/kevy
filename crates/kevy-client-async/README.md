@@ -1,8 +1,9 @@
 # kevy-client-async
 
 The async mirror of [`kevy-client`](https://crates.io/crates/kevy-client).
-The API surface mirrors blocking 1:1 — every method takes `.await`,
-and the same URL backends are accepted.
+The command methods mirror the blocking client 1:1, each one awaited.
+It talks to a server only: the in-process `mem://` and `file://`
+backends of the blocking client are not available here.
 
 ```rust
 use kevy_client_async::AsyncConnection;
@@ -21,15 +22,22 @@ assert_eq!(v.as_deref(), Some(&b"v"[..]));
 
 ## Install
 
-Pick exactly one runtime feature:
+`tokio` is the default runtime feature:
 
 ```toml
 [dependencies]
-kevy-client-async = { version = "6", features = ["tokio"] }
-# or "smol", or "async-std"
+kevy-client-async = "7"
 ```
 
-Enabling zero or more than one runtime feature triggers a
+For `smol` or `async-std`, turn the default off and name that runtime:
+
+```toml
+[dependencies]
+kevy-client-async = { version = "7", default-features = false, features = ["smol"] }
+```
+
+Exactly one runtime feature must be on. With none (default features
+off and no runtime named) or with two, the crate stops the build with a
 `compile_error!`.
 
 ## Pipeline
@@ -61,21 +69,23 @@ assert_eq!(replies, [Reply::Simple(b"OK".to_vec()), Reply::Bulk(b"1".to_vec()), 
 
 ## URL backends
 
-Same set as the blocking client: `mem://`, `mem://<name>`,
-`file:///abs/path`, `kevy://host:port`, `redis://host:port`,
-`tcp://host:port`. See the [`kevy-client`
+`AsyncConnection::connect` accepts `kevy://host:port[/db]`,
+`redis://host:port[/db]` and `tcp://host:port`; a `/db` suffix runs
+`SELECT` before the connection is returned. `connect_secure_url` takes
+`kevys://host[:port][/db]?server_key=<hex>[&client_key_file=<path>]` for
+the server's encrypted client port. `mem://` and `file://` return an
+`Unsupported` error. See the [`kevy-client`
 README](https://crates.io/crates/kevy-client) for the per-URL
 semantics table.
 
 ## Why this is a separate crate
 
-The kevy workspace is pure Rust with zero `crates.io` dependencies in
-the default server, blocking-client, and embedded stacks. The Rust
-async ecosystem has no `std`-only viable substrate, so the async
-client is the single carved exemption: it may pull `tokio`, `smol`, or
-`async-std` behind feature gates. The exemption is opt-in (you have to
-add `kevy-client-async` to your `Cargo.toml`), and it does not enter
-the default dependency graph of any other kevy crate.
+The kevy server, the blocking client and the embedded library are pure
+Rust with no third-party dependencies. An async client needs an async
+runtime, and there is no `std`-only one, so this crate is the one that
+pulls in `tokio`, `smol` or `async-std`, each behind its own feature.
+You get it only by adding `kevy-client-async` to your `Cargo.toml`; no
+other kevy crate depends on it.
 
 ## License
 

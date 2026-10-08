@@ -1,11 +1,7 @@
-//! `Store` list ops needed for BullMQ end-to-end:
-//! `RPOPLPUSH`, `LMOVE`, `LPOS`. Kept in a sibling module to keep
-//! `list.rs` under the 500-LOC house rule.
+//! `Store` list ops `RPOPLPUSH`, `LMOVE` and `LPOS`.
 //!
-//! All three are local-shard-only — the cross-shard
-//! Take→Put orchestrator (mirroring `RENAME`'s `exec_rename`) is a
-//! later runtime concern; the dispatch layer routes by source key and
-//! these helpers operate on whatever the local `Store` holds for `dst`.
+//! All three work on this `Store` alone: the source and destination must
+//! both live here. Moving an element between shards is the runtime's job.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -28,6 +24,11 @@ impl Store {
     /// assert!(s.pttl(b"q") > 0, "the rotation keeps the key and its TTL");
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `src` or `dst` holds a value that
+    /// is not a list; nothing moves.
     pub fn rpoplpush(&mut self, src: &[u8], dst: &[u8]) -> Result<Option<Vec<u8>>, StoreError> {
         self.lmove(src, dst, ListEnd::Right, ListEnd::Left)
     }
@@ -35,6 +36,11 @@ impl Store {
     /// `LMOVE source destination LEFT|RIGHT LEFT|RIGHT` — generalised
     /// `RPOPLPUSH`: pop from `from`'s end of `src`, push onto `to`'s end
     /// of `dst`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `src` or `dst` holds a value that
+    /// is not a list; nothing moves.
     pub fn lmove(
         &mut self,
         src: &[u8],
@@ -45,6 +51,7 @@ impl Store {
         // WRONGTYPE pre-check on dst: if dst exists but isn't a list,
         // reject BEFORE consuming the src element (Redis: the pop is
         // reverted on WRONGTYPE at the destination).
+        self.thaw(dst, crate::value_cold::COLD_TAG_LIST)?;
         match self.live_entry(dst) {
             None => {}
             Some(e) => match &e.value {
@@ -86,6 +93,12 @@ impl Store {
     ///
     /// Returns the matched indices in scan order. An empty result with
     /// `count == None` is the caller's signal to emit RESP nil.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::OutOfRange`] when `rank` is 0 or `count` is
+    /// negative, and [`StoreError::WrongType`] when `key` holds a value that is
+    /// not a list.
     pub fn lpos(
         &mut self,
         key: &[u8],
@@ -102,7 +115,7 @@ impl Store {
         {
             return Err(StoreError::OutOfRange);
         }
-        let entries: Vec<Vec<u8>> = match self.live_entry(key) {
+        let entries: Vec<Vec<u8>> = match self.read_entry(key, crate::value_cold::COLD_TAG_LIST)? {
             None => return Ok(Vec::new()),
             Some(e) => match &e.value {
                 Value::List(l) => l.iter().cloned().collect(),

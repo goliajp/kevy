@@ -11,8 +11,7 @@
 //! because step 1 takes the source away, so an NX-refused put has to
 //! give it back. COPY *clones*: a refused put leaves both keys exactly
 //! as they were, and the worst a crash between the steps can do is not
-//! write the destination. That is the safe direction, and it is why
-//! this file is half the length of `exec_rename.rs`.
+//! write the destination, which is the safe direction.
 //!
 //! Same-shard pairs take one atomic `Op::Copy` and behave exactly as
 //! Redis's COPY does.
@@ -24,13 +23,8 @@ use crate::reduce::drain_front;
 use crate::shard::Shard;
 use kevy_resp::ArgvView;
 
-/// What a cross-shard copy needs to know, in one place.
-///
-/// The alternative was eight parameters and the
-/// `clippy::too_many_arguments` suppression its RENAME twin carries. A
-/// parameter list that long is a struct that has not been written down
-/// yet, and the two shard indices in the middle of it are exactly the
-/// pair a caller can transpose without the compiler noticing.
+/// What a cross-shard copy needs to know, in one place — named fields,
+/// so the two shard indices cannot be transposed by a caller.
 struct CopyPlan {
     src: Vec<u8>,
     dst: Vec<u8>,
@@ -58,10 +52,8 @@ impl<C: Commands> Shard<C> {
             // The same-shard path takes ONE op, but it folds into the
             // same orchestrator slot as the cross-shard one — at its
             // last step, so `Part::CopyPutDone` lands in `stored` and
-            // finalize turns it into the reply. The first draft gave
-            // this path an `Agg::First`, which has no arm for that Part:
-            // the fold ignored it and the client got the materialize
-            // fallback, `-ERR internal error`.
+            // finalize turns it into the reply (`Agg::First` has no arm
+            // for that Part)
             let agg = Agg::CopyOrchestrator {
                 step: CopyStep::Put,
                 replace,
@@ -99,8 +91,13 @@ impl<C: Commands> Shard<C> {
         let Agg::CopyOrchestrator { step, replace, dst, dst_shard, read, stored } = agg else {
             return;
         };
+        if let Some(Err(e)) = read {
+            let mut err = Vec::new();
+            kevy_resp::encode_error(&mut err, e.as_wire());
+            return self.fill_copy_slot(conn_id, seq, err);
+        }
         match step {
-            CopyStep::Read => match read.flatten() {
+            CopyStep::Read => match read.and_then(Result::ok).flatten() {
                 // No source, no copy — and nothing was disturbed to
                 // find that out.
                 None => self.fill_copy_slot(conn_id, seq, b":0\r\n".to_vec()),
@@ -128,8 +125,10 @@ impl<C: Commands> Shard<C> {
     /// Same-shard `COPY`: clone the source's value and remaining TTL,
     /// then place it. One op, so it is atomic exactly as Redis's is.
     pub(crate) fn op_copy(&mut self, src: &[u8], dst: Vec<u8>, replace: bool) -> Part {
-        let Some((value, ttl_ms)) = self.store.clone_with_ttl(src) else {
-            return Part::CopyPutDone { stored: false };
+        let (value, ttl_ms) = match self.store.try_clone_with_deadline(src) {
+            Ok(Some(found)) => found,
+            Ok(None) => return Part::CopyPutDone { stored: false },
+            Err(e) => return Part::CopyRead(Err(e)),
         };
         self.op_copy_put(dst, value, ttl_ms, replace)
     }
@@ -148,8 +147,9 @@ impl<C: Commands> Shard<C> {
             return Part::CopyPutDone { stored: false };
         }
         self.log_value_placed(&dst, &value, ttl_ms);
-        self.store.put_with_ttl(dst.clone(), value, ttl_ms);
+        self.store.put_with_deadline(dst.clone(), value, ttl_ms);
         self.note_key_mutated(&dst);
+        self.wake_after_op(&dst);
         if self.generic_events_on() {
             self.notify_keyspace_event(b"copy_to", &dst);
         }

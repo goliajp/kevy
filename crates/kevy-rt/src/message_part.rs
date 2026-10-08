@@ -1,12 +1,15 @@
 //! [`Part`] — the partial result one shard ships back to the shard that
 //! took the command.
 //!
-//! Split out of [`crate::message`] under the 500-LOC house rule, the same
-//! way [`crate::message_agg`] took [`Agg`](crate::message::Agg) out of it.
 //! One enum per file where the enum is large enough to be its own subject.
 
 use crate::message::SmallReply;
 use crate::message_kinds::Gathered;
+
+/// COPY step 1's answer: the source's value and remaining TTL, `None`
+/// when it does not exist, or the error when it could not be read back.
+pub(crate) type CopyReadResult =
+    Result<Option<(kevy_store::Value, Option<u64>)>, kevy_store::StoreError>;
 
 /// A partial result shipped back to the originating shard.
 pub(crate) enum Part {
@@ -69,6 +72,9 @@ pub(crate) enum Part {
     },
     /// Cross-shard RENAME step 1 miss: src didn't exist.
     RenameNoSuchSrc,
+    /// Cross-shard RENAME step 1: src exists but its value could not be
+    /// read back from the cold tier, so nothing was taken.
+    RenameUnreadable,
     /// Cross-shard RENAME step 2 result. `refused` is `None` when the put
     /// landed at dst; `Some((value, ttl))` when `RENAMENX` blocked because
     /// dst already had an entry — the source value (taken in step 1) is
@@ -78,8 +84,9 @@ pub(crate) enum Part {
         refused: Option<(kevy_store::Value, Option<u64>)>,
     },
     /// Cross-shard COPY step 1: the clone of the source's value and
-    /// remaining TTL, or `None` when the source does not exist.
-    CopyRead(Option<(kevy_store::Value, Option<u64>)>),
+    /// remaining TTL, `None` when the source does not exist, or the
+    /// error when its value could not be read back.
+    CopyRead(CopyReadResult),
     /// COPY's result, same shape whether one shard answered or two:
     /// `stored` is what the `:1` / `:0` reply reports.
     CopyPutDone {
@@ -96,6 +103,12 @@ pub(crate) enum Part {
     ListMovePushed {
         refused: Option<Vec<u8>>,
     },
+    /// Cross-shard `LMOVEM` step 1: the elements taken, in the order taken;
+    /// `None` for nothing to move; `Err(())` for a source that is not a
+    /// list. The flag says the take emptied the source.
+    ListMoveManyTaken(Result<Option<Vec<Vec<u8>>>, ()>, bool),
+    /// Cross-shard `LMOVEM` step 2: whether the destination took them.
+    ListMoveManyPushed(bool),
     /// `SLOWLOG GET` partial: this shard's ring buffer contents (in
     /// FIFO order — oldest first). Origin sorts by timestamp DESC and
     /// truncates per the `Get(count)` request.

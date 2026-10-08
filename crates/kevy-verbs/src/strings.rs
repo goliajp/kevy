@@ -27,6 +27,9 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
         }
         b"SET" => crate::set_options::set(store, args, out),
         b"DIGEST" => crate::digest::exec(store, args, out),
+        b"DELEX" => crate::delex::delex(store, args, out),
+        b"INCREX" => crate::increx::increx(store, args, out),
+        b"MSETEX" => crate::msetex::msetex(store, args, out),
         b"APPEND" => {
             if args.len() == 3 {
                 emit_int_result(store.append(&args[1], &args[2]).map(|n| n as i64), out);
@@ -130,11 +133,13 @@ fn setex<A: ArgvView + ?Sized>(
         wrong_args(out, name);
         return Effect::Unchanged;
     }
-    let Some(n) = arg_i64(&args[2]).filter(|&n| n > 0) else {
-        encode_error(out, &format!("ERR invalid expire time in '{name}' command"));
-        return Effect::Unchanged;
+    let ms = match crate::set_options::expire_ms(&args[2], unit_ms == 1000, true, name) {
+        Ok(ms) => ms,
+        Err(e) => {
+            encode_error(out, &e);
+            return Effect::Unchanged;
+        }
     };
-    let ms = n.saturating_mul(unit_ms) as u64;
     store.set_slice(
         &args[1],
         &args[3],

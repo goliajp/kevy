@@ -51,6 +51,13 @@ impl<C: Commands> Shard<C> {
     /// Dispatch what a released conn's input holds. `None` when the conn
     /// is gone, before or during the batch.
     pub(crate) fn dispatch_held_input(&mut self, conn_id: u64) -> Option<BatchOutcome> {
+        // a transaction that stopped behind the held command goes first
+        if let Some(rest) = self.conns.get_mut(&conn_id)?.txn_rest.take() {
+            self.resume_queued(conn_id, rest);
+            if self.held_unanswered(conn_id) {
+                return Some(BatchOutcome { consumed: 0, protocol_error: false, conn_gone: false });
+            }
+        }
         let mut input = std::mem::take(&mut self.conns.get_mut(&conn_id)?.input);
         let outcome = self.dispatch_batch(conn_id, &input);
         if outcome.conn_gone {
@@ -59,6 +66,12 @@ impl<C: Commands> Shard<C> {
         input.drain(..outcome.consumed);
         self.conns.get_mut(&conn_id)?.input = input;
         Some(outcome)
+    }
+
+    /// Whether `conn_id` waits behind a command not yet answered (a hold
+    /// whose command was answered stays set until the reactor releases it).
+    pub(crate) fn held_unanswered(&self, conn_id: u64) -> bool {
+        self.conns.get(&conn_id).is_some_and(|c| c.hold.is_some_and(|seq| c.next_emit <= seq))
     }
 
     /// Whether `conn_id`'s commands are held.

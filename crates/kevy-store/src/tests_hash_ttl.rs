@@ -66,3 +66,14 @@ fn overwrite_clears_ttl_and_reaper_reports() {
     s.del(&[b"h".as_slice()]);
     assert!(s.hfttl.is_empty());
 }
+
+#[test]
+fn a_removed_field_takes_its_ttl_with_it() {
+    let mut s = Store::new();
+    s.hset(b"h", &[(b"a", b"1"), (b"b", b"2")]).unwrap();
+    s.hexpire_at(b"h", &[b"a"], now_unix_ms() + 100_000, HExpireCond::Always).unwrap();
+    assert_eq!(s.hdel(b"h", &[b"a"]), Ok(1));
+    // made again by a write that keeps a TTL, it must not find the old one
+    assert_eq!(s.hincrby(b"h", b"a", 1), Ok(1));
+    assert_eq!(s.hash_field_deadlines(b"h", &[b"a"]), [None]);
+}

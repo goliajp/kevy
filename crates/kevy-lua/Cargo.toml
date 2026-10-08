@@ -16,28 +16,13 @@ categories = ["database-implementations", "embedded"]
 [lints]
 workspace = true
 
-# v1.27 carved exemption from the workspace's "0 third-party deps" rule.
-# Justification (memory `project-lua-runtime-direction.md`):
-#   1. luna is GOLIA's own pure-Rust Lua runtime — same author,
-#      same audit standard.
-#   2. luna-core itself is 0-dep (CI-enforced via cargo-deny on the
-#      luna side; `cargo tree -p luna-core` must equal 1).
-#   3. Adding luna-core here adds **0 new transitive third-party deps**
-#      to kevy's tree (luna-core's own [dependencies] is empty). Verify
-#      (filter out workspace path-deps and `(*)` repeats):
-#         cargo tree -p kevy-lua --prefix none \
-#           | grep -E " v[0-9]" \
-#           | grep -v "(\*)" \
-#           | grep -v "(/Users/doracawl/workspace/goliajp/kevy/" \
-#           | wc -l
-#      must equal 1 (luna-core only).
-#   4. DO NOT use the `luna` or `luna-jit` crates — `luna` was renamed to
-#      `luna-jit` at v1.1 ship time (the `luna` name on crates.io was
-#      taken by an unrelated utilities crate), and `luna-jit` pulls in
-#      74 transitive cranelift + std-ecosystem crates. kevy must stay
-#      with `luna-core`.
+# luna-core is the one dependency outside the kevy-* family, declared with
+# its reason in suite/dependencies.toml: it is our own pure-Rust Lua VM,
+# itself dependency-free, so it adds no third-party crate to the tree.
+# Use `luna-core`, not the `luna-jit` crate, which pulls in cranelift.
 [dependencies]
-luna-core = "=3.0.0"  # pinned exact: luna v3.0. Bridge surface
+kevy-num = { path = "../kevy-num", version = "7.0.0" }
+luna-core = "=4.0.2"  # pinned exact: luna v4.0. Bridge surface
                        # (Vm/Value/Table/Gc/LuaError/LuaVersion)
                        # audited on each bump — build + the full
                        # kevy-lua test suite are the audit pass.
@@ -49,4 +34,4 @@ luna-core = "=3.0.0"  # pinned exact: luna v3.0. Bridge surface
 # so the dev `tests/*.rs` files can name the type directly. Must
 # match the regular [dependencies] pin to avoid pulling two luna-core
 # semver buckets into the workspace cache.
-luna-core = "=3.0.0"
+luna-core = "=4.0.2"

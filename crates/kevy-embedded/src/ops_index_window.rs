@@ -1,7 +1,7 @@
 //! The embedded face's half of the sliding window: the reaper tick
 //! reconciles per-index [`WindowRt`]s against the table catalog and
 //! slides them; queries and the write path consult them through
-//! [`ShardSegs::window_of`] / [`ShardSegs::window_mut`]. One shared
+//! [`ShardSegs::window_of`]. One shared
 //! runtime (`kevy-window`) serves both engine faces, so the slide,
 //! the tombstones and the cold merge cannot drift from the server's.
 
@@ -46,9 +46,9 @@ fn evict_and_slide(
     moved
 }
 
-/// The row half of one eviction: seal, frame (R2c ordering — after
-/// the durable copy, before the phase change; AOF only, replicas seal
-/// their own segments), commit. `false` = retry whole next tick.
+/// The row half of one eviction: seal, frame (after the durable copy and
+/// before the phase change; AOF only, replicas seal their own
+/// segments), commit. `false` = retry whole next tick.
 fn evict_rows(
     name: &[u8],
     rows: &[Vec<u8>],

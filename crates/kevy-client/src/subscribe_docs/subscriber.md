@@ -13,3 +13,12 @@ sub.set_read_timeout(Some(Duration::from_millis(20)))?;
 assert!(sub.recv().is_err(), "nothing more was published");
 # Ok::<(), kevy_client::KevyError>(())
 ```
+
+# Errors
+
+On a server: [`KevyError::Io`] when a read or write fails (with a read
+timeout set, a read that times out is kind `WouldBlock` or `TimedOut`),
+[`KevyError::Protocol`] for a frame that is not valid RESP or not a pub/sub
+frame, including an error reply, and [`KevyError::Closed`] when the server
+closes the connection. On the in-process bus: [`KevyError::TimedOut`] when
+the read timeout passes and [`KevyError::Closed`] when the bus is gone.

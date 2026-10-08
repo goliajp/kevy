@@ -26,8 +26,10 @@ mod bm25;
 mod buckets;
 mod clauses;
 pub mod cold;
+mod dict;
 mod docblobs;
 mod docvalues;
+#[cfg(test)]
 mod edit;
 mod fields;
 mod positions;

@@ -45,7 +45,7 @@ $PSQL -f - < bench/migration-corpus/seed-data.sql || fail "seed data"
 # ── 2. dump + plan: the refusal must be NAMED, the rest declarable ──
 docker exec "$PGC" pg_dump -U postgres --schema-only postgres > "$WORK/dump.sql" \
     || fail "pg_dump"
-PLAN=$(target/release/kevy-cli sql plan "$WORK/dump.sql") || fail "sql plan errored"
+PLAN=$(target/release/kevy-cli --kevy sql plan "$WORK/dump.sql") || fail "sql plan errored"
 echo "$PLAN" | grep -q "billing: type 'money'" || fail "billing must drop by name"
 [ "$(echo "$PLAN" | grep -cE '^  (users|threads|messages)$')" = 3 ] \
     || fail "3 tables must stay declarable"
@@ -57,8 +57,8 @@ for _ in $(seq 50); do
     redis-cli -p $KPORT ping 2>/dev/null | grep -q PONG && break
     sleep 0.2
 done
-target/release/kevy-cli sql compile bench/migration-corpus/day2-schema.sql \
-    --apply --url 127.0.0.1:$KPORT >/dev/null || fail "day-2 schema apply"
+target/release/kevy-cli -p $KPORT --kevy sql compile bench/migration-corpus/day2-schema.sql \
+    --apply >/dev/null || fail "day-2 schema apply"
 
 # ── 4. the data leg: COPY csv → RESP frames → import ──
 # The gate plays the app: it KNOWS the authoritative record (the
@@ -121,6 +121,6 @@ for t in users threads messages; do
         fail "TABLE.VERIFY $t reports drift"
     fi
 done
-target/release/kevy-cli doctor -p $KPORT >/dev/null || fail "doctor"
+target/release/kevy-cli -p $KPORT --kevy doctor >/dev/null || fail "doctor"
 
 echo "migrationgate: PASS — dump planned (billing named-dropped), day-2 schema applied, 52500 rows moved and reconciled, verify drift 0, doctor green"

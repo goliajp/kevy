@@ -1,7 +1,7 @@
 //! The clause-carrying scalar IDX.QUERY reply — the embedded twin of
 //! the server's `query_claused` op + claused reduce, byte-identical on
-//! the wire (the dispatch oracle pins it). Split from `idx_query.rs`
-//! for the 500-LOC house rule (a `#[path]` child).
+//! the wire (the dispatch oracle pins it). A `#[path]` child of
+//! `idx_query.rs`.
 
 use crate::store::Store;
 

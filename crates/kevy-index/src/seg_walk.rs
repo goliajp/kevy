@@ -215,11 +215,12 @@ impl<'s> Walker<'s> {
 #[derive(Debug)]
 pub struct Scan<'s> {
     w: Walker<'s>,
+    buf: Vec<u8>,
 }
 
 impl<'s> Scan<'s> {
     pub(crate) fn new(w: Walker<'s>) -> Scan<'s> {
-        Scan { w }
+        Scan { w, buf: Vec::new() }
     }
 
     /// The next entry as `(value, key)`, or `None` at the end.
@@ -252,5 +253,38 @@ impl<'s> Scan<'s> {
     /// ```
     pub fn stored_row(&self) -> Vec<Option<Vec<u8>>> {
         self.w.row()
+    }
+
+    /// The next entry that passes every test (ANDed), walking past the
+    /// rest; each `(field, test)` names a declared `VALUES` field by
+    /// position. Reads the stored columns, never the row; an entry with no
+    /// value for a tested field fails. With no tests it is
+    /// [`Scan::next_entry`].
+    ///
+    /// ```
+    /// use kevy_index::{IndexValue, Segment, SortOrder, ValType, ValueTest};
+    /// let mut s = Segment::with_values(1);
+    /// s.apply_with_values(b"a", None, Some(IndexValue::I64(1)), &[Some(b"eu")]);
+    /// s.apply_with_values(b"b", None, Some(IndexValue::I64(2)), &[None]);
+    /// s.apply_with_values(b"c", None, Some(IndexValue::I64(3)), &[Some(b"eu")]);
+    /// let eu = [(0, ValueTest::eq(ValType::Str, b"eu").unwrap())];
+    /// let mut scan = s.scan(None, SortOrder::Asc);
+    /// assert_eq!(scan.next_entry_where(&eu), Some((&IndexValue::I64(1), &b"a"[..])));
+    /// // b has no value, which is not a match
+    /// assert_eq!(scan.next_entry_where(&eu), Some((&IndexValue::I64(3), &b"c"[..])));
+    /// assert_eq!(scan.next_entry_where(&eu), None);
+    /// ```
+    pub fn next_entry_where(
+        &mut self,
+        tests: &[(usize, crate::ValueTest)],
+    ) -> Option<(&IndexValue, &[u8])> {
+        loop {
+            if !self.w.advance() {
+                return None;
+            }
+            if crate::segment_claused::passes(&self.w, tests, &mut self.buf) {
+                return Some(self.w.pair());
+            }
+        }
     }
 }

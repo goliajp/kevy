@@ -1,8 +1,7 @@
 //! Glue between the public `Store` surface and the replica runner —
 //! the constructor that decides whether to spawn the background
 //! thread, plus the read-only enforcement helper that every mutating
-//! API in `ops.rs` calls. Extracted from `store.rs` to keep that file
-//! under the 500-LOC ceiling.
+//! API in `ops.rs` calls.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

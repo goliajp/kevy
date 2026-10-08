@@ -1,6 +1,5 @@
 //! Multi-key reads of the KV plane: the keyspace listing and the batched
-//! `MGET`. Split from `abi_kv` for the house 500-LOC rule; re-exported
-//! there, so the public paths are unchanged.
+//! `MGET`, re-exported from `abi_kv`.
 
 use crate::{BAD_HANDLE, ERR, arg, with};
 

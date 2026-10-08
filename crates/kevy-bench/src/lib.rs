@@ -4,20 +4,17 @@
 //! self-hosted equivalent, used by two callers:
 //!
 //! * per-crate exploration benches (`examples/bench_*.rs`) — compare two
-//!   implementations head-to-head and print a speedup ratio. This ratio is the
-//!   evidence the dep/std self-host evaluation is gated on ("if the candidate
-//!   isn't ≥ N× the incumbent, don't self-host it").
+//!   implementations head-to-head and print a speedup ratio.
 //! * per-crate regression gates (`tests/perf_gate.rs`) — assert a hot path stays
 //!   under a documented budget (see [`time_median`]).
 //!
 //! # Why the ratio survives a loaded host
 //!
-//! The campaign that birthed this crate could not get a clean full-system
-//! throughput number because the dev host is permanently busy. The escape is to
-//! measure *components*, not the whole server: run the variants **back-to-back
-//! in one process**. Both pay the same contention in the same window, so the
-//! absolute ns drifts with load but the **ratio between them holds**. Treat
-//! `median_ns` as relative, not absolute, unless the host is known idle.
+//! On a busy host a clean full-system throughput number is out of reach, so
+//! measure components instead: run the variants back-to-back in one process.
+//! Both pay the same contention in the same window, so the absolute ns drifts
+//! with load but the ratio between them holds. Treat `median_ns` as relative,
+//! not absolute, unless the host is known idle.
 //!
 //! # Method
 //!
@@ -41,6 +38,7 @@ use std::time::{Duration, Instant};
 pub use std::hint::black_box;
 
 /// Per-operation timing summary, in nanoseconds. See [`bench()`].
+///
 /// # Examples
 ///
 /// ```
@@ -243,7 +241,8 @@ impl Stats {
 /// Print both timings and the candidate's speedup over the baseline (by median).
 ///
 /// `ratio = baseline.median / candidate.median`; > 1 means the candidate is
-/// faster. This is the number the self-host decision is gated on.
+/// faster.
+///
 /// # Examples
 ///
 /// ```

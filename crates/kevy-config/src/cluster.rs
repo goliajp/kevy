@@ -1,12 +1,10 @@
 //! `[cluster]` section schema — single-node cluster mode plus the
 //! quorum-election peer list.
 //!
-//! The peer list is a flat comma-separated string
-//! (`peers = "id@host:port,..."`) rather than TOML's
-//! `[[array_of_tables]]`: the hand-rolled 0-dep parser does not
-//! support arrays of tables, and the structural future-need is
-//! bounded (per-peer TLS, auth, and region are explicitly out of
-//! charter for the election subsystem).
+//! The peer list is an array of strings (`peers = ["id@host:port", ...]`)
+//! or one comma-separated string (`peers = "id@host:port,..."`), rather
+//! than TOML's `[[array_of_tables]]`: the parser does not take arrays of
+//! tables, and one token per peer carries everything a peer has.
 
 pub use crate::peer::{PeerEntry, ScopeEntry};
 
@@ -20,9 +18,7 @@ pub use crate::peer::{PeerEntry, ScopeEntry};
 /// scheme is a startup property of the data dir (`shards.meta`).
 ///
 /// The struct is `Clone` but not `Copy` (since `peers` and `scopes`
-/// hold owned vectors). Most call sites just clone the per-tick
-/// `Config` snapshot via `Arc<Config>`, so this is invisible in the
-/// hot path.
+/// hold owned vectors).
 ///
 /// ```
 /// let cfg = kevy_config::Config::from_toml_str(
@@ -69,8 +65,7 @@ pub struct ClusterSection {
     /// ```
     pub node_id: String,
     /// First election-control listener port; shard `i` binds at
-    /// `elect_port_base + i`. Default `0` → `server.port + 200`
-    /// (locked by the `resolved_elect_port_base` unit test).
+    /// `elect_port_base + i`. Default `0` → `server.port + 200`.
     ///
     /// ```
     /// assert_eq!(kevy_config::Config::default().cluster.elect_port_base, 0); // server.port + 200
@@ -141,8 +136,9 @@ pub struct ClusterSection {
     pub peers: Vec<PeerEntry>,
     /// Scope declarations: each entry pins a key prefix to a writer
     /// node (and optional fallback). Empty when scope-based
-    /// multi-writer is off. Same flat-string TOML shape as `peers`
-    /// — `scopes = "prefix=writer[|fallback],..."`.
+    /// multi-writer is off. Same two TOML shapes as `peers`: an array
+    /// `scopes = ["prefix=writer[|fallback]", ...]` or one string
+    /// `scopes = "prefix=writer[|fallback],..."`.
     ///
     /// ```
     /// use kevy_config::ScopeEntry;

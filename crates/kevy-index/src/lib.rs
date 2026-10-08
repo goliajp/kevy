@@ -37,6 +37,8 @@
 
 mod advise;
 mod agg;
+#[cfg(test)]
+mod audit_tests;
 mod catalog;
 mod catalog_sidecar;
 mod composite;

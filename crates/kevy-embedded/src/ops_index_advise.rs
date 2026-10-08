@@ -10,8 +10,7 @@
 //! suffix is not a column, the catalog withholds the advice, exactly
 //! as the wire face does. And the text MATCH clause surface does not
 //! feed the log yet — its unstored-field refusals belong to a text
-//! declaration form the advice renderer does not speak (the
-//! autodeclare RFC's slice b).
+//! declaration form the advice renderer does not speak.
 
 use std::sync::PoisonError;
 
@@ -247,6 +246,15 @@ impl Store {
     /// the `FACET` fields over the whole match set — not just the
     /// page, which is why the counts cannot be derived from the hits.
     /// Lives here so the observation wrap sits with its family.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::NotFound` when there is no text index `name`;
+    /// `KevyError::InvalidInput` when an `IN`, `FILTER`, `SORT`, `DISTINCT` or
+    /// `FACET` clause names a field the index does not declare or store, a
+    /// `FILTER` bound does not parse as its field's type, or a prefix, `TYPO`
+    /// or `IN` query meets a windowed index with cold buckets; and
+    /// `KevyError::Io` when a cold bucket is damaged.
     #[cfg(feature = "text")]
     pub fn idx_match_faceted(
         &self,

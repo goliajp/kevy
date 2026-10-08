@@ -86,16 +86,18 @@ fn reshard<C: Commands>(
         temp.enable_tiering(&scratch(".reshard-merge".into()), budget)?;
     }
     let mut frames: u64 = 0;
+    let mut refusals = crate::replay_refusals::ReplayRefusals::default();
     let sources = merge_sources(dir, prev.n, &StdLayout, &mut temp, |store, args| {
-        crate::shard_run::replay_dispatch(commands, store, &args);
+        crate::shard_run::replay_dispatch(commands, store, &args, &mut refusals);
         frames += 1;
         if frames.is_multiple_of(kevy_persist::REPLAY_DEMOTE_INTERVAL) {
             store.demote_to_watermark();
         }
     })?;
+    refusals.report(&format!("reshard of {}", dir.display()));
 
     let mut stores = target_stores::<C>(target.n, tier_budget, tier_root)?;
-    redistribute(&temp, target, &mut stores);
+    redistribute(&temp, target, &mut stores)?;
 
     // the merge replayed the catalog frames into the command set; every
     // new snapshot carries the newest beside its keys
@@ -139,21 +141,31 @@ fn target_stores<C: Commands>(
 /// the TEMP store's vlog — a foreign log the target cannot read — so
 /// the source side materializes before shipping (`load_value`'s Cold
 /// arm is unreachable by this contract); the target demotes inline to
-/// stay under its own budget (B11).
-fn redistribute(temp: &Store, target: ShardsMeta, stores: &mut [Store]) {
+/// stay under its own budget. A value that cannot be read back stops the
+/// reshard before anything is committed.
+fn redistribute(temp: &Store, target: ShardsMeta, stores: &mut [Store]) -> io::Result<()> {
+    let mut failed = None;
     temp.snapshot_each(|key, value, ttl_ms| {
+        if failed.is_some() {
+            return;
+        }
         let hot;
-        let value = match temp.materialize_cold(key, value) {
-            Some(v) => {
+        let value = match temp.try_materialize_cold(key, value) {
+            Ok(Some(v)) => {
                 hot = v;
                 &hot
             }
-            None => value,
+            Ok(None) => value,
+            Err(e) => {
+                failed = Some(format!("reshard: {e} (key {})", String::from_utf8_lossy(key)));
+                return;
+            }
         };
         let t = &mut stores[shard_of(key, target.n, target.routing)];
         t.load_value(key, value, ttl_ms);
         t.try_demote_after_write();
     });
+    failed.map_or(Ok(()), |msg| Err(io::Error::other(msg)))
 }
 
 #[cfg(test)]

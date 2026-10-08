@@ -1,22 +1,28 @@
 //! kevy-store — the keyspace.
 //!
-//! A single-threaded, multi-type keyspace with lazy expiration. Each Redis data
-//! type is backed by a modern `std` structure — behaviour-compatible, but **not**
-//! Redis's legacy encodings:
+//! A single-threaded, multi-type keyspace with lazy expiration. Each type
+//! answers as Redis does, held in kevy's own structures rather than Redis's
+//! encodings; most have a small inline form, a general form, and for very
+//! large values (past 16,384 elements) a form split into copy-on-write
+//! pieces, so a snapshot taken while the value changes copies a piece, not
+//! the whole value:
 //!
-//! | Type | Backing structure |
-//! |------|-------------------|
-//! | String | `Vec<u8>` |
-//! | Hash / Set | `HashMap` / `HashSet` (hashbrown Swiss table) |
-//! | List | `VecDeque` (ring buffer, O(1) ends) |
-//! | Sorted set | `HashMap` + `BTreeSet<(score, member)>` (a B-tree, not a skiplist) |
+//! | Type | Forms |
+//! |------|-------|
+//! | String | inline bytes (up to 23), an integer, or shared heap bytes |
+//! | Hash | inline pairs, `KevyMap`, bucket-sharded `SegMap`, or a packed row for a declared table |
+//! | Set | inline members, `KevySet`, or bucket-sharded `SegMap` |
+//! | List | inline items, `VecDeque`, or a deque of shared segments |
+//! | Sorted set | inline pairs, `KevyMap` plus a rank tree, or a sharded member map plus a B+ tree |
+//! | Stream | entries in ID order plus consumer groups |
+//! | Array | values in chunks of 256 slots, allocated only where values are |
 //!
 //! Wrong-type access returns [`StoreError::WrongType`]. The API is `&mut self`
 //! and lock-free, so a thread-per-core runtime ([kevy-rt]) can own one shard per
 //! core with no locking. Part of the [kevy] key–value server.
 //!
-//! `maxmemory` enforcement + 8 eviction policies live in [`evict`]; toggle via
-//! [`Store::set_max_memory`]. With `maxmemory == 0` (the default) the hot-path
+//! `maxmemory` enforcement and the eight [`EvictionPolicy`] values are set
+//! with [`Store::set_max_memory`]. With `maxmemory == 0` (the default) the hot-path
 //! cost collapses to a single predicted-not-taken branch, matching the
 //! "unlimited" mode in Redis byte-for-byte.
 //!
@@ -40,10 +46,6 @@
 //! assert_eq!(s.get(b"user:1"), Err(kevy_store::StoreError::WrongType));
 //! ```
 #![forbid(unsafe_code)]
-//! Every public item here is documented, and the lint keeps it that
-//! way: kevy-store is the keyspace, and `[workspace.lints.rust] warnings = "deny"`
-//! turns a new gap into a compile error rather than a number that
-//! drifts. Closed from 65 sites (store) and 7 (vlog) in v6.
 #![warn(missing_docs)]
 #![cfg_attr(not(feature = "std"), no_std)]
 
@@ -75,6 +77,11 @@ pub(crate) type SideMap<K, V> = std::collections::HashMap<K, V>;
 pub(crate) type SideMap<K, V> = kevy_map::KevyMap<K, V>;
 
 mod accounting;
+mod array;
+mod array_ops;
+mod array_value;
+pub use array::{ARRAY_CHUNK_SLOTS, ARRAY_MAX_INDEX, ArrayData};
+pub use array_value::{ArrayValue, array_text};
 #[cfg(feature = "std")]
 mod bio_drop;
 #[cfg(not(feature = "std"))]
@@ -82,19 +89,22 @@ mod bio_drop;
 mod bio_drop;
 mod bitfield;
 mod bitmap;
+mod bitop;
 mod clock;
 mod collection_scan;
 mod cond;
 pub use cond::{InsertPosition, ListEnd, ScoreCompare, SetCondition};
+pub use list_movem::ListMoveMany;
 mod defrag;
 pub use defrag::{DefragHint, DefragStep};
 mod entry;
 mod entry_weight;
 mod error;
 mod float_incr;
-pub use bitmap::{BitOp, BitUnit};
+pub use bitmap::BitUnit;
+pub use bitop::BitOp;
 pub use error::{KevyError, KevyResult};
-pub mod evict;
+mod evict;
 pub mod expire;
 pub(crate) use entry::Entry;
 pub use expire::ExpireStats;
@@ -103,14 +113,19 @@ mod hash;
 mod hash_read;
 mod hash_weight;
 mod hll;
+mod increx;
 pub use hash_read::FieldValuePairs;
+pub use increx::{Increx, IncrexBounds, IncrexTtl, IncrexWrite};
 mod hash_ttl;
 mod hash_ttl_read;
 pub use hash_ttl::{HExpireCode, HExpireCond};
+mod digest;
 mod elements;
 mod keyspace;
+mod keyspace_deadline;
 mod keyspace_load;
 mod keyspace_map;
+mod keyspace_rename;
 mod list;
 mod list_pop;
 mod list_read;
@@ -119,10 +134,13 @@ mod notify;
 mod rng;
 mod row_watch;
 mod row_watch_store;
+mod stamps;
 pub use row_watch::{RowChange, RowChanges, RowWatch};
+pub use stamps::RowFreshness;
 mod scan;
 pub mod seg_map;
 pub use notify::KeyspaceEvent;
+mod list_movem;
 mod list_ops;
 mod set;
 mod set_read;
@@ -138,6 +156,7 @@ mod small_zset;
 pub use small_zset::{SmallZSetData, SmallZSetIter};
 mod snapshot;
 pub use snapshot::SnapshotView;
+mod cold_entry;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 mod segrows;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
@@ -153,6 +172,8 @@ mod tier;
 mod tier_batch;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 mod tier_codec;
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+mod tier_codec_coll;
 mod tier_demote;
 mod tier_serve;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
@@ -160,16 +181,21 @@ mod tier_state;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 mod tier_stats;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+mod tier_ticket;
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub use {segrows::SealedRows, segrows_error::SegRowsError};
 
+// the cold tier's public signatures name these; a caller can name them too
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-pub use kevy_vlog::CompressionStats;
+pub use kevy_vlog::{CompressionStats, VlogFile, VlogRef};
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub use tier::TierStats;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub use tier_serve::{ColdBatchReader, ColdRead, PeekRow, SyncColdRead};
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+pub use tier_ticket::{ColdBytes, ColdReadPlan, ColdTicket, STAGED_MAX};
 mod types;
-pub use types::{EvictionPolicy, RenameOutcome, StoreError};
+pub use types::{EvictionPolicy, RANDOM_REPEATS_MAX, RenameOutcome, STRING_MAX_BYTES, StoreError};
 mod util;
 mod value;
 mod value_cold;
@@ -187,28 +213,31 @@ mod zset_flags;
 pub use bitfield::{BitFieldOp, BitType, Overflow};
 pub use stream::{
     APPROX_TRIM_LIMIT, AckMode, AutoclaimResult, ClaimMode, ConsumerGroup, ConsumerState,
-    EntryBatch, GroupBatch, GroupCreateMode, LoadedGroup, LoadedPelEntry, LoadedStreamEntry,
-    MissingStream, PelEntry, PendingExtended, PendingExtendedRow, PendingSummary, ReadGroupId,
-    StreamData, StreamId, StreamIdError, TrimMode, TrimRefs, TrimTo, Trimmed, XAddIdSpec,
-    XClaimOpts, now_unix_ms, parse_explicit_id, parse_range_end, parse_range_start, parse_xadd_id,
+    DroppedRef, EntryBatch, GroupBatch, GroupCreateMode, LoadedGroup, LoadedPelEntry,
+    LoadedStreamEntry, MissingStream, NackMode, NackUnpending, PelEntry, PendingExtended,
+    PendingExtendedRow, PendingSummary, RELEASED_DELIVERY, ReadGroupId, StreamData, StreamId,
+    StreamIdError, TrimMode, TrimRefs, TrimTo, Trimmed, XAddIdSpec, XClaimOpts, now_unix_ms,
+    parse_explicit_id, parse_range_end, parse_range_start, parse_xadd_id,
 };
 pub use string::{GetReply, GetShared};
-pub use util::glob_match;
+pub use util::{glob_match, glob_match_nocase};
 pub use value::*;
 pub use zset_flags::{ZaddFlags, ZaddReport};
 pub use zset_lex::{LexBound, LexEnd};
-pub use zset_select::{ZRange, ZSpan};
+pub use zset_select::{ZOrder, ZRange, ZSpan};
 
-/// Feed kevy's monotonic clock on `wasm32-unknown-unknown`, which has no
-/// `Instant`. The embedding host advances time (ns since an arbitrary fixed
-/// epoch, e.g. `Date.now() * 1e6`) before TTL-sensitive ops and once per
-/// reaper tick. No-op concept on native targets, where the OS clock is the
-/// source — hence wasm-only.
+/// Feed kevy's monotonic clock where the host supplies time: on
+/// `wasm32-unknown-unknown`, which has no `Instant`, and in builds with the
+/// `external-clock` feature (no_std targets). The host advances time (ns
+/// since an arbitrary fixed epoch, e.g. `Date.now() * 1e6`) before
+/// TTL-sensitive ops and once per reaper tick. Other targets read the OS
+/// clock and do not have this function.
 #[cfg(any(feature = "external-clock", all(target_arch = "wasm32", target_os = "unknown")))]
 pub use clock::set_clock_ns;
-/// Feed kevy's wall clock (Unix-epoch millis, e.g. `Date.now()`) on
-/// `wasm32-unknown-unknown`, where `SystemTime::now()` traps. Used by `XADD`
-/// auto-IDs and `EXPIREAT`/`PEXPIREAT`.
+/// Feed kevy's wall clock (Unix-epoch millis, e.g. `Date.now()`) where the
+/// host supplies time: on `wasm32-unknown-unknown`, where
+/// `SystemTime::now()` traps, and with the `external-clock` feature. Used by
+/// `XADD` auto-IDs and `EXPIREAT`/`PEXPIREAT`.
 #[cfg(any(feature = "external-clock", all(target_arch = "wasm32", target_os = "unknown")))]
 pub use clock::set_wall_clock_ms;
 pub(crate) use clock::{deadline_at, now_ns, pack_deadline, remaining_ms};
@@ -236,9 +265,7 @@ use kevy_map::KevyMap;
 pub struct Store {
     pub(crate) map: keyspace_map::Keyspace,
     pub(crate) defrag: defrag::DefragState,
-    /// The random source. SPOP and SRANDMEMBER promise an ARBITRARY member;
-    /// before this they returned the first one in hash-bucket order, which for
-    /// a given set is the same member every time.
+    /// The random source for SPOP, SRANDMEMBER and the other random picks.
     pub(crate) rng: rng::Rng,
     /// Per-field hash TTLs: key → (field → absolute unix-ms
     /// deadline). Holds ONLY keys with live field TTLs — one
@@ -286,16 +313,16 @@ pub struct Store {
     /// `INFO memory` / `MEMORY STATS`.
     pub(crate) evictions_total: u64,
     /// Monotonic access counter; the upper 32 bits are unused, the lower 32
-    /// stamp `Entry::lru_clock` on each access while eviction is enabled.
+    /// stamp the access clock in each entry's side word while eviction or
+    /// tiering is on.
     pub(crate) clock_counter: u64,
     /// The keyspace table's bytes as `used_memory` last charged them.
     pub(crate) keyspace_bytes: u64,
     /// `used_memory` peak across the shard's lifetime; surfaced as
     /// `used_memory_peak` in `INFO memory`.
     pub(crate) used_memory_peak: u64,
-    /// Keys expired since startup (lazy reap path AND
-    /// [`Self::tick_expire`]). Surfaced via `INFO keyspace` / `MEMORY STATS`
-    /// once those fields land.
+    /// Keys expired since startup (lazy reap path and
+    /// [`Self::tick_expire`]), reported as `expired_keys` in `INFO`.
     pub(crate) expired_keys_total: u64,
     /// Which store-origin keyspace events to capture (see
     /// [`crate::notify`]). All-off default = every hook is one byte
@@ -328,10 +355,9 @@ pub struct Store {
     /// one empty-map hashmap lookup per write (~10 ns).
     ///
     /// The map grows monotonically — entries are never evicted, even
-    /// when no conn is currently watching the key. For high-key-churn
-    /// workloads this can become a memory item; v1.x acceptable since
-    /// the entry is `Vec<u8>` + `u64` (~ 30 B + key length) and only
-    /// touched on writes / WATCH calls.
+    /// when no conn is currently watching the key. Each entry is
+    /// `Vec<u8>` + `u64` (~30 B plus the key), touched only on writes
+    /// and WATCH calls.
     pub(crate) watch_versions: SideMap<Vec<u8>, u64>,
     /// Optional handle to the runtime's bio thread. Set by
     /// `kevy-rt::Runtime::run` via [`Self::set_bio_drop_sender`] before
@@ -348,10 +374,9 @@ pub struct Store {
     /// reactor iteration (via [`Self::flush_pending_drops`], invoked
     /// from `kevy-rt`'s epoll + io_uring reactor loops before the AOF
     /// fsync window). Amortising the channel cost over N drops lets
-    /// the heap-heavy threshold sit at 1 KB — small enough that the
-    /// Axis I 256 B – 16 KB SET tail benefits, big enough that
-    /// sub-µs small-class drops still go inline (the push + flush
-    /// branch would cost more than the inline free).
+    /// the heap-heavy threshold ([`HEAP_HEAVY_BYTES`]) sit low enough
+    /// that mid-sized overwrites benefit, while small drops still go
+    /// inline (the push and flush would cost more than the free).
     ///
     /// **Latency window**: drops sit in this buffer ≤ one reactor
     /// iteration (10s of µs at busy-poll, ≤ park-timeout at idle —
@@ -363,8 +388,8 @@ pub struct Store {
     /// **Bounded growth**: at `MAX_PENDING_DROPS` items the
     /// `maybe_offload_drop` path force-flushes — protects against
     /// pathological "thousand SETs in one iter never flush" cases
-    /// (would otherwise hold thousands of `Box<Value>`s in RAM until
-    /// the iter ends).
+    /// (would otherwise hold thousands of `Value`s in RAM until the
+    /// iteration ends).
     #[cfg(feature = "std")]
     pub(crate) pending_drops: Vec<Value>,
     /// Transparent-tiering state. `None` = off —
@@ -379,14 +404,17 @@ pub struct Store {
     /// Hot gate for the stub funnels: true iff EITHER cold backing
     /// (vlog tier / row segments) is enabled. One predictable branch
     /// keeps tier_serve/tier_resolve at their no-backing cost on
-    /// deployments that never demote — the measured shape of the
-    /// write-path funnels (perfgate legacy angles).
+    /// deployments that never demote.
     #[cfg_attr(any(not(feature = "std"), target_arch = "wasm32"), allow(dead_code))]
     pub(crate) cold_backing: bool,
     /// The promotion gate's first-touch serve scratch (`tier_serve`):
     /// a cold value decoded for ONE read, never installed in the map.
     #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
     pub(crate) tier_scratch: Option<Entry>,
+    /// A cold record read with the lock released, waiting for the read
+    /// it was fetched for ([`Store::stage_cold`]).
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+    pub(crate) tier_staged: Vec<tier_ticket::Staged>,
     /// Bulk-read (no-promote peek) mode, scoped by
     /// [`Store::peek_scope`]: while set, a cold materializing read serves
     /// via pread WITHOUT setting the probation mark and WITHOUT
@@ -407,9 +435,7 @@ impl Store {
     }
 }
 
-// Accounting micro-helpers live in `util` (500-LOC split); re-exported
-// so the crate-wide `crate::apply_delta` / `crate::key_heap_bytes_for`
-// paths keep working.
+// accounting helpers, re-exported for the crate-wide paths
 pub(crate) use util::{apply_delta, key_heap_bytes_for};
 
 mod send_sync;
@@ -417,9 +443,13 @@ mod send_sync;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_array;
+#[cfg(test)]
 mod tests_bit_in_place;
 #[cfg(test)]
 mod tests_collection_scan;
+#[cfg(test)]
+mod tests_far_deadline;
 #[cfg(test)]
 mod tests_list_seg;
 #[cfg(test)]
@@ -443,9 +473,15 @@ mod tests_tier;
 #[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
 mod tests_tier_budget;
 #[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
+mod tests_tier_coll;
+#[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
 mod tests_tier_pack;
 #[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
 mod tests_tier_peek;
+#[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
+mod tests_tier_ticket;
+#[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
+mod tests_tier_unreadable;
 #[cfg(test)]
 mod tests_zadd_same_score;
 #[cfg(test)]

@@ -31,8 +31,8 @@ fn known_valid_input_parses() {
     // Seed 0 may or may not flip in a way that breaks the frame.
     // Just assert the outcome is one of the valid variants
     // (not a timeout / panic).
-    matches!(
+    assert!(matches!(
         r.outcome,
         FuzzOutcome::Parsed { .. } | FuzzOutcome::Incomplete | FuzzOutcome::ParseError
-    );
+    ));
 }

@@ -1,12 +1,14 @@
 //! Async equivalent of [`kevy_client::Connection`](https://docs.rs/kevy-client/latest/kevy_client/enum.Connection.html) — TCP-only.
 //!
-//! Drop-in mirror: the migration path from blocking is grep-replace
-//! `Connection` → `AsyncConnection` plus `.await` on each call.
+//! It covers the blocking client's string, key, hash, list, set, sorted
+//! set, pub/sub and pipeline commands; the feed, index, transaction, scan
+//! and blocking-pop methods are not here (send those verbs with
+//! `Pipeline::push_raw`, or `codec_mut().request`). Errors are `io::Error`, not `KevyError`.
 //!
 //! The active transport type is picked at compile-time from whichever
 //! runtime feature is enabled (the crate-level feature gate enforces
 //! exactly one via `compile_error!`). The codec
-//! is generic over `AsyncTransport` so this just type-alises the
+//! is generic over `AsyncTransport` so this just type-aliases the
 //! runtime-specific TcpStream.
 //!
 //! ```
@@ -105,6 +107,12 @@ impl AsyncConnection {
     /// assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`parse_url`] for a URL it
+    /// refuses, the connect error, and `Other` when the server refuses the
+    /// `SELECT` a `/db` path sends.
     pub async fn connect(url: &str) -> io::Result<Self> {
         let parsed = parse_url(url)?;
         let transport = connect_default(&parsed.host, parsed.port).await?;
@@ -159,6 +167,12 @@ impl AsyncConnection<AsyncSecure<DefaultTransport>> {
     /// c.ping().await?;
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of parsing the `kevys://` URL, reading the client
+    /// key file, connecting and the handshake (`ConnectionRefused` when the
+    /// server rejects the key), and `Other` when the `/db` `SELECT` is refused.
     pub async fn connect_secure_url(url: &str) -> io::Result<Self> {
         let (transport, db) = connect_secure(url).await?;
         let mut codec = AsyncRespCodec::new(transport);
@@ -197,6 +211,11 @@ impl<T: crate::AsyncTransport> AsyncConnection<T> {
     /// c.ping().await?;
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the connection's I/O error, and `Other` for an error reply or a
+    /// reply other than `PONG`.
     pub async fn ping(&mut self) -> io::Result<()> {
         let reply = self.codec.request(&[b"PING".to_vec()]).await?;
         expect_pong(reply)
@@ -232,9 +251,6 @@ fn expect_pong(reply: Reply) -> io::Result<()> {
         Reply::Error(msg) => {
             Err(io::Error::other(format!("PING failed: {}", String::from_utf8_lossy(&msg))))
         }
-        other => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("PING returned unexpected reply: {other:?}"),
-        )),
+        other => Err(crate::reply::unexpected(other)),
     }
 }

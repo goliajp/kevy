@@ -1,6 +1,5 @@
-//! Verb classification tables (write / growing-write / notify class),
-//! split from [`crate::cmd`] under the 500-LOC house rule. Re-exported
-//! by `crate::cmd` so call sites keep their `cmd::*` paths.
+//! Verb classification tables (write / growing-write / notify class).
+//! Re-exported by `crate::cmd` so call sites keep their `cmd::*` paths.
 
 use kevy_rt::NotifyKind;
 
@@ -31,6 +30,8 @@ fn is_server_write(cmd: &[u8]) -> bool {
             | b"SINTERSTORE"
             | b"SUNIONSTORE"
             | b"XINTERNAL.CATALOG"
+            | b"XINTERNAL.CLOCK"
+            | b"XINTERNAL.STAMPS"
             | b"XINTERNAL.CONSUMERSEEN"
             | b"XINTERNAL.PENDING"
             | b"ZDIFFSTORE"
@@ -60,19 +61,21 @@ fn is_server_write(cmd: &[u8]) -> bool {
 /// Multi-key cmds (DEL multi / MSET / FLUSHDB) get their own per-Op
 /// hooks (`maybe_notify_del` / `maybe_notify_mset` / `maybe_notify_flush`
 /// in `kevy-rt::exec_notify`); this table covers single-key dispatch only.
+// LOC-WAIVER: data-driven verb-to-class table (one match arm per class)
 pub(crate) fn notify_class_for_verb(cmd: &[u8]) -> Option<NotifyKind> {
     Some(match cmd {
         // String — Redis class `$`.
         b"SET" | b"SETNX" | b"SETEX" | b"PSETEX" | b"GETSET" | b"GETDEL" | b"APPEND" | b"INCR"
-        | b"DECR" | b"INCRBY" | b"DECRBY" | b"INCRBYFLOAT" | b"SETBIT" | b"BITFIELD" | b"PFADD"
-        | b"PFMERGE" | b"SETRANGE" => NotifyKind::String,
+        | b"DECR" | b"INCRBY" | b"DECRBY" | b"INCRBYFLOAT" | b"INCREX" | b"SETBIT"
+        | b"BITFIELD" | b"PFADD" | b"PFMERGE" | b"SETRANGE" => NotifyKind::String,
         // Hash — class `h`.
-        b"HSET" | b"HSETNX" | b"HMSET" | b"HDEL" | b"HINCRBY" | b"HINCRBYFLOAT" | b"HEXPIRE"
-        | b"HPEXPIRE" | b"HEXPIREAT" | b"HPEXPIREAT" | b"HPERSIST" => NotifyKind::Hash,
+        b"HSET" | b"HSETNX" | b"HSETEX" | b"HGETDEL" | b"HGETEX" | b"HMSET" | b"HDEL"
+        | b"HINCRBY" | b"HINCRBYFLOAT" | b"HEXPIRE" | b"HPEXPIRE" | b"HEXPIREAT"
+        | b"HPEXPIREAT" | b"HPERSIST" => NotifyKind::Hash,
         // List — class `l`.
         b"LPUSH" | b"RPUSH" | b"LPUSHX" | b"RPUSHX" | b"LPOP" | b"RPOP" | b"LSET" | b"LREM"
         | b"LTRIM" | b"LINSERT" | b"RPOPLPUSH" | b"LMOVE" | b"SORT" => NotifyKind::List,
-        // Set — class `s` (SINTERSTORE/SUNIONSTORE/SDIFFSTORE not yet impl'd).
+        // Set — class `s`.
         b"SADD" | b"SREM" | b"SMOVE" | b"SPOP" | b"SINTERSTORE" | b"SUNIONSTORE"
         | b"SDIFFSTORE" => NotifyKind::Set,
         // Sorted set — class `z`. GEOADD writes a ZSet under the hood,
@@ -82,11 +85,15 @@ pub(crate) fn notify_class_for_verb(cmd: &[u8]) -> Option<NotifyKind> {
         | b"ZINTERSTORE" | b"ZUNIONSTORE" | b"ZDIFFSTORE" | b"GEOADD" => NotifyKind::Zset,
         // Stream — class `t`. XADD/XDEL/XTRIM/XGROUP/XACK/XCLAIM/
         // XREADGROUP all fire their lowercased verb name.
-        b"XADD" | b"XDEL" | b"XTRIM" | b"XSETID" | b"XGROUP" | b"XACK" | b"XCLAIM"
-        | b"XAUTOCLAIM" | b"XREADGROUP" => NotifyKind::Stream,
+        b"XADD" | b"XDEL" | b"XDELEX" | b"XACKDEL" | b"XNACK" | b"XTRIM" | b"XSETID"
+        | b"XGROUP" | b"XACK" | b"XCLAIM" | b"XAUTOCLAIM" | b"XREADGROUP" => NotifyKind::Stream,
+        // Array — class `a`.
+        b"ARSET" | b"ARMSET" | b"ARINSERT" | b"ARRING" | b"ARSEEK" | b"ARDEL" | b"ARDELRANGE" => {
+            NotifyKind::Array
+        }
         // Generic — class `g`. (DEL single-key falls here; multi-key DEL
         // is routed through Op::Del + maybe_notify_del directly.)
-        b"DEL" | b"UNLINK" | b"EXPIRE" | b"PEXPIRE" | b"PERSIST" => NotifyKind::Generic,
+        b"DEL" | b"DELEX" | b"UNLINK" | b"EXPIRE" | b"PEXPIRE" | b"PERSIST" => NotifyKind::Generic,
         // BITOP is in the same position: Redis fires `set` on the
         // destination, and a table keyed off the verb would emit
         // `bitop`.
@@ -113,10 +120,7 @@ pub(crate) fn notify_class_for_verb(cmd: &[u8]) -> Option<NotifyKind> {
 /// and `FLUSH*` actively rescues us from OOM. Keeping them out of the precheck
 /// list lets a NoEviction-configured shard always accept shrinkers, matching
 /// Redis exactly.
-// >50-LOC exemption: pure data-driven verb match table (no control flow).
-// LOC-WAIVER: data-driven verb list (one matches! arm per growing verb) —
-// the same waiver its sibling `is_write_verb` carries; this list only
-// crossed fifty when BITOP and COPY joined it.
+// LOC-WAIVER: data-driven verb list (one matches! arm per growing verb)
 pub(crate) fn is_growing_write_verb(cmd: &[u8]) -> bool {
     matches!(
         cmd,
@@ -126,6 +130,7 @@ pub(crate) fn is_growing_write_verb(cmd: &[u8]) -> bool {
             | b"PSETEX"
             | b"GETSET"
             | b"INCRBYFLOAT"
+            | b"INCREX"
             | b"INCR"
             | b"DECR"
             | b"INCRBY"
@@ -140,6 +145,7 @@ pub(crate) fn is_growing_write_verb(cmd: &[u8]) -> bool {
             | b"BITOP"
             | b"HSET"
             | b"HSETNX"
+            | b"HSETEX"
             | b"HMSET"
             | b"HINCRBY"
             | b"HINCRBYFLOAT"
@@ -150,6 +156,8 @@ pub(crate) fn is_growing_write_verb(cmd: &[u8]) -> bool {
             | b"BRPOPLPUSH"
             | b"LMOVE"
             | b"BLMOVE"
+            | b"LMOVEM"
+            | b"BLMOVEM"
             | b"ZRANGESTORE"
             | b"SORT"
             | b"SMOVE"
@@ -175,7 +183,12 @@ pub(crate) fn is_growing_write_verb(cmd: &[u8]) -> bool {
             | b"XCLAIM"
             | b"XAUTOCLAIM"
             | b"MSET"
+            | b"MSETEX"
             | b"MSETNX"
+            | b"ARINSERT"
+            | b"ARMSET"
+            | b"ARRING"
+            | b"ARSET"
     )
 }
 

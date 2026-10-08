@@ -33,6 +33,7 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
         | b"HEXPIRETIME" | b"HPEXPIRETIME" | b"HPERSIST" => {
             return hash_ttl::exec(cmd, store, args, out);
         }
+        b"HGETDEL" | b"HGETEX" | b"HSETEX" => return crate::hash_ex::exec(cmd, store, args, out),
         b"HSETNX" => {
             if args.len() != 4 {
                 wrong_args(out, "hsetnx");
@@ -96,7 +97,13 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
             if args.len() != 4 {
                 wrong_args(out, "hincrby");
             } else if let Some(d) = arg_i64(&args[3]) {
-                emit_int_result(store.hincrby(&args[1], &args[2], d), out);
+                match store.hincrby(&args[1], &args[2], d) {
+                    // the field's own value, as Redis words it
+                    Err(kevy_store::StoreError::NotInteger) => {
+                        encode_error(out, "ERR hash value is not an integer");
+                    }
+                    res => emit_int_result(res, out),
+                }
             } else {
                 encode_error(out, ERR_NOT_INT);
             }

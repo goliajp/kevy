@@ -14,7 +14,7 @@ use kevy_text::sorted_order;
 /// no value for a filtered field never passes; a segment that stores no
 /// values at all fails every filtered candidate — absent is not a value,
 /// in either shape.
-pub(super) fn passes(w: &Walker<'_>, filters: &[(usize, ValueTest)], buf: &mut Vec<u8>) -> bool {
+pub(crate) fn passes(w: &Walker<'_>, filters: &[(usize, ValueTest)], buf: &mut Vec<u8>) -> bool {
     filters.iter().all(|(f, t)| w.column(*f, buf).is_some_and(|raw| t.passes(raw)))
 }
 

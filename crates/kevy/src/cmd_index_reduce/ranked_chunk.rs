@@ -1,6 +1,5 @@
-//! Decoding one shard's ranked chunk. Split from `ranked.rs` for the
-//! 500-LOC house rule (a `#[path]` child, so it shares the reduce's wire
-//! helpers).
+//! Decoding one shard's ranked chunk. A `#[path]` child of `ranked`, so
+//! it shares the reduce's wire helpers.
 
 use super::{Bucket, Hit, read_highlight, read_hydration, read_kbytes, read_u32};
 

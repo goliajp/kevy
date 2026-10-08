@@ -135,6 +135,10 @@ fn users(p: &str) {
     let ready =
         cli(&["-p", p, "--kevy", "wait-ready", "--table", "users", "--timeout", "10"], b"", &[]);
     assert_eq!((ready.stdout.lines().last(), ready.code), (Some("ready"), 0), "{}", ready.stderr);
+    // a catalog with indexes, none of them on this table
+    let other =
+        cli(&["-p", p, "--kevy", "wait-ready", "--table", "user", "--timeout", "0.3"], b"", &[]);
+    assert_eq!((other.stdout.as_str(), other.code), ("waiting for user.*\n", 1));
 }
 
 #[test]
@@ -233,6 +237,18 @@ fn queries_page_explain_and_advise() {
         capped
             .stderr
             .starts_with("kevy-cli: stopped after 4 rows (--max-rows); continue with CURSOR ")
+    );
+    let page = cli(
+        &["-p", &p, "--kevy", "query", "IDX.QUERY", "users.age", "RANGE", "0", "100", "LIMIT", "2"],
+        b"",
+        &[],
+    );
+    assert_eq!(page.stdout.lines().count(), 3, "{}", page.stdout);
+    assert!(
+        page.stderr.starts_with("kevy-cli: more rows follow; continue with CURSOR ")
+            && page.stderr.ends_with(", or use --all\n"),
+        "{}",
+        page.stderr
     );
     let refused =
         cli(&["-p", &p, "--kevy", "query", "IDX.QUERY", "users.name", "EQ", "x"], b"", &[]);
@@ -346,6 +362,12 @@ fn scripts_status_watch_and_waiting() {
     assert_eq!(
         (late.stdout.as_str(), late.stderr.as_str(), late.code),
         ("waiting for nosuch\n", "kevy-cli: wait-ready timed out\n", 1)
+    );
+    let table =
+        cli(&["-p", &p, "--kevy", "wait-ready", "--table", "nosuch", "--timeout", "0.3"], b"", &[]);
+    assert_eq!(
+        (table.stdout.as_str(), table.stderr.as_str(), table.code),
+        ("waiting for nosuch.*\n", "kevy-cli: wait-ready timed out\n", 1)
     );
     assert_eq!(cli(&["-p", &p, "--kevy", "wait-ready", "--bogus"], b"", &[]).code, 1);
     let lost = cli(&["-p", &p, "--kevy", "run", "-c", "SHUTDOWN NOSAVE", "-c", "GET a"], b"", &[]);
@@ -777,7 +799,7 @@ fn tools_say_what_is_wrong_before_they_give_up() {
         let bad = if flag == "--bogus" { flag } else { value };
         usage(&["feed", "follow", flag, value], &format!("feed: unexpected '{bad}'"), 1);
     }
-    usage(&["export-csv", "--bogus"], "usage: kevy-cli export-csv", 1);
+    usage(&["export-csv", "--bogus"], "usage: kevy-cli --kevy export-csv", 1);
     usage(
         &["export-csv", "--table", "users", "--via", "IDX.QUERY \"open", "-"],
         "cannot split --via 'IDX.QUERY \"open' (unbalanced quotes)",
@@ -1047,6 +1069,16 @@ fn feed_follow_reads_filters_and_remembers() {
         &[],
     );
     assert_eq!((one.stdout.lines().count(), one.code), (2, 0), "{}{}", one.stdout, one.stderr);
+    // two --prefix flags: the server takes one value per PREFIX
+    let two = cli(
+        &[
+            "-p", &p, "--kevy", "feed", "follow", "--shard", &sh, "--from", &from, "--prefix",
+            "user:", "--prefix", "noise", "--limit", "2",
+        ],
+        b"",
+        &[],
+    );
+    assert_eq!((two.stdout.lines().count(), two.code), (2, 0), "{}{}", two.stdout, two.stderr);
     assert!(
         one.stdout
             .starts_with(&format!("{{\"shard\":{shard},\"generation\":{generation},\"offset\":"))
@@ -1178,4 +1210,80 @@ fn repl_backslash_commands_and_doctor_scope() {
             .ends_with("doctor: 1 table(s) — 0 drifted, 0 warned, 0 still building\n")
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn csv_skips_what_is_not_a_row() {
+    let s = Srv::start(false);
+    let p = s.port();
+    server(&p, &["SET", "k:3", "a string"]);
+    let dir = std::env::temp_dir().join(format!("kevy-rds-csv-skip-{}", s.port));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("keys.csv");
+    std::fs::write(&file, "key,name\nk:1,\nk:2,Bo\nk:3,Cy\n").unwrap();
+    let f = file.to_str().unwrap();
+    let imported =
+        cli(&["-p", &p, "--kevy", "import-csv", f, "--key-column", "key", "--header"], b"", &[]);
+    assert!(imported.stdout.starts_with("imported 1 rows"), "{}", imported.stdout);
+    assert!(imported.stdout.contains("(1 errors)"), "{}", imported.stdout);
+    assert!(
+        imported.stderr.contains("skipped 1 rows with no value but the key"),
+        "{}",
+        imported.stderr
+    );
+    assert!(!imported.stderr.contains("wrong number"), "{}", imported.stderr);
+    let exported = cli(
+        &["-p", &p, "--kevy", "export-csv", "--prefix", "k:", "--columns", "name", "-"],
+        b"",
+        &[],
+    );
+    assert_eq!(exported.stdout, "key,name\r\nk:2,Bo\r\n");
+    assert!(
+        exported.stderr.contains("skipped 1 keys under the prefix that are not hashes"),
+        "{}",
+        exported.stderr
+    );
+    assert_eq!(exported.code, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A one-connection proxy to `port`; joins to the bytes the client sent.
+fn recording_proxy(port: &str) -> (String, std::thread::JoinHandle<Vec<u8>>) {
+    use std::io::{Read, copy};
+    use std::net::{TcpListener, TcpStream};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let local = listener.local_addr().unwrap().port().to_string();
+    let target = format!("127.0.0.1:{port}");
+    let sent = std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        let mut server = TcpStream::connect(target).unwrap();
+        let (mut back, mut from) = (client.try_clone().unwrap(), server.try_clone().unwrap());
+        let replies = std::thread::spawn(move || copy(&mut from, &mut back));
+        let (mut sent, mut buf) = (Vec::new(), [0u8; 4096]);
+        while let Ok(n @ 1..) = client.read(&mut buf) {
+            sent.extend_from_slice(&buf[..n]);
+            server.write_all(&buf[..n]).unwrap();
+        }
+        server.shutdown(std::net::Shutdown::Both).unwrap();
+        let _ = replies.join();
+        sent
+    });
+    (local, sent)
+}
+
+#[test]
+fn an_atomic_run_that_stops_discards_and_reads_the_exec_reply() {
+    let s = Srv::start(false);
+    let p = s.port();
+    let (via, sent) = recording_proxy(&p);
+    assert_eq!(cli(&["-p", &via, "--kevy", "run", "-c", "HGET", "--atomic"], b"", &[]).code, 3);
+    let sent = String::from_utf8(sent.join().unwrap()).unwrap();
+    assert!(sent.ends_with("*1\r\n$7\r\nDISCARD\r\n"), "{sent:?}");
+    let exec = cli(
+        &["-p", &p, "--kevy", "run", "-c", "SET c x", "-c", "INCR c", "-c", "GET c", "--atomic"],
+        b"",
+        &[],
+    );
+    assert_eq!(exec.code, 3, "{}", exec.stdout);
+    assert!(exec.stdout.contains("ERR value is not an integer"), "{}", exec.stdout);
 }

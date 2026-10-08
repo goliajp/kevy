@@ -1,8 +1,6 @@
-//! [`Commands`] trait impl for [`KevyCommands`]. Split out of `lib.rs`
-//! so that file stays under the 500-LOC project ceiling — `lib.rs` is
-//! the crate entry (re-exports + `serve`/`drain_commands`/`handle_conn`
-//! helpers); the trait impl that wires kevy's verbs into the runtime
-//! lives here.
+//! [`Commands`] trait impl for [`KevyCommands`]: the wiring of kevy's
+//! verbs into the runtime. `lib.rs` is the crate entry (re-exports +
+//! `serve`/`drain_commands`/`handle_conn` helpers).
 
 use kevy_rt::{
     ArgvView, BlockKind, Commands, ExtensionReduced, NotifyKind, ResolvedCmd, RespVersion, Route,
@@ -62,12 +60,8 @@ impl Commands for KevyCommands {
         // `Config::default()` (maxmemory=0), so the call is harmlessly a
         // no-op there.
         let cfg = self.state().config();
-        // maxmemory is an INSTANCE bound; each shard enforces its
-        // share, exactly as the tier budget divides in `tier_tick`.
-        // Handing every shard the whole figure let an N-shard server
-        // hold N x the configured cap (measured: 2 shards, 100 MB cap,
-        // 205 MB steady state; the first soak's "6 GB" cap was
-        // effectively 48 GB).
+        // maxmemory is an instance bound; each shard enforces its
+        // share, exactly as the tier budget divides in `tier_tick`
         let n = self.state().nshards().max(1) as u64;
         store.set_max_memory(cfg.memory.maxmemory / n, cfg.memory.maxmemory_policy);
         crate::defrag_tick::install(store);
@@ -120,6 +114,12 @@ impl Commands for KevyCommands {
         self.shard_ctx().set_aof_format(format);
     }
 
+    fn on_aof_fault(&self, fault: Option<&str>) {
+        let state = self.state();
+        state.aof_faults.set(self.shard_ctx().shard_id(), fault);
+        state.bump_control_epoch();
+    }
+
     fn on_replay_report(&self, dropped_bytes: u64, corrupt: bool) {
         // Boot-replay verdict for `INFO persistence` — non-zero drops are
         // the operator's alert signal (the store holds less than the AOF
@@ -139,7 +139,7 @@ impl Commands for KevyCommands {
         // (the min-replicas health gate reads the answering shard's
         // rows — write gating is per shard-stream by design).
         self.shard_ctx().set_replication_view(ops::replication::ReplicationView { replicas });
-        // v3-cluster Phase 1.5: feed the offset into kevy-elect so
+        // feed the offset into kevy-elect so
         // the next heartbeat carries the up-to-date `repl_offset`.
         // No-op when the elector isn't running.
         self.state().election.set_view_offset(
@@ -167,9 +167,8 @@ impl Commands for KevyCommands {
     }
 
     fn on_write(&self, store: &mut Store, key: &[u8]) {
-        // Zero-tax gate: with no index/view declared, a write costs
-        // one cached-bit branch here instead of the two global flag
-        // loads the runtimes used to pay.
+        // with no index/view declared, a write costs one cached-bit
+        // branch here
         let bits = self.gate_bits();
         if bits & crate::state::IDX_NONEMPTY != 0 {
             crate::index_runtime::on_write(&self.ctx(), store, key);
@@ -231,11 +230,16 @@ impl Commands for KevyCommands {
     }
 
     #[inline]
+    fn write_denied_for<A: ArgvView + ?Sized>(&self, args: &A) -> Option<Vec<u8>> {
+        // the cached bit answers "certainly allowed" with one epoch load
+        if self.gate_bits() & crate::state::WRITE_GATED == 0 {
+            return None;
+        }
+        self.write_denied_gated_for(args)
+    }
+
+    #[inline]
     fn write_denied(&self) -> Option<Vec<u8>> {
-        // Two-tier verdict: the cached bit answers "certainly
-        // allowed" with a single epoch load; only a raised gate walks
-        // the precise fence-ordering judge (which may lock the quiesce
-        // slot / count replicas to render the exact error).
         if self.gate_bits() & crate::state::WRITE_GATED == 0 {
             return None;
         }
@@ -253,6 +257,8 @@ impl Commands for KevyCommands {
     }
 
     fn on_shard_tick(&self, store: &mut Store) {
+        let replica = self.state().replication.is_replica();
+        crate::table_runtime::sync_stamps(&self.ctx(), store, replica);
         let bits = self.gate_bits();
         if bits & crate::state::IDX_NONEMPTY != 0 {
             crate::index_runtime::on_tick(&self.ctx(), store);
@@ -275,12 +281,12 @@ impl Commands for KevyCommands {
         // CONFIG SET moves it, and a replica has to store rows the same way
         // its primary does or a failover changes the memory profile.
         store.set_packed_rows(cfg.server.packed_rows);
-        if !self.state().replication.is_replica() {
+        if !replica {
             store.tick_expire(cfg.expiry.sample as usize, 16);
             commands_tick::sweep_hash_field_ttls(self, store);
         }
         // Tiering upkeep: budget re-resolution + the index/view floor
-        // feed (body in `tier_tick` below — 50-LOC rule), then the
+        // feed (body in `tier_tick` below), then the
         // tick continuation of the budgeted spill (no-op when tiering
         // is off or under the watermark). Replicas tier too — applied
         // frames grow their keyspace like any write.
@@ -315,46 +321,7 @@ impl Commands for KevyCommands {
     }
 
     fn live_runtime_config(&self) -> kevy_rt::LiveRuntimeConfig {
-        // Per-tick (every 100 ms by default) re-read of the shared config.
-        // When no explicit config was ever installed (tests, hand-rolled
-        // `Runtime`s in examples), return all-None so the builder's
-        // explicit `with_appendfsync` / `with_auto_aof_rewrite` choices
-        // aren't silently clobbered by `Config::default()` values. Once an
-        // explicit config exists, every field is wrapped in `Some` so the
-        // shard re-applies CONFIG SET changes within one tick.
-        if !self.state().config_is_explicit() {
-            // The promotion counter still flows — it doesn't
-            // clobber any builder choice, and an embedded promotion
-            // must fence feed generations too.
-            let mut live = kevy_rt::LiveRuntimeConfig::default();
-            live.promotion_epoch = self.state().replication.promotion_epoch();
-            return live;
-        }
-        let cfg = self.state().config();
-        let hz = cfg.expiry.hz;
-        let tick_ms =
-            if hz == 0 { Some(0) } else { Some((1000u64 / u64::from(hz)).clamp(1, 10_000)) };
-        let mut live = kevy_rt::LiveRuntimeConfig::default();
-        live.appendfsync = Some(cfg.persistence.appendfsync);
-        live.auto_aof_rewrite_pct = Some(cfg.persistence.auto_aof_rewrite_percentage);
-        live.auto_aof_rewrite_min_size = Some(cfg.persistence.auto_aof_rewrite_min_size);
-        live.auto_aof_rewrite_bytes = Some(cfg.persistence.auto_aof_rewrite_bytes);
-        live.auto_aof_rewrite_interval_secs = Some(cfg.persistence.auto_aof_rewrite_interval_secs);
-        live.tick_interval_ms = tick_ms;
-        // A flag string with an unknown char can't be installed —
-        // config admission validates it — so the fallback default
-        // (notifications OFF) is unreachable in practice and safe
-        // if a foreign path ever slips one through.
-        live.notify_flags = Some(
-            cfg.notification
-                .notify_keyspace_events
-                .parse::<kevy_config::NotificationFlags>()
-                .unwrap_or_default(),
-        );
-        live.slowlog_slower_than_micros = Some(cfg.slowlog.slower_than_micros);
-        live.slowlog_max_len = Some(cfg.slowlog.max_len);
-        live.promotion_epoch = self.state().replication.promotion_epoch();
-        live
+        commands_tick::live_runtime_config(self)
     }
 
     fn hello_reply<A: ArgvView + ?Sized>(
@@ -362,7 +329,21 @@ impl Commands for KevyCommands {
         args: &A,
         current_proto: RespVersion,
     ) -> (RespVersion, Vec<u8>) {
-        cmd_hello::kevy_hello_reply(args, current_proto)
+        self.hello_reply_for(args, current_proto, 0)
+    }
+
+    fn hello_reply_for<A: ArgvView + ?Sized>(
+        &self,
+        args: &A,
+        current_proto: RespVersion,
+        conn_id: u64,
+    ) -> (RespVersion, Vec<u8>) {
+        let facts = cmd_hello::HelloFacts {
+            conn_id,
+            cluster: self.state().config().cluster.enabled,
+            replica: self.state().replication.is_replica(),
+        };
+        cmd_hello::kevy_hello_reply(args, current_proto, &facts)
     }
 
     fn is_write<A: ArgvView + ?Sized>(&self, args: &A) -> bool {
@@ -417,20 +398,16 @@ impl Commands for KevyCommands {
     /// variadic command that would in fact execute. Those still surface
     /// their own arity error at `EXEC` time — an error inside the
     /// transaction, not a false abort of it.
+    fn plain_set(&self, store: &Store, _key: &[u8]) -> bool {
+        self.set_is_plain(store)
+    }
+
+    fn queue_refusal<A: ArgvView + ?Sized>(&self, store: &mut Store, args: &A) -> Option<Vec<u8>> {
+        self.queue_store_refusal(store, args)
+    }
+
     fn queue_error<A: ArgvView + ?Sized>(&self, args: &A) -> Option<Vec<u8>> {
-        let name = args.first()?;
-        let mut buf = [0u8; 32];
-        let upper = upper_verb(name, &mut buf);
-        let shown = String::from_utf8_lossy(name);
-        let known = std::str::from_utf8(upper).ok().and_then(crate::verb_meta::verb_meta);
-        let Some(meta) = known else {
-            return Some(format!("-ERR unknown command '{shown}'\r\n").into_bytes());
-        };
-        let min_args = i64::from(meta.arity.unsigned_abs());
-        ((args.len() as i64) < min_args).then(|| {
-            format!("-ERR wrong number of arguments for '{}' command\r\n", meta.name.to_lowercase())
-                .into_bytes()
-        })
+        self.queue_gate_error(args)
     }
 
     /// Freeze `$` IDs in an `XREAD BLOCK` argv at park time. Default

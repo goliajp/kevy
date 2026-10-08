@@ -19,7 +19,7 @@ impl ToyStore {
         // shape; production wiring delegates to kevy::cmd).
         let is_write = matches!(cmd.as_slice(), b"SET" | b"DEL");
         if read_only && is_write {
-            return b"-READONLY can't write against a read-only script\r\n".to_vec();
+            return b"-ERR Write commands are not allowed from read-only scripts.\r\n".to_vec();
         }
         match cmd.as_slice() {
             b"SET" => {
@@ -69,7 +69,7 @@ fn eval_ro_blocks_writes() {
     let mut host = make_host();
     let mut store = ToyStore::default();
     let reply = host.eval_ro(&mut store, b"return redis.call('SET', KEYS[1], 'v')", &[b"k"], &[]);
-    assert!(reply.starts_with(b"-READONLY "));
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed"));
     assert!(!store.kv.contains_key(b"k".as_slice()));
 }
 
@@ -135,7 +135,7 @@ fn a_lent_context_is_not_lent_twice() {
 mod p7e_tests {
     use super::*;
 
-    /// P7e — set_instr_budget on a busy-ish loop. Default budget is
+    /// set_instr_budget on a busy-ish loop. Default budget is
     /// 200 M (5 s on modern hardware); we shrink to 100 instructions
     /// and confirm a 10 000-iter loop trips the budget. Then we
     /// flush and run the same script under unlimited (0) budget to

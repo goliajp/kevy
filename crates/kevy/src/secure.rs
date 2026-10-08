@@ -26,6 +26,12 @@ use kevy_noise::Keypair;
 /// assert!(kevy::secure::keygen(&path).is_err(), "never overwrites a key");
 /// std::fs::remove_file(&path).unwrap();
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from the system random source, from creating
+/// `path` (`AlreadyExists` when a file is there already), or from writing
+/// and syncing it.
 pub fn keygen(path: impl AsRef<Path>) -> io::Result<[u8; 32]> {
     let mut secret = [0u8; 32];
     kevy_sys::fill_random(&mut secret)?;

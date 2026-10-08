@@ -1,6 +1,5 @@
 //! The end of IDX.CREATE: the `PARTITION` / `SPLIT` options, and installing
-//! the new index into the catalog every shard reads. Split from
-//! `cmd_index.rs` for the 500-line cap.
+//! the new index into the catalog every shard reads.
 
 use std::collections::HashMap;
 

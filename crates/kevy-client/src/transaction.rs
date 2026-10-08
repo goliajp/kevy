@@ -9,11 +9,11 @@
 //! returns `Nil` (RESP null array) and the transaction aborts.
 //!
 //! Embedded mode rejects [`Connection::multi`] / [`Connection::watch`]
-//! / [`Connection::unwatch`] with `io::ErrorKind::Unsupported`:
-//! kevy-embedded has no MULTI dispatcher, and single-Connection embed
-//! access is already sequential (the inner mutex serialises every op),
-//! so the locking guarantee transactions add doesn't exist as a
-//! separate concept. Call methods directly instead.
+//! / [`Connection::unwatch`] with [`KevyError::Unsupported`]:
+//! kevy-embedded has no MULTI dispatcher, so multi-command atomicity is
+//! not available through an embedded `Connection` (a named `mem://` or
+//! `file://` store can be shared by several Connections, whose commands
+//! interleave). Use kevy-embedded's `Store::atomic` for that.
 //!
 //! ```
 //! use kevy_client::Connection;
@@ -52,6 +52,8 @@ use kevy_resp_client::RespClient;
 
 use crate::{Connection, string, unexpected, vec2, vec3};
 
+mod builders;
+
 /// One in-flight `MULTI` block over a `Remote` connection.
 ///
 /// Drop without calling [`Self::exec`] / [`Self::exec_watched`] /
@@ -75,6 +77,11 @@ impl std::fmt::Debug for Transaction<'_> {
 impl Connection {
     /// Start a `MULTI` block. Embedded backend returns
     /// [`KevyError::Unsupported`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::Unsupported`] on the embedded backend, and the
+    /// errors listed on [`Transaction`] for `MULTI`.
     pub fn multi(&mut self) -> KevyResult<Transaction<'_>> {
         match self {
             Self::Embedded(_) => Err(KevyError::Unsupported(
@@ -95,9 +102,15 @@ impl Connection {
     /// (EXEC returns Nil) if any watched key was modified between
     /// this call and EXEC. Remote-only.
     ///
-    /// Per RESP spec, WATCH must be sent **before** MULTI. Repeated
+    /// Redis requires WATCH to come **before** MULTI. Repeated
     /// `watch` calls accumulate — the abort triggers on any of the
     /// watched keys changing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] when `keys` is empty,
+    /// [`KevyError::Unsupported`] on the embedded backend, and the errors
+    /// listed on [`Transaction`].
     pub fn watch(&mut self, keys: &[&[u8]]) -> KevyResult<()> {
         if keys.is_empty() {
             return Err(KevyError::InvalidInput("WATCH needs at least one key".into()));
@@ -121,6 +134,11 @@ impl Connection {
 
     /// `UNWATCH` — drop every WATCH set on this connection without
     /// running a transaction. Remote-only.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::Unsupported`] on the embedded backend, and the
+    /// errors listed on [`Transaction`].
     pub fn unwatch(&mut self) -> KevyResult<()> {
         match self {
             Self::Embedded(_) => Err(KevyError::Unsupported(
@@ -137,7 +155,13 @@ impl Connection {
 
 impl Transaction<'_> {
     /// Queue one command — verb + args as raw byte slices. The server
-    /// replies `+QUEUED` synchronously; errors propagate as `io::Error`.
+    /// replies `+QUEUED` synchronously; an error reply comes back as
+    /// [`KevyError::Protocol`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] when `parts` is empty, and the errors
+    /// listed on [`Transaction`], including the server's refusal to queue.
     pub fn queue(&mut self, parts: &[&[u8]]) -> KevyResult<()> {
         if parts.is_empty() {
             return Err(KevyError::InvalidInput("Transaction::queue needs at least a verb".into()));
@@ -150,11 +174,16 @@ impl Transaction<'_> {
     /// Consumes the transaction handle.
     ///
     /// When a `WATCH` violation aborts the transaction the server
-    /// returns Nil; this method collapses that into an empty `Vec`
-    /// (legacy behaviour, retained for compat). For new code, prefer
+    /// returns Nil; this method collapses that into an empty `Vec`.
+    /// Prefer
     /// [`exec_watched`](Self::exec_watched), which distinguishes
     /// "aborted by WATCH" (returns `None`) from "successful empty
     /// transaction" (returns `Some(vec![])`).
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Transaction`], including the server's
+    /// `EXECABORT` refusal when a command failed to queue.
     pub fn exec(mut self) -> KevyResult<Vec<Reply>> {
         self.live = false;
         match self.client.request(&[b"EXEC".to_vec()])? {
@@ -169,6 +198,10 @@ impl Transaction<'_> {
     /// violation aborts the transaction (RESP Nil reply to EXEC).
     /// Use this when you've called [`Connection::watch`] and need to
     /// distinguish an abort from a successfully-empty queue.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::exec`].
     pub fn exec_watched(mut self) -> KevyResult<Option<Vec<Reply>>> {
         self.live = false;
         match self.client.request(&[b"EXEC".to_vec()])? {
@@ -182,13 +215,18 @@ impl Transaction<'_> {
     /// Like [`exec`](Self::exec) but returns a [`TransactionReplies`]
     /// cursor with typed extractors (`next_int`, `next_bulk`, …) so
     /// callers don't hand-match every `Reply` themselves. Aborts with
-    /// `io::ErrorKind::InvalidData` ("transaction aborted by WATCH") if
+    /// [`KevyError::Protocol`] ("transaction aborted by WATCH") if
     /// the server replied Nil; use [`exec_watched_typed`](Self::exec_watched_typed)
     /// to distinguish abort from successfully-empty.
     ///
     /// Consumes the handle. The cursor remembers how many replies are
     /// left ([`TransactionReplies::remaining`]) so callers can sanity-
     /// check arity at the end of the read sequence.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::exec`], and a `Protocol` error when a `WATCH`
+    /// violation aborted the transaction.
     pub fn exec_typed(mut self) -> KevyResult<TransactionReplies> {
         self.live = false;
         match self.client.request(&[b"EXEC".to_vec()])? {
@@ -201,6 +239,10 @@ impl Transaction<'_> {
 
     /// Like [`exec_watched`](Self::exec_watched) but returns a typed
     /// [`TransactionReplies`] cursor on commit; `None` on WATCH abort.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::exec`].
     pub fn exec_watched_typed(mut self) -> KevyResult<Option<TransactionReplies>> {
         self.live = false;
         match self.client.request(&[b"EXEC".to_vec()])? {
@@ -212,6 +254,10 @@ impl Transaction<'_> {
     }
 
     /// `DISCARD` — abandon the queued commands. Consumes the handle.
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Transaction`].
     pub fn discard(mut self) -> KevyResult<()> {
         self.live = false;
         match self.client.request(&[b"DISCARD".to_vec()])? {
@@ -222,96 +268,7 @@ impl Transaction<'_> {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-// Typed builders. Each mirrors the same-named Connection method's
-// argument shape; on EXEC the matching index in the returned Vec carries
-// the raw `Reply` (use `exec_typed` for cursor-based typed decode).
-//
-// All builders return `&mut Self` so they can chain:
-//     txn.set(k, v)?.incr(c)?.del(&[k2])?;
-// ─────────────────────────────────────────────────────────────────────────
-
 impl Transaction<'_> {
-    /// Queue `SET key value`.
-    pub fn set(&mut self, key: &[u8], value: &[u8]) -> KevyResult<&mut Self> {
-        self.queue_argv(vec3(b"SET", key, value))?;
-        Ok(self)
-    }
-
-    /// Queue `GET key`.
-    pub fn get(&mut self, key: &[u8]) -> KevyResult<&mut Self> {
-        self.queue_argv(vec2(b"GET", key))?;
-        Ok(self)
-    }
-
-    /// Queue `DEL key [key ...]`.
-    pub fn del(&mut self, keys: &[&[u8]]) -> KevyResult<&mut Self> {
-        if keys.is_empty() {
-            return Err(KevyError::InvalidInput("Transaction::del needs at least one key".into()));
-        }
-        let mut args = Vec::with_capacity(keys.len() + 1);
-        args.push(b"DEL".to_vec());
-        args.extend(keys.iter().map(|k| k.to_vec()));
-        self.queue_argv(args)?;
-        Ok(self)
-    }
-
-    /// Queue `EXISTS key [key ...]`.
-    pub fn exists(&mut self, keys: &[&[u8]]) -> KevyResult<&mut Self> {
-        if keys.is_empty() {
-            return Err(KevyError::InvalidInput(
-                "Transaction::exists needs at least one key".into(),
-            ));
-        }
-        let mut args = Vec::with_capacity(keys.len() + 1);
-        args.push(b"EXISTS".to_vec());
-        args.extend(keys.iter().map(|k| k.to_vec()));
-        self.queue_argv(args)?;
-        Ok(self)
-    }
-
-    /// Queue `INCR key`.
-    pub fn incr(&mut self, key: &[u8]) -> KevyResult<&mut Self> {
-        self.queue_argv(vec2(b"INCR", key))?;
-        Ok(self)
-    }
-
-    /// Queue `INCRBY key delta`.
-    pub fn incr_by(&mut self, key: &[u8], delta: i64) -> KevyResult<&mut Self> {
-        let args = vec![b"INCRBY".to_vec(), key.to_vec(), delta.to_string().into_bytes()];
-        self.queue_argv(args)?;
-        Ok(self)
-    }
-
-    /// Queue `MGET key [key ...]`.
-    pub fn mget(&mut self, keys: &[&[u8]]) -> KevyResult<&mut Self> {
-        if keys.is_empty() {
-            return Err(KevyError::InvalidInput("Transaction::mget needs at least one key".into()));
-        }
-        let mut args = Vec::with_capacity(keys.len() + 1);
-        args.push(b"MGET".to_vec());
-        args.extend(keys.iter().map(|k| k.to_vec()));
-        self.queue_argv(args)?;
-        Ok(self)
-    }
-
-    /// Queue `MSET key value [key value ...]`.
-    pub fn mset(&mut self, pairs: &[(&[u8], &[u8])]) -> KevyResult<&mut Self> {
-        if pairs.is_empty() {
-            return Err(KevyError::InvalidInput(
-                "Transaction::mset needs at least one (key, value) pair".into(),
-            ));
-        }
-        let mut args = Vec::with_capacity(pairs.len() * 2 + 1);
-        args.push(b"MSET".to_vec());
-        for (k, v) in pairs {
-            args.push(k.to_vec());
-            args.push(v.to_vec());
-        }
-        self.queue_argv(args)?;
-        Ok(self)
-    }
-
     /// Send one already-materialised argv and parse the `+QUEUED` ack.
     /// Shared back-end for `queue` + every typed builder.
     fn queue_argv(&mut self, argv: Vec<Vec<u8>>) -> KevyResult<()> {
@@ -334,10 +291,8 @@ impl Drop for Transaction<'_> {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-// Typed EXEC reply cursor. Sits between the existing raw
-// `Vec<Reply>` API and the maximalist typestate-tuple alternative —
-// callers consume queued replies in order via per-typed extractors:
+// Typed EXEC reply cursor: callers consume queued replies in order via
+// per-typed extractors:
 //
 //     let mut r = txn.exec_typed()?;
 //     let counter: i64       = r.next_int()?;        // INCR
@@ -345,18 +300,17 @@ impl Drop for Transaction<'_> {
 //     let bulk_m:  Vec<_>    = r.next_array_of_bulks()?;  // MGET
 //     r.expect_empty()?;                              // arity gate
 //
-// Mismatch surfaces InvalidData with the actual variant in the message
+// A mismatch surfaces KevyError::Protocol with the actual variant in the message
 // so debugging doesn't require turning on RESP wire logging. The cursor
 // also exposes `raw()` as an escape hatch for verbs the typed helpers
 // don't cover (HGETALL → array of bulks; ZRANGE WITHSCORES → mixed
 // pairs; etc.).
-// ─────────────────────────────────────────────────────────────────────────
 
 /// Typed cursor over the per-queued-command replies of a successful
 /// `EXEC`. Produced by [`Transaction::exec_typed`] /
 /// [`Transaction::exec_watched_typed`]. Each `next_*` consumes one
-/// reply; if the variant doesn't match the extractor, an
-/// `io::ErrorKind::InvalidData` is returned and the cursor advances
+/// reply; if the variant doesn't match the extractor, a
+/// [`KevyError::Protocol`] is returned and the cursor advances
 /// regardless (so a downstream `expect_empty` still works correctly).
 ///
 #[doc = include_str!("transaction_docs/transaction_replies.md")]
@@ -377,6 +331,10 @@ impl TransactionReplies {
 
     /// Error out if the cursor still has replies — useful at the end of
     /// a typed read sequence to assert the queued-command count matched.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::Protocol`] naming the count when replies are left.
     pub fn expect_empty(&mut self) -> KevyResult<()> {
         let left = self.remaining();
         if left == 0 {
@@ -390,11 +348,19 @@ impl TransactionReplies {
 
     /// Pop the next reply as a raw [`Reply`]. Escape hatch for verbs
     /// the typed extractors don't cover.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::Protocol`] when every reply has been consumed.
     pub fn raw(&mut self) -> KevyResult<Reply> {
         self.iter.next().ok_or_else(|| KevyError::Protocol("exhausted".into()))
     }
 
     /// Expect `Reply::Simple(b"OK")` — `SET` / `MSET` ack.
+    ///
+    /// # Errors
+    ///
+    /// See [`TransactionReplies`]; the reply must be `+OK`.
     pub fn next_ok(&mut self) -> KevyResult<()> {
         match self.raw()? {
             Reply::Simple(s) if s == b"OK" => Ok(()),
@@ -404,6 +370,10 @@ impl TransactionReplies {
 
     /// Expect `Reply::Simple(b"OK")` OR `Reply::Nil` — `SET key v NX/XX`
     /// returns Nil when the condition is not met.
+    ///
+    /// # Errors
+    ///
+    /// See [`TransactionReplies`]; the reply must be `+OK` or nil.
     pub fn next_ok_or_nil(&mut self) -> KevyResult<bool> {
         match self.raw()? {
             Reply::Simple(s) if s == b"OK" => Ok(true),
@@ -413,6 +383,10 @@ impl TransactionReplies {
     }
 
     /// Expect `Reply::Int` — `INCR` / `DEL` / `EXISTS` / `INCRBY`.
+    ///
+    /// # Errors
+    ///
+    /// See [`TransactionReplies`]; the reply must be an integer.
     pub fn next_int(&mut self) -> KevyResult<i64> {
         match self.raw()? {
             Reply::Int(n) => Ok(n),
@@ -421,6 +395,10 @@ impl TransactionReplies {
     }
 
     /// Expect `Reply::Bulk` (or `Nil` → `None`) — `GET`.
+    ///
+    /// # Errors
+    ///
+    /// See [`TransactionReplies`]; the reply must be a bulk string or nil.
     pub fn next_bulk(&mut self) -> KevyResult<Option<Vec<u8>>> {
         match self.raw()? {
             Reply::Bulk(b) => Ok(Some(b)),
@@ -431,6 +409,11 @@ impl TransactionReplies {
 
     /// Expect `Reply::Array` of `Bulk`/`Nil` entries — `MGET`. Returns
     /// `Vec<Option<Vec<u8>>>` in request order.
+    ///
+    /// # Errors
+    ///
+    /// See [`TransactionReplies`]; the reply and each element must be a bulk
+    /// string or nil.
     pub fn next_array_of_bulks(&mut self) -> KevyResult<Vec<Option<Vec<u8>>>> {
         let items = match self.raw()? {
             Reply::Array(v) => v,
@@ -449,6 +432,10 @@ impl TransactionReplies {
 
     /// Expect `Reply::Simple` (any payload) — for verbs whose ack isn't
     /// `OK` (e.g. `PING` → `+PONG`).
+    ///
+    /// # Errors
+    ///
+    /// See [`TransactionReplies`]; the reply must be a simple string.
     pub fn next_simple(&mut self) -> KevyResult<Vec<u8>> {
         match self.raw()? {
             Reply::Simple(s) => Ok(s),

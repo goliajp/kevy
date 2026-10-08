@@ -53,6 +53,9 @@ impl<S: SnapshotSource> SnapshotSource for WithAux<'_, S> {
     fn for_each_entry(&self, f: impl FnMut(&[u8], &Value, Option<u64>)) {
         self.src.for_each_entry(f);
     }
+    fn for_each_entry_at(&self, f: impl FnMut(&[u8], &Value, Option<u64>)) {
+        self.src.for_each_entry_at(f);
+    }
     fn for_each_hash_ttl(&self, f: impl FnMut(&[u8], &[u8], u64)) {
         self.src.for_each_hash_ttl(f);
     }
@@ -61,6 +64,9 @@ impl<S: SnapshotSource> SnapshotSource for WithAux<'_, S> {
     }
     fn aux_frame(&self) -> Option<Argv> {
         self.aux.cloned()
+    }
+    fn for_each_row_stamp(&self, f: impl FnMut(&[u8], u32)) {
+        self.src.for_each_row_stamp(f);
     }
 }
 
@@ -92,6 +98,9 @@ pub(crate) fn read_trailer<R: Read>(
             Ok(()) if op[0] == OP_AUX && aux.is_none() => aux = Some(read_aux(r)?),
             Ok(()) if op[0] == OP_GROUP_READS => {
                 crate::snapshot_group_reads::read_and_apply(r, store, keep)?;
+            }
+            Ok(()) if op[0] == crate::snapshot_fmt::OP_STAMPS => {
+                crate::snapshot_stamps::read_and_apply(r, store, keep)?;
             }
             Ok(()) => return Ok(aux),
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(aux),

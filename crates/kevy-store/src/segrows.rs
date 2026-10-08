@@ -13,9 +13,10 @@
 //! the AOF's `SEGMENTED` frame re-establishes each row's stub at
 //! replay (demote-or-insert), and segments nothing references after
 //! replay are swept as orphans (a crash between sealing and the frame
-//! leaves exactly that). The stub snapshot record and the rewrite
-//! frame — the parts that stop snapshots/rewrites carrying cold row
-//! data — are the next train; until then both still materialize.
+//! leaves exactly that). A snapshot carries a cold row as a stub record
+//! ([`Store::load_row_stub`] restores it) and an AOF rewrite ends with a
+//! `SEGMENTED` frame per live segment ([`Store::row_seg_files`]), so
+//! neither copies the cold row data.
 
 // Removing a segment that is already gone is the outcome asked for.
 // These run on the reclaim path, after the manifest no longer names the
@@ -27,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::value::{COLD_TAG_HASH, ColdRef, Value};
-use crate::{SegRowsError, Store, key_heap_bytes_for, tier_codec};
+use crate::{SegRowsError, Store, StoreError, key_heap_bytes_for, tier_codec};
 
 /// One shard's row-segment directory: the open segments and their
 /// live/dead record accounting (compaction's future trigger feed).
@@ -54,6 +55,11 @@ struct SegSlot {
 impl SegRows {
     fn slot(&self, seq: u32) -> &SegSlot {
         &self.segs.iter().find(|(q, _)| *q == seq).expect("stub names a loaded segment").1
+    }
+
+    /// The segment `seq`, shared, for a read with the store's lock released.
+    pub(crate) fn seg_of(&self, seq: u32) -> Option<Arc<kevy_seg::Seg>> {
+        self.segs.iter().find(|(q, _)| *q == seq).map(|(_, s)| Arc::clone(&s.seg))
     }
 
     fn slot_mut(&mut self, seq: u32) -> Option<&mut SegSlot> {
@@ -120,33 +126,24 @@ impl ColdRef {
 }
 
 impl SegRows {
-    #[expect(clippy::panic, reason = "a torn index must not be served as data")]
+    /// The row `cref` names. Refused rather than healed: a segment that
+    /// fails to read, does not hold the key, or holds bytes that do not
+    /// decode yields [`StoreError::ColdUnreadable`] — an empty value or a
+    /// skipped row would hand the caller data that is not theirs.
     fn read(
         &self,
         cref: ColdRef,
         key: &[u8],
         shapes: &[crate::packed_row::ColumnNames],
         form: tier_codec::RowForm,
-    ) -> Value {
+    ) -> Result<Value, StoreError> {
         let slot = self.slot(cref.seg_ix());
-        let payload = slot
-            .seg
-            .get(key)
-            .expect("segrows: segment read failed — refused, not healed")
-            .unwrap_or_else(|| {
-                // Refuse rather than heal. A stub pointing at a segment that
-                // does not hold its key means the index and the segment
-                // disagree, and every other answer here — an empty value, a
-                // skipped row — hands the caller data that is not theirs.
-                panic!(
-                    "segrows: stub for {:?} points at segment '{}' (seq {}) which does not hold it",
-                    String::from_utf8_lossy(key),
-                    slot.file,
-                    cref.seg_ix(),
-                )
-            });
+        let payload = match slot.seg.get(key) {
+            Ok(Some(p)) => p,
+            _ => return Err(StoreError::ColdUnreadable),
+        };
         tier_codec::decode_as(cref.type_tag, payload, shapes, form)
-            .expect("segrows: cold row decode failed — process bug")
+            .map_err(|_| StoreError::ColdUnreadable)
     }
 }
 
@@ -155,6 +152,12 @@ impl Store {
     /// every manifest-registered row segment from the previous run —
     /// they are truth, and the AOF's SEGMENTED frames (or a stub
     /// snapshot) will reference them by seq. Idempotent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegRowsError::Seg`] when the manifest in `dir` cannot be
+    /// read, [`SegRowsError::NoSeq`] when a row segment's name carries no
+    /// sequence number, and [`SegRowsError::Open`] when one will not open.
     pub fn enable_seg_rows(&mut self, dir: &Path) -> Result<(), SegRowsError> {
         if self.segrows.is_some() {
             return Ok(());
@@ -221,8 +224,19 @@ impl Store {
     /// The two-phase producer face: seal the batch (durable half) and
     /// return `(seq, file)` for the caller to log a SEGMENTED frame
     /// BEFORE [`Store::commit_row_eviction`] phase-changes the rows —
-    /// the R2c ordering (frame after the durable copy, before the hot
-    /// deletion) that makes every crash gap recoverable.
+    /// the frame lands after the durable copy and before the hot
+    /// deletion, which makes every crash gap recoverable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegRowsError::Io`] when the segment directory cannot be
+    /// created, [`SegRowsError::Seg`] when writing the segment or recording
+    /// it in the manifest fails, and [`SegRowsError::Reopen`] when the new
+    /// segment will not reopen. No row changes phase on an error.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: row segments were checked to be enabled on entry.
     pub fn seal_rows_to_seg(
         &mut self,
         table: &[u8],
@@ -396,7 +410,7 @@ impl Store {
     /// Decode a seg-backed stub's row. The panic doctrine matches the
     /// vlog's: a stub pointing at a missing/corrupt record is a
     /// process bug, surfaced loudly.
-    pub(crate) fn segrow_read(&self, cref: ColdRef, key: &[u8]) -> Value {
+    pub(crate) fn segrow_read(&self, cref: ColdRef, key: &[u8]) -> Result<Value, StoreError> {
         self.segrow_read_as(cref, key, tier_codec::RowForm::AsStored)
     }
 
@@ -406,8 +420,8 @@ impl Store {
         cref: ColdRef,
         key: &[u8],
         form: tier_codec::RowForm,
-    ) -> Value {
-        let rows = self.segrows.as_ref().expect("seg-backed stub ⇒ segrows enabled");
+    ) -> Result<Value, StoreError> {
+        let rows = self.segrows.as_ref().ok_or(StoreError::ColdUnreadable)?;
         rows.read(cref, key, &self.row_shapes, form)
     }
 

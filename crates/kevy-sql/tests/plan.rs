@@ -155,3 +155,29 @@ CREATE UNIQUE INDEX users_email_idx ON public.users USING btree (email);
     assert!(argv.contains("id"), "the ALTER-carried PK folded back: {argv}");
     assert!(argv.contains("email"), "the unique index attached: {argv}");
 }
+
+#[test]
+fn a_view_the_compiler_cannot_parse_is_a_refused_entry_not_a_failed_plan() {
+    let p = plan(&format!(
+        "{MIXED}CREATE VIEW joined AS SELECT * FROM orders JOIN users ON orders.id = users.id;\n\
+         CREATE VIEW after AS SELECT * FROM orders WHERE status = 'x';"
+    ))
+    .expect("only the schema can fail a plan");
+    let names: Vec<&str> = p.queries.iter().map(|q| q.name.as_str()).collect();
+    assert_eq!(names, ["by_total", "paid", "everything", "joined", "after"]);
+    let joined = &p.queries[3];
+    assert_eq!(joined.table, "orders");
+    let Served::Refused { reason } = &joined.served else { panic!("{:?}", joined.served) };
+    assert!(reason.contains("JOIN"), "{reason}");
+    assert!(p.queries[4].served.is_served(), "parsing resumes after the bad view");
+    // a broken table still fails the plan
+    assert!(plan("CREATE TABLE (; CREATE VIEW v AS SELECT * FROM t;").is_err());
+}
+
+#[test]
+fn a_literal_that_looks_like_a_path_is_not_one() {
+    let p =
+        plan(&format!("{MIXED}CREATE VIEW lit AS SELECT * FROM orders WHERE status = 'orders.x';"))
+            .unwrap();
+    assert_eq!(p.queries.last().unwrap().served.paths(), Some(&["orders.status".to_string()][..]));
+}

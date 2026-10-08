@@ -3,8 +3,8 @@
 //!
 //! `kevy-lua`'s dispatch closure type is
 //! `Fn(&[&[u8]], bool) -> Vec<u8> + 'static`. The `'static` bound is
-//! mandatory — luna-core stores the closure as Vm userdata (`Any + 'static`).
-//! That makes it impossible to capture `&mut T` directly. This crate
+//! mandatory — `kevy_lua::Bridge` keeps the closure as an `Rc<dyn Fn>`
+//! for its whole life. That makes it impossible to capture `&mut T` directly. This crate
 //! offers a tiny `LuaHost<T>` wrapper that re-introduces the borrow via
 //! a scoped thread-local pointer set inside `LuaHost::eval` and cleared
 //! right after. The dispatch closure consults the pointer.
@@ -43,9 +43,8 @@
 //!   `LuaHost<T>` and runs on a dedicated thread. The thread-local
 //!   gives correct isolation without any synchronisation overhead.
 //!
-//! The unsafe footprint is **one** `unsafe { &mut *p }` inside
-//! `with_current` plus the `Cell::set(ptr)` ergonomics. Audit it on
-//! every commit touching this file.
+//! The unsafe footprint is one `unsafe { &mut *p }` inside
+//! `with_current` plus the `Cell::set(ptr)` ergonomics.
 
 #![doc(html_no_source)]
 #![warn(missing_docs)]
@@ -54,6 +53,8 @@ use kevy_lua::{Bridge, FlushMode, Reply, ScriptSha1};
 use std::any::TypeId;
 use std::cell::Cell;
 use std::marker::PhantomData;
+
+mod settings;
 
 /// The host context installed for the running eval: its address and the
 /// type it was installed as. `None` outside an eval, and while
@@ -113,6 +114,12 @@ thread_local! {
 /// assert_eq!(reply.ok_or("re-entrant eval")?, b":5\r\n");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Panics
+///
+/// Panics if the slot is empty or holds another type right after it was
+/// filled with a `LuaHost<T>`, which cannot happen. A panic inside `build`
+/// or `f` propagates.
 pub fn with_thread_host<T: 'static, R>(
     build: impl FnOnce() -> LuaHost<T>,
     f: impl FnOnce(&mut LuaHost<T>) -> R,
@@ -309,6 +316,76 @@ impl<T: 'static> LuaHost<T> {
         self.bridge.evalsha_ro(sha1, keys, args)
     }
 
+    /// Forward [`kevy_lua::Bridge::eval_known`]: run a script whose
+    /// digest the caller already has and whose cache the caller keeps.
+    ///
+    /// ```
+    /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
+    /// let sha = kevy_lua::sha1::sha1(b"return 5");
+    /// assert_eq!(host.eval_known(&mut (), sha, b"return 5", &[], &[]), b":5\r\n");
+    /// ```
+    pub fn eval_known(
+        &mut self,
+        ctx: &mut T,
+        sha1: ScriptSha1,
+        script: &[u8],
+        keys: &[&[u8]],
+        args: &[&[u8]],
+    ) -> Reply {
+        let _guard = set_current(ctx);
+        self.bridge.eval_known(sha1, script, keys, args)
+    }
+
+    /// Forward [`kevy_lua::Bridge::eval_known_ro`].
+    ///
+    /// ```
+    /// let mut host = kevy_lua_host::LuaHost::<Vec<bool>>::new(|seen, _argv, ro| {
+    ///     seen.push(ro);
+    ///     b"+OK\r\n".to_vec()
+    /// });
+    /// let src = b"return redis.call('GET', 'k')";
+    /// let mut seen = Vec::new();
+    /// host.eval_known_ro(&mut seen, kevy_lua::sha1::sha1(src), src, &[], &[]);
+    /// assert_eq!(seen, [true]);
+    /// ```
+    pub fn eval_known_ro(
+        &mut self,
+        ctx: &mut T,
+        sha1: ScriptSha1,
+        script: &[u8],
+        keys: &[&[u8]],
+        args: &[&[u8]],
+    ) -> Reply {
+        let _guard = set_current(ctx);
+        self.bridge.eval_known_ro(sha1, script, keys, args)
+    }
+
+    /// Forward [`kevy_lua::Bridge::compile`].
+    ///
+    /// ```
+    /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
+    /// assert!(host.compile(kevy_lua::sha1::sha1(b"return +"), b"return +").is_err());
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The error reply of [`kevy_lua::Bridge::compile`]: a `#!` line Redis
+    /// would refuse, a dialect switched off by `allow_dialects`, or a script
+    /// that does not compile.
+    pub fn compile(&mut self, sha1: ScriptSha1, script: &[u8]) -> Result<(), Reply> {
+        self.bridge.compile(sha1, script)
+    }
+
+    /// Forward [`kevy_lua::Bridge::retain`].
+    ///
+    /// ```
+    /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
+    /// host.retain(|_| true);
+    /// ```
+    pub fn retain(&mut self, keep: impl FnMut(&ScriptSha1) -> bool) {
+        self.bridge.retain(keep);
+    }
+
     /// SCRIPT LOAD — cache without running. No context needed.
     ///
     /// ```
@@ -344,32 +421,6 @@ impl<T: 'static> LuaHost<T> {
     /// ```
     pub fn script_flush(&mut self, mode: FlushMode) {
         self.bridge.script_flush(mode);
-    }
-
-    /// Forward [`kevy_lua::Bridge::set_instr_budget`] — set the
-    /// per-Vm instruction cap. The operator wires `[lua]
-    /// time_limit_ms` here at server startup.
-    ///
-    /// ```
-    /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
-    /// host.set_instr_budget(1_000);
-    /// assert!(host.eval(&mut (), b"while true do end", &[], &[]).starts_with(b"-"));
-    /// ```
-    pub fn set_instr_budget(&mut self, n: i64) {
-        self.bridge.set_instr_budget(n);
-    }
-
-    /// Forward [`kevy_lua::Bridge::set_allowed_dialects`].
-    ///
-    /// ```
-    /// use kevy_lua::LuaVersion;
-    /// let mut host = kevy_lua_host::LuaHost::<()>::new(|_, _argv, _ro| Vec::new());
-    /// host.set_allowed_dialects(&[LuaVersion::Lua51, LuaVersion::Lua54]);
-    /// assert_eq!(host.eval(&mut (), b"#!lua version=5.4\nreturn 3 // 2", &[], &[]), b":1\r\n");
-    /// assert!(host.eval(&mut (), b"#!lua version=5.3\nreturn 1", &[], &[]).starts_with(b"-ERR"));
-    /// ```
-    pub fn set_allowed_dialects(&mut self, versions: &[kevy_lua::LuaVersion]) {
-        self.bridge.set_allowed_dialects(versions);
     }
 }
 

@@ -1,4 +1,4 @@
-*502
+*574
 $4
 KEYS
 *14
@@ -52,8 +52,8 @@ $9
 RANDOMKEY
 $10
 complexity
-$167
-O(1) expected — each shard probes a random slot, and the origin folds the candidates through a reservoir weighted by shard key counts, so every key is equally likely
+$263
+O(1) expected — each shard probes a random slot and takes the first occupied one after it, and the origin picks among the shards' candidates weighted by their key counts; within a shard a key that follows a long run of empty slots is likelier, as it is in Redis
 $6
 compat
 $4
@@ -959,6 +959,38 @@ flags
 *1
 $8
 readonly
+$5
+DELEX
+*14
+$7
+summary
+$61
+Delete a key, or only a string whose value or digest matches.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+string
+$6
+syntax
+$65
+DELEX key [IFEQ value | IFNE value | IFDEQ digest | IFDNE digest]
+$10
+complexity
+$97
+O(1) without a condition or with IFEQ / IFNE; O(N) over the value's bytes with a digest condition
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
 $6
 GETBIT
 *14
@@ -1471,6 +1503,38 @@ flags
 *1
 $5
 write
+$6
+INCREX
+*14
+$7
+summary
+$97
+Increment a number within bounds, optionally saturating, and set its expiration in the same call.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+string
+$6
+syntax
+$187
+INCREX key [BYINT increment | BYFLOAT increment] [SATURATE] [LBOUND min] [UBOUND max] [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | PERSIST] [ENX]
+$10
+complexity
+$4
+O(1)
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
 $4
 MGET
 *14
@@ -1530,6 +1594,38 @@ $6
 compat
 $202
 differs: atomic only per shard — pairs are split by key and applied shard-by-shard with no cross-shard barrier, so a reader can observe some pairs written and others not; Redis MSET is globally atomic
+$5
+flags
+*1
+$5
+write
+$6
+MSETEX
+*14
+$7
+summary
+$93
+Set multiple key/value pairs with one shared expiration, all of them or, under NX / XX, none.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+string
+$6
+syntax
+$146
+MSETEX numkeys key value [key value ...] [NX | XX] [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | KEEPTTL]
+$10
+complexity
+$9
+O(N) keys
+$6
+compat
+$246
+differs: keys on different shards are first checked shard by shard, then written shard by shard, so the write is not atomic across them and their keyspace events come shard by shard; keep the keys on one shard with a {hashtag} for the atomic form
 $5
 flags
 *1
@@ -1984,6 +2080,70 @@ flags
 $8
 readonly
 $7
+HGETDEL
+*14
+$7
+summary
+$49
+Return the values of hash fields and delete them.
+$5
+since
+$5
+7.6.0
+$5
+group
+$4
+hash
+$6
+syntax
+$46
+HGETDEL key FIELDS numfields field [field ...]
+$10
+complexity
+$11
+O(F) fields
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$6
+HGETEX
+*14
+$7
+summary
+$62
+Return the values of hash fields and set or remove their TTLs.
+$5
+since
+$5
+7.6.0
+$5
+group
+$4
+hash
+$6
+syntax
+$141
+HGETEX key [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | PERSIST] FIELDS numfields field [field ...]
+$10
+complexity
+$11
+O(F) fields
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$7
 HINCRBY
 *14
 $7
@@ -2072,8 +2232,8 @@ $118
 O(count) for the positive form (partial Fisher-Yates over a materialised field list), O(|count|) for the negative form
 $6
 compat
-$4
-full
+$135
+differs: a negative count below -1048576 is refused with `-ERR count is out of range`; Redis has no bound and allocates the whole reply
 $5
 flags
 *1
@@ -2368,6 +2528,38 @@ flags
 $5
 write
 $6
+HSETEX
+*14
+$7
+summary
+$79
+Set hash fields, all or none under FNX / FXX, with their TTLs in the same call.
+$5
+since
+$5
+7.6.0
+$5
+group
+$4
+hash
+$6
+syntax
+$165
+HSETEX key [FNX | FXX] [EX seconds | PX milliseconds | EXAT unix-time-seconds | PXAT unix-time-milliseconds | KEEPTTL] FIELDS numfields field value [field value ...]
+$10
+complexity
+$10
+O(M) pairs
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$6
 HSETNX
 *14
 $7
@@ -2593,6 +2785,40 @@ $5
 write
 $8
 blocking
+$7
+BLMOVEM
+*14
+$7
+summary
+$97
+Blocking LMOVEM: move several elements between two lists, waiting until there are enough to move.
+$5
+since
+$5
+7.6.0
+$5
+group
+$4
+list
+$6
+syntax
+$98
+BLMOVEM source destination LEFT|RIGHT LEFT|RIGHT timeout [COUNT count | EXACTLY count  OBO | BULK]
+$10
+complexity
+$19
+O(N) elements moved
+$6
+compat
+$247
+differs: a source and a destination on different shards are moved in steps — taken, then pushed, put back if the destination refuses them — so the move is not atomic across them; keep both keys on one shard with a {hashtag} for the atomic form
+$5
+flags
+*2
+$5
+write
+$8
+blocking
 $6
 BLMPOP
 *14
@@ -2750,8 +2976,8 @@ $16
 LINDEX key index
 $10
 complexity
-$91
-O(1) — the list is a VecDeque, so an index is a direct offset (Redis's quicklist is O(N))
+$184
+O(1) for a list of up to 16K elements, a direct offset into one buffer (Redis's quicklist is O(N)); a longer list is stored in 16K-element segments, and finding the segment is O(N/16K)
 $6
 compat
 $4
@@ -2820,6 +3046,38 @@ $6
 compat
 $60
 differs: a cross-shard move is not atomic — see BRPOPLPUSH
+$5
+flags
+*1
+$5
+write
+$6
+LMOVEM
+*14
+$7
+summary
+$66
+Move several elements between two lists, one by one or as a block.
+$5
+since
+$5
+7.6.0
+$5
+group
+$4
+list
+$6
+syntax
+$89
+LMOVEM source destination LEFT|RIGHT LEFT|RIGHT [COUNT count | EXACTLY count  OBO | BULK]
+$10
+complexity
+$19
+O(N) elements moved
+$6
+compat
+$247
+differs: a source and a destination on different shards are moved in steps — taken, then pushed, put back if the destination refuses them — so the move is not atomic across them; keep both keys on one shard with a {hashtag} for the atomic form
 $5
 flags
 *1
@@ -3102,8 +3360,8 @@ $22
 LSET key index element
 $10
 complexity
-$66
-O(1) — a direct index write (Redis is O(N) for a mid-list index)
+$142
+O(1) for a list of up to 16K elements, a direct index write (Redis is O(N) for a mid-list index); O(N/16K) to find the segment of a longer one
 $6
 compat
 $4
@@ -3364,6 +3622,38 @@ $6
 compat
 $4
 full
+$5
+flags
+*1
+$8
+readonly
+$9
+SDIFFCARD
+*14
+$7
+summary
+$95
+Return the size of the difference between the first set and the others, counting at most LIMIT.
+$5
+since
+$5
+7.6.0
+$5
+group
+$3
+set
+$6
+syntax
+$45
+SDIFFCARD numkeys key [key ...] [LIMIT limit]
+$10
+complexity
+$60
+O(N) members of the first set, each probed in the other sets
+$6
+compat
+$155
+differs: keys on different shards are copied to the shard the command came to and combined there, so the answer is not a point-in-time snapshot across them
 $5
 flags
 *1
@@ -3682,8 +3972,8 @@ $176
 O(count) expected when count is a small fraction of the set (random-slot probing); O(N) once count exceeds a quarter of it, where copying and shuffling beats rejection sampling
 $6
 compat
-$4
-full
+$135
+differs: a negative count below -1048576 is refused with `-ERR count is out of range`; Redis has no bound and allocates the whole reply
 $5
 flags
 *1
@@ -3780,6 +4070,38 @@ $6
 compat
 $4
 full
+$5
+flags
+*1
+$8
+readonly
+$10
+SUNIONCARD
+*14
+$7
+summary
+$71
+Return the size of the union of the given sets, counting at most LIMIT.
+$5
+since
+$5
+7.6.0
+$5
+group
+$3
+set
+$6
+syntax
+$46
+SUNIONCARD numkeys key [key ...] [LIMIT limit]
+$10
+complexity
+$97
+O(N·K) for N members over K sets: each member is probed in the sets before it, nothing is copied
+$6
+compat
+$155
+differs: keys on different shards are copied to the shard the command came to and combined there, so the answer is not a point-in-time snapshot across them
 $5
 flags
 *1
@@ -4490,8 +4812,8 @@ $44
 O(M log N) — each pick is one rank descent
 $6
 compat
-$4
-full
+$135
+differs: a negative count below -1048576 is refused with `-ERR count is out of range`; Redis has no bound and allocates the whole reply
 $5
 flags
 *1
@@ -5009,6 +5331,38 @@ flags
 *1
 $5
 write
+$7
+XACKDEL
+*14
+$7
+summary
+$103
+Acknowledge pending entries for a consumer group and delete them, minding the other groups' references.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+stream
+$6
+syntax
+$67
+XACKDEL key group [KEEPREF | DELREF | ACKED] IDS numids id [id ...]
+$10
+complexity
+$59
+O(N) ids, each O(log N) plus O(G) groups for DELREF / ACKED
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
 $4
 XADD
 *14
@@ -5138,6 +5492,38 @@ flags
 $5
 write
 $6
+XDELEX
+*14
+$7
+summary
+$78
+Delete entries from a stream, minding the consumer groups' references to them.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+stream
+$6
+syntax
+$60
+XDELEX key [KEEPREF | DELREF | ACKED] IDS numids id [id ...]
+$10
+complexity
+$59
+O(N) ids, each O(log N) plus O(G) groups for DELREF / ACKED
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$6
 XGROUP
 *14
 $7
@@ -5233,6 +5619,38 @@ flags
 *1
 $8
 readonly
+$5
+XNACK
+*14
+$7
+summary
+$99
+Release pending entries back to their consumer group unacknowledged, for another consumer to claim.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+stream
+$6
+syntax
+$87
+XNACK key group SILENT | FAIL | FATAL IDS numids id [id ...] [RETRYCOUNT count] [FORCE]
+$10
+complexity
+$53
+O(N log P) for N ids over a pending list of P entries
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
 $8
 XPENDING
 *14
@@ -5653,6 +6071,70 @@ flags
 *1
 $5
 write
+$20
+GEORADIUSBYMEMBER_RO
+*14
+$7
+summary
+$76
+Legacy radius search around an existing member, read-only: STORE is refused.
+$5
+since
+$5
+7.6.0
+$5
+group
+$3
+geo
+$6
+syntax
+$114
+GEORADIUSBYMEMBER_RO key member radius m|km|mi|ft [WITHCOORD] [WITHDIST] [WITHHASH] [COUNT count [ANY]] [ASC|DESC]
+$10
+complexity
+$34
+O(log N + C), as GEORADIUSBYMEMBER
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$8
+readonly
+$12
+GEORADIUS_RO
+*14
+$7
+summary
+$70
+Legacy radius search around a coordinate, read-only: STORE is refused.
+$5
+since
+$5
+7.6.0
+$5
+group
+$3
+geo
+$6
+syntax
+$118
+GEORADIUS_RO key longitude latitude radius m|km|mi|ft [WITHCOORD] [WITHDIST] [WITHHASH] [COUNT count [ANY]] [ASC|DESC]
+$10
+complexity
+$26
+O(log N + C), as GEORADIUS
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$8
+readonly
 $9
 GEOSEARCH
 *14
@@ -5717,6 +6199,582 @@ flags
 *1
 $5
 write
+$7
+ARCOUNT
+*14
+$7
+summary
+$45
+Return the number of indices holding a value.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$11
+ARCOUNT key
+$10
+complexity
+$4
+O(1)
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$8
+readonly
+$5
+ARDEL
+*14
+$7
+summary
+$58
+Clear values at indices; the key goes with its last value.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$27
+ARDEL key index [index ...]
+$10
+complexity
+$24
+O(N log C) for N indices
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$10
+ARDELRANGE
+*14
+$7
+summary
+$56
+Clear every value in one or more inclusive index ranges.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$40
+ARDELRANGE key start end [start end ...]
+$10
+complexity
+$94
+O(C' + M) for the C' chunks touched and the M values removed, whatever the width of the ranges
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$5
+ARGET
+*14
+$7
+summary
+$29
+Return the value at an index.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$15
+ARGET key index
+$10
+complexity
+$55
+O(1) when the chunks are contiguous, otherwise O(log C)
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$8
+readonly
+$10
+ARGETRANGE
+*14
+$7
+summary
+$76
+Return every index of a range, nil where empty, descending when start > end.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$24
+ARGETRANGE key start end
+$10
+complexity
+$48
+O(log C + W) for a range W wide, at most 1000000
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$8
+readonly
+$6
+ARGREP
+*14
+$7
+summary
+$85
+Return the indices in a range whose values match EXACT, MATCH, GLOB or RE predicates.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$129
+ARGREP key start end EXACT|MATCH|GLOB|RE pattern [EXACT|MATCH|GLOB|RE pattern ...] [AND | OR] [LIMIT count] [WITHVALUES] [NOCASE]
+$10
+complexity
+$182
+O(log C + E·P) for E values present in the range and P the cost of the predicates on one value; a regular expression costs time linear in the value's length times the pattern's size
+$6
+compat
+$153
+differs: a pattern that makes Redis 8.10 abort (an open-ended count followed by approximate-matching settings, such as a{2,-}) is answered, read as a{2,}
+$5
+flags
+*1
+$8
+readonly
+$6
+ARINFO
+*14
+$7
+summary
+$37
+Return the array's counts and layout.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$17
+ARINFO key [FULL]
+$10
+complexity
+$4
+O(1)
+$6
+compat
+$220
+differs: count, len and next-insert-index as Redis; slices, directory-size, super-dir-entries and slice-size describe this engine's layout (chunks of 256 slots, no super directory), and FULL reports every chunk as sparse
+$5
+flags
+*1
+$8
+readonly
+$8
+ARINSERT
+*14
+$7
+summary
+$49
+Write values at the cursor and move it past them.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$30
+ARINSERT key value [value ...]
+$10
+complexity
+$23
+O(N log C) for N values
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$11
+ARLASTITEMS
+*14
+$7
+summary
+$64
+Return the values at the last count positions before the cursor.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$27
+ARLASTITEMS key count [REV]
+$10
+complexity
+$26
+O(N log C) for N positions
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$8
+readonly
+$5
+ARLEN
+*14
+$7
+summary
+$51
+Return the highest index holding a value, plus one.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$9
+ARLEN key
+$10
+complexity
+$4
+O(1)
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$8
+readonly
+$6
+ARMGET
+*14
+$7
+summary
+$37
+Return the values at several indices.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$28
+ARMGET key index [index ...]
+$10
+complexity
+$24
+O(N log C) for N indices
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$8
+readonly
+$6
+ARMSET
+*14
+$7
+summary
+$34
+Set several index and value pairs.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$40
+ARMSET key index value [index value ...]
+$10
+complexity
+$22
+O(N log C) for N pairs
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$6
+ARNEXT
+*14
+$7
+summary
+$42
+Return the index the next ARINSERT writes.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$10
+ARNEXT key
+$10
+complexity
+$4
+O(1)
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$8
+readonly
+$4
+AROP
+*14
+$7
+summary
+$70
+Sum, minimum, maximum, bitwise fold or count of the values in a range.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$60
+AROP key start end SUM|MIN|MAX|AND|OR|XOR|USED|MATCH [value]
+$10
+complexity
+$46
+O(log C + E) for E values present in the range
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$8
+readonly
+$6
+ARRING
+*14
+$7
+summary
+$76
+Keep the array a ring of a size and write values at the cursor, wrapping it.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$33
+ARRING key size value [value ...]
+$10
+complexity
+$105
+O(M log C) for M values; a change of ring size first rewrites the array, O(K log K) for the K values kept
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$6
+ARSCAN
+*14
+$7
+summary
+$52
+Return the index and value pairs present in a range.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$34
+ARSCAN key start end [LIMIT count]
+$10
+complexity
+$34
+O(log C + E) for E values returned
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$8
+readonly
+$6
+ARSEEK
+*14
+$7
+summary
+$37
+Move the cursor of an existing array.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$16
+ARSEEK key index
+$10
+complexity
+$4
+O(1)
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
+$5
+ARSET
+*14
+$7
+summary
+$49
+Write values at consecutive indices from a start.
+$5
+since
+$5
+7.6.0
+$5
+group
+$5
+array
+$6
+syntax
+$33
+ARSET key index value [value ...]
+$10
+complexity
+$23
+O(N log C) for N values
+$6
+compat
+$4
+full
+$5
+flags
+*1
+$5
+write
 $4
 ECHO
 *14
@@ -5754,8 +6812,8 @@ HELLO
 *14
 $7
 summary
-$72
-Handshake: report server info and switch RESP protocol version (2 or 3).
+$104
+Handshake: report server info, switch RESP protocol version (2 or 3) and optionally name the connection.
 $5
 since
 $5
@@ -5766,16 +6824,16 @@ $10
 connection
 $6
 syntax
-$16
-HELLO [protover]
+$62
+HELLO [protover [AUTH username password] [SETNAME clientname]]
 $10
 complexity
 $4
 O(1)
 $6
 compat
-$168
-differs: only HELLO [2|3] is honoured — the AUTH and SETNAME tails are parsed off and ignored, because kevy has no AUTH and this form does not set the connection name
+$146
+differs: kevy has no AUTH, so the credentials are read and ignored, as Redis's passwordless default user does; server is kevy and modules is empty
 $5
 flags
 *1
@@ -5870,8 +6928,8 @@ $4
 O(1)
 $6
 compat
-$82
-differs: kevy is single-DB — SELECT 0 replies OK and any other index is an error
+$96
+differs: kevy has one database, so any index but 0 is out of range, as in Redis with databases 1
 $5
 flags
 *1
@@ -5898,12 +6956,12 @@ $12
 BGREWRITEAOF
 $10
 complexity
-$102
-O(S) fan-out; each shard freezes a copy-on-write view and hands serialise plus fsync to its own worker
+$151
+O(S) fan-out; each shard freezes a copy-on-write view and hands serialise plus fsync to its own worker, or queues the rewrite behind a running snapshot
 $6
 compat
-$123
-differs: replies +OK rather than Redis's status line, rewrites one AOF per shard, and replies +OK even when AOF is disabled
+$102
+differs: rewrites one AOF per shard, and with AOF disabled it answers as Redis does but writes nothing
 $5
 flags
 *2
@@ -5936,8 +6994,8 @@ $93
 O(S) fan-out; O(N/S) copy-on-write freeze per shard on the reactor, then serialise off-thread
 $6
 compat
-$83
-differs: replies +OK rather than Redis's status line, and writes one dump per shard
+$34
+differs: writes one dump per shard
 $5
 flags
 *2
@@ -6030,12 +7088,12 @@ $64
 CONFIG GET parameter | SET parameter value | REWRITE | RESETSTAT
 $10
 complexity
-$122
-GET: O(patterns * 16). SET: O(1) plus one config swap that shards pick up on their next tick. REWRITE: O(config file size)
+$130
+GET: O(patterns * parameters). SET: O(1) plus one config swap that shards pick up on their next tick. REWRITE: O(config file size)
 $6
 compat
-$258
-differs: 16 Redis-named parameters exist; only maxmemory, maxmemory-policy, appendfsync, the auto-rewrite pair, hz, maxmemory-samples, loglevel and logfile are hot-settable — bind, port, io-threads, dir and appendonly error at runtime; RESETSTAT is a no-op
+$725
+differs: 23 parameters, Redis-named where Redis has one: bind, port, io-threads, dir, appendonly, save, appendfsync, auto-aof-rewrite-percentage, auto-aof-rewrite-min-size, auto-aof-rewrite-bytes, auto-aof-rewrite-interval-secs, maxmemory, maxmemory-policy, maxmemory-samples, hz, notify-keyspace-events, loglevel, logfile, cluster-enabled, cluster-port-base, packed-rows, tiering-budget and tiering-spill-dir. SET changes appendfsync, the four auto-aof-rewrite parameters, maxmemory, maxmemory-policy, maxmemory-samples, hz, notify-keyspace-events, loglevel, logfile (stdout or stderr only), packed-rows and tiering-budget; bind, port, io-threads, dir, appendonly and tiering-spill-dir error at runtime. RESETSTAT is a no-op
 $5
 flags
 *2
@@ -6094,8 +7152,8 @@ $6
 server
 $6
 syntax
-$74
-CLUSTER INFO | NODES | SLOTS | SHARDS | KEYSLOT key | COUNTKEYSINSLOT slot
+$81
+CLUSTER INFO | NODES | SLOTS | SHARDS | MYID | KEYSLOT key | COUNTKEYSINSLOT slot
 $10
 complexity
 $89
@@ -6266,8 +7324,8 @@ $76
 O(1) in the keyspace — it never walks it; O(S) to sum the per-shard gauges
 $6
 compat
-$271
-differs: 8 sections only (server, clients, memory, persistence, stats, replication, cluster, keyspace) — no commandstats / latencystats / errorstats / cpu; reports redis_version 7.4.0 for client sniffing plus a kevy_version line, and the values are up to one tick stale
+$363
+differs: the sections are server, clients, memory, allocator (when the server runs on kevy-alloc), persistence, stats, replication, modules, cluster and keyspace, plus tiering when tiering is on — no commandstats / latencystats / errorstats / cpu; reports redis_version 7.4.0 for client sniffing plus a kevy_version line, and the values are up to one tick stale
 $5
 flags
 *1
@@ -6298,8 +7356,8 @@ $95
 USAGE: O(1) — the accounting is exact, not sampled. STATS: O(1) from the instance-wide gauges
 $6
 compat
-$204
-differs: USAGE's SAMPLES count is parsed and ignored (our accounting is exact); PURGE is a no-op (system allocator, no arena); DOCTOR and MALLOC-STATS return canned strings; STATS is a trimmed 8-field set
+$380
+differs: USAGE's SAMPLES count is parsed and ignored (our accounting is exact); PURGE answers OK: on kevy-alloc (the default) every shard already returns its free pages to the system each 100 ms tick, and the answering shard does so at once; MALLOC-STATS reports kevy-alloc's accounting, the fields of INFO allocator; DOCTOR returns a canned string; STATS is a trimmed 8-field set
 $5
 flags
 *1
@@ -6310,8 +7368,8 @@ SAVE
 *14
 $7
 summary
-$43
-Synchronously snapshot the dataset to disk.
+$78
+Snapshot the dataset to disk, replying once every shard's snapshot is on disk.
 $5
 since
 $5
@@ -6326,12 +7384,12 @@ $4
 SAVE
 $10
 complexity
-$51
-O(S) fan-out; O(N/S) copy-on-write freeze per shard
+$100
+O(S) fan-out; O(N/S) copy-on-write freeze per shard, serialised off-thread after any running rewrite
 $6
 compat
-$187
-differs: SAVE is no longer synchronous-until-durable — it freezes a copy-on-write view and replies OK immediately, so 'SAVE returned, therefore the dump is safe to copy' no longer holds
+$92
+differs: writes one dump per shard, and the shards keep serving other clients while it waits
 $5
 flags
 *2
@@ -7113,6 +8171,70 @@ flags
 *1
 $5
 write
+$10
+EVALSHA_RO
+*14
+$7
+summary
+$75
+Run a cached Lua script by its SHA1 digest, refusing any write it attempts.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+script
+$6
+syntax
+$55
+EVALSHA_RO sha1 numkeys [key [key ...]] [arg [arg ...]]
+$10
+complexity
+$41
+O(1) cache lookup, then identical to EVAL
+$6
+compat
+$73
+differs: same instruction-budget model as EVAL (no -BUSY, no SCRIPT KILL)
+$5
+flags
+*1
+$8
+readonly
+$7
+EVAL_RO
+*14
+$7
+summary
+$61
+Run a Lua script server-side, refusing any write it attempts.
+$5
+since
+$5
+7.6.0
+$5
+group
+$6
+script
+$6
+syntax
+$54
+EVAL_RO script numkeys [key [key ...]] [arg [arg ...]]
+$10
+complexity
+$43
+O(compile + the script's own work), as EVAL
+$6
+compat
+$134
+differs: same instruction-budget model as EVAL (no -BUSY, no SCRIPT KILL); a redis.call touching another shard's key returns CROSSSLOT
+$5
+flags
+*1
+$8
+readonly
 $6
 SCRIPT
 *14
@@ -7400,8 +8522,8 @@ $5
 index
 $6
 syntax
-$564
-IDX.QUERY name RANGE min max|EQ value [LIMIT n] [CURSOR c] [FILTER field RANGE min max|EQ value ...] [SORT field ASC|DESC] [DISTINCT field] [FACET field ...] [OFFSET n] [FIELDS field ...] | name MATCH text [LIMIT n] [FIELDS field ...] | name KNN vector [LIMIT k] [EF ef] [FIELDS field ...] | name GROUP group | name GROUPS [BY count|sum|min|max] [LIMIT n] | HYBRID text_idx MATCH text ann_idx KNN vector [LIMIT n] [RRFK k] [EF ef] [FIELDS field ...] | COMPOSE AND|OR nameA RANGE min max|EQ value nameB RANGE min max|EQ value [LIMIT n] [CURSOR c] [FIELDS field ...]
+$622
+IDX.QUERY name RANGE min max|EQ value|WHERE col EQ value [col EQ value ...] [RANGE col min max] [LIMIT n] [CURSOR c] [FILTER field RANGE min max|EQ value ...] [SORT field ASC|DESC] [DISTINCT field] [FACET field ...] [OFFSET n] [FIELDS field ...] | name MATCH text [LIMIT n] [FIELDS field ...] | name KNN vector [LIMIT k] [EF ef] [FIELDS field ...] | name GROUP group | name GROUPS [BY count|sum|min|max] [LIMIT n] | HYBRID text_idx MATCH text ann_idx KNN vector [LIMIT n] [RRFK k] [EF ef] [FIELDS field ...] | COMPOSE AND|OR nameA RANGE min max|EQ value nameB RANGE min max|EQ value [LIMIT n] [CURSOR c] [FIELDS field ...]
 $10
 complexity
 $460
@@ -7540,8 +8662,8 @@ $132
 TABLE.ENSURE name PREFIX prefix PK col COLUMN name i64|f64|str [COLUMN ...] [INDEX ...] [ORDERPATH ...] [WINDOW ...] [AUTODECLARE n]
 $10
 complexity
-$130
-declare-at-boot is the steady state; plain DECLARE errors on re-declare, which quiet boot code then ignores forever (dogfood F8.2)
+$112
+O(declaration size) to compare with the existing declaration; a first declaration costs what TABLE.DECLARE costs
 $6
 compat
 $103
@@ -7574,8 +8696,8 @@ $133
 TABLE.REPLACE name PREFIX prefix PK col COLUMN name i64|f64|str [COLUMN ...] [INDEX ...] [ORDERPATH ...] [WINDOW ...] [AUTODECLARE n]
 $10
 complexity
-$48
-the migration verb: spec changed, rebuild wanted
+$141
+O(declaration size) at the call, then a full backfill of every compiled index from the table's rows, like TABLE.DECLARE on a populated prefix
 $6
 compat
 $78
@@ -7898,8 +9020,8 @@ VIEW.QUERY
 *14
 $7
 summary
-$88
-Page through a view's ordered members, optionally hydrating fields via the VIA template.
+$166
+Page through a view's ordered members, optionally keeping only those whose ORDER BY entry passes FILTER clauses, and optionally hydrating fields via the VIA template.
 $5
 since
 $5
@@ -7910,16 +9032,50 @@ $4
 view
 $6
 syntax
-$55
-VIEW.QUERY name [LIMIT n] [CURSOR c] [FIELDS field ...]
+$112
+VIEW.QUERY name [FILTER field RANGE min max | FILTER field EQ value ...] [LIMIT n] [CURSOR c] [FIELDS field ...]
 $10
 complexity
-$275
-virtual: O(log N_order + candidates * leaves) — it streams the ORDER index and probes membership per candidate, stopping at the limit, so it never materialises the member set. materialized: O(log M + limit). Adding FIELDS with VIA costs a SECOND fan-out to hydrate the rows
+$403
+virtual: O(log N_order + candidates * leaves) — it streams the ORDER index and probes membership per candidate, stopping at the limit, so it never materialises the member set. materialized: O(log M + limit). FILTER tests the VALUES stored with each ORDER BY entry and reads no row; it only lengthens the walk by the members it rejects. Adding FIELDS with VIA costs a SECOND fan-out to hydrate the rows
 $6
 compat
-$158
-kevy-only: no Redis analogue. Absent by construction: no joins, no predicates at the view layer, no projection from the view itself, no HAVING, no aggregation
+$274
+kevy-only: no Redis analogue. FILTER names only VALUES fields the view's ORDER BY index declares, and lives in the query, never in the view. Absent by construction: no joins, no predicates in the view definition, no projection from the view itself, no HAVING, no aggregation
+$5
+flags
+*2
+$8
+readonly
+$9
+extension
+$10
+VIEW.COUNT
+*14
+$7
+summary
+$76
+Count a view's members, or those whose ORDER BY entry passes FILTER clauses.
+$5
+since
+$5
+7.6.0
+$5
+group
+$4
+view
+$6
+syntax
+$72
+VIEW.COUNT name [FILTER field RANGE min max | FILTER field EQ value ...]
+$10
+complexity
+$236
+materialized without FILTER: O(1) per shard. materialized with FILTER: O(M) lookups of the ORDER BY entry. virtual: O(N_order + candidates * leaves) — every ORDER BY entry is walked, since counting cannot stop at a limit. Reads no row
+$6
+compat
+$85
+kevy-only: the exact count VIEW.QUERY with the same FILTER clauses would page through
 $5
 flags
 *2

@@ -264,3 +264,64 @@ fn class_gate_filters_unrelated_events() {
         String::from_utf8_lossy(&buf[..n])
     );
 }
+
+/// The array writes announce what Redis 8.10.2 announces for the same
+/// commands, in order: `new` when a key is made, an event only for a write
+/// that changed something, and `del` when the last value goes.
+#[test]
+fn array_writes_fire_redis_events() {
+    let _gate = START_GATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let srv = Server::start_with_flags("EAn", 1);
+
+    let mut sub = srv.connect();
+    sub.write_all(&req(&[b"PSUBSCRIBE", b"__keyevent@0__:*"])).unwrap();
+    read_reply(&mut sub, b"*3\r\n$10\r\npsubscribe\r\n$16\r\n__keyevent@0__:*\r\n:1\r\n");
+
+    let mut w = srv.connect();
+    for (cmd, reply) in [
+        ("ARSET a 0 x", ":1\r\n"),
+        ("ARSET a 0 x", ":0\r\n"),
+        ("ARMSET a 5 y 6 z", ":2\r\n"),
+        ("ARINSERT a w", ":0\r\n"),
+        ("ARSEEK a 40", ":1\r\n"),
+        ("ARSEEK nokey 3", ":0\r\n"),
+        ("ARDEL a 99", ":0\r\n"),
+        ("ARDEL a 5", ":1\r\n"),
+        ("ARDELRANGE nokey 0 9", ":0\r\n"),
+        ("ARDELRANGE a 100 200", ":0\r\n"),
+        ("ARRING r 2 p q s", ":0\r\n"),
+        ("ARGET a 0", "$1\r\nw\r\n"),
+        ("ARDELRANGE a 0 100", ":2\r\n"),
+        ("ARSEEK a 3", ":0\r\n"),
+        ("SET end 1", "+OK\r\n"),
+    ] {
+        let parts: Vec<&[u8]> = cmd.split(' ').map(str::as_bytes).collect();
+        w.write_all(&req(&parts)).unwrap();
+        read_reply(&mut w, reply.as_bytes());
+    }
+
+    let want = [
+        ("new", "a"),
+        ("arset", "a"),
+        ("arset", "a"),
+        ("armset", "a"),
+        ("arinsert", "a"),
+        ("arseek", "a"),
+        ("ardel", "a"),
+        ("new", "r"),
+        ("arring", "r"),
+        ("ardelrange", "a"),
+        ("del", "a"),
+        ("new", "end"),
+        ("set", "end"),
+    ];
+    for (event, key) in want {
+        let chan = format!("__keyevent@0__:{event}");
+        let frame = format!(
+            "*4\r\n$8\r\npmessage\r\n$16\r\n__keyevent@0__:*\r\n${}\r\n{chan}\r\n${}\r\n{key}\r\n",
+            chan.len(),
+            key.len()
+        );
+        read_reply(&mut sub, frame.as_bytes());
+    }
+}

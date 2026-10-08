@@ -1,6 +1,7 @@
-//! Cross-shard BLOCK arbiter — the path for a `BLPOP` / `BRPOP` /
-//! `XREAD BLOCK` / `XREADGROUP BLOCK` whose watched keys are not all on the
-//! conn's own shard (a single remote key, or any multi-key form). The
+//! Cross-shard BLOCK arbiter — the path for a blocking command (`BLPOP` /
+//! `BRPOP`, `BZPOPMIN` / `BZPOPMAX`, `BLMOVE` / `BRPOPLPUSH` / `BLMOVEM`,
+//! `BLMPOP` / `BZMPOP`, `XREAD BLOCK` / `XREADGROUP BLOCK`) whose watched
+//! keys are not all on the conn's own shard (a single remote key, or any multi-key form). The
 //! single-key-on-this-shard case stays on the in-shard fast path
 //! ([`crate::blocked::BlockedClients`]); this module is untouched by it.
 //!
@@ -52,7 +53,7 @@ pub(crate) struct OriginBlock {
     pub(crate) serving: bool,
     /// The client went away while `serving` was set. The record outlives
     /// the connection on purpose: the serve already popped, and dropping
-    /// the record here is what used to lose the element.
+    /// the record here would lose the element.
     pub(crate) abandoned: bool,
     pub(crate) keys: Vec<OriginKey>,
 }
@@ -172,9 +173,8 @@ impl<C: Commands> Shard<C> {
 
     /// A parked BRPOPLPUSH whose destination lives on another shard cannot be
     /// served by a local dispatch on the source's shard: `rpoplpush` would push
-    /// the element into THAT shard's keyspace, where no reader of the
-    /// destination will ever look. That is how this silently lost 9 of 12
-    /// elements on an 8-shard server. Run the cross-shard orchestrator instead
+    /// the element into that shard's keyspace, where no reader of the
+    /// destination will ever look. Run the cross-shard orchestrator instead
     /// — it takes from the source's shard, pushes to the destination's,
     /// restores on WRONGTYPE, and hands the reply back through
     /// `origin_on_serve_resp`.
@@ -195,8 +195,27 @@ impl<C: Commands> Shard<C> {
         let Some(seq) = self.conns.get(&conn).map(|c| c.next_emit + c.pending.len() as u64) else {
             return false;
         };
+        if let Some(how) = self.list_move_many_how(conn, key) {
+            let end =
+                |left| if left { kevy_store::ListEnd::Left } else { kevy_store::ListEnd::Right };
+            let ends = (end(from_left), end(to_left));
+            self.start_list_move_many_inner(conn, seq, (src, dst), ends, how, true);
+            return true;
+        }
         self.start_list_move_inner(conn, seq, &src, &dst, from_left, to_left, true);
         true
+    }
+
+    /// The count a parked `BLMOVEM` asks for, read off its serve replay
+    /// (`BLMOVEM src dst from to 0 [COUNT n | EXACTLY n  OBO | BULK]`);
+    /// `None` for a parked `BLMOVE` / `BRPOPLPUSH`.
+    fn list_move_many_how(&self, conn: u64, key: &[u8]) -> Option<kevy_store::ListMoveMany> {
+        let ob = self.origin_blocks.get(&conn)?;
+        let serve = &ob.keys.iter().find(|k| k.key == key)?.serve_argv;
+        if !serve.get(0)?.eq_ignore_ascii_case(b"BLMOVEM") {
+            return None;
+        }
+        kevy_verbs::lmovem::parse_lmovem(serve, 6).ok().map(|p| p.2)
     }
 
     /// `(source, destination, from_left, to_left)` when this conn is parked
@@ -357,10 +376,9 @@ impl<C: Commands> Shard<C> {
     /// Disconnect cleanup: cancel a cross-shard-blocked conn's target
     /// registrations. Called from `close_conn` (origin side).
     pub(crate) fn cancel_xshard_on_close(&mut self, conn: u64) {
-        // A serve in flight has already popped on the target. Tearing the
-        // record down here is what used to drop the reply on the floor and
-        // lose the element -- so mark it and let `origin_on_serve_resp`
-        // resolve it, exactly as the timeout sweep already does.
+        // a serve in flight has already popped on the target; tearing the
+        // record down here would lose the element, so mark it and let
+        // `origin_on_serve_resp` resolve it, as the timeout sweep does
         if let Some(ob) = self.origin_blocks.get_mut(&conn)
             && ob.serving
         {
@@ -374,12 +392,12 @@ impl<C: Commands> Shard<C> {
 
     /// Test seam: hold a cross-shard-serving conn's teardown so the serve
     /// reply is processed while the disconnect is still unnoticed — the
-    /// exact load-induced ordering that lost an element (the reply reaches
+    /// load-induced ordering where an element could be lost (the reply reaches
     /// `origin_on_serve_resp` with `abandoned` false and the socket already
     /// dead). Deferring `close_conn` for such a conn keeps it present with
     /// `abandoned` false, so the peek-at-delivery guard is what has to catch
-    /// it. Without a seam the window is real but load-only; this makes it
-    /// certain, the honest way (per the existing serve-delay seam).
+    /// it. Without a seam the window only opens under load; this makes it
+    /// certain, like the serve-delay seam.
     ///
     /// Debug builds only, and only when the variable is set.
     #[cfg(debug_assertions)]

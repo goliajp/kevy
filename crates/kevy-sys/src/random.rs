@@ -25,6 +25,11 @@ unsafe extern "C" {
 /// kevy_sys::fill_random(&mut b).unwrap();
 /// assert_ne!(a, b);
 /// ```
+///
+/// # Errors
+///
+/// Returns the OS error from `getrandom(2)` other than `EINTR`, which is
+/// retried.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn fill_random(buf: &mut [u8]) -> io::Result<()> {
     let mut done = 0;
@@ -54,6 +59,10 @@ pub fn fill_random(buf: &mut [u8]) -> io::Result<()> {
 /// kevy_sys::fill_random(&mut b).unwrap();
 /// assert_ne!(a, b);
 /// ```
+///
+/// # Errors
+///
+/// Returns the OS error from `getentropy(3)`.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub fn fill_random(buf: &mut [u8]) -> io::Result<()> {
     // getentropy refuses requests above 256 bytes

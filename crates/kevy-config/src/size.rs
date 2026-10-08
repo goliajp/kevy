@@ -3,7 +3,9 @@
 //! Accepts:
 //! - Bare integers (interpreted as bytes): `"512"` → 512
 //! - Suffix `k` / `kb` / `m` / `mb` / `g` / `gb` / `t` / `tb` (case-insensitive,
-//!   binary multipliers — 1 KB = 1024 bytes, matching Redis convention)
+//!   binary multipliers: `1k` and `1kb` are both 1024 bytes). Redis reads
+//!   `1k`, `1m`, `1g` as powers of 1000 and only the `b` forms as powers of
+//!   1024, so `1g` here is 1 GiB where Redis would take 10^9 bytes
 //! - Optional whitespace between the number and the suffix: `"64 mb"`
 //!
 //! Rejects:
@@ -21,6 +23,12 @@ use crate::error::ValueError;
 /// assert_eq!(kevy_config::parse_size("64mb"), Ok(64 * 1024 * 1024));
 /// assert!(kevy_config::parse_size("1.5gb").is_err());
 /// ```
+///
+/// # Errors
+///
+/// Returns a [`ValueError`] quoting `input` when it is empty, has no
+/// leading number, has a number that does not fit `u64`, has an unknown
+/// unit, or comes to more than `i64::MAX` bytes.
 pub fn parse_size(input: &str) -> Result<u64, ValueError> {
     let s = input.trim();
     if s.is_empty() {
@@ -43,9 +51,7 @@ pub fn parse_size(input: &str) -> Result<u64, ValueError> {
         .ok_or_else(|| ValueError::new(format!("size literal {input:?} overflows u64")))?;
     // The TOML lexer reads bare integers as i64 and the emitter writes
     // sizes as bare integers, so a size past i64::MAX would serialize
-    // but never reparse (the config_toml fuzz target caught the
-    // asymmetry live: `maxmemory = "<huge>gb"` accepted, its emitted
-    // form refused). No real byte budget approaches 8 EiB; refuse at
+    // but never reparse. No real byte budget approaches 8 EiB; refuse at
     // the door so parse and reparse agree.
     if total > i64::MAX as u64 {
         return Err(ValueError::new(format!("size literal {input:?} exceeds the 8 EiB ceiling")));
@@ -72,8 +78,8 @@ mod tests {
     #[test]
     fn sizes_past_i64_max_are_refused() {
         // Emit writes sizes as bare TOML integers and the lexer reads
-        // them as i64 — anything larger must fail HERE so parse and
-        // reparse agree (fuzz config_toml regression).
+        // them as i64 — anything larger must fail here so parse and
+        // reparse agree
         assert!(parse_size("9223372036854775807").is_ok()); // i64::MAX exactly
         assert!(parse_size("9223372036854775808").is_err()); // one past
         assert!(parse_size("9007199254740993gb").is_err()); // huge via unit

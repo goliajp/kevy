@@ -79,7 +79,7 @@ kevy-cli -p 6004 --kevy import --strict rows.resp        # ≥200k cmd/s
 - **热 key。**一个 kevy key 恰好住在一个 shard 上；那行每个请求都摸的 RDS 行会变成单 shard 串行化点。把热计数器分片（按用户 key、块分配序列），读侧求和交给 `KIND agg`。
 - **大 value。**几百 KB 的行能用，但会让每一跳都变重（导出帧、复制、feed 帧），并把服务成本推到网络路径上。热行保持精瘦；冷 blob 放对象存储、留一个指针字段，或把很少读的列拆进兄弟 key。
 - **TTL 语义。**`EXPIRE` 给非正 TTL 会立即删除 key（Redis 契约）。导出的 TTL 以绝对 `PEXPIREAT` 期限传输，所以慢迁移不会延长寿命。摘要不看 TTL（只看值）——TTL 正确性靠抽样 `PTTL` 检查，不靠 `diff`。
-- **`KEYS`/`SCAN` 的老习惯。**过去跑 `SELECT COUNT(*)` 的运维单行命令应改用 `PREFIX.STATS` 或 `IDX.COUNT`——`KEYS pattern` 是全 keyspace 收集、`SCAN MATCH` 是全量增量遍历；两者都不是服务路径（在大 keyspace 上连运维路径都勉强）。
+- **`KEYS`/`SCAN` 的老习惯。**过去跑 `SELECT COUNT(*)` 的运维单行命令应改用 `PREFIX.STATS` 或 `IDX.COUNT`——`KEYS pattern` 是全 keyspace 收集，一轮 `SCAN MATCH` 循环要把每个 key 都过一遍（每次调用走大约 COUNT 个桶，收集后再过滤）；两者都不是服务路径（在大 keyspace 上连运维路径都勉强）。
 - **索引构建与读竞速。**声明之后的一小段时间里，查询会回答 `-INDEXBUILDING`。切换窗口内的客户端需要轮询重试循环（见下文），或者在没有读者盯着的阶段 3 就把索引声明掉。
 
 ---
@@ -110,11 +110,11 @@ kevy-cli -p 6004 --kevy doctor                            # 把 VERIFY 挂进 cr
 
 ## 线格式
 
-`export` 写出一条纯 **RESP 命令流**的重建帧——`DEL` + `SET`/`HSET`/`RPUSH`/`SADD`/`ZADD`，TTL 用绝对 `PEXPIREAT`。这让文件与 `redis-cli --pipe` 双向兼容：kevy 的导出能喂 Redis，任何 RESP 命令文件也能喂 `kevy-cli --kevy import`——包括你自己从 RDS dump 生成的那份（playbook 的阶段 3）。
+`export` 写出一条纯 **RESP 命令流**的重建帧——`DEL` + `SET`/`HSET`/`RPUSH`/`SADD`/`ZADD`/`ARMSET`，TTL 用绝对 `PEXPIREAT`。这让文件与 `redis-cli --pipe` 双向兼容：kevy 的导出能喂 Redis，任何 RESP 命令文件也能喂 `kevy-cli --kevy import`——包括你自己从 RDS dump 生成的那份（playbook 的阶段 3）。
 
 每个 key 打头的 `DEL` 让重放**从零重建**——对它**发出的**每种类型都真正幂等（否则 RPUSH 这类追加 verb 会在重复导入时把列表内容翻倍）。
 
-**但它并不发出每种类型。** 字符串、hash、list、set、zset 会重建，**流不会**——这里没有重建流的 verb，所以导出会把它们留下。这是这个工具的真实限制，不是你数据的问题，而且现在会**按名字报出来**：
+**但它并不发出每种类型。** 字符串、hash、list、set、zset 和 array 会重建（array 写成 `ARMSET`，插入游标移动过时再加一条 `ARSEEK`），**流不会**——这里没有重建流的 verb，所以导出会把它们留下。被跳过的类型会按名字报出来：
 
 ```console
 kevy-cli export: SKIPPED 1 key(s) of type 'stream' — nothing here
@@ -122,7 +122,7 @@ rebuilds that type, so they are NOT in this file
 exported 4006 keys -> dump.resp
 ```
 
-4.1 之前这个跳过是**静默的**：那个 key 被当成"遍历途中消失了"，于是带流的 store 导出得又干净又短。如果你的迁移里有流，请单独搬它们——并且在信任那个文件之前先看这行。
+如果你的迁移里有流，请单独搬它们，并且在信任那个文件之前先看有没有这一行。
 
 **`copy-prefix` 走的是同一个重建集**，报告方式也一样，理由相同：一个把某种类型留在原地、却打印 `copied N keys` 的拷贝，是同一种沉默换了个动词。
 
@@ -134,13 +134,13 @@ exported 4006 keys -> dump.resp
 
 ## 验证
 
-`PREFIX.DIGEST <prefix>`（服务器 + embedded 的 `prefix_digest`）返回 `[count, hex64]`——对规范化行字节的顺序不敏感校验和（hash 字段与 set 成员排序，zset 按 score 位再按成员，list 按顺序——list 的顺序就是身份）。它对 shard 数与插入顺序不敏感，所以能跨拓扑比较。`kevy-cli -h A -p port --kevy diff B:port prefix…` 在任何不一致时以非零退出。
+`PREFIX.DIGEST <prefix>`（服务器 + embedded 的 `prefix_digest`）返回 `[count, hex64]`——对规范化行字节的顺序不敏感校验和（hash 字段与 set 成员排序，zset 按 score 位再按成员，list 按顺序——list 的顺序就是身份；stream 按顺序取条目、最后 ID，以及每个消费组的位置和待确认条目的 ID 与消费者，不含投递时间和投递次数）。它对 shard 数与插入顺序不敏感，所以能跨拓扑比较。`kevy-cli -h A -p port --kevy diff B:port prefix…` 在任何不一致时以非零退出。
 
 TTL 不参与摘要（它们会衰减）；值参与。
 
 ## 批量操作
 
-`copy-prefix` 通过读取 + 重建帧把每行搬到新前缀下（服务器有意不提供 COPY verb；TTL 以绝对期限携带）。`delete-prefix` 走 SCAN + UNLINK。两者都接受 `--rate N`（令牌桶，从第一个操作起严格限速），删除还支持 `--dry-run`。
+`copy-prefix` 通过读取 + 重建帧把每行搬到新前缀下（所以对没有 COPY 的服务器也能用；TTL 以绝对期限携带）。`delete-prefix` 走 SCAN + UNLINK。两者都接受 `--rate N`（令牌桶，从第一个操作起严格限速），删除还支持 `--dry-run`。
 
 ## 载入带索引的 keyspace
 
@@ -179,5 +179,3 @@ gunzip -c dump.kevy.gz | kevy-cli -p 6005 --kevy import --strict /dev/stdin
 kevy-cli -p 6004 --kevy import dump.resp
 kevy-cli -p 6004 IDX.CREATE users ON PREFIX user: FIELD age TYPE i64 KIND range
 ```
-
-Gate：`bench/onrampgate.sh`（百万行往返、≥200k cmd/s 导入、kill -9 续传收敛、±20% 限速精度）。

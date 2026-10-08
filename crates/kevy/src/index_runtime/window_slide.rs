@@ -12,8 +12,9 @@ use super::{BuildState, Segment, ShardIndexes};
 use crate::state::CatalogState;
 
 /// Freeze one eviction batch out of every text index of `table`.
-/// Failure leaves the entries hot — derived spill, semantics intact,
-/// logged and retried never (the batch's window has already slid).
+/// Failure leaves the entries hot — the spill is derived, so semantics
+/// are intact. It is logged and not retried: the batch's window has
+/// already slid.
 pub(super) fn freeze_text_batches(
     st: &mut ShardIndexes,
     table: &[u8],

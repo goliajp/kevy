@@ -56,22 +56,9 @@ pub struct ServerSection {
     pub accept_shards: Option<usize>,
     /// Store a declared table's rows in the packed representation: the
     /// columns in declared order in one buffer, with no per-row field names
-    /// and no per-row hash table.
-    ///
-    /// Default `true` since 5.4.1. It shipped off in 5.4.0 for three reasons
-    /// and each was then measured away:
-    ///
-    /// - *the adoption path costs memory* — true only of a probe that never
-    ///   read a row back. The saving is collected on reads, not writes: a
-    ///   query phase adds 359 B/row to the general form and 56 to this one
-    ///   (`the-gap-opens-when-the-rows-are-read`);
-    /// - *an unexplained sign difference* — that was the same thing;
-    /// - *it stops tiering demoting* — at three million rows against a
-    ///   512 MB budget it demotes 2,998,956 keys, more than the general form
-    ///   (`the-tiering-budget-is-denominated-in-a-number-that-is-not-the-memory`).
-    ///
-    /// A deployment that wants 5.4.0's representation sets this to `false`;
-    /// nothing about the wire or the on-disk formats changes either way.
+    /// and no per-row hash table. Default `true`; `false` keeps rows in the
+    /// general hash form. Nothing about the wire or the on-disk formats
+    /// changes either way.
     ///
     /// ```
     /// assert!(kevy_config::Config::default().server.packed_rows);

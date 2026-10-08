@@ -85,8 +85,9 @@ fn beyond_threshold(c: &Cluster, involved: &[usize], weights: &[f64], total: f64
 }
 
 /// Slots over (positive) or under (negative) each node's share. Shares are
-/// rounded down; the slots that leaves over are charged to the short nodes
-/// in table order, one each.
+/// rounded down; the slots that leaves over are charged to the nodes not
+/// over their share in table order, one each (a node exactly at its share
+/// takes one too, or a cluster with none short would never settle).
 fn balances(c: &Cluster, involved: &[usize], weights: &[f64], total: f64) -> Vec<(usize, i64)> {
     let mut out: Vec<(usize, i64)> = involved
         .iter()
@@ -97,7 +98,7 @@ fn balances(c: &Cluster, involved: &[usize], weights: &[f64], total: f64) -> Vec
         .collect();
     let mut surplus: i64 = out.iter().map(|(_, b)| b).sum();
     while surplus > 0 {
-        for (_, balance) in out.iter_mut().filter(|(_, b)| *b < 0) {
+        for (_, balance) in out.iter_mut().filter(|(_, b)| *b <= 0) {
             if surplus == 0 {
                 break;
             }

@@ -1,4 +1,5 @@
-//! Std-only RESP parser fuzz harness.
+//! Std-only RESP parser fuzz harness — the codec's own test tool, public
+//! so fuzz targets and downstream tests can drive it.
 //!
 //! Drives randomized byte streams through [`parse_command`] and
 //! asserts that every call terminates in bounded time with one of
@@ -10,8 +11,8 @@
 //!
 //! Strategies:
 //! - [`Strategy::Uniform`] — pure random bytes.
-//! - [`Strategy::StructuredJunk`] — bytes that look like RESP type
-//!   markers (`*`, `$`, `+`, `-`, `:`) followed by garbage.
+//! - [`Strategy::StructuredJunk`] — one RESP type marker (`*`, `$`, `+`,
+//!   `-`, `:`, `_`, `;`, `>`) followed by garbage.
 //! - [`Strategy::MutatedValid`] — a valid SET frame with one random
 //!   byte flipped.
 //! - [`Strategy::OversizedClaim`] — `*<huge>\r\n` headers without
@@ -32,9 +33,6 @@ use crate::request::parse_command;
 
 /// Std-only LCG PRNG (MMIX constants). Deterministic per seed.
 ///
-/// The state is private because zero is the generator's fixed point:
-/// [`Lcg::new`] is the only way in, and it never admits it.
-///
 /// ```
 /// use kevy_resp::fuzz::Lcg;
 ///
@@ -48,8 +46,7 @@ use crate::request::parse_command;
 pub struct Lcg(u64);
 
 impl Lcg {
-    /// Seed the generator; zero is replaced, since it is this LCG's
-    /// fixed point and would emit the same value forever.
+    /// Seed the generator; a zero seed is replaced by a fixed constant.
     ///
     /// ```
     /// use kevy_resp::fuzz::Lcg;
@@ -58,7 +55,6 @@ impl Lcg {
     /// ```
     #[must_use]
     pub const fn new(seed: u64) -> Self {
-        // Avoid the zero fixed-point.
         Self(if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed })
     }
     /// The current state: the seed before the first draw, then the last

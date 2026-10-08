@@ -145,3 +145,127 @@ fn sintercard_matches_redis() {
 fn sort_of_a_set_into_a_key_matches_redis() {
     assert_eq!(run_table(include_str!("data/redis_sort_set_store.txt")), 9);
 }
+
+/// INCR and HINCRBY read a stored integer only in its canonical form: no
+/// leading zeros, no plus sign, no `-0`.
+#[test]
+fn stored_integers_parse_as_redis_parses_them() {
+    assert_eq!(run_table(include_str!("data/redis_int_parse.txt")), 29);
+}
+
+/// `DELEX`: `DEL` of one key, or of a string its condition holds for.
+#[test]
+fn delex_matches_redis() {
+    assert_eq!(run_table(include_str!("data/redis_delex.txt")), 45);
+}
+
+/// `INCREX`: bounds, saturation, the deadline options and the order its
+/// errors come in.
+#[test]
+fn increx_matches_redis() {
+    assert_eq!(run_table(include_str!("data/redis_increx.txt")), 216);
+}
+
+/// `XDELEX` / `XACKDEL`: deletions minding the groups' references.
+#[cfg(feature = "streams-geo")]
+#[test]
+fn stream_deletions_mind_group_references() {
+    assert_eq!(run_table(include_str!("data/redis_stream_delex.txt")), 124);
+}
+
+/// `XNACK`: pending entries released to their group, and what the
+/// other group commands make of a released entry.
+#[cfg(feature = "streams-geo")]
+#[test]
+fn xnack_matches_redis() {
+    assert_eq!(run_table(include_str!("data/redis_xnack.txt")), 164);
+}
+
+/// `SUNIONCARD` / `SDIFFCARD`: the grammar `SINTERCARD` has, and every
+/// key's type checked before a missing one decides the answer.
+#[test]
+fn union_and_difference_cardinality_match_redis() {
+    assert_eq!(run_table(include_str!("data/redis_set_card.txt")), 51);
+}
+
+/// `LMOVEM` / `BLMOVEM`: several elements moved between two lists, the
+/// blocking form where it does not block.
+#[test]
+fn lmovem_matches_redis() {
+    assert_eq!(run_table(include_str!("data/redis_lmovem.txt")), 115);
+}
+
+/// `MSETEX`: several keys with one deadline, all or none.
+#[test]
+fn msetex_matches_redis() {
+    assert_eq!(run_table(include_str!("data/redis_msetex.txt")), 73);
+}
+
+/// `HGETDEL`, `HGETEX`, `HSETEX`: fields read or written with their TTLs,
+/// the option grammar and which errors come first.
+#[test]
+fn hash_field_ttl_commands_match_redis() {
+    assert_eq!(run_table(include_str!("data/redis_hash_ex.txt")), 274);
+}
+
+/// Integer arguments read as Redis reads them: no `+`, no leading zero,
+/// no `-0`.
+#[test]
+fn integer_arguments_are_read_strictly() {
+    assert_eq!(run_table(include_str!("data/redis_int_args.txt")), 106);
+}
+
+/// Deadlines past what nanoseconds since the epoch can hold (about 2554),
+/// up to `i64::MAX` milliseconds: set by each command that sets one, read
+/// back exactly, compared by `GT` / `LT`, carried by `RENAME` and `COPY`.
+#[test]
+fn far_deadlines_match_redis() {
+    assert_eq!(run_table(include_str!("data/redis_far_deadlines.txt")), 81);
+}
+
+/// The array table: every reply byte for byte, except where kevy reports
+/// its own structure — `OBJECT ENCODING` and the geometry fields of
+/// `ARINFO` (chunks of 256 slots, not Redis's slices of 4096). A group
+/// stops at the first command outside this crate (a rename, a copy, a
+/// scan); the server's run of the same table checks the rest.
+#[test]
+fn arrays_match_redis() {
+    let checked = run_array_table(include_str!("data/redis_array.txt"));
+    assert!(checked > 450, "{checked} lines checked");
+}
+
+/// `ARGREP … RE` over two value sets, one of them with NUL bytes: every
+/// pattern with and without `NOCASE`, matches and refusals alike.
+#[test]
+fn array_regexes_match_redis() {
+    let checked = run_array_table(include_str!("data/redis_array_re.txt"));
+    assert_eq!(checked, 914);
+}
+
+fn run_array_table(table: &str) -> usize {
+    let mut checked = 0;
+    for group in table.split("\n\n") {
+        let mut store = kevy_store::Store::new();
+        for line in group.lines() {
+            let (cmd, want) = line.split_once("\t=>\t").expect("a command, then its reply");
+            let argv: Vec<Vec<u8>> = cmd.split('\t').map(unescape).collect();
+            let verb = argv[0].to_ascii_uppercase();
+            let mut out = Vec::new();
+            let argv = kevy_resp::Argv::from(argv);
+            if kevy_verbs::exec(&mut store, &verb, &argv, &mut out).is_none() {
+                // the rest of the group depends on what this command did
+                break;
+            }
+            if verb == b"ARINFO" && want.starts_with('*') {
+                continue;
+            }
+            assert_eq!(
+                String::from_utf8_lossy(&out),
+                String::from_utf8_lossy(&unescape(want)),
+                "{cmd}"
+            );
+            checked += 1;
+        }
+    }
+    checked
+}

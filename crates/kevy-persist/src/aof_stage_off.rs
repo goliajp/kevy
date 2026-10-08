@@ -24,6 +24,11 @@ impl std::io::Write for Mapped {
 }
 
 impl Aof {
+    /// Nothing to map on this target.
+    pub(crate) fn ensure_mapped(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
     pub(crate) fn stage_record(
         &mut self,
         _len: usize,

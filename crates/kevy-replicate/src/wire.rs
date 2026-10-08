@@ -1,4 +1,4 @@
-//! Wire format for replicated mutations — see `docs/wire.md` for the
+//! Wire format for replicated mutations — see `crates/kevy-replicate/docs/wire.md` for the
 //! full spec.
 //!
 //! Each frame is `*2\r\n:<offset>\r\n<RESP2 multi-bulk argv>`. The
@@ -26,8 +26,7 @@
 use crate::replica::DecodedFrame;
 use kevy_resp::{Argv, ArgvView, ProtocolError, parse_command_into};
 
-// Snapshot ship helpers live in [`crate::wire_snapshot`] (split out
-// to keep this file under the 500-LOC project ceiling); re-export
+// Snapshot ship helpers live in [`crate::wire_snapshot`], re-exported
 // here so the canonical import path stays `kevy_replicate::wire::*`.
 pub use crate::wire_snapshot::{
     SNAPSHOT_CHUNK_MAX, SNAPSHOT_LINE_MAX, SnapshotMarker, decode_replconf_ack,
@@ -144,7 +143,7 @@ impl std::error::Error for WireError {
 /// Generic over [`ArgvView`] so the hot path can pass a borrowed argv
 /// straight from the dispatcher (no Argv materialisation per write).
 ///
-/// See `docs/wire.md` for the byte layout.
+/// See `crates/kevy-replicate/docs/wire.md` for the byte layout.
 ///
 /// `offset` must fit in [`i64::MAX`] — the wire envelope uses a RESP
 /// integer for the offset, which is signed by spec. `i64::MAX` is 9.2
@@ -209,6 +208,14 @@ pub fn encode_frame<A: ArgvView + ?Sized>(offset: u64, argv: &A) -> Vec<u8> {
 /// assert_eq!((first.offset, second.offset), (0, 1));
 /// # Ok::<(), kevy_replicate::wire::WireError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`WireError::Truncated`] when `buf` does not yet hold a whole
+/// frame, [`WireError::BadEnvelope`] when it is not a two-element array,
+/// [`WireError::BadOffset`] or [`WireError::NegativeOffset`] when the
+/// offset line is malformed or negative, and [`WireError::BadPayload`]
+/// when the inner command is not valid RESP.
 pub fn decode_frame(buf: &[u8]) -> Result<(DecodedFrame, usize), WireError> {
     // Outer envelope: must be exactly `*2\r\n`.
     let after_env = parse_envelope_header(buf)?;

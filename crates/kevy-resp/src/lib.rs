@@ -1,4 +1,4 @@
-//! kevy-resp — a zero-dependency [RESP] (REdis Serialization Protocol) codec.
+//! kevy-resp — a [RESP] (REdis Serialization Protocol) codec.
 //!
 //! It covers what a client sends to drive commands — the RESP2 multi-bulk
 //! request (`*N\r\n$len\r\n…`) and the inline form (a bare `PING\r\n` typed over
@@ -6,7 +6,8 @@
 //! is incremental and allocation-light: [`parse_command`] returns `Ok(None)`
 //! when more bytes are needed, so it composes with a streaming read loop.
 //!
-//! Pure Rust, no dependencies. Part of the [kevy] key–value server.
+//! Pure Rust, with no third-party dependencies. Part of the [kevy]
+//! key–value server.
 //!
 //! [RESP]: https://redis.io/docs/latest/develop/reference/protocol-spec/
 //! [kevy]: https://crates.io/crates/kevy
@@ -42,8 +43,10 @@ mod argv_view;
 mod dtoa;
 mod error;
 pub mod fuzz;
+mod inline;
 mod inline_ranges;
 pub mod ops_table;
+mod ops_wake;
 mod pubsub_event;
 mod reply;
 mod reply_encode;
@@ -52,6 +55,7 @@ mod reply_parse;
 mod request;
 mod request_borrowed;
 mod resp3_nulls;
+mod splitargs;
 pub mod verb_arity;
 
 pub use argv::{Argv, Command};
@@ -74,6 +78,7 @@ pub use reply_parse::{TextedReply, parse_reply, parse_reply_keeping_double_text}
 pub use request::{MAX_BULK_LEN, MAX_MULTIBULK_LEN, parse_command, parse_command_into};
 pub use request_borrowed::parse_command_borrowed;
 pub use resp3_nulls::resp3_nulls;
+pub use splitargs::split_args;
 
 /// Which version of RESP a connection is speaking. Negotiated via the
 /// `HELLO` command — RESP2 is the default for backwards compatibility

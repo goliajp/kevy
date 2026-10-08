@@ -75,6 +75,13 @@ impl<T: AsyncTransport> AsyncSecure<T> {
     /// assert!(wrong.is_err());
     /// # Ok(()) }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `ConnectionRefused` when the server closes the handshake (wrong
+    /// `server_key`, or a client key it does not list), `InvalidData` when its
+    /// reply fails authentication, and the I/O error of the transport or the
+    /// system random source.
     pub async fn handshake(
         mut inner: T,
         server_key: [u8; 32],

@@ -7,8 +7,10 @@ use std::time::Duration;
 
 use crate::store::Store;
 
-/// Snapshot of a store's runtime counters, returned by [`Store::info`]. A
-/// cheap aggregate (one mutex lock); fields mirror the individual accessors.
+pub use crate::info_compression::KevyTierCompression;
+
+/// Snapshot of a store's runtime counters, returned by [`Store::info`]: one
+/// shared lock per shard; fields mirror the individual accessors.
 ///
 /// ```
 /// let s = kevy_embedded::Store::open(kevy_embedded::Config::default())?;
@@ -116,8 +118,8 @@ pub struct KevyInfo {
     pub tiering: Option<KevyTierInfo>,
 }
 
-/// The `# Tiering` gauge set (B12) — summed across shards; field names
-/// mirror the server's `INFO # Tiering` section one-to-one.
+/// The `# Tiering` gauge set, summed across shards: a subset of the
+/// server's `INFO # Tiering` section, under the same field names.
 ///
 /// ```
 /// let s = kevy_embedded::Store::open(kevy_embedded::Config::default())?;
@@ -309,6 +311,21 @@ pub struct KevyTierInfo {
     /// # Ok::<(), kevy_embedded::KevyError>(())
     /// ```
     pub peek_preads_total: u64,
+    /// Cold record reads made with the shard unlocked and used by the
+    /// command they were made for (also counted in the record reads).
+    ///
+    /// ```
+    /// use kevy_embedded::{Config, Store};
+    ///
+    /// let dir = kevy_tmpdir::TmpDir::new("info-staged");
+    /// let s = Store::open(Config::default().with_persist(dir.path()).with_tier_budget(1 << 20))?;
+    /// s.set(b"k", &[b'x'; 4096])?;
+    /// assert!(s.debug_force_demote(b"k"));
+    /// assert_eq!(s.get(b"k")?.map(|v| v.len()), Some(4096));
+    /// assert_eq!(s.info().tiering.unwrap().staged_reads_total, 1);
+    /// # Ok::<(), kevy_embedded::KevyError>(())
+    /// ```
+    pub staged_reads_total: u64,
     /// Batched cold-read submissions — one per peeked page.
     ///
     /// ```
@@ -323,92 +340,46 @@ pub struct KevyTierInfo {
     /// # Ok::<(), kevy_embedded::KevyError>(())
     /// ```
     pub batch_submissions_total: u64,
-}
-
-/// The value log's compression accounting, summed across shards; field
-/// names mirror the last four lines of the server's `INFO # Tiering`.
-/// Payload plus frame headers against raw bytes is the ratio; the
-/// dictionaries are memory, one per vlog file.
-/// # Examples
-///
-/// ```
-/// use kevy_embedded::{Config, Store};
-/// // untiered: the section does not exist, so neither do its terms
-/// let s = Store::open(Config::default()).unwrap();
-/// assert!(s.tier_compression().is_none());
-/// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct KevyTierCompression {
-    /// Value bytes before encoding, over the vlog files on disk.
+    /// Cold values that could not be read back from their spill file; each
+    /// such read answered the command with an error.
     ///
     /// ```
     /// # use kevy_embedded::{Config, Store};
     /// # let dir = kevy_tmpdir::TmpDir::new("tier-info-doc");
     /// # let s = Store::open(Config::default().with_persist(dir.path()).with_tier_budget(1 << 20))?;
-    /// # s.set(b"cold", &[b'x'; 4096])?;
-    /// # assert!(s.debug_force_demote(b"cold"));
-    /// assert_eq!(s.tier_compression().unwrap().vlog_raw_bytes, 4096);
+    /// assert_eq!(s.info().tiering.unwrap().cold_read_errors_total, 0);
     /// # Ok::<(), kevy_embedded::KevyError>(())
     /// ```
-    pub vlog_raw_bytes: u64,
-    /// Encoded payload bytes on disk, frame headers excluded.
+    pub cold_read_errors_total: u64,
+    /// Value-log compaction passes that failed and were left for the next
+    /// pass.
     ///
     /// ```
     /// # use kevy_embedded::{Config, Store};
     /// # let dir = kevy_tmpdir::TmpDir::new("tier-info-doc");
     /// # let s = Store::open(Config::default().with_persist(dir.path()).with_tier_budget(1 << 20))?;
-    /// # s.set(b"cold", &[b'x'; 4096])?;
-    /// # assert!(s.debug_force_demote(b"cold"));
-    /// let c = s.tier_compression().unwrap();
-    /// assert!(c.vlog_payload_bytes < c.vlog_raw_bytes); // compressed
+    /// assert_eq!(s.info().tiering.unwrap().compact_errors_total, 0);
     /// # Ok::<(), kevy_embedded::KevyError>(())
     /// ```
-    pub vlog_payload_bytes: u64,
-    /// Frame header bytes on disk (tag + LEB128 length per record).
-    ///
-    /// ```
-    /// # use kevy_embedded::{Config, Store};
-    /// # let dir = kevy_tmpdir::TmpDir::new("tier-info-doc");
-    /// # let s = Store::open(Config::default().with_persist(dir.path()).with_tier_budget(1 << 20))?;
-    /// # s.set(b"cold", &[b'x'; 4096])?;
-    /// # assert!(s.debug_force_demote(b"cold"));
-    /// // a tag byte, and 4096 as two LEB128 bytes
-    /// assert_eq!(s.tier_compression().unwrap().vlog_frame_header_bytes, 3);
-    /// # Ok::<(), kevy_embedded::KevyError>(())
-    /// ```
-    pub vlog_frame_header_bytes: u64,
-    /// Dictionary bytes in memory.
-    ///
-    /// ```
-    /// # use kevy_embedded::{Config, Store};
-    /// # let dir = kevy_tmpdir::TmpDir::new("tier-info-doc");
-    /// # let s = Store::open(Config::default().with_persist(dir.path()).with_tier_budget(1 << 20))?;
-    /// # s.set(b"cold", &[b'x'; 4096])?;
-    /// # assert!(s.debug_force_demote(b"cold"));
-    /// // the first file has nothing to train a dictionary on
-    /// assert_eq!(s.tier_compression().unwrap().vlog_dict_bytes, 0);
-    /// # Ok::<(), kevy_embedded::KevyError>(())
-    /// ```
-    pub vlog_dict_bytes: u64,
+    pub compact_errors_total: u64,
 }
 
 impl Store {
     /// One-shot snapshot of the store's introspection counters. See
-    /// [`KevyInfo`]. Takes the embedded mutex once; safe to call from a
-    /// health endpoint.
+    /// [`KevyInfo`]. Takes each shard's shared lock, so it does not stall
+    /// writers; safe to call from a health endpoint.
     pub fn info(&self) -> KevyInfo {
         KevyInfo {
-            keys: self.sum_shards(|i| i.store.dbsize()),
-            used_memory: self.sum_shards_u64(|i| i.store.used_memory()),
+            keys: self.sum_shards_read(|i| i.store.dbsize()),
+            used_memory: self.sum_shards_u64_read(|i| i.store.used_memory()),
             #[cfg(feature = "persist")]
             aof_bytes: self
-                .sum_shards_u64(|i| i.aof.as_ref().map_or(0, kevy_persist::Aof::size_bytes)),
+                .sum_shards_u64_read(|i| i.aof.as_ref().map_or(0, kevy_persist::Aof::size_bytes)),
             #[cfg(not(feature = "persist"))]
             aof_bytes: 0,
-            expire_pending: self.sum_shards(|i| i.store.ttl_pending_count()),
-            evictions: self.sum_shards_u64(|i| i.store.evictions_total()),
-            expired_keys: self.sum_shards_u64(|i| i.store.expired_keys_total()),
+            expire_pending: self.sum_shards_read(|i| i.store.ttl_pending_count()),
+            evictions: self.sum_shards_u64_read(|i| i.store.evictions_total()),
+            expired_keys: self.sum_shards_u64_read(|i| i.store.expired_keys_total()),
             tiering: self.tier_info(),
         }
     }
@@ -436,7 +407,10 @@ impl Store {
             t.demotions_total += s.demotions_total;
             t.promotions_total += s.promotions_total;
             t.peek_preads_total += s.peek_preads_total;
+            t.staged_reads_total += s.staged_reads_total;
             t.batch_submissions_total += s.batch_submissions_total;
+            t.cold_read_errors_total += s.cold_read_errors_total;
+            t.compact_errors_total += s.compact_errors_total;
         }
         Some(t)
     }

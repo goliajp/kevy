@@ -191,6 +191,34 @@ fn key_for_shard(want: usize, n: usize) -> (String, u16) {
     panic!("no key found for shard {want}/{n}");
 }
 
+/// DEL, UNLINK, EXISTS and TOUCH name keys in one slot on a cluster
+/// port, as Redis Cluster requires; keys sharing a hash tag pass.
+#[test]
+fn cluster_port_refuses_key_lists_that_span_slots() {
+    let n = 2;
+    let srv = Server::start(n, true, None);
+    let (a, _) = key_for_shard(0, n);
+    let b = (0..1000)
+        .map(|i| format!("o{i}"))
+        .find(|k| {
+            let slot = kevy_hash::key_hash_slot(k.as_bytes());
+            slot_to_shard(slot, n) == 0 && slot != kevy_hash::key_hash_slot(a.as_bytes())
+        })
+        .expect("a second shard-0 key in another slot");
+    let mut c = srv.connect_shard(0);
+    for verb in ["DEL", "UNLINK", "EXISTS", "TOUCH"] {
+        c.write_all(&req(&[verb.as_bytes(), a.as_bytes(), b.as_bytes()])).unwrap();
+        assert_eq!(read_line(&mut c), "-CROSSSLOT Keys in request don't hash to the same slot\r\n");
+    }
+    let tagged = |k: &str| format!("{{{a}}}{k}");
+    c.write_all(&req(&[b"SET", tagged("x").as_bytes(), b"v"])).unwrap();
+    read_reply(&mut c, b"+OK\r\n");
+    c.write_all(&req(&[b"EXISTS", tagged("x").as_bytes(), tagged("y").as_bytes()])).unwrap();
+    read_reply(&mut c, b":1\r\n");
+    c.write_all(&req(&[b"DEL", tagged("x").as_bytes(), tagged("y").as_bytes()])).unwrap();
+    read_reply(&mut c, b":1\r\n");
+}
+
 #[test]
 fn cluster_port_moves_wrong_shard_key_and_serves_own() {
     let n = 4;

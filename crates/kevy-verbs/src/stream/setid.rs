@@ -56,7 +56,7 @@ fn parse<A: ArgvView + ?Sized>(
     while i < args.len() {
         let v = args.get(i + 1).ok_or(CmdError::Wire("ERR syntax error"))?;
         if args[i].eq_ignore_ascii_case(b"ENTRIESADDED") {
-            let n = super::opts::strict_i64(v).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
+            let n = crate::args::arg_i64(v).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
             added = Some(
                 u64::try_from(n)
                     .map_err(|_| CmdError::Wire("ERR entries_added must be positive"))?,

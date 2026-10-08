@@ -37,7 +37,8 @@ public final class KevyNative {
      * the feed continuity marker, then refuse every later write; reads stay
      * available, so the handle stays live — close it separately. Idempotent:
      * a signal handler exits with shutdown(db) then System.exit(0).
-     * 0 = ok, -1 = misuse, -2 = I/O failure (store still usable; retry).
+     * 0 = ok, -1 = misuse, -2 = I/O failure or a panic; writes are refused
+     * from the start of the call either way, reads stay available.
      */
     public static native int shutdown(long db);
 

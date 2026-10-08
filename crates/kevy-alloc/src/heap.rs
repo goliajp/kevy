@@ -323,8 +323,12 @@ impl Heap {
     /// the sized-dealloc contract is what lets us store no headers.
     ///
     /// # Safety
-    /// `ptr` must come from [`Self::alloc`] on this heap with this
-    /// `size`, and must not be used afterwards.
+    /// `ptr` must come from [`Heap::alloc`] with this `size` and
+    /// alignment, and must not be used afterwards. It may come from
+    /// another heap of this process: the free is queued here and written
+    /// back into the owner's segment later (at [`Self::reclaim`], or when
+    /// the queue fills), so the owning heap must outlive this one. The
+    /// global allocator meets that by never dropping a thread's heap.
     ///
     /// # Examples
     ///

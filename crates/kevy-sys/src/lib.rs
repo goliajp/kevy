@@ -372,6 +372,12 @@ const _: () = {
 #[cfg(feature = "std")]
 mod tests;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(feature = "std")]
+mod cpu;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(feature = "std")]
+pub use cpu::process_cpu_ns;
 #[cfg(all(feature = "thread-usage", any(target_os = "linux", target_os = "macos")))]
 #[cfg(feature = "std")]
 mod usage;

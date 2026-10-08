@@ -1,4 +1,4 @@
-//! io_uring setup face split from `uring_reactor.rs` (500-LOC rule):
+//! io_uring setup face:
 //! ring capacities, the global availability probe, the per-shard
 //! ring builder the spawn site uses for the auto-mode epoll fallback,
 //! and the shard's pre-loop preparation.
@@ -14,9 +14,8 @@ use crate::shard::Shard;
 
 impl<C: Commands> Shard<C> {
     /// Everything `run_uring` does before its first loop iteration:
-    /// the embedder's per-shard start hook (Lua / cross-shard registry
-    /// setup lives behind it — dropping it broke EVAL across shards on
-    /// the uring path only), the replica inbox's waker (see
+    /// the per-thread setup both reactors share (`announce_to_commands`),
+    /// the replica inbox's waker (see
     /// replica_inbox.rs's wake contract), and the snapshot + AOF
     /// restore, same as the readiness path.
     pub(crate) fn prepare_uring_shard(&mut self) -> io::Result<()> {
@@ -35,6 +34,7 @@ impl<C: Commands> Shard<C> {
             // drain as the readiness path's replay.
             let mut frames: u64 = 0;
             let mut torn: Option<kevy_store::SegRowsError> = None;
+            let mut refusals = crate::replay_refusals::ReplayRefusals::default();
             let apply = |args: kevy_persist::Argv| {
                 if let Some(f) = kevy_persist::segmented_frame(&args) {
                     // Same stitch handling as the readiness path: a
@@ -44,7 +44,7 @@ impl<C: Commands> Shard<C> {
                     }
                     return;
                 }
-                crate::shard_run::replay_dispatch(commands, store, &args);
+                crate::shard_run::replay_dispatch(commands, store, &args, &mut refusals);
                 frames += 1;
                 if frames.is_multiple_of(kevy_persist::REPLAY_DEMOTE_INTERVAL) {
                     store.demote_to_watermark();
@@ -55,6 +55,7 @@ impl<C: Commands> Shard<C> {
             } else {
                 replay_aof(&aof_path, apply)?
             };
+            refusals.report(&format!("shard {} AOF {}", self.id, aof_path.display()));
             if let Some(e) = torn {
                 return Err(std::io::Error::other(format!("shard {}: {e}", self.id)));
             }
@@ -63,13 +64,29 @@ impl<C: Commands> Shard<C> {
         self.finish_restore();
         Ok(())
     }
+
+    /// Stop every listener of this shard listening before `run_uring`
+    /// returns. Its multishot accepts keep each listening socket open
+    /// until the kernel tears the ring down, which happens after the
+    /// ring fd closes and asynchronously; meanwhile new connections would
+    /// queue on a socket nothing accepts from, and a runtime restarted on
+    /// the same port in this process would share its connections with it.
+    pub(crate) fn uring_stop_listening(&self) -> io::Result<()> {
+        let listeners = [
+            &self.listener,
+            &self.cluster_listener,
+            &self.unix_listener,
+            &self.replication_listener,
+        ];
+        for l in listeners.into_iter().flatten() {
+            l.shutdown()?;
+        }
+        Ok(())
+    }
 }
 
-/// SQ/CQ depth per-shard, raised to fix a cliff at 10,000 connections.
+/// SQ/CQ depth per shard, deep enough for 10,000 connections.
 pub(crate) const URING_ENTRIES: u32 = 2048;
-// The nap rung was removed (see the idle-ladder comment in `run_uring`).
-// URING_NAP_LIMIT / URING_NAP_MICROS / `uring_nap` are gone; spin →
-// park is the whole ladder now.
 pub(crate) const PBUF_SIZE: u32 = 16 * 1024;
 pub(crate) const PBUF_GROUP: u16 = 0;
 

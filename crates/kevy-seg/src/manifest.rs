@@ -71,6 +71,15 @@ impl Manifest {
     /// Open (or start) the ledger in `dir`, replaying it to the live
     /// set. A torn tail is truncated; corruption before the tail is a
     /// named refusal.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Io`] when the ledger file cannot be read, opened,
+    /// or cut back to its last whole record, and [`SegError::Corrupt`] when a
+    /// record before the tail fails its CRC, carries a length no writer could
+    /// have produced, has an unknown operation or a malformed entry, adds a
+    /// segment twice, or drops one that was never added.
+    ///
     /// # Examples
     ///
     /// ```
@@ -97,6 +106,14 @@ impl Manifest {
 
     /// Record a sealed segment. Fsyncs before returning — this IS the
     /// durability point that makes the segment real.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Invalid`] when a segment with the same file name is
+    /// already live or the encoded entry exceeds the 64 KiB record limit, and
+    /// [`SegError::Io`] when the append or its fsync fails. The live set is
+    /// unchanged when it returns an error.
+    ///
     /// # Examples
     ///
     /// ```
@@ -112,7 +129,7 @@ impl Manifest {
     /// ```
     pub fn add(&mut self, e: ManifestEntry) -> Result<(), SegError> {
         if self.live.contains_key(&e.file) {
-            return Err(SegError::Corrupt("segment name already live"));
+            return Err(SegError::Invalid("segment name already live"));
         }
         self.append(OP_ADD, &encode_entry(&e))?;
         self.live.insert(e.file.clone(), e);
@@ -122,6 +139,13 @@ impl Manifest {
     /// Record a segment's retirement (compacted away / emptied by
     /// tombstones). The file itself is unlinked by the caller AFTER
     /// this returns — the ledger must never point at nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Invalid`] when the ledger holds no live segment
+    /// named `file`, and [`SegError::Io`] when the append or its fsync fails.
+    /// The live set is unchanged when it returns an error.
+    ///
     /// # Examples
     ///
     /// ```
@@ -138,7 +162,7 @@ impl Manifest {
     /// ```
     pub fn drop_seg(&mut self, file: &str) -> Result<(), SegError> {
         if !self.live.contains_key(file) {
-            return Err(SegError::Corrupt("dropping a segment the ledger does not hold"));
+            return Err(SegError::Invalid("dropping a segment the ledger does not hold"));
         }
         self.append(OP_DROP, file.as_bytes())?;
         self.live.remove(file);
@@ -185,6 +209,12 @@ impl Manifest {
     /// assert_eq!(live, ["s0.seg"]);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Io`] when writing or syncing the rewritten ledger,
+    /// renaming it over the old one, syncing the directory, or reopening the
+    /// ledger fails.
     pub fn compact(&mut self) -> Result<(), SegError> {
         let tmp = self.path.with_extension("manifest.rewrite");
         let mut w = File::create(&tmp)?;
@@ -193,6 +223,8 @@ impl Manifest {
         }
         w.sync_all()?;
         std::fs::rename(&tmp, &self.path)?;
+        // the rename is durable only once the directory is
+        File::open(&self.dir)?.sync_all()?;
         self.f = OpenOptions::new().append(true).open(&self.path)?;
         Ok(())
     }
@@ -200,6 +232,13 @@ impl Manifest {
     /// Delete every `.seg` file in the ledger's directory that the ledger
     /// does not hold — the startup sweep that turns crash-mid-build
     /// leftovers back into free disk. Returns the swept names.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SegError::Io`] when the directory cannot be listed or an
+    /// unheld `.seg` file cannot be removed; files removed before the failure
+    /// stay removed.
+    ///
     /// # Examples
     ///
     /// ```
@@ -237,7 +276,7 @@ impl Manifest {
         // here rather than write something it would later have to call
         // corruption.
         if 1 + payload.len() > MAX_RECORD_BYTES {
-            return Err(SegError::Corrupt("manifest record too large"));
+            return Err(SegError::Invalid("manifest record too large"));
         }
         self.f.write_all(&envelope(op, payload))?;
         self.f.sync_all()?;

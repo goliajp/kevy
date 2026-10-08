@@ -84,13 +84,12 @@ pub fn encode_push_header(out: &mut Vec<u8>, count: i64) {
 }
 
 /// `,<value>\r\n` — a double. `inf` / `-inf` / `nan` are valid wire
-/// payloads per spec; we forward Rust's standard float formatting which
-/// emits exactly those tokens.
+/// payloads per spec; the value is formatted as `write_double` does,
+/// which emits exactly those tokens.
 ///
-/// Vs RESP2's `$<len>\r\n<digits>\r\n` shape this saves ~6 B per value
-/// (no length prefix, no trailing CRLF after the digits — the digits
-/// ARE the CRLF-terminated line). Worth it on `ZSCORE` flood or
-/// `ZRANGE WITHSCORES`.
+/// Vs RESP2's `$<len>\r\n<digits>\r\n` shape this saves the length
+/// header and one CRLF (`,1.5\r\n` is 4 bytes shorter than
+/// `$3\r\n1.5\r\n`). Worth it on `ZSCORE` flood or `ZRANGE WITHSCORES`.
 ///
 /// ```
 /// use kevy_resp::encode_double;
@@ -135,7 +134,8 @@ pub fn encode_null(out: &mut Vec<u8>) {
 }
 
 /// `(<digits>\r\n` — arbitrary-precision integer carried as its string
-/// representation. We don't ship a bignum type (charter: zero deps), so
+/// representation. kevy has no bignum type (it takes no third-party
+/// crates), so
 /// the caller hands in pre-formatted digit bytes.
 ///
 /// ```

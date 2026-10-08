@@ -35,7 +35,7 @@ use kevy_store::Store;
 
 use crate::Effect;
 use crate::args::arg_f64;
-use crate::reply::{store_err, wrong_args};
+use crate::reply::{ERR_SYNTAX, store_err, wrong_args};
 
 /// One geo command; `None` = the verb is not in this group.
 pub(crate) fn exec<A: ArgvView + ?Sized>(
@@ -193,8 +193,8 @@ enum GeoAddMode {
 }
 
 /// Parse the optional `[NX|XX] [CH]` flags. Returns `(mode, ch, index of
-/// first lon/lat/member triple)`. NX and XX are mutually exclusive
-/// (matches Redis).
+/// first lon/lat/member triple)`. NX with XX is a syntax error, as in
+/// Redis.
 fn parse_geoadd_flags<A: ArgvView + ?Sized>(
     args: &A,
 ) -> Result<(GeoAddMode, bool, usize), CmdError> {
@@ -206,18 +206,14 @@ fn parse_geoadd_flags<A: ArgvView + ?Sized>(
         match u.as_slice() {
             b"NX" => {
                 if matches!(mode, GeoAddMode::Xx) {
-                    return Err(CmdError::Wire(
-                        "ERR XX and NX options at the same time are not compatible",
-                    ));
+                    return Err(CmdError::Wire("ERR syntax error"));
                 }
                 mode = GeoAddMode::Nx;
                 i += 1;
             }
             b"XX" => {
                 if matches!(mode, GeoAddMode::Nx) {
-                    return Err(CmdError::Wire(
-                        "ERR XX and NX options at the same time are not compatible",
-                    ));
+                    return Err(CmdError::Wire("ERR syntax error"));
                 }
                 mode = GeoAddMode::Xx;
                 i += 1;
@@ -314,8 +310,11 @@ fn cmd_geopos<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u
 
 /// `GEODIST key member1 member2 [m|km|mi|ft]`
 fn cmd_geodist<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) {
-    if !(4..=5).contains(&args.len()) {
+    if args.len() < 4 {
         return wrong_args(out, "geodist");
+    }
+    if args.len() > 5 {
+        return encode_error(out, ERR_SYNTAX);
     }
     let unit = if args.len() == 5 {
         match parse_unit(&args[4]) {

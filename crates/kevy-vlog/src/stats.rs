@@ -1,5 +1,7 @@
 //! The log's size gauges, split from `lib.rs` for the 500-line ceiling.
 
+use crate::CompressionStats;
+
 /// Aggregate gauges for INFO (`vlog_size` / `vlog_dead_bytes` feeders).
 ///
 /// ```
@@ -81,4 +83,54 @@ pub struct VlogStats {
     /// # Ok::<(), std::io::Error>(())
     /// ```
     pub epoch: u64,
+}
+
+impl crate::Vlog {
+    /// A snapshot of the gauges INFO reads. Cheap: the byte totals are
+    /// summed over the file list, which is one entry per file rather than
+    /// per record.
+    /// # Examples
+    ///
+    /// ```
+    /// use kevy_vlog::Vlog;
+    /// let dir = kevy_tmpdir::TmpDir::new("vlog-stats");
+    /// let mut v = Vlog::open(dir.path(), 1 << 20).unwrap();
+    /// let r = v.append(b"k", b"payload").unwrap();
+    ///
+    /// let before = v.stats();
+    /// assert!(before.live_bytes > 0);
+    ///
+    /// // Telling the log a stub is gone moves bytes from live to dead;
+    /// // nothing is reclaimed until compaction runs.
+    /// v.note_dead(r);
+    /// let after = v.stats();
+    /// assert_eq!(after.live_bytes, 0);
+    /// assert_eq!(after.bytes, before.bytes);
+    /// ```
+    pub fn stats(&self) -> VlogStats {
+        VlogStats {
+            files: self.files.len(),
+            bytes: self.files.iter().map(|s| s.bytes).sum(),
+            live_bytes: self.files.iter().map(|s| s.live).sum(),
+            epoch: self.epoch,
+        }
+    }
+
+    /// Where the value bytes went, over the files still on disk: see
+    /// [`CompressionStats`].
+    /// # Examples
+    ///
+    /// ```
+    /// use kevy_vlog::Vlog;
+    /// let dir = kevy_tmpdir::TmpDir::new("vlog-compression-fn");
+    /// let mut v = Vlog::open(dir.path(), 1 << 20).unwrap();
+    /// assert_eq!(v.compression().raw_bytes, 0);
+    /// v.append(b"k", b"value").unwrap();
+    /// // a 5-byte value: one tag byte and one length byte of frame header
+    /// assert_eq!(v.compression().raw_bytes, 5);
+    /// assert_eq!(v.compression().frame_header_bytes, 2);
+    /// ```
+    pub fn compression(&self) -> CompressionStats {
+        self.files.iter().fold(CompressionStats::default(), |a, s| a.sum(s.compression))
+    }
 }

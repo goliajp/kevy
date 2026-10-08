@@ -8,7 +8,7 @@ use kevy_resp::{ArgvView, encode_error, encode_integer, encode_simple_string};
 use kevy_store::{RenameOutcome, Store};
 
 use crate::args::{arg_i64, upper_verb, with_rest};
-use crate::reply::{ERR_NOT_INT, wrong_args};
+use crate::reply::{ERR_NOT_INT, store_err, wrong_args};
 use crate::{Effect, changed};
 
 /// One key command; `None` = the verb is not in this group.
@@ -231,7 +231,7 @@ fn ttl<A: ArgvView + ?Sized>(
         wrong_args(out, cmd);
     } else {
         let ms = store.pttl(&args[1]);
-        encode_integer(out, if in_secs && ms >= 0 { (ms + 500) / 1000 } else { ms });
+        encode_integer(out, if in_secs && ms >= 0 { nearest_secs(ms) } else { ms });
     }
     Effect::Read
 }
@@ -249,7 +249,7 @@ fn expire_time<A: ArgvView + ?Sized>(
         wrong_args(out, cmd);
     } else {
         let ms = store.pexpire_time(&args[1]);
-        encode_integer(out, if in_secs && ms >= 0 { (ms + 500) / 1000 } else { ms });
+        encode_integer(out, if in_secs && ms >= 0 { nearest_secs(ms) } else { ms });
     }
     Effect::Read
 }
@@ -300,8 +300,18 @@ fn rename<A: ArgvView + ?Sized>(
         wrong_args(out, if nx { "renamenx" } else { "rename" });
         return Effect::Unchanged;
     }
-    let outcome =
-        if nx { store.rename_nx(&args[1], &args[2]) } else { store.rename(&args[1], &args[2]) };
+    let tried = if nx {
+        store.try_rename_nx(&args[1], &args[2])
+    } else {
+        store.try_rename(&args[1], &args[2])
+    };
+    let outcome = match tried {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            store_err(out, e);
+            return Effect::Unchanged;
+        }
+    };
     match outcome {
         RenameOutcome::Renamed if nx => encode_integer(out, 1),
         RenameOutcome::Renamed => encode_simple_string(out, "OK"),
@@ -315,4 +325,10 @@ fn rename<A: ArgvView + ?Sized>(
         }
     }
     Effect::Write
+}
+
+/// Milliseconds to the nearest second, in a form that cannot overflow at
+/// `i64::MAX`.
+fn nearest_secs(ms: i64) -> i64 {
+    ms / 1000 + i64::from(ms % 1000 >= 500)
 }

@@ -1,43 +1,21 @@
 //! Ports for tests, and the wait that proves a server took one.
 //!
-//! Two CI failures on the 5.2.0 release branch, in two different tests,
-//! came from the same place. Forty-two test files each carried their own
-//! copy of:
+//! Asking the kernel for a free ephemeral port (bind `127.0.0.1:0`, read
+//! the port, close the listener) leaves the port unowned until the server
+//! binds it. Under a parallel `cargo test`, where many processes draw from
+//! the same range, another test's server can take it first — and then the
+//! test talks to a different engine and gets well-formed replies about the
+//! wrong data, or its own server fails to bind.
 //!
-//! ```
-//! # #[allow(dead_code)]
-//! fn free_port() -> u16 {
-//!     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-//! }
-//! ```
-//!
-//! That asks the kernel for a free ephemeral port, reads it, and **closes
-//! the listener before the server binds it**. Run one test binary alone
-//! and nothing races. Run the workspace under `cargo test`, where dozens
-//! of processes draw from the same ephemeral range at once, and the
-//! window is real — with two sides:
-//!
-//! * another test's server binds the port first, and the connection
-//!   lands on a *different* engine. It answers correctly for its own
-//!   state, so the test sees a well-formed reply about the wrong data:
-//!   `RENAMENX` came back `:1` where this test's keys would have given
-//!   `:0`.
-//! * or the squatter has already exited, our server fails to bind, and
-//!   the connect gets `Connection refused`.
-//!
-//! [`free_port`] narrows the window: ports come from a block this process
-//! alone draws from, handed out by a counter that never repeats, and each
-//! is confirmed bindable at the moment it is returned. Two processes
-//! collide only if their block bases coincide *and* their counters line
-//! up at the same instant.
+//! [`free_port`] hands out ports from a block this process holds alone
+//! (claimed by binding its base port for the life of the process), with a
+//! counter that does not repeat, and confirms each has no listener when it
+//! is returned. Two processes never draw from the same block.
 //!
 //! The window cannot be closed entirely from here — the server does the
 //! binding, and a port cannot be held for it — so [`wait_listening`] and
-//! [`assert_listening`] close the other half: they make a server that did
-//! not come up **say so**, where the loops they replace exhausted their
-//! attempts and carried on. That is the more important half. A silent
-//! failure to bind is what turned a port collision into a test asserting
-//! against someone else's data.
+//! [`assert_listening`] make a server that did not come up say so, rather
+//! than letting a test go on and assert against someone else's data.
 //!
 //! ```
 //! let port = kevy_testnet::free_port();
@@ -47,11 +25,10 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-// Panicking IS this crate's product. It hands tests a port and the proof a
-// server took it; `assert_listening` says so in its name. A `Result` here
-// would move the failure to a `?` in forty-two test files, where it would
-// surface later as a connection refused somewhere else — which is the
-// accident this crate was written to stop.
+// Panicking is this crate's product. It hands tests a port and the proof a
+// server took it; a `Result` here would move the failure to a `?` in every
+// test file, where it would surface later as a connection refused
+// somewhere else.
 #![expect(clippy::panic, reason = "a test harness reports by failing the test")]
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -62,9 +39,8 @@ pub use mock::read_request;
 
 /// Ports per process block. The counter wraps inside the block, and a
 /// wrapped offset can name a port handed out moments ago that its server
-/// has not bound yet — both probes read that port as free. At 64 the
-/// replication tests drew 69 in one run and collided with themselves; the
-/// block is sized so no test binary comes near it.
+/// has not bound yet — both probes read that port as free. The block is
+/// sized so no test binary comes near wrapping it.
 const BLOCK: u16 = 512;
 /// First port of the first block. Above the registered range and below
 /// the ephemeral range Linux hands out by default (32768+), so this
@@ -77,15 +53,9 @@ const BLOCKS: u16 = 24;
 /// The listener that proves this block is ours, held for the life of the
 /// process, and the block's base.
 ///
-/// A first version derived the base from `pid % BLOCKS` and stopped
-/// there. That is not exclusion, it is a hope: with dozens of test
-/// binaries running at once, two processes land on the same block often
-/// — and when they do they collide *systematically*, because both walk
-/// the block from offset zero in the same order. It was worse than the
-/// ephemeral allocator it replaced, and the workspace suite said so.
-///
 /// Binding the base port and never letting go turns the block into a
-/// claim: a second process trying the same block fails to bind and moves
+/// claim (a block chosen from the pid alone would be shared by two
+/// processes often, and they would collide systematically): a second process trying the same block fails to bind and moves
 /// to the next one. The anchor is never handed out.
 static ANCHOR: std::sync::OnceLock<(TcpListener, u16)> = std::sync::OnceLock::new();
 
@@ -133,6 +103,12 @@ static NEXT: AtomicU16 = AtomicU16::new(1); // 0 is the anchor
 /// # drop(server);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Panics
+///
+/// Panics when every port block in the range is claimed by other
+/// processes, or when none of the ports in this process's block is free
+/// after four passes over it.
 pub fn free_port() -> u16 {
     let base = block_base();
     for _ in 0..BLOCK * 4 {
@@ -150,9 +126,8 @@ pub fn free_port() -> u16 {
 
 /// Whether a connection to `port` is refused, i.e. nothing listens there.
 ///
-/// Probing by binding a listener, as this once did, can hold the port it
-/// probes. On macOS a socket is created first and marked close-on-exec a
-/// moment later; a test thread that starts a program in that moment hands the
+/// Probing by binding a listener could hold the port it probes. On macOS
+/// a socket is created first and marked close-on-exec a moment later; a test thread that starts a program in that moment hands the
 /// program the probe, which then keeps the port for the program's lifetime.
 /// The server given the port fails to bind, and `assert_listening` connects to
 /// the leaked probe instead and passes. A refused connect leaks nothing that
@@ -189,11 +164,9 @@ pub fn wait_listening(port: u16, timeout: Duration) -> bool {
 
 /// Wait until something accepts on `port`, or panic naming `what`.
 ///
-/// The loops this replaces polled a fixed number of times and then fell
-/// through whether or not anything had answered, so "the server started"
-/// and "the server never bound" left by the same door. The failure then
-/// surfaced later, somewhere else, as a connection refused or — worse —
-/// as an assertion about another server's data.
+/// "The server started" and "the server never bound" must not leave by
+/// the same door: a fall-through would surface later, somewhere else, as
+/// a connection refused or as an assertion about another server's data.
 ///
 /// ```
 /// let port = kevy_testnet::free_port();
@@ -228,6 +201,11 @@ pub fn patience(base: Duration) -> Duration {
 /// let port = kevy_testnet::free_port();
 /// kevy_testnet::assert_listening_within(port, "nobody", std::time::Duration::from_millis(50));
 /// ```
+///
+/// # Panics
+///
+/// Panics when nothing accepts a connection on `port` within `budget`;
+/// that is the assertion.
 pub fn assert_listening_within(port: u16, what: &str, budget: Duration) {
     if !wait_listening(port, budget) {
         panic!(
@@ -240,10 +218,8 @@ pub fn assert_listening_within(port: u16, what: &str, budget: Duration) {
 
 /// `n` ports, all from this process's block, all distinct.
 ///
-/// The local versions this replaces bound `n` listeners at once and
-/// dropped them together, which widens the window rather than closing it:
-/// every one of the `n` is exposed from the moment it is read until the
-/// last server binds.
+/// Each comes from [`free_port`], so the block's guarantees hold for all
+/// `n`.
 ///
 /// ```
 /// let ports = kevy_testnet::free_ports(3);
@@ -273,18 +249,21 @@ pub fn free_ports(n: usize) -> Vec<u16> {
 /// assert_eq!(held.len(), 3);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Panics
+///
+/// Panics when `width` is not smaller than the block size, when every
+/// port block in the range is claimed by other processes, or when no run
+/// of `width + 1` free ports is found in this process's block.
 pub fn free_port_block(width: usize) -> u16 {
     assert!(
         width < BLOCK as usize,
         "kevy-testnet: asked for a base plus {width} ports; a process block is {BLOCK}"
     );
     let base = block_base();
-    // The contract is the one the callers were written against: the port
-    // returned is free, AND so are the `width` ports after it. They use
-    // `base + 1 ..= base + width` for the nodes and `base` for something
-    // else, so reserving only `width` from `base` — which is what a first
-    // version did — hands out a run whose tail was never checked. With
-    // `width` of 0 it checked nothing at all and returned regardless.
+    // the port returned is free, and so are the `width` ports after it:
+    // callers use `base + 1 ..= base + width` for the nodes and `base` for
+    // something else, so the run is `width + 1` long
     let run = width as u16 + 1;
     for _ in 0..BLOCK {
         let start = NEXT.fetch_add(run, Ordering::Relaxed) % BLOCK;

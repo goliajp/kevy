@@ -51,6 +51,11 @@ impl ReplyReadBuf {
     /// - `Ok(None)` — the buffer holds only a partial reply; feed more
     ///   bytes with [`Self::extend`] and call again.
     /// - `Err(_)` — the bytes are a malformed RESP frame.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`ProtocolError`] of [`kevy_resp::parse_reply`] when the
+    /// buffered bytes are not a valid reply; the cursor does not move.
     pub fn parse_next(&mut self) -> Result<Option<Reply>, ProtocolError> {
         match parse_reply(&self.buf[self.pos..])? {
             Some((reply, used)) => {
@@ -65,6 +70,10 @@ impl ReplyReadBuf {
     /// [`Self::parse_next`], also returning the wire text of each double in
     /// the reply (see [`kevy_resp::parse_reply_keeping_double_text`]). The
     /// `usize` is how many buffered bytes the reply took.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::parse_next`].
     pub fn parse_next_keeping_double_text(&mut self) -> Result<Option<TextedReply>, ProtocolError> {
         let parsed = parse_reply_keeping_double_text(&self.buf[self.pos..])?;
         if let Some((_, used, _)) = &parsed {

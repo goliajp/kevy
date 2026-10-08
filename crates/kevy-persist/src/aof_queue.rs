@@ -1,7 +1,6 @@
-//! The queued-append half of [`Aof`] (RFC v3-aof-offload S1) — the
-//! driver-facing drain API plus the honest synchronous fallback the
-//! structural entry points call. Split from `aof.rs` at the 500-LOC
-//! line; the mode's contract lives on the `queue` field's doc.
+//! The queued-append half of [`Aof`] — the driver-facing drain API plus
+//! the synchronous fallback the structural entry points call. The mode's
+//! contract lives on the `queue` field's doc.
 
 use std::io::{self, Write};
 use std::time::Instant;
@@ -33,7 +32,7 @@ impl Aof {
         Some((at, chunk))
     }
 
-    /// S2 reply-gate watermark: how many records have ever been queued.
+    /// `always` reply-gate watermark: how many records have ever been queued.
     /// Monotone for the life of this log (never resets on rewrite), so
     /// the driver can compare it against its fsync-proven durable
     /// watermark without wedging held replies across a file swap.
@@ -78,6 +77,9 @@ impl Aof {
             // Undo the take's offset advance — the next take (or
             // flush_queued) re-counts these bytes.
             self.queued_offset = self.queued_offset.saturating_sub(bytes.len() as u64);
+            if self.swap_hold {
+                self.stale_front += bytes.len();
+            }
             if q.is_empty() {
                 *q = bytes;
             } else {
@@ -88,8 +90,21 @@ impl Aof {
         }
     }
 
+    /// Cut the live log back to `len` bytes. For a driver with several
+    /// chunks in flight: when one comes back short or refused, the later
+    /// ones may have landed after it, and those bytes go again, in order,
+    /// once the file ends where the in-order bytes do. Call it with nothing
+    /// in flight.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from truncating the log file.
+    pub fn cut_queued_tail(&mut self, len: u64) -> io::Result<()> {
+        self.file.get_ref().set_len(len)
+    }
+
     /// A cloned handle to the live log file (the writer-thread lane's
-    /// target — S3). The clone shares the O_APPEND file description,
+    /// target). The clone shares the O_APPEND file description,
     /// so the thread's sequential `write_all`s land exactly where the
     /// synchronous path's would; after a rewrite swap the caller must
     /// hand the lane a FRESH clone (the old one points at the
@@ -112,9 +127,20 @@ impl Aof {
             return Ok(());
         }
         let chunk = std::mem::take(q);
-        self.queued_offset += chunk.len() as u64;
-        self.file.write_all(&chunk)?;
-        Ok(())
+        let (n, err) = crate::log_writer::write_prefix(self.file.get_mut(), &chunk);
+        self.queued_offset += n as u64;
+        match err {
+            None => Ok(()),
+            Some(e) => {
+                // the queue now starts where the file stopped taking bytes
+                let rest = chunk[n..].to_vec();
+                let q = self.queue.as_mut().expect("queued mode");
+                let mut joined = rest;
+                joined.extend_from_slice(q);
+                *q = joined;
+                Err(e)
+            }
+        }
     }
 
     /// Durability barrier: flush + `fdatasync` NOW, regardless
@@ -123,6 +149,11 @@ impl Aof {
     /// critical writes durable-on-ack (Postgres
     /// `synchronous_commit`-per-transaction genre) without paying
     /// `Always` on every op. No-op cost when nothing is dirty.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from writing queued or buffered records to the
+    /// file, or from the fsync.
     pub fn sync_now(&mut self) -> io::Result<()> {
         self.flush_queued()?;
         if self.dirty || self.sync_unconfirmed() {

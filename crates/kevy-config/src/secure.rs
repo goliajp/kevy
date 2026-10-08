@@ -71,6 +71,16 @@ pub struct SecureSection {
 /// assert_eq!(k, [0xab; 32]);
 /// assert!(kevy_config::key_from_hex("abc").is_err());
 /// ```
+///
+/// # Errors
+///
+/// Returns a [`ValueError`] when `s`, trimmed, is not exactly 64 hex
+/// digits.
+///
+/// # Panics
+///
+/// Panics if a pair of characters checked to be hex digits fails to parse
+/// as a byte, which cannot happen.
 pub fn key_from_hex(s: &str) -> Result<[u8; 32], ValueError> {
     let s = s.trim();
     if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {

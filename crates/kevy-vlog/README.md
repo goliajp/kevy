@@ -1,7 +1,7 @@
 # kevy-vlog
 
-The disposable value log under kevy's transparent tiering (the capacity
-arc): cold values spill here, keys and metadata stay in RAM, and the AOF
+The disposable value log under kevy's transparent tiering: cold values
+spill here, keys and metadata stay in RAM, and the AOF
 remains the sole durability truth — the vlog is rebuilt from scratch on
 every boot, so it carries **no** crash-recovery surface of its own.
 

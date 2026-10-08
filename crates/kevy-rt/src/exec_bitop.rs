@@ -8,10 +8,8 @@
 //! would land on whichever shard the word "AND" hashes to.
 //!
 //! The byte arithmetic itself is `kevy_store::BitOp::combine`, shared
-//! with the embedded facade. It used to live in `kevy-embedded`, where
-//! this crate could not reach it: a sibling. Copying it here would have
-//! duplicated the padding rules — the 0xff tail of NOT among them — in
-//! two places that no test compares.
+//! with the embedded facade, so the padding rules (the 0xff tail of NOT
+//! among them) live in one place.
 
 use std::collections::HashMap;
 
@@ -89,12 +87,9 @@ impl<C: Commands> Shard<C> {
             argv.push(value);
         }
         self.note_key_mutated(&key);
-        // `log_effect`, not `log_write`: the first writes the AOF, the
-        // second also pushes the mutation to replicas and therefore to
-        // the change feed that reads their backlog. `propgate` caught
-        // this one — a BITOP result that was durable and unreplicated,
-        // which is the exact shape of the three data-loss bugs that
-        // gate was written after.
+        // `log_effect` writes the AOF and also pushes the mutation to
+        // replicas, and therefore to the change feed that reads their
+        // backlog
         self.log_effect(&argv);
         Part::Int(len)
     }

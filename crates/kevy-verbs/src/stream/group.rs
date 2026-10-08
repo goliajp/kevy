@@ -7,9 +7,10 @@ use kevy_resp::{
 };
 use kevy_store::{Store, StreamId, now_unix_ms, parse_explicit_id};
 
+use crate::args::arg_i64;
 use crate::reply::{store_err, wrong_args};
 
-use super::opts::{BAD_ID, interval_end, interval_start, strict_i64};
+use super::opts::{BAD_ID, interval_end, interval_start};
 
 // ───────────── XACK ─────────────
 
@@ -95,7 +96,7 @@ fn parse_xpending_extended<A: ArgvView + ?Sized>(
     let mut idle = None;
     if args[i].eq_ignore_ascii_case(b"IDLE") {
         let v = args.get(i + 1).ok_or("ERR syntax error")?;
-        let v = strict_i64(v).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
+        let v = arg_i64(v).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
         // a negative minimum admits every entry
         idle = Some(u64::try_from(v).unwrap_or(0));
         i += 2;
@@ -105,7 +106,7 @@ fn parse_xpending_extended<A: ArgvView + ?Sized>(
     }
     let start = interval_start(&args[i])?;
     let end = interval_end(&args[i + 1])?;
-    let count = strict_i64(&args[i + 2]).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
+    let count = arg_i64(&args[i + 2]).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
     // a negative count lists nothing; anything after the consumer is ignored
     let count = usize::try_from(count).unwrap_or(0);
     let consumer = args.get(i + 3);
@@ -122,7 +123,9 @@ fn emit_pending_summary(out: &mut Vec<u8>, s: &kevy_store::PendingSummary) {
         encode_null_bulk(out);
         encode_null_bulk(out);
     }
-    if s.by_consumer.is_empty() {
+    // an empty list is null; one whose entries all are released lists no
+    // consumer
+    if s.total == 0 {
         encode_array_len(out, -1);
         return;
     }
@@ -140,7 +143,7 @@ fn emit_pending_extended(out: &mut Vec<u8>, rows: &[kevy_store::PendingExtendedR
         encode_array_len(out, 4);
         encode_bulk(out, &r.id.encode());
         encode_bulk(out, &r.consumer);
-        encode_integer(out, r.idle_ms as i64);
+        encode_integer(out, if r.released { -1 } else { r.idle_ms as i64 });
         encode_integer(out, i64::try_from(r.delivery_count).unwrap_or(i64::MAX));
     }
 }

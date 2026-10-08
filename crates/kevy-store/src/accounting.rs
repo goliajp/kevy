@@ -1,10 +1,7 @@
 //! Internal accounting helpers on [`Store`]: per-entry weight bookkeeping,
 //! LRU/LFU clock advance, prefetch, and the lazy-expire `live_entry` /
-//! `live_entry_mut` lookups used by every typed accessor.
-//!
-//! Split out of [`crate`] for file-size hygiene. Nothing here is part of
-//! the public surface — all methods are `pub(crate)` and called by sibling
-//! modules (string/hash/list/set/zset/evict/expire/keyspace).
+//! `live_entry_mut` lookups used by every typed accessor. Nothing here is
+//! public: the methods are `pub(crate)`, called by the sibling modules.
 
 use kevy_hash::KevyHash;
 
@@ -209,9 +206,9 @@ impl Store {
         }
     }
 
-    /// Advance the global access ordinal by one tick. Only invoked under
-    /// `maxmemory > 0` so the wrapping_add cost stays out of the unlimited
-    /// fast path.
+    /// Advance the global access ordinal by one tick. Only invoked while
+    /// `maxmemory > 0` or tiering is on, so the unlimited, untiered fast
+    /// path pays nothing.
     #[inline]
     pub(crate) fn tick_clock(&mut self) {
         self.clock_counter = self.clock_counter.wrapping_add(1);

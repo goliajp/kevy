@@ -1,15 +1,13 @@
 //! Transaction brackets for the AOF: the begin/commit markers that make
 //! a group of appends replay all-or-nothing, plus the group-commit
-//! window they pair with. Split from `aof.rs` to keep that file under
-//! the 500-LOC house rule.
+//! window they pair with.
 //!
 //! Why markers and not just group commit: group commit defers the
 //! *fsync*, but the AOF writes through a 256 KiB buffer, so a longer
 //! transaction still hands whole, valid frames to the kernel as that
-//! buffer fills — and `kill -9` leaves them there. Measured before these
-//! existed: a 20,000-mutation block killed mid-commit replayed 6,393 of
-//! them. The markers move "did this transaction finish" out of "how much
-//! got flushed" and into the log itself.
+//! buffer fills — and `kill -9` leaves them there. The markers move "did this transaction finish" out of "how much
+//! got flushed" and into the log itself, so a transaction replays whole
+//! or not at all.
 
 use super::Aof;
 use crate::Fsync;
@@ -21,9 +19,8 @@ impl Aof {
     ///
     /// Group commit alone only defers the *fsync*; the frames still reach
     /// the kernel whenever the write buffer fills, so a `kill -9` during
-    /// a transaction larger than that buffer leaves a durably
-    /// half-applied block — measured at 6393/20000 before these markers
-    /// existed. Bracketing the frames means replay can tell a completed
+    /// a transaction larger than that buffer would leave a durably
+    /// half-applied block. Bracketing the frames means replay can tell a completed
     /// transaction from a torn one regardless of size:
     /// [`crate::replay_aof`] buffers everything after a begin marker and
     /// applies it only on seeing the matching commit marker, discarding
@@ -39,6 +36,7 @@ impl Aof {
 
     /// Append one of the transaction markers as a bare one-element frame.
     fn append_marker(&mut self, name: &'static [u8]) -> io::Result<()> {
+        let mut owed = Ok(());
         let mut frame = Vec::with_capacity(name.len() + 24);
         frame.extend_from_slice(b"*1\r\n$");
         frame.extend_from_slice(name.len().to_string().as_bytes());
@@ -51,6 +49,7 @@ impl Aof {
                 // queue like every other record — writing it straight to
                 // the file here would interleave with in-flight
                 // positioned writes and corrupt the log.
+                self.ensure_mapped()?;
                 if let Some(q) = &mut self.queue {
                     q.extend_from_slice(&(frame.len() as u32).to_le_bytes());
                     q.extend_from_slice(&crate::crc32c::crc32c(&frame).to_le_bytes());
@@ -62,7 +61,7 @@ impl Aof {
                     self.file.write_all(&(frame.len() as u32).to_le_bytes())?;
                     self.file.write_all(&crate::crc32c::crc32c(&frame).to_le_bytes())?;
                     self.file.write_all(&frame)?;
-                    self.stage_bypassed()?;
+                    owed = self.stage_bypassed().and_then(|()| self.file.take_error());
                 }
                 // A concurrent rewrite's diff buffer must carry the
                 // markers too, or the post-rewrite log would replay the
@@ -79,7 +78,7 @@ impl Aof {
             // first rewrite upgrades it to v2 and it gains this.
             crate::AofFormat::V1 => {}
         }
-        Ok(())
+        owed
     }
 
     /// Open a group-commit window (no-op unless the policy is `Always`):
@@ -111,6 +110,11 @@ impl Aof {
     /// Close the group-commit window: one `flush()+sync_data()` for the
     /// whole batch (if anything was buffered), then resume per-command
     /// fsync. Must be called before the batch's replies leave the shard.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from writing the commit marker, or from the
+    /// flush and fsync that close the window.
     #[inline]
     pub fn end_group(&mut self) -> io::Result<()> {
         // Commit marker BEFORE the sync: replay treats a transaction as
@@ -137,6 +141,45 @@ impl Aof {
             }
         }
         Ok(())
+    }
+
+    /// Close a window opened by [`Self::begin_fsync_window`] without the
+    /// fsync: what was appended in it stays unsynced until
+    /// [`Self::sync_now`] or the next fsync of the file. For a caller that
+    /// spreads one batch over several lock holds and fsyncs once at the
+    /// end; appends after this fsync per command again.
+    ///
+    /// ```
+    /// use kevy_persist::{Aof, Argv, Fsync};
+    ///
+    /// let dir = kevy_tmpdir::TmpDir::new("aof-window-doc");
+    /// let mut aof = Aof::open(&dir.path().join("a.aof"), Fsync::Always)?;
+    /// let set = Argv::from(vec![b"SET".to_vec(), b"k".to_vec(), b"v".to_vec()]);
+    /// aof.begin_fsync_window();
+    /// aof.append(&set)?;
+    /// aof.close_fsync_window();
+    /// assert!(aof.unsynced());
+    /// aof.sync_now()?;
+    /// assert!(!aof.unsynced());
+    /// aof.begin_fsync_window();
+    /// aof.append(&set)?;
+    /// aof.close_fsync_window();
+    /// aof.append(&set)?; // outside a window: its fsync covers both
+    /// assert!(!aof.unsynced());
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    #[inline]
+    pub fn close_fsync_window(&mut self) {
+        self.deferred = false;
+    }
+
+    /// Whether this log holds appends it has not fsynced yet: under
+    /// `Fsync::Always`, those made inside a window; under the other
+    /// policies, any made since the last sync. See
+    /// [`Self::close_fsync_window`].
+    #[inline]
+    pub fn unsynced(&self) -> bool {
+        self.dirty
     }
 
     /// Stage an enveloped marker frame; `false` when it goes to the file.

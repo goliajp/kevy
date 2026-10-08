@@ -128,7 +128,9 @@ fn widening_drops_what_a_key_breaks() {
     let w = c.widened_for(b"v:1");
     assert_eq!((&*w.prefix, w.digits), (&b""[..], false), "v:1 is not all digits once u: is gone");
     let w = c.widened_for(b"77");
-    assert_eq!((&*w.prefix, w.digits), (&b""[..], true), "a bare number keeps digit keys");
+    assert_eq!((&*w.prefix, w.digits), (&b""[..], false), "stored u:12 is no longer digits");
+    let w = Codec::new(Form::I64, b"12", 0).widened_for(b"77");
+    assert_eq!((&*w.prefix, w.digits), (&b""[..], true), "a digit prefix keeps digit keys");
 }
 
 #[test]

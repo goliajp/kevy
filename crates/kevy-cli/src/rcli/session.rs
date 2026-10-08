@@ -20,9 +20,7 @@ pub(crate) enum PushSink {
 
 /// Whether a failed connect says why.
 ///
-/// Every connect here opens a new connection, dropping any old one: redis-cli
-/// also has a connect-only-if-needed form, used by modes that later phases
-/// implement, and it arrives with them.
+/// Every connect here opens a new connection, dropping any old one.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Connect {
     /// Print `Could not connect to Redis at …` on failure.
@@ -31,7 +29,7 @@ pub(crate) enum Connect {
     Quiet,
 }
 
-/// Connection plus state, redis-cli's `config` for the parts P0 needs.
+/// Connection plus state: what redis-cli keeps in its `config`.
 pub(crate) struct Session {
     pub(crate) opts: Opts,
     pub(crate) conn: Option<Conn>,

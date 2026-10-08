@@ -1,12 +1,12 @@
 //! Snapshot writer: serialize a [`SnapshotSource`] into the binary
 //! snapshot format (`crate::snapshot_fmt`), either to a durable temp
 //! file (the SAVE path) or to any `Write` sink (the replication ship
-//! path). Split out of `lib.rs` to keep it under the 500-LOC house cap.
+//! path).
 
 use crate::SnapshotSource;
 use crate::snapshot_fmt::{
-    MAGIC, OP_EOF, OP_HASH, OP_HFTTL, OP_LIST, OP_SEGSTUB, OP_SET, OP_STR, OP_STREAM, OP_ZSET,
-    SNAPSHOT_BUF_CAP, VERSION, VERSION_FEED_CURSOR, VERSION_HASH_TTL, VERSION_SEG_STUB,
+    MAGIC, OP_ARRAY, OP_EOF, OP_HASH, OP_HFTTL, OP_LIST, OP_SEGSTUB, OP_SET, OP_STR, OP_STREAM,
+    OP_ZSET, SNAPSHOT_BUF_CAP, VERSION, VERSION_FEED_CURSOR, VERSION_HASH_TTL, VERSION_SEG_STUB,
     write_bytes, write_ttl,
 };
 use crate::snapshot_payload;
@@ -34,6 +34,11 @@ use std::path::Path;
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// The errors of [`write_snapshot_tmp`], and the I/O error from renaming
+/// the temp file over `path`.
 pub fn save_snapshot<S: SnapshotSource>(src: &S, path: &Path) -> io::Result<()> {
     let tmp = write_snapshot_tmp(src, path)?;
     std::fs::rename(&tmp, path)
@@ -41,7 +46,7 @@ pub fn save_snapshot<S: SnapshotSource>(src: &S, path: &Path) -> io::Result<()> 
 
 /// Serialize a point-in-time snapshot of `src` into any `Write` sink.
 /// Used by both [`write_snapshot_tmp`] (sink = `BufWriter<File>` +
-/// extra fsync after) and the v3-cluster replication path (sink =
+/// extra fsync after) and the replication path (sink =
 /// `&mut Vec<u8>` for in-memory snapshot ship, see
 /// `kevy-replicate/docs/snapshot.md`).
 ///
@@ -64,6 +69,10 @@ pub fn save_snapshot<S: SnapshotSource>(src: &S, path: &Path) -> io::Result<()> 
 /// assert_eq!(replica.dbsize(), 1);
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`write_snapshot_to_with_cursor`].
 pub fn write_snapshot_to<S: SnapshotSource, W: Write>(src: &S, sink: W) -> io::Result<()> {
     write_snapshot_to_with_cursor(src, sink, None)
 }
@@ -80,6 +89,11 @@ pub fn write_snapshot_to<S: SnapshotSource, W: Write>(src: &S, sink: W) -> io::R
 /// assert!(bytes.starts_with(b"KEVYSNAP"));
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from writing to `sink`, and an error when a
+/// value is a cold stub the source did not materialize.
 pub fn write_snapshot_to_with_cursor<S: SnapshotSource, W: Write>(
     src: &S,
     sink: W,
@@ -98,21 +112,21 @@ pub fn write_snapshot_to_with_cursor<S: SnapshotSource, W: Write>(
         w.write_all(&at.generation.to_le_bytes())?;
         w.write_all(&at.offset.to_le_bytes())?;
     }
-    // The source yields *remaining* ms; v3 persists the absolute
-    // Unix-ms deadline (now + remaining) so the TTL survives a restart.
-    let now = kevy_store::now_unix_ms();
+    // v3 persists the absolute Unix-ms deadline, so the TTL survives a
+    // restart
     // Enumeration is infallible; capture the first write error to surface.
     let mut err: Option<io::Error> = None;
     let mut group_reads = Vec::new();
-    src.for_each_entry(|key, value, ttl| {
-        let deadline = ttl.map(|ms| now.saturating_add(ms));
-        if err.is_none()
-            && let Err(e) = write_entry(&mut w, key, value, deadline)
-        {
-            err = Some(e);
-        }
-        crate::snapshot_group_reads::collect(key, value, &mut group_reads);
-    });
+    crate::iterate_checked(|| {
+        src.for_each_entry_at(|key, value, deadline| {
+            if err.is_none()
+                && let Err(e) = write_entry(&mut w, key, value, deadline)
+            {
+                err = Some(e);
+            }
+            crate::snapshot_group_reads::collect(key, value, &mut group_reads);
+        });
+    })?;
     if let Some(e) = err {
         return Err(e);
     }
@@ -124,6 +138,7 @@ pub fn write_snapshot_to_with_cursor<S: SnapshotSource, W: Write>(
     }
     w.write_all(&[OP_EOF])?;
     write_trailer(&mut w, src.aux_frame(), &group_reads)?;
+    crate::snapshot_stamps::write(&mut w, src)?;
     w.flush()?;
     Ok(())
 }
@@ -173,6 +188,10 @@ fn snapshot_version<S: SnapshotSource>(src: &S, has_fttl: bool, has_cursor: bool
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// The same as [`write_snapshot_tmp_with_cursor`].
 pub fn write_snapshot_tmp<S: SnapshotSource>(
     src: &S,
     path: &Path,
@@ -194,6 +213,12 @@ pub fn write_snapshot_tmp<S: SnapshotSource>(
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from creating, writing or syncing the temp file,
+/// and an error when a value is a cold stub the source did not
+/// materialize.
 pub fn write_snapshot_tmp_with_cursor<S: SnapshotSource>(
     src: &S,
     path: &Path,
@@ -227,13 +252,14 @@ fn op_for(value: &Value) -> io::Result<u8> {
             OP_HASH
         }
         Value::List(_) | Value::SegList(_) | Value::SmallListInline(_) => OP_LIST,
-        // A.7 O5: both Set encodings share the OP_SET wire format —
+        // both Set encodings share the OP_SET wire format —
         // payload is `[len: u32 LE][bulk: len-prefixed bytes]*`, agnostic
         // of whether the in-memory representation is `SmallSetInline` or
         // `Arc<KevySet>`.
         Value::Set(_) | Value::SegSet(_) | Value::SmallSetInline(_) => OP_SET,
         Value::ZSet(_) | Value::SegZSet(_) | Value::SmallZSetInline(_) => OP_ZSET,
         Value::Stream(_) => OP_STREAM,
+        Value::Array(_) => OP_ARRAY,
         // Seg-backed stub: persist the REFERENCE — the row's data is
         // truth in the segment directory beside this snapshot.
         Value::Cold(c) if c.seg_parts().is_some() => OP_SEGSTUB,
@@ -242,7 +268,7 @@ fn op_for(value: &Value) -> io::Result<u8> {
         // the snapshot rather than silently dropping the value.
         Value::Cold(_) => {
             return Err(io::Error::other(
-                "vlog stub reached the snapshot writer — SnapshotSource must materialize (T4)",
+                "vlog stub reached the snapshot writer — SnapshotSource must materialize",
             ));
         }
     })
@@ -270,6 +296,7 @@ fn write_payload<W: Write>(w: &mut W, value: &Value) -> io::Result<()> {
         Value::SegZSet(z) => snapshot_payload::write_segzset_payload(w, z),
         Value::SmallZSetInline(z) => snapshot_payload::write_small_zset_payload(w, z),
         Value::Stream(s) => snapshot_payload::write_stream_payload(w, s),
+        Value::Array(a) => crate::array_fmt::write_array_payload(w, a),
         Value::Cold(c) => {
             let (seq, weight) = c.seg_parts().expect("vlog stubs error in the op match");
             w.write_all(&seq.to_le_bytes())?;
@@ -279,9 +306,8 @@ fn write_payload<W: Write>(w: &mut W, value: &Value) -> io::Result<()> {
 }
 
 /// v4 consumer-group section: `[n_groups][per group: name, last_delivered,
-/// consumers (name + last_seen_ms), PEL rows]`. Tombstone PEL rows are kept
-/// — the snapshot path is the full-fidelity one (the AOF rewrite can't
-/// re-create them via XCLAIM, see `rewrite_fmt`).
+/// consumers (name + last_seen_ms), PEL rows]`. Tombstone PEL rows are
+/// kept (the AOF rewrite re-creates them with `XINTERNAL.PENDING`).
 pub(crate) fn write_stream_groups<W: Write>(
     w: &mut W,
     groups: &[kevy_store::LoadedGroup],

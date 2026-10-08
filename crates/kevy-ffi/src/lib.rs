@@ -9,7 +9,7 @@
 //!
 //! Pub/sub is **polled**, not called back: a callback crossing the FFI on
 //! the publisher's thread is a reentrancy and GC-interop hazard in Go and
-//! C# (and the wasm binding already established the pump model). The
+//! C#. The
 //! subscriber drains frames with `kevy_sub_next`, each frame encoded as the
 //! same RESP array the server would push.
 //!
@@ -37,9 +37,8 @@
 
 // `catch_unwind` at the ABI boundary. Its `Err` is the panic payload,
 // and the point of catching it here is that a panic must not cross
-// into C — see `boundary/no-panic-across-abi`. There is no Rust
-// frame above this to hand it to, and the callee has already
-// reported through its own error channel.
+// into C. There is no Rust frame above this to hand it to, and the
+// callee has already reported through its own error channel.
 #![expect(
     clippy::let_underscore_must_use,
     reason = "catch_unwind exists to stop the unwind, not to report it"
@@ -49,6 +48,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use kevy_embedded::{Config, Store, Subscription};
 mod batch;
+pub use batch::kevy_set_many;
 mod dispatch;
 mod frame;
 mod lifecycle;
@@ -77,6 +77,12 @@ pub struct KevyDb {
     pub(crate) store: Store,
 }
 
+impl std::fmt::Debug for KevyDb {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KevyDb").finish_non_exhaustive()
+    }
+}
+
 /// Opaque subscription handle. A `Box<Subscription>` on the Rust side.
 ///
 /// ```
@@ -94,6 +100,12 @@ pub struct KevyDb {
 /// ```
 pub struct KevySub {
     pub(crate) sub: Subscription,
+}
+
+impl std::fmt::Debug for KevySub {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KevySub").finish_non_exhaustive()
+    }
 }
 
 /// A byte buffer owned by kevy, returned to the caller. Free it with
@@ -115,6 +127,7 @@ pub struct KevySub {
 ///     kevy_close(db);
 /// }
 /// ```
+#[derive(Debug)]
 #[repr(C)]
 pub struct KevyBuf {
     /// Start of the buffer (allocated by Rust; never free() it).
@@ -219,8 +232,9 @@ pub extern "C" fn kevy_version() -> *const std::ffi::c_char {
 }
 
 /// Open a persistent store rooted at `dir` (UTF-8, `dir_len` bytes, not
-/// NUL-terminated). Returns null on failure — invalid UTF-8, or the
-/// directory could not be created/replayed.
+/// NUL-terminated). Returns null on failure: a null `dir`, invalid
+/// UTF-8, a directory that could not be created or replayed, or one
+/// whose `LOCK` another engine holds.
 ///
 /// ```
 /// use kevy_ffi::{KevyBuf, kevy_buf_free, kevy_close, kevy_get, kevy_open, kevy_set};
@@ -319,9 +333,10 @@ pub unsafe extern "C" fn kevy_close(db: *mut KevyDb) {
 /// `argv_len`; the RESP-encoded reply is written to `out`.
 ///
 /// Returns 0 on success — a protocol-level error (`-ERR …`) is still a
-/// *successful* call with a RESP error in `out`. Non-zero means the call
-/// itself was misused (null handle/args, zero argc, or an internal panic);
-/// `out` is then empty and must not be freed.
+/// *successful* call with a RESP error in `out`. -1 means the call was
+/// misused (a null handle, `argv` or argument pointer, or zero `argc`);
+/// -2 means the engine panicked. Either way `out` is empty and must not
+/// be freed.
 ///
 /// ```
 /// use kevy_ffi::{KevyBuf, kevy_buf_free, kevy_close, kevy_cmd, kevy_open_mem};
@@ -446,10 +461,13 @@ pub fn unpack_argv(packed: &[u8]) -> Option<Vec<Vec<u8>>> {
     let mut args = Vec::new();
     let mut pos = 0usize;
     while pos < packed.len() {
-        let head = packed.get(pos..pos + 4)?;
+        let head = packed.get(pos..pos.checked_add(4)?)?;
         let len = u32::from_le_bytes(head.try_into().ok()?) as usize;
         pos += 4;
-        let body = packed.get(pos..pos + len)?;
+        // `checked_add`: on a 32-bit target (armv7 Android) a u32 length
+        // out of the buffer can overflow the sum, which panics in a debug
+        // build and wraps in a release one
+        let body = packed.get(pos..pos.checked_add(len)?)?;
         args.push(body.to_vec());
         pos += len;
     }

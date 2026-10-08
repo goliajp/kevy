@@ -32,6 +32,33 @@
 //! unchanged by that move.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// Hashes the document ids a list's index is keyed by. The segment hands
+/// them out itself, densely, and no client chooses one, so a multiply
+/// spreads them without the cost of a keyed hash; the hash of a token,
+/// which does come from a client, stays keyed.
+#[derive(Default)]
+pub(crate) struct IdHash(u64);
+
+impl Hasher for IdHash {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.0 = u64::from(n).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// A map keyed by document id.
+pub(crate) type IdMap<V> = HashMap<u32, V, BuildHasherDefault<IdHash>>;
 
 /// Where one posting lives inside its list: which tf bucket, which
 /// dl band, which slot of the band's ids Vec. Kept in a LIST-level
@@ -82,7 +109,7 @@ pub struct ManyBuckets {
     /// (tf, bands) — sorted tf-descending; ≤ max_tf entries.
     buckets: Vec<(u32, Bands)>,
     /// id → location, for O(1) probe / remove across the whole list.
-    pub(crate) index: HashMap<u32, Loc>,
+    pub(crate) index: IdMap<Loc>,
 }
 
 impl Default for Buckets {
@@ -206,6 +233,14 @@ impl Buckets {
         match self {
             Buckets::One { id: id0, tf, .. } => (*id0 == id).then_some(*tf),
             Buckets::Many(m) => m.index.get(&id).map(|l| l.tf),
+        }
+    }
+
+    /// Every (id, tf), in no particular order.
+    pub(crate) fn each(&self) -> Box<dyn Iterator<Item = (u32, u32)> + '_> {
+        match self {
+            Buckets::One { id, tf, .. } => Box::new(std::iter::once((*id, *tf))),
+            Buckets::Many(m) => Box::new(m.index.iter().map(|(&id, l)| (id, l.tf))),
         }
     }
 

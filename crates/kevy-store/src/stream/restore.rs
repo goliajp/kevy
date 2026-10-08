@@ -26,6 +26,10 @@ impl Store {
     /// assert!(!s.xgroup_restore_pending(b"s", b"none", b"c", StreamId::new(5, 0), 40, 3)?);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a stream.
     pub fn xgroup_restore_pending(
         &mut self,
         key: &[u8],
@@ -42,10 +46,17 @@ impl Store {
             return Ok(false);
         };
         let owner = SmallBytes::from_slice(consumer);
-        ensure_consumer(g, &owner, 0);
         let row = PelEntry { consumer: owner.clone(), delivery_time_ms, delivery_count };
-        let prev = g.pel.insert(id, row);
-        super::claim::transfer_ownership_counts(g, prev.as_ref(), &owner);
+        if row.is_released() {
+            // no owner to make or to count it toward
+            if let Some(prev) = g.pel.insert(id, row) {
+                g.disown(&prev);
+            }
+        } else {
+            ensure_consumer(g, &owner, 0);
+            let prev = g.pel.insert(id, row);
+            super::claim::transfer_ownership_counts(g, prev.as_ref(), &owner);
+        }
         self.bump_if_watched(key);
         Ok(true)
     }

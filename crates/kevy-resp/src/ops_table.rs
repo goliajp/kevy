@@ -10,10 +10,9 @@
 //! `notify_class_for_verb` / wake list / Lua wake list) are grounded
 //! by runtime tests iterating these rows.
 //!
-//! Empirical justification: an op-surface audit once found 10 facade
-//! verbs missing from embedded replay — silent data loss on reopen
-//! that shipped across many releases before being caught. This table
-//! makes that drift class a CI failure.
+//! A verb a surface should have and does not — say a facade write the
+//! embedded replay cannot apply, which loses data on reopen — is a test
+//! failure here instead of a silent gap.
 //!
 //! ```
 //! use kevy_resp::ops_table::{NotifyKind, spec, surface};
@@ -78,12 +77,17 @@ pub struct OpSpec {
     /// assert_eq!(spec("GET").unwrap().notify, None);
     /// ```
     pub notify: Option<NotifyKind>,
-    /// Producer verbs that wake blocked waiters: key arg index.
+    /// Verbs whose write can give a blocked client data: the index of
+    /// the key that gains it, or [`WAKE_AT_STORE`] when that key follows a
+    /// `STORE` / `STOREDIST` option.
     ///
     /// ```
-    /// use kevy_resp::ops_table::spec;
+    /// use kevy_resp::ops_table::{WAKE_AT_STORE, spec};
     /// // LPUSH key ... wakes BLPOP waiters on argv[1]
     /// assert_eq!(spec("LPUSH").unwrap().wake_idx, Some(1));
+    /// // LMOVE src dst ... feeds dst
+    /// assert_eq!(spec("LMOVE").unwrap().wake_idx, Some(2));
+    /// assert_eq!(spec("SORT").unwrap().wake_idx, Some(WAKE_AT_STORE));
     /// assert_eq!(spec("SET").unwrap().wake_idx, None);
     /// ```
     pub wake_idx: Option<u8>,
@@ -109,6 +113,7 @@ const fn op(
     OpSpec { name, write, growing, notify, wake_idx, surfaces }
 }
 
+pub use crate::ops_wake::{WAKE_AT_STORE, wake_key, wake_key_index};
 use NotifyKind as N;
 use surface::{ATOMIC, ESTORE, PIPE, REPLAY, REWRITE, SERVER};
 
@@ -117,48 +122,12 @@ const WR: bool = true; // write
 const GROW: bool = true;
 const NG: bool = false; // non-growing
 
-/// The internal record verb that carries a stream consumer's last contact
-/// with its group: `XINTERNAL.CONSUMERSEEN key group consumer unix-ms`.
-/// kevy writes it to the AOF, the replication stream and the feed, and
-/// applies it on replay and on a replica; a client that sends it is
-/// refused. It is not a Redis command and is not documented as one.
-///
-/// ```
-/// use kevy_resp::ops_table::{CONSUMER_SEEN, spec, surface};
-/// let row = spec(CONSUMER_SEEN).unwrap();
-/// assert!(row.write && row.surfaces == surface::REPLAY, "applied, never served");
-/// ```
-pub const CONSUMER_SEEN: &str = "XINTERNAL.CONSUMERSEEN";
+// The internal record verbs, kept in their own file for its length.
+#[path = "ops_internal.rs"]
+mod internal;
+pub use internal::{CATALOG, CLOCK, CONSUMER_SEEN, PENDING, STAMPS};
 
-/// The internal record verb that carries the whole index, view and table
-/// catalog: `XINTERNAL.CATALOG lineage version index view table`. Every
-/// catalog command is recorded as one, and every snapshot and rewritten
-/// log keeps the current one; replay and a replica apply it when it is
-/// newer than what they hold. A client that sends it is refused.
-///
-/// ```
-/// use kevy_resp::ops_table::{CATALOG, spec, surface};
-/// let row = spec(CATALOG).unwrap();
-/// assert!(row.write && row.surfaces == surface::REPLAY, "applied, never served");
-/// ```
-pub const CATALOG: &str = "XINTERNAL.CATALOG";
-
-/// The internal record verb that puts back a pending entry of a stream
-/// consumer group, the entry it names still in the stream or not:
-/// `XINTERNAL.PENDING key group consumer delivery-ms delivery-count id`.
-/// A rewritten log writes one for each pending entry whose stream entry
-/// is gone, which no client command can make again. A client that sends
-/// it is refused.
-///
-/// ```
-/// use kevy_resp::ops_table::{PENDING, spec, surface};
-/// let row = spec(PENDING).unwrap();
-/// assert!(row.write && row.surfaces == surface::REPLAY, "applied, never served");
-/// ```
-pub const PENDING: &str = "XINTERNAL.PENDING";
-
-/// The registry. One row per command. Kept grouped by type family and
-/// alphabetical inside each group so a missing row is easy to spot.
+/// The registry. One row per command, grouped by type family.
 ///
 /// ```
 /// use kevy_resp::ops_table::OP_TABLE;
@@ -172,6 +141,7 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("DECR",         WR, GROW, Some(N::String), None,    SERVER | ESTORE | REPLAY),
     op("DECRBY",       WR, GROW, Some(N::String), None,    SERVER | ESTORE | REPLAY),
     op("DIGEST",       RD, NG,   None,            None,    SERVER | ESTORE),
+    op("DELEX",        WR, NG,   Some(N::Generic), None,   SERVER | ESTORE | REPLAY),
     op("GET",          RD, NG,   None,            None,    SERVER | ESTORE | ATOMIC),
     op("GETDEL",       WR, NG,   Some(N::String), None,    SERVER | ESTORE | REPLAY),
     // GETEX's notify column is None on purpose: Redis never emits a
@@ -184,8 +154,10 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("INCR",         WR, GROW, Some(N::String), None,    SERVER | ESTORE | PIPE | ATOMIC | REPLAY),
     op("INCRBY",       WR, GROW, Some(N::String), None,    SERVER | ESTORE | PIPE | ATOMIC | REPLAY),
     op("INCRBYFLOAT",  WR, GROW, Some(N::String), None,    SERVER | ESTORE | REPLAY),
+    op("INCREX",       WR, GROW, Some(N::String), None,    SERVER | ESTORE | REPLAY),
     op("MGET",         RD, NG,   None,            None,    SERVER | ESTORE),
     op("MSET",         WR, GROW, None,            None,    SERVER | ESTORE | REPLAY),
+    op("MSETEX",       WR, GROW, None,            None,    SERVER | ESTORE | REPLAY),
     op("MSETNX",       WR, GROW, None,            None,    SERVER | ESTORE | REPLAY),
     op("PSETEX",       WR, GROW, Some(N::String), None,    SERVER | REPLAY),
     op("SET",          WR, GROW, Some(N::String), None,    SERVER | ESTORE | PIPE | ATOMIC | REPLAY | REWRITE),
@@ -231,6 +203,9 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("HPTTL",        RD, NG,   None,            None,    SERVER | ESTORE),
     op("HPERSIST",     WR, NG,   Some(N::Hash),   None,    SERVER | ESTORE | REPLAY),
     op("HSETNX",       WR, GROW, Some(N::Hash),   None,    SERVER | ESTORE | REPLAY),
+    op("HGETDEL",      WR, NG,   Some(N::Hash),   None,    SERVER | ESTORE | REPLAY),
+    op("HGETEX",       WR, NG,   Some(N::Hash),   None,    SERVER | ESTORE | REPLAY),
+    op("HSETEX",       WR, GROW, Some(N::Hash),   None,    SERVER | ESTORE | REPLAY),
     op("HVALS",        RD, NG,   None,            None,    SERVER | ESTORE),
     // ---- lists --------------------------------------------------------
     // BLPOP/BRPOP write when they pop, and record the pop as a plain
@@ -238,12 +213,14 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("BLPOP",        WR, NG,   None,            None,    SERVER | REPLAY),
     op("BRPOP",        WR, NG,   None,            None,    SERVER | REPLAY),
     // Blocking form notifies via its executed effect, not the verb.
-    op("BRPOPLPUSH",   WR, GROW, None,            None,    SERVER | REPLAY),
+    op("BRPOPLPUSH",   WR, GROW, None,            Some(2),    SERVER | REPLAY),
     op("LINDEX",       RD, NG,   None,            None,    SERVER | ESTORE),
     op("LINSERT",      WR, GROW, Some(N::List),            None,    SERVER | ESTORE | REPLAY),
     op("LLEN",         RD, NG,   None,            None,    SERVER | ESTORE | ATOMIC),
-    op("LMOVE",        WR, GROW, Some(N::List),   None,    SERVER | REPLAY),
-    op("BLMOVE",       WR, GROW, None,            None,    SERVER | REPLAY),
+    op("LMOVE",        WR, GROW, Some(N::List),   Some(2),    SERVER | REPLAY),
+    op("BLMOVE",       WR, GROW, None,            Some(2),    SERVER | REPLAY),
+    op("LMOVEM",       WR, GROW, None,            Some(2),    SERVER | REPLAY),
+    op("BLMOVEM",      WR, GROW, None,            Some(2),    SERVER | REPLAY),
     op("LMPOP",        WR, NG,   None,            None,    SERVER | ESTORE | REPLAY),
     op("BLMPOP",       WR, NG,   None,            None,    SERVER | REPLAY),
     op("LPOP",         WR, NG,   Some(N::List),   None,    SERVER | ESTORE | REPLAY),
@@ -256,7 +233,7 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("LSET",         WR, GROW, Some(N::List),   None,    SERVER | ESTORE | REPLAY),
     op("LTRIM",        WR, NG,   Some(N::List),   None,    SERVER | ESTORE | REPLAY),
     op("RPOP",         WR, NG,   Some(N::List),   None,    SERVER | ESTORE | REPLAY),
-    op("RPOPLPUSH",    WR, GROW, Some(N::List),   None,    SERVER | REPLAY),
+    op("RPOPLPUSH",    WR, GROW, Some(N::List),   Some(2),    SERVER | REPLAY),
     op("RPUSH",        WR, GROW, Some(N::List),   Some(1), SERVER | ESTORE | PIPE | ATOMIC | REPLAY | REWRITE),
     // ---- sets ---------------------------------------------------------
     op("SADD",         WR, GROW, Some(N::Set),    None,    SERVER | ESTORE | PIPE | ATOMIC | REPLAY | REWRITE),
@@ -271,7 +248,7 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("SRANDMEMBER",  RD, NG,   None,            None,    SERVER | ESTORE),
     op("SREM",         WR, NG,   Some(N::Set),    None,    SERVER | ESTORE | PIPE | ATOMIC | REPLAY),
     op("SMOVE",        WR, GROW, Some(N::Set),    None,    SERVER | ESTORE | REPLAY),
-    op("SSCAN",        RD, NG,   None,            None,    SERVER),
+    op("SSCAN",        RD, NG,   None,            None,    SERVER | ESTORE),
     op("SUNION",       RD, NG,   None,            None,    SERVER | ESTORE),
     op("SUNIONSTORE",  WR, GROW, Some(N::Set),    None,    SERVER | ESTORE),
     op("SDIFFSTORE",   WR, GROW, Some(N::Set),    None,    SERVER | ESTORE),
@@ -287,16 +264,18 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("ZINCRBY",      WR, GROW, Some(N::Zset),   Some(1), SERVER | ESTORE | PIPE | ATOMIC | REPLAY),
     // Set/zset algebra stores: effect-logged as DEL+ZADD/SADD, so no
     // REPLAY arm of their own is needed (the effect verbs replay).
-    op("ZINTERSTORE",  WR, GROW, Some(N::Zset),   None,    SERVER | ESTORE),
+    op("ZINTERSTORE",  WR, GROW, Some(N::Zset),   Some(1),    SERVER | ESTORE),
     // Delayed-job primitive; embedded logs the ZREM effect.
     op("ZPOPMIN.BELOW", WR, NG,  Some(N::Zset),   None,    SERVER | ESTORE | REPLAY),
-    op("ZUNIONSTORE",  WR, GROW, Some(N::Zset),   None,    SERVER | ESTORE),
-    op("ZDIFFSTORE",   WR, GROW, Some(N::Zset),   None,    SERVER | ESTORE),
+    op("ZUNIONSTORE",  WR, GROW, Some(N::Zset),   Some(1),    SERVER | ESTORE),
+    op("ZDIFFSTORE",   WR, GROW, Some(N::Zset),   Some(1),    SERVER | ESTORE),
     op("ZINTERCARD",   RD, NG,   None,            None,    SERVER | ESTORE),
     op("ZINTER",       RD, NG,   None,            None,    SERVER | ESTORE),
     op("ZUNION",       RD, NG,   None,            None,    SERVER | ESTORE),
     op("ZDIFF",        RD, NG,   None,            None,    SERVER | ESTORE),
     op("SINTERCARD",   RD, NG,   None,            None,    SERVER | ESTORE),
+    op("SDIFFCARD",    RD, NG,   None,            None,    SERVER | ESTORE),
+    op("SUNIONCARD",   RD, NG,   None,            None,    SERVER | ESTORE),
     op("LCS",          RD, NG,   None,            None,    SERVER | ESTORE),
     op("ZPOPMIN",      WR, NG,   Some(N::Zset),   None,    SERVER | ESTORE | REPLAY),
     op("ZPOPMAX",      WR, NG,   Some(N::Zset),   None,    SERVER | ESTORE | REPLAY),
@@ -308,8 +287,8 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("ZREM",         WR, NG,   Some(N::Zset),   None,    SERVER | ESTORE | PIPE | ATOMIC | REPLAY),
     op("ZREMRANGEBYRANK",  WR, NG, Some(N::Zset), None,    SERVER | ESTORE | REPLAY),
     op("ZREMRANGEBYLEX",   WR, NG, Some(N::Zset), None,    SERVER | ESTORE | REPLAY),
-    op("ZRANGESTORE",  WR, GROW, Some(N::Zset),   None,    SERVER | ESTORE | REPLAY),
-    op("SORT",         WR, GROW, Some(N::List),   None,    SERVER | ESTORE | REPLAY),
+    op("ZRANGESTORE",  WR, GROW, Some(N::Zset),   Some(1),    SERVER | ESTORE | REPLAY),
+    op("SORT",         WR, GROW, Some(N::List),   Some(WAKE_AT_STORE),    SERVER | ESTORE | REPLAY),
     op("SORT_RO",      RD, NG,   None,            None,    SERVER | ESTORE),
     op("ZRANGEBYLEX",  RD, NG,   None,            None,    SERVER | ESTORE),
     op("ZREVRANGEBYLEX", RD, NG, None,            None,    SERVER | ESTORE),
@@ -322,13 +301,16 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("ZSCORE",       RD, NG,   None,            None,    SERVER | ESTORE | ATOMIC),
     // ---- streams (embedded replay with its streams-geo feature) --------
     op("XACK",         WR, NG,   Some(N::Stream), None,    SERVER | REPLAY),
+    op("XACKDEL",      WR, NG,   Some(N::Stream), None,    SERVER | REPLAY),
     op("XADD",         WR, GROW, Some(N::Stream), Some(1), SERVER | REPLAY | REWRITE),
     op("XAUTOCLAIM",   WR, GROW, Some(N::Stream), None,    SERVER | REPLAY),
     op("XCLAIM",       WR, GROW, Some(N::Stream), None,    SERVER | REPLAY | REWRITE),
     op("XDEL",         WR, NG,   Some(N::Stream), None,    SERVER | REPLAY),
+    op("XDELEX",       WR, NG,   Some(N::Stream), None,    SERVER | REPLAY),
     op("XGROUP",       WR, GROW, Some(N::Stream), None,    SERVER | REPLAY | REWRITE),
     op("XINFO",        RD, NG,   None,            None,    SERVER),
     op("XLEN",         RD, NG,   None,            None,    SERVER),
+    op("XNACK",        WR, NG,   Some(N::Stream), None,    SERVER | REPLAY | REWRITE),
     op("XPENDING",     RD, NG,   None,            None,    SERVER),
     op("XRANGE",       RD, NG,   None,            None,    SERVER),
     op("XREAD",        RD, NG,   None,            None,    SERVER),
@@ -337,24 +319,44 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("XSETID",       WR, NG,   Some(N::Stream), None,    SERVER | REPLAY | REWRITE),
     op("XTRIM",        WR, NG,   Some(N::Stream), None,    SERVER | REPLAY),
     // internal: applied from a record, refused from a client
-    op(CONSUMER_SEEN,  WR, NG,   None,            None,    REPLAY),
+    op(CONSUMER_SEEN,  WR, NG,   None,            None,    REPLAY | REWRITE),
     op(CATALOG,        WR, NG,   None,            None,    REPLAY),
-    op(PENDING,        WR, NG,   None,            None,    REPLAY),
+    op(PENDING,        WR, NG,   None,            None,    REPLAY | REWRITE),
+    op(CLOCK,          WR, NG,   None,            None,    REPLAY),
+    op(STAMPS,         WR, NG,   None,            None,    REPLAY | REWRITE),
+    // ---- arrays ---------------------------------------------------------
+    op("ARCOUNT",      RD, NG,   None,            None,    SERVER | ESTORE),
+    op("ARDEL",        WR, NG,   Some(N::Array),  None,    SERVER | ESTORE | REPLAY),
+    op("ARDELRANGE",   WR, NG,   Some(N::Array),  None,    SERVER | ESTORE | REPLAY),
+    op("ARGET",        RD, NG,   None,            None,    SERVER | ESTORE),
+    op("ARGETRANGE",   RD, NG,   None,            None,    SERVER | ESTORE),
+    op("ARGREP",       RD, NG,   None,            None,    SERVER | ESTORE),
+    op("ARINFO",       RD, NG,   None,            None,    SERVER | ESTORE),
+    op("ARINSERT",     WR, GROW, Some(N::Array),  None,    SERVER | ESTORE | REPLAY),
+    op("ARLASTITEMS",  RD, NG,   None,            None,    SERVER | ESTORE),
+    op("ARLEN",        RD, NG,   None,            None,    SERVER | ESTORE),
+    op("ARMGET",       RD, NG,   None,            None,    SERVER | ESTORE),
+    op("ARMSET",       WR, GROW, Some(N::Array),  None,    SERVER | ESTORE | REPLAY | REWRITE),
+    op("ARNEXT",       RD, NG,   None,            None,    SERVER | ESTORE),
+    op("AROP",         RD, NG,   None,            None,    SERVER | ESTORE),
+    op("ARRING",       WR, GROW, Some(N::Array),  None,    SERVER | ESTORE | REPLAY),
+    op("ARSCAN",       RD, NG,   None,            None,    SERVER | ESTORE),
+    op("ARSEEK",       WR, NG,   Some(N::Array),  None,    SERVER | ESTORE | REPLAY | REWRITE),
+    op("ARSET",        WR, GROW, Some(N::Array),  None,    SERVER | ESTORE | REPLAY),
     // ---- geo (zset-backed; embedded replay as streams) ----------------
-    op("GEOADD",       WR, GROW, Some(N::Zset),   None,    SERVER | REPLAY),
+    op("GEOADD",       WR, GROW, Some(N::Zset),   Some(1),    SERVER | REPLAY),
     op("GEODIST",      RD, NG,   None,            None,    SERVER),
     op("GEOHASH",      RD, NG,   None,            None,    SERVER),
     op("GEOPOS",       RD, NG,   None,            None,    SERVER),
-    op("GEORADIUS",    WR, GROW, None,            None,    SERVER | REPLAY),
-    op("GEORADIUSBYMEMBER", WR, GROW, None,       None,    SERVER | REPLAY),
+    op("GEORADIUS",    WR, GROW, None,            Some(WAKE_AT_STORE),    SERVER | REPLAY),
+    op("GEORADIUSBYMEMBER", WR, GROW, None,       Some(WAKE_AT_STORE),    SERVER | REPLAY),
+    op("GEORADIUS_RO", RD, NG,   None,            None,    SERVER),
+    op("GEORADIUSBYMEMBER_RO", RD, NG, None,      None,    SERVER),
     op("GEOSEARCH",    RD, NG,   None,            None,    SERVER),
-    op("GEOSEARCHSTORE", WR, GROW, None,          None,    SERVER | REPLAY),
+    op("GEOSEARCHSTORE", WR, GROW, None,          Some(1),    SERVER | REPLAY),
     // ---- keyspace -------------------------------------------------------
-    op("COPY",         WR, GROW, None,            None,    SERVER | ESTORE),
+    op("COPY",         WR, GROW, None,            Some(2),    SERVER | ESTORE),
     op("DBSIZE",       RD, NG,   None,            None,    SERVER | ESTORE),
-    // CDC surface: FEED.* / PREFIX.STATS are namespaced commands;
-    // embedded parity = changes_since / changes_tail / feed_shards /
-    // info_prefix.
     // Index engine (IDX.* namespace). CREATE/DROP/REBUILD change the
     // catalog and are recorded as the whole catalog (an XINTERNAL.CATALOG
     // frame); reads ride the extension fan-out.
@@ -368,9 +370,6 @@ pub const OP_TABLE: &[OpSpec] = &[
     // IDX.VERIFY: server-only (embedded exposes idx_stats instead).
     op("IDX.VERIFY",   RD, NG,   None,            None,    SERVER),
     op("IDX.EXPLAIN",  RD, NG,   None,            None,    SERVER),
-    // Views (VIEW.* namespace; catalog ops are recorded like IDX.*).
-    // VERIFY/REBUILD/EXPLAIN are server-only (embedded rebuilds inline
-    // and exposes view_count instead).
     op("IDX.REBUILD",  WR, NG,   None,            None,    SERVER),
     op("PREFIX.DIGEST", RD, NG,  None,            None,    SERVER | ESTORE),
     // Tables (the TABLE.* namespace). DECLARE compiles
@@ -382,6 +381,9 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("TABLE.LIST",   RD, NG,   None,            None,    SERVER | ESTORE),
     op("TABLE.VERIFY", RD, NG,   None,            None,    SERVER | ESTORE),
     op("TABLE.DESCRIBE", RD, NG, None,            None,    SERVER | ESTORE),
+    // Views (VIEW.* namespace; catalog ops are recorded like IDX.*).
+    // VERIFY/REBUILD/EXPLAIN are server-only (embedded rebuilds inline).
+    op("VIEW.COUNT",   RD, NG,   None,            None,    SERVER | ESTORE),
     op("VIEW.CREATE",  WR, NG,   None,            None,    SERVER | ESTORE),
     op("VIEW.DROP",    WR, NG,   None,            None,    SERVER | ESTORE),
     op("VIEW.LIST",    RD, NG,   None,            None,    SERVER | ESTORE),
@@ -390,6 +392,9 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("VIEW.VERIFY",  RD, NG,   None,            None,    SERVER),
     op("VIEW.REBUILD", WR, NG,   None,            None,    SERVER),
     op("VIEW.EXPLAIN", RD, NG,   None,            None,    SERVER),
+    // CDC surface: FEED.* / PREFIX.STATS are namespaced commands;
+    // embedded parity = changes_since / changes_tail / feed_shards /
+    // info_prefix.
     op("FEED.READ",    RD, NG,   None,            None,    SERVER | ESTORE),
     op("FEED.TAIL",    RD, NG,   None,            None,    SERVER | ESTORE),
     op("FEED.SHARDS",  RD, NG,   None,            None,    SERVER | ESTORE),
@@ -410,8 +415,8 @@ pub const OP_TABLE: &[OpSpec] = &[
     op("RANDOMKEY",    RD, NG,   None,            None,    SERVER | ESTORE),
     // The server runs RENAME/RENAMENX at the runtime Op level
     // (Route::Rename), which records the move itself.
-    op("RENAME",       WR, NG,   None,            None,    SERVER | ESTORE | REPLAY),
-    op("RENAMENX",     WR, NG,   None,            None,    SERVER | ESTORE | REPLAY),
+    op("RENAME",       WR, NG,   None,            Some(2),    SERVER | ESTORE | REPLAY),
+    op("RENAMENX",     WR, NG,   None,            Some(2),    SERVER | ESTORE | REPLAY),
     op("SCAN",         RD, NG,   None,            None,    SERVER | ESTORE),
     op("TIME",         RD, NG,   None,            None,    SERVER | ESTORE),
     op("TOUCH",        RD, NG,   None,            None,    SERVER | ESTORE),
@@ -423,8 +428,7 @@ pub const OP_TABLE: &[OpSpec] = &[
 /// A confirmed should-exist-but-doesn't hole: `(op, surface, reason)`.
 /// Parity tests assert this ledger is EXACT — closing a gap without
 /// removing its entry is a CI failure, so the ledger can only shrink
-/// truthfully. Categories: F2 = replica-apply holes (replay verbs
-/// missing), F3 = RESP-dispatch holes (facade exists, wire doesn't).
+/// truthfully.
 ///
 /// ```
 /// use kevy_resp::ops_table::{KNOWN_GAPS, spec};
@@ -433,14 +437,7 @@ pub const OP_TABLE: &[OpSpec] = &[
 ///     assert_eq!(spec(name).unwrap().surfaces & flag, 0);
 /// }
 /// ```
-pub const KNOWN_GAPS: &[(&str, u16, &str)] = &[
-    // F3 — exists in kevy-store + embedded but not on the server wire.
-    (
-        "SSCAN",
-        surface::ESTORE,
-        "manifest sweep 2026-07-03: scan/hscan/zscan facades exist, sscan missing",
-    ),
-];
+pub const KNOWN_GAPS: &[(&str, u16, &str)] = &[];
 
 /// Every op name carrying `flag` in its surface bitset.
 ///

@@ -3,7 +3,8 @@
 //! - `FEED.SHARDS` → `:nshards` (answered locally — every shard knows).
 //! - `FEED.TAIL <shard>` → `*2 [:generation, :next_offset]`, executed
 //!   on the target shard.
-//! - `FEED.READ <shard> <gen> <offset> [COUNT n] [PREFIX p ...]` →
+//! - `FEED.READ <shard> <gen> <offset> [COUNT n] [PREFIX p]…` (one value
+//!   per PREFIX, repeated for more) →
 //!   `*3 [:generation, :next_cursor_offset, *N frames]`, each frame
 //!   `*2 [:offset, *M argv]`. Unservable cursors answer
 //!   `-FEEDRESYNC <gen> <tail>`; a cursor ahead of the stream answers
@@ -48,7 +49,7 @@ pub(crate) fn parse_shard_arg<A: ArgvView + ?Sized>(args: &A) -> Result<usize, C
         .ok_or(CmdError::Wire("ERR invalid shard"))
 }
 
-/// Parse `FEED.READ <shard> <gen> <offset> [COUNT n] [PREFIX p ...]`.
+/// Parse `FEED.READ <shard> <gen> <offset> [COUNT n] [PREFIX p]…`.
 pub(crate) fn parse_feed_read<A: ArgvView + ?Sized>(args: &A) -> Result<FeedReadArgs, CmdError> {
     if args.len() < 4 {
         return Err(CmdError::Wire("ERR wrong number of arguments for 'feed.read'"));
@@ -224,9 +225,8 @@ impl<C: Commands> Shard<C> {
     }
 }
 
-/// Assemble the `FEED.READ` reply envelope (`*3 :gen :next *kept …`).
-/// Extracted verbatim from [`Shard::exec_feed_read`] (single call site,
-/// `inline(always)`) purely for the 50-LOC fn rule.
+/// Assemble the `FEED.READ` reply envelope (`*3 :gen :next *kept …`)
+/// for [`Shard::exec_feed_read`].
 #[inline(always)]
 fn feed_read_reply(generation: u64, next: u64, kept: usize, body: &[u8]) -> Part {
     let mut out = Vec::with_capacity(body.len() + 48);

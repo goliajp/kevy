@@ -1,8 +1,8 @@
 //! kevy-cli's redis-cli: everything `redis-cli [options] [command]` does.
 //!
-//! Acceptance is `bench/cligate.py`: every case runs redis-cli and kevy-cli
-//! against the same server and compares the bytes; where kevy-cli differs on
-//! purpose, `bench/cligate/deviations.txt` says where and why.
+//! Its output is compared byte for byte with redis-cli's against the same
+//! server; where kevy-cli differs on purpose, `bench/cligate/deviations.txt`
+//! says where and why.
 
 mod cluster;
 mod cnum;
@@ -11,8 +11,8 @@ mod docs;
 mod edit;
 mod fmt_flat;
 mod fmt_json;
-mod fmt_tty;
-mod format;
+pub(crate) mod fmt_tty;
+pub(crate) mod format;
 mod help;
 mod hint_modes;
 mod input;

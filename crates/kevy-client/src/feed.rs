@@ -21,6 +21,11 @@ use crate::{Connection, string, unexpected};
 
 impl Connection {
     /// `FEED.SHARDS` — number of change-feed shards (embedded: always 1).
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Connection`] (remote only; the embedded backend
+    /// always answers).
     pub fn feed_shards(&mut self) -> KevyResult<usize> {
         match self {
             Self::Embedded(s) => Ok(s.feed_shards()),
@@ -42,6 +47,18 @@ impl Connection {
     /// assert!(c.feed_tail(0).is_err());
     /// # Ok::<(), kevy_client::KevyError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] for a `shard` other than 0 on the
+    /// embedded backend, [`KevyError::Unsupported`] when the embedded store was
+    /// opened without a change feed, and otherwise the errors listed on
+    /// [`Connection`].
+    ///
+    /// # Panics
+    ///
+    /// Never panics: it takes the two items of a reply only after checking
+    /// there are two.
     pub fn feed_tail(&mut self, shard: usize) -> KevyResult<FeedPosition> {
         match self {
             Self::Embedded(s) => {
@@ -83,6 +100,13 @@ impl Connection {
     /// assert!(c.feed_read(0, FeedPosition::new(1, 0), None, &[]).is_err());
     /// # Ok::<(), kevy_client::KevyError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::feed_tail`], and a `Protocol` error whose text
+    /// starts with `FEEDRESYNC <generation> <offset>` when `from` is from
+    /// another generation or has been evicted (rebuild, then resume from that
+    /// cursor), or `ERR feed cursor ahead of stream` when it is past the end.
     pub fn feed_read(
         &mut self,
         shard: usize,

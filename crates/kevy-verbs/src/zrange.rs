@@ -128,7 +128,9 @@ pub(crate) fn query<'s>(
             ZSpan::Lex(min, max)
         }
     };
-    store.zrange_select(key, span, spec.rev, spec.limit).map_err(RangeError::Store)
+    let order =
+        if spec.rev { kevy_store::ZOrder::Descending } else { kevy_store::ZOrder::Ascending };
+    store.zrange_select(key, span, order, spec.limit).map_err(RangeError::Store)
 }
 
 /// Any of the six range reads, in the reply shape of `proto`.

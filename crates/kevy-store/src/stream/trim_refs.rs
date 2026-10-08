@@ -67,11 +67,7 @@ impl StreamData {
                 let done = self.trim_entries(to, mode, false, &mut gone);
                 for (_, g) in self.groups.iter_mut() {
                     for id in &gone {
-                        if let Some(p) = g.pel.remove(id)
-                            && let Some(c) = g.consumers.get_mut(p.consumer.as_slice())
-                        {
-                            c.pel_count = c.pel_count.saturating_sub(1);
-                        }
+                        g.drop_pending(id);
                     }
                 }
                 done
@@ -81,7 +77,7 @@ impl StreamData {
     }
 
     /// Whether every group has read `id` and none still holds it pending.
-    fn acked_by_all(&self, id: StreamId) -> bool {
+    pub(super) fn acked_by_all(&self, id: StreamId) -> bool {
         self.groups.values().all(|g| id <= g.last_delivered_id && !g.pel.contains_key(&id))
     }
 
@@ -147,6 +143,11 @@ impl crate::Store {
     /// assert_eq!(t.removed, 2, "no group holds anything, so everything is acknowledged");
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`](crate::StoreError::WrongType) if `key` holds a value that is not a
+    /// stream.
     pub fn xtrim_refs(
         &mut self,
         key: &[u8],

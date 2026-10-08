@@ -13,8 +13,7 @@ Redis クライアントがそのまま接続できます——こちら側に�
 
 ## 何がどこに公開されているか
 
-以下の各行は、それぞれのレジストリから実際にインストールして動かしてから
-書いています。
+リリースのたびに、以下のパッケージはすべてそれぞれのレジストリに公開されます。
 
 | 言語 | インストール | バージョン |
 |---|---|---|
@@ -25,6 +24,10 @@ Redis クライアントがそのまま接続できます——こちら側に�
 | Node / TypeScript | `npm i @goliapkg/kevy-ts` | 7.0.0 |
 | ブラウザ（wasm） | `npm i @goliapkg/kevy` | 7.0.0 |
 | Flutter | `flutter pub add flutter_kevy` | 7.0.0 |
+| C# / .NET | `dotnet add package kevy` | 7.0.0 |
+| React Native（Expo） | `npx expo install expo-kevy` | 7.0.0 |
+| React Native（Nitro） | `npm i react-native-kevy-nitro` | 7.0.0 |
+| Electron | `npm i @goliapkg/kevy-electron` | 7.0.0 |
 
 ```xml
 <!-- Java、pom.xml に -->
@@ -33,14 +36,9 @@ Redis クライアントがそのまま接続できます——こちら側に�
 </dependency>
 ```
 
-**.NET は現在 NuGet にありません。** 5.1.0 は公開後に非掲載としました。存在
-しない内部パッケージへの依存を宣言しており、復元できなかったためです。修正は
-リポジトリに入っており、次のリリースで出ます。それまでは `bindings/csharp`
-からビルドしてください。
-
-**Swift・Kotlin・C#・React Native** のバインディングは
-[`bindings/`](https://github.com/goliajp/kevy/tree/develop/bindings) にあり、
-ソースからビルドできますが、各レジストリにはまだ公開していません。
+**Swift** はリポジトリのリリースタグから SwiftPM で取り込み、**Kotlin** は
+Java パッケージ（`jp.golia:kevy`）をそのまま使います。どちらのバインディングも
+[`bindings/`](https://github.com/goliajp/kevy/tree/develop/bindings) にあります。
 
 ## 公開パッケージが持っているもの
 
@@ -51,13 +49,15 @@ Go の module、.NET のパッケージが通る配布経路はソースやマ�
 運ぶもので、プラットフォームごと・バージョンごとに数十 MB を永久に抱えさせる
 のは筋が通りません。そこで公開するのは「どこでも動く側」です。
 
-- **Python と Go** は RESP クライアントを公開します。標準ライブラリ以外に
-  依存がなく、その言語が動く場所すべてで動きます。`mem://` と `file://` は
-  エンジンの入手先を示すエラーを返します。
+- **Python と Go と .NET** は RESP クライアントを公開します。標準ライブラリ以外に
+  依存がなく、その言語が動く場所すべてで動きます。Python と Go では、
+  `mem://` と `file://` はエンジンの入手先を示すエラーを返します。
 - **Java・Node・ブラウザ・Flutter** はエンジンを同梱します。これらの
   パッケージ形式はもともとそのために作られているからです（JNI ライブラリを
   含む jar、`.node` アドオンを含む npm パッケージ、wasm モジュール、
-  xcframework と jniLibs を含む pub パッケージ）。
+  xcframework と jniLibs を含む pub パッケージ）。React Native のパッケージは
+  iOS と Android 向けのビルド済みエンジンを同梱し、Electron のパッケージは
+  エンジンを同梱する Node パッケージに依存します。
 
 エンジンが同梱されていない場合でも、コマンド一つの距離です。
 

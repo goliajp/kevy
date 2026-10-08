@@ -15,6 +15,7 @@ mod flush;
 mod list_move_cross_shard;
 mod lua_cluster;
 mod lua_multishard;
+mod lua_script_env;
 mod mpop_cross_shard;
 mod multi_mget_ryow;
 mod pipeline_order;

@@ -1,21 +1,22 @@
-//! `sql probe` — replay the funcgate corpus and classify every record.
+//! `sql probe` — replay a corpus of table-free SELECTs (sqllogictest
+//! records transcribed from PostgreSQL's regression tests) and classify
+//! every record.
 //!
-//! Three verdicts per record (the funcgate contract):
+//! Three verdicts per record:
 //!   * PASS    — folded, and the output matches the probe expectation;
 //!     `statement error` records pass when folding errors.
 //!   * REFUSED — a named refusal (table statements, unknown function,
-//!     unsupported cast…). Honest and countable.
+//!     unsupported cast…), counted as such.
 //!   * WRONG   — folded WITHOUT error but the answer differs. A silent
-//!     wrong answer is the one class the gate never tolerates:
-//!     one WRONG fails funcgate regardless of every ratio.
+//!     wrong answer is the one class never tolerated: one WRONG fails
+//!     the run regardless of every ratio.
 //!
-//! The function-subset files (the RFC's 37) additionally feed the
-//! served-ratio bar; the rest are reported for the 100%-classified
-//! line. Output is one row per file plus a machine-readable summary.
+//! The 37 function-subset files additionally feed the served ratio; the
+//! rest are reported for the classified ratio. Output is one row per file plus a machine-readable summary.
 
 use std::process::ExitCode;
 
-/// The RFC's function-subset file prefixes: 8 date/time + 2
+/// The function-subset file prefixes: 8 date/time + 2
 /// format/regexp + the scalar block + the mysql/pg time aliases.
 const SUBSET: &[&str] = &[
     "06", "07", "08", "09", "10", "11", "12", "13", "32", "33", "36", "37", "38", "39", "40", "41",
@@ -201,10 +202,8 @@ fn push_line(sql: &mut String, l: &str) {
 mod parse_records_tests {
     use super::{Expect, parse_records};
 
-    /// `parse_records` carried 68 never-executed regions while being a pure
-    /// function from a corpus file's text to its records. The grammar is the
-    /// sqllogictest subset the corpus uses, and every branch of it is one
-    /// shape of input.
+    /// The grammar is the sqllogictest subset the corpus uses; every branch
+    /// of it is one shape of input.
     #[test]
     fn a_query_record_takes_its_rows_to_the_blank_line() {
         let src = "query I\nSELECT 1\n----\n1\n\nquery T\nSELECT 'a'\n----\na\n";

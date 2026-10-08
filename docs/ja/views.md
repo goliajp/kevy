@@ -59,9 +59,20 @@ leaf     = <index> RANGE <min> <max> | <index> EQ <value>
 
 ## 構造上の3つのルール
 
-1. **構成要素は名前付きインデックスである。** 葉は形（`RANGE min max` | `EQ v`。CREATE時に参照先インデックスの型へ強制されます）を持ちます。ビュー層は自前の述語を一切持ちません。木は深さ3以下、葉は4つ以下です。`AND`/`OR`はエンジンが並べ替えることがあり、`DIFF`は左マイナス右で固定です。
+1. **構成要素は名前付きインデックスである。** 葉は形（`RANGE min max` | `EQ v`。CREATE時に参照先インデックスの型へ強制されます）を持ちます。ビューの定義は自前の述語を一切持ちません。木は深さ3以下、葉は4つ以下です。`AND`/`OR`はエンジンが並べ替えることがあり、`DIFF`は左マイナス右で固定です。
 2. **ビューが保存するのはメンバーシップと順序だけ**であり、フィールドの値は決して保存しません。`ORDER BY <index>`がソートキーを供給します。順序インデックスに存在しない行は除外されます（数えられ、`VIEW.VERIFY`で可視になります）。
 3. **hydrationは参照解決であって、クエリではない。** `VIA <template>`（たとえば`user:{key.1}`。`{key}`はメンバーキー、`{key.N}`はその`:`区切りN番目のセグメント）が各メンバーをターゲットキーへ写像します。`VIEW.QUERY … FIELDS f…`は、2回目の内部ファンアウトで、それらのターゲットを所有するシャード上でフィールドを読みます。ターゲットが存在しなければ行のフィールドはnilになります。ターゲットに述語を付けることはできません。
+
+### ページを絞り込む：FILTER と VIEW.COUNT
+
+`VIEW.QUERY name FILTER field RANGE min max | FILTER field EQ value …` は、ビューの `ORDER BY` インデックス上のエントリがすべての句（AND）を満たすメンバーだけを残します。`field` はそのインデックスが宣言した `VALUES` のどれかでなければなりません。テストはインデックスのエントリと一緒に保存された値を読みます。`IDX.QUERY … FILTER` と同じ経路なので、行は読みません。述語はクエリの側にあり、ビューには入らないので、ルール1はそのままです。ORDER BY インデックスが保存していないフィールドは名前を挙げて拒否され、フィールドの宣言型の値でない境界も拒否されます。カーソルは `(order, key)` の位置のままなので、FILTER 付きのページングは FILTER 付きのまま続きから読みます。
+
+`VIEW.COUNT name [FILTER …]` は、同じ句を付けた `VIEW.QUERY` がページングするメンバーの数を、全シャードの合計として正確に返します。FILTER のない materialized ビューは集合の大きさで答え、それ以外は ORDER BY インデックスを一度たどります。
+
+```
+VIEW.QUERY ready_jobs FILTER owner EQ ana LIMIT 10
+VIEW.COUNT ready_jobs FILTER owner EQ ana
+```
 
 ## モードとコストモデル
 
@@ -96,7 +107,7 @@ SQLで言えばこれは`WHERE … AND NOT EXISTS (…)`の形にあたります
 
 ## 組み込み
 
-`index` cargoフィーチャ（デフォルトで有効）の背後にある型付きAPIです。木は値として渡すので、プロセス内にテキスト文法は登場しません。そしてすべての呼び出しが`KevyResult`を返します（4.0の単一エラー通貨）。
+`index` cargoフィーチャ（デフォルトで有効）の背後にある型付きAPIです。木は値として渡すので、プロセス内にテキスト文法は登場しません。そしてすべての呼び出しが、このクレート唯一のエラー型である`KevyResult`を返します。
 
 ```rust
 use kevy_embedded::{
@@ -141,7 +152,7 @@ fn main() -> kevy_embedded::KevyResult<()> {
 ```
 
 - `view_create(name, tree, order_by, order, mode)`は同期的にビルドします。参照されるインデックス（葉とORDER BY）はすべて、あらかじめ宣言されていなければなりません（そうでなければ`KevyError::InvalidInput`です）。
-- `view_query(name, after, limit)`は`(key, order_value)`の行をページングします。返されるカーソルは排他的に再開します（DESCのビューは大きい側からページングします）。`view_count` / `view_list` / `view_drop`が面を完成させます。
+- `view_query(name, after, limit)`は`(key, order_value)`の行をページングします。返されるカーソルは排他的に再開します（DESCのビューは大きい側からページングします）。`view_query_filtered` / `view_count_filtered`は`ValueFilter`を受け取る、プロセス内のFILTERです。`view_count` / `view_list` / `view_drop`が面を完成させます。
 - `VIA`も`FIELDS`もありません——プロセス内の呼び出し側は、自分で参照解決して`hget`でフィールドを読んでください。
 
 ## パフォーマンス

@@ -167,6 +167,10 @@ impl Store {
     /// from the hash at `key`, plus the next cursor. `cursor = 0` starts;
     /// `next_cursor = 0` means complete. Every field present for the whole
     /// walk comes back at least once, however the hash grows meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Store(WrongType)` when `key` holds another type.
     pub fn hscan(&self, key: &[u8], cursor: u64, count: usize) -> KevyResult<PairPage> {
         let mut pairs = Vec::new();
         let next = self
@@ -178,21 +182,68 @@ impl Store {
     }
 
     /// Iterator wrapper around [`Self::hscan`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Store(WrongType)` when `key` holds another type.
     pub fn hash_iter(&self, key: &[u8]) -> KevyResult<std::vec::IntoIter<(Vec<u8>, Vec<u8>)>> {
         Ok(self.hgetall(key)?.into_iter())
     }
 
-    // ---- zset scan --------------------------------------------------
+    /// `SSCAN key cursor [COUNT n]` — about `count` members of the set at
+    /// `key`, plus the next cursor. `cursor = 0` starts; `next_cursor = 0`
+    /// means complete. Every member present for the whole walk comes back
+    /// at least once, however the set grows meanwhile.
+    ///
+    /// ```
+    /// use kevy_embedded::{Config, Store};
+    /// let s = Store::open(Config::default())?;
+    /// s.sadd(b"s", &[b"a", b"b", b"c"])?;
+    /// let (mut cursor, mut seen) = (0, Vec::new());
+    /// loop {
+    ///     let (next, page) = s.sscan(b"s", cursor, 2)?;
+    ///     seen.extend(page);
+    ///     if next == 0 {
+    ///         break;
+    ///     }
+    ///     cursor = next;
+    /// }
+    /// seen.sort();
+    /// assert_eq!(seen, [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]);
+    /// # Ok::<(), kevy_embedded::KevyError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Store(WrongType)` when `key` holds another type.
+    pub fn sscan(&self, key: &[u8], cursor: u64, count: usize) -> KevyResult<(u64, Vec<Vec<u8>>)> {
+        let mut members = Vec::new();
+        let next = self
+            .wshard(key)
+            .store
+            .sscan(key, cursor, count, |m| members.push(m.to_vec()))
+            .map_err(store_err)?;
+        Ok((next, members))
+    }
 
     /// `ZSCAN key cursor [COUNT n]` — return up to `count` `(member,
     /// score)` pairs from the sorted set at `key`, in ascending score
-    /// order, plus the next cursor.
+    /// order, plus the next cursor. Each call reads the whole set to keep
+    /// that order, so a walk over N members costs O(N) per page.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Store(WrongType)` when `key` holds another type.
     pub fn zscan(&self, key: &[u8], cursor: u64, count: usize) -> KevyResult<ScorePage> {
         let pairs = self.wshard(key).store.zrange(key, 0, -1).map_err(store_err)?;
         Ok(page_into(pairs, cursor, count))
     }
 
     /// Iterator wrapper around [`Self::zscan`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Store(WrongType)` when `key` holds another type.
     pub fn zset_iter(&self, key: &[u8]) -> KevyResult<std::vec::IntoIter<(Vec<u8>, f64)>> {
         let pairs = self.wshard(key).store.zrange(key, 0, -1).map_err(store_err)?;
         Ok(pairs.into_iter())

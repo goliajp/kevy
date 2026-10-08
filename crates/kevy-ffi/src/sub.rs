@@ -5,16 +5,13 @@
 //! reentrancy and GC-interop hazard in Go and C#. These are the five entry
 //! points that model asks for — open, open-by-pattern, drain, wait, close —
 //! each frame handed over RESP-encoded, the same array the server pushes.
-//!
-//! Split out of `lib.rs` for the house 500-LOC rule, the same way
-//! `sub_raw.rs` was; that file is this one's scalar sibling, handing back
-//! the payload with no RESP framing.
+//! `sub_raw.rs` is the scalar sibling, handing back the payload with no
+//! RESP framing.
 
 // `catch_unwind` at the ABI boundary. Its `Err` is the panic payload,
 // and the point of catching it here is that a panic must not cross
-// into C — see `boundary/no-panic-across-abi`. There is no Rust
-// frame above this to hand it to, and the callee has already
-// reported through its own error channel.
+// into C. There is no Rust frame above this to hand it to, and the
+// callee has already reported through its own error channel.
 #![expect(
     clippy::let_underscore_must_use,
     reason = "catch_unwind exists to stop the unwind, not to report it"
@@ -57,8 +54,8 @@ pub unsafe extern "C" fn kevy_subscribe(
     chan: *const u8,
     chan_len: usize,
 ) -> *mut KevySub {
-    // SAFETY: covered by this fn's `# Safety` contract, with the null case ruled out by
-    // the checks above.
+    // SAFETY: covered by this fn's `# Safety` contract; `sub_open` rules out
+    // the null cases.
     unsafe { sub_open(db, chan, chan_len, false) }
 }
 
@@ -95,8 +92,8 @@ pub unsafe extern "C" fn kevy_psubscribe(
     pat: *const u8,
     pat_len: usize,
 ) -> *mut KevySub {
-    // SAFETY: covered by this fn's `# Safety` contract, with the null case ruled out by
-    // the checks above.
+    // SAFETY: covered by this fn's `# Safety` contract; `sub_open` rules out
+    // the null cases.
     unsafe { sub_open(db, pat, pat_len, true) }
 }
 
@@ -165,7 +162,7 @@ pub unsafe extern "C" fn kevy_sub_next(sub: *mut KevySub, out: *mut KevyBuf) -> 
     if sub.is_null() {
         return -1;
     }
-    // SAFETY: checked non-null above; the contract requires a live `kevy_open*` handle.
+    // SAFETY: checked non-null above; the contract requires a live `kevy_subscribe*` handle.
     let s = unsafe { &(*sub).sub };
     let polled = catch_unwind(AssertUnwindSafe(|| s.try_recv()));
     match polled {
@@ -185,8 +182,9 @@ pub unsafe extern "C" fn kevy_sub_next(sub: *mut KevySub, out: *mut KevyBuf) -> 
 /// Same output/return shape as [`kevy_sub_next`], but instead of returning
 /// 0 the instant the queue is empty it **parks the calling thread** (no
 /// busy-poll) up to `timeout_ms`: 1 with `out` holding the frame, 0 on
-/// timeout, negative on misuse or once the bus tears down. `timeout_ms == 0`
-/// waits indefinitely (until a frame arrives or the bus is gone).
+/// timeout, negative on misuse. `timeout_ms == 0` waits until a frame
+/// arrives: a subscription keeps the store it listens to alive, so the bus
+/// cannot go away under it.
 ///
 /// The engine already parks efficiently on its `mpsc` channel; this just
 /// exposes that wait to the C ABI so a push-style binding (a poller thread
@@ -232,7 +230,7 @@ pub unsafe extern "C" fn kevy_sub_wait(
     if sub.is_null() {
         return -1;
     }
-    // SAFETY: checked non-null above; the contract requires a live `kevy_open*` handle.
+    // SAFETY: checked non-null above; the contract requires a live `kevy_subscribe*` handle.
     let s = unsafe { &(*sub).sub };
     let waited = catch_unwind(AssertUnwindSafe(|| {
         if timeout_ms == 0 {

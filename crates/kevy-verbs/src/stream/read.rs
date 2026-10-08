@@ -14,9 +14,10 @@ use kevy_resp::CmdError;
 use kevy_resp::{ArgvView, encode_array_len, encode_bulk, encode_error};
 use kevy_store::{EntryBatch, Store, StreamId, parse_explicit_id};
 
+use crate::args::arg_i64;
 use crate::reply::{store_err, wrong_args};
 
-use super::opts::{BAD_ID, strict_i64};
+use super::opts::BAD_ID;
 use super::{StreamReply, emit_entries};
 
 pub(super) fn cmd_xread<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) {
@@ -108,7 +109,7 @@ fn parse_xread_argv<A: ArgvView + ?Sized>(args: &A) -> Result<XReadParsed, CmdEr
         let tok = &args[i];
         if tok.eq_ignore_ascii_case(b"COUNT") {
             let n = args.get(i + 1).ok_or(CmdError::Wire("ERR syntax error"))?;
-            let n = strict_i64(n).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
+            let n = arg_i64(n).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
             p.count = usize::try_from(n).ok().filter(|n| *n > 0);
             i += 2;
         } else if tok.eq_ignore_ascii_case(b"BLOCK") {
@@ -135,7 +136,7 @@ fn parse_xread_argv<A: ArgvView + ?Sized>(args: &A) -> Result<XReadParsed, CmdEr
 /// A `BLOCK` timeout in milliseconds.
 pub(super) fn block_ms(arg: Option<&[u8]>) -> Result<u64, CmdError> {
     let v = arg.ok_or(CmdError::Wire("ERR syntax error"))?;
-    let n = strict_i64(v).ok_or(CmdError::Wire("ERR timeout is not an integer or out of range"))?;
+    let n = arg_i64(v).ok_or(CmdError::Wire("ERR timeout is not an integer or out of range"))?;
     u64::try_from(n).map_err(|_| CmdError::Wire("ERR timeout is negative"))
 }
 

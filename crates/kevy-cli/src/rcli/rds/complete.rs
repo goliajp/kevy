@@ -60,7 +60,9 @@ pub(crate) fn completions(catalog: &Catalog, line: &[u8]) -> Vec<Vec<u8>> {
         b"IDX.QUERY" | b"IDX.EXPLAIN" | b"IDX.VERIFY" | b"IDX.DROP" | b"IDX.COUNT" | b"EXPLAIN" => {
             &catalog.indexes
         }
-        b"VIEW.QUERY" | b"VIEW.EXPLAIN" | b"VIEW.VERIFY" | b"VIEW.DROP" => &catalog.views,
+        b"VIEW.QUERY" | b"VIEW.COUNT" | b"VIEW.EXPLAIN" | b"VIEW.VERIFY" | b"VIEW.DROP" => {
+            &catalog.views
+        }
         _ => return Vec::new(),
     };
     let mut out: Vec<Vec<u8>> = list

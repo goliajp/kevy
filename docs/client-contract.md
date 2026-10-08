@@ -161,14 +161,26 @@ Carried inside `KevyError::Store`. These stay **structured**, never stringly:
 
 ```
 StoreError =
-  | WrongType    // key holds a different type than the command expects (Redis WRONGTYPE)
-  | NotInteger   // value is not a base-10 integer (INCR family)
-  | Overflow     // result would overflow i64
-  | OutOfRange   // index outside the collection (LSET)
-  | NoSuchKey    // key does not exist where the command requires one (LSET)
-  | NotFloat     // value is not a valid float (INCRBYFLOAT)
-  | OutOfMemory  // maxmemory exceeded under NoEviction (Redis OOM)
+  | WrongType          // key holds a different type than the command expects (Redis WRONGTYPE)
+  | NotInteger         // value is not a base-10 integer (INCR family)
+  | Overflow           // result would overflow i64
+  | OutOfRange         // index outside the collection (LSET)
+  | NoSuchKey          // key does not exist where the command requires one (LSET)
+  | NotFloat           // value is not a valid float (INCRBYFLOAT)
+  | ScoreIsNan         // an increment would leave a score that is not a number (ZINCRBY)
+  | IncrNotFinite      // INCRBYFLOAT / HINCRBYFLOAT: the sum is infinite
+  | ValueNotFinite     // HINCRBYFLOAT: the increment itself is infinite
+  | HashValueNotFloat  // HINCRBYFLOAT: the field holds something that is not a number
+  | NotHll             // a HyperLogLog command met a string that is not one
+  | HllCorrupt         // a sparse HyperLogLog whose runs do not cover its registers
+  | StreamExhausted    // a stream's last ID is the largest there is; nothing can follow it
+  | TooManyPicks       // a random pick with repeats asked for more than the bound
+  | OutOfMemory        // maxmemory exceeded under NoEviction (Redis OOM)
 ```
+
+The enum is non-exhaustive: more variants can come in a minor
+release, so a port maps the ones it knows and keeps a catch-all for
+the rest (the error's wire text is always available).
 
 ### 2.4 Async `ErrorKind` mapping (the Rust async contract, reproduced)
 
@@ -218,12 +230,12 @@ API — §5 — for those).
 | `expire` | `key, ttl: duration` | `bool` | wire `PEXPIRE key <ms>`; whether key existed & got TTL |
 | `persist` | `key` | `bool` | whether a TTL was removed |
 | `ttl_ms` | `key` | `int` | wire `PTTL`; ms remaining, `-2` no key, `-1` no TTL |
-| `type_of` | `key` | `str` | `"string"`/`"hash"`/`"list"`/`"set"`/`"zset"`/`"none"` |
+| `type_of` | `key` | `str` | `"string"`/`"hash"`/`"list"`/`"set"`/`"zset"`/`"stream"`/`"array"`/`"none"` |
 | `dbsize` | — | `count` | live keys at call time |
 | `flushall` | — | `()` | wipes the store (named `flushall`, not `flush`) |
 | `set_with_ttl` | `key, value, ttl: duration` | `()` | atomic `SET … PX <ms>` |
 | `mget` | `keys: list` | `list<opt<bytes>>` | one per key, in order; `None` for missing/wrong-type |
-| `mset` | `pairs: list<(key,value)>` | `()` | atomic |
+| `mset` | `pairs: list<(key,value)>` | `()` | atomic within each shard; across shards there is no such guarantee (as in Redis Cluster) |
 | `publish` | `channel, message` | `count` | subscribers reached (embedded named bus delivers a real count; anonymous `mem://` returns 0) |
 
 Duration→ms conversion is clamped to `i64::MAX` ms.
@@ -342,28 +354,12 @@ client chasing the verb grammar.
 little-endian blob**. `idx_query_range`/`_eq` return one page in
 `(value, key)` order; resume with `IdxPage.cursor`.
 
-**Full IDX.* server surface** (reachable via the `*_raw` passthroughs, and
-what the ports SHOULD offer typed helpers for over time — from
-`docs/verb-reference.md`):
-
-- `IDX.CREATE name ON PREFIX prefix FIELD field TYPE i64|f64|str|vector KIND
-  range|unique|text|ann|agg [MAXMEM bytes] [DIM dim] [DISTANCE cosine|l2|ip]
-  [M m] [EF ef] [GROUPBY field]`
-- `IDX.DROP name`
-- `IDX.LIST`
-- `IDX.QUERY name RANGE min max [LIMIT n] [CURSOR c] [FIELDS field …]`
-  `| name EQ value [LIMIT n] [CURSOR c] [FIELDS …]`
-  `| name MATCH text [LIMIT n] [FIELDS …]`
-  `| name KNN vector [LIMIT k] [EF ef] [FIELDS …]`
-  `| name GROUP group | name GROUPS [BY count|sum|min|max] [LIMIT n]`
-  `| HYBRID text_idx MATCH text ann_idx KNN vector [LIMIT n] [RRFK k] [EF ef] [FIELDS …]`
-  `| COMPOSE AND|OR nameA RANGE/EQ … nameB RANGE/EQ … [LIMIT n] [CURSOR c] [FIELDS …]`
-- `IDX.COUNT name RANGE min max | EQ value`
-- `IDX.EXPLAIN name RANGE min max|EQ value|MATCH text|KNN vector|GROUPS [args …]`
-- `IDX.REBUILD name` (range / unique: pack the leaves; ann: compact the
-  tombstones; global: sample the split points again; text / agg: refused)
-- `IDX.VERIFY name` (re-read every held entry; reports
-  entries/bytes/coerce_failures/duplicates/drift/checked)
+**Full IDX.* server surface**: every `IDX.*` verb, with its complete
+syntax, is in [verb-reference.md](verb-reference.md) — `IDX.CREATE`,
+`IDX.DROP`, `IDX.LIST`, `IDX.QUERY`, `IDX.COUNT`, `IDX.EXPLAIN`,
+`IDX.ADVISE`, `IDX.DESCRIBE`, `IDX.REBUILD` and `IDX.VERIFY`. They are
+reachable through the `*_raw` passthroughs, and the ports SHOULD offer
+typed helpers for them over time.
 
 **Vector search (ANN)** and **full-text search (BM25)** are NOT separate verb
 families in kevy — they are folded into `IDX.*`:
@@ -385,7 +381,8 @@ typed helpers). The server surface (from `docs/verb-reference.md`):
   'index RANGE min max' | 'index EQ value'`
 - `VIEW.DROP name`
 - `VIEW.LIST`
-- `VIEW.QUERY name [LIMIT n] [CURSOR c] [FIELDS field …]`
+- `VIEW.QUERY name [FILTER field RANGE min max | FILTER field EQ value …] [LIMIT n] [CURSOR c] [FIELDS field …]`
+- `VIEW.COUNT name [FILTER field RANGE min max | FILTER field EQ value …]`
 - `VIEW.EXPLAIN name`
 - `VIEW.REBUILD name` (materialized only)
 - `VIEW.VERIFY name`
@@ -464,8 +461,7 @@ window; the rule is about remote (RESP over TCP) subscribers.
 Rationale: before this rule, `subscribe` wrote the command and returned,
 so it handed back a subscriber that was not yet subscribed. Anyone who
 published straight after was racing the registration, and a lost message
-parks a blocking `recv_message` forever. Three independent tests raced
-exactly that way in one day — including a CI job that hung for 3h46m.
+parks a blocking `recv_message` forever.
 
 | Method | Params | Returns | Notes |
 |---|---|---|---|
@@ -548,7 +544,8 @@ honor the same timeout contract below.
 |---|---|---|---|
 | `blpop` | `keys: list (≥1), timeout: opt<duration>` | `opt<(key, value)>` | head; `None` = timed out |
 | `brpop` | `keys: list, timeout` | `opt<(key, value)>` | tail |
-| `bzpopmin` | `keys: list, timeout` | `opt<ZPopHit>` = `opt<(key, member, score: f64)>` | lowest-scored member; no `BZPOPMAX` server-side |
+| `bzpopmin` | `keys: list, timeout` | `opt<ZPopHit>` = `opt<(key, member, score: f64)>` | lowest-scored member |
+| `bzpopmax` | `keys: list, timeout` | `opt<ZPopHit>` | highest-scored member (server 7.6.0 or later) |
 
 `timeout = None` waits forever (wire `0`). **`Some(zero)` → `InvalidInput`**
 (ambiguous: wire `0` means forever, so a zero duration cannot mean "poll
@@ -761,6 +758,15 @@ AArch64/bun:ffi compatibility). `ptr` is null when `len == 0`.
 | `kevy_sub_next` | `i32(sub, out: *KevyBuf)` | **poll** one frame non-blocking: `1` frame (RESP array in `out`), `0` empty, negative misuse |
 | `kevy_sub_wait` | `i32(sub, timeout_ms: u64, out)` | **block** up to `timeout_ms` (`0` = forever): `1` frame, `0` timeout, negative misuse/bus-gone |
 | `kevy_sub_close` | `void(sub)` | close subscription; null no-op; once |
+| `kevy_open_with` | `*KevyDb(dir: *u8, dir_len, opts: *KevyOpenOptions)` | open with explicit options (start from `KEVY_OPEN_OPTIONS_INIT`: fsync, shards, rewrite thresholds); in-memory when `dir` is null and `dir_len` is 0; null `opts` = `kevy_open`'s defaults; null on failure |
+| `kevy_open_report` | `i32(db, out: *KevyOpenReport)` | the boot-replay verdict (replayed commands and bytes, elapsed ms, dropped bytes, corrupt flag, quarantine count): `0` ok, `-1` misuse |
+| `kevy_shutdown` | `i32(db)` | fsync every shard's AOF, write the feed continuity marker, then refuse writes (reads stay available); idempotent: `0` ok, `-1` misuse, `-2` I/O failure or panic |
+| `kevy_set_many` | `i32(db, n, keys: **u8, key_lens: *usize, vals: **u8, val_lens: *usize)` | `n` scalar SETs in one call, durability as `kevy_set`; not a transaction (sets before a failing one stay): `0` ok, `-1` misuse or refused, `-2` panic |
+| `kevy_get_shared` | `i32(db, key, key_len, out: *KevyBuf)` | **zero-copy GET**: `out` views the stored value; free only with `kevy_buf_free_shared`: `1` hit, `0` miss, `-1` misuse, `-2` another type or panic |
+| `kevy_buf_free_shared` | `void(ptr, len, cap)` | free a buffer from `kevy_get_shared` (all three fields unchanged); never mix with `kevy_buf_free` |
+| `kevy_publish` | `i64(db, chan, chan_len, payload, payload_len)` | scalar PUBLISH to in-process subscribers: receiver count, `-1` misuse |
+| `kevy_sub_next_raw` | `i32(sub, out: *KevyBuf)` | poll one message's payload bytes only (channel and kind dropped): `1` payload, `0` nothing queued, negative misuse |
+| `kevy_sub_wait_raw` | `i32(sub, timeout_ms: u64, out)` | blocking `kevy_sub_next_raw` (`0` = forever): `1` payload, `0` timeout or a control frame consumed, negative misuse |
 
 Pub/sub is **polled, not callback** (a callback across FFI on the publisher's
 thread is a reentrancy / GC-interop hazard). Each frame is encoded as the
@@ -854,7 +860,7 @@ remote-only).
 - [ ] set/get/del/exists/incr/incr_by round-trips; `get` missing → null.
 - [ ] expire/persist/ttl_ms (`-2` no key, `-1` no TTL); set_with_ttl atomic.
 - [ ] type_of returns the right type name / "none"; dbsize; flushall wipes.
-- [ ] mget order + nulls; mset atomic.
+- [ ] mget order + nulls; mset atomic within a shard.
 
 **Collections**
 - [ ] hash: hset newly-added count, hget/hdel/hlen/hgetall(flat)/hkeys/hvals.

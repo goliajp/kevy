@@ -90,11 +90,13 @@ fn import(
         }
     };
     let (mut at, mut rows, mut errors) = (start.max(header_end as u64) as usize, 0u64, 0u64);
+    let mut empty = 0u64;
     loop {
-        let (batch, end) = next_batch(plan, text, at, pk_at);
-        if batch.is_empty() {
+        let (batch, end, skipped) = next_batch(plan, text, at, pk_at);
+        if end == at {
             break;
         }
+        empty += skipped;
         match send(s, plan, &batch) {
             Ok((sent, failed)) => (rows, errors) = (rows + sent, errors + failed),
             Err(code) => return code,
@@ -109,25 +111,42 @@ fn import(
     }
     let prefix = String::from_utf8_lossy(&plan.prefix);
     write_out(format!("imported {rows} rows into {prefix} ({errors} errors)\n").as_bytes());
+    if empty > 0 {
+        // a hash cannot be empty, so a row with no value has nothing to write
+        let msg = format!("import-csv: skipped {empty} rows with no value but the key\n");
+        eprint_bytes(&[msg.as_bytes()]);
+    }
     if errors > 0 { 3 } else { 0 }
 }
 
-/// Up to BATCH commands from the records at `at`, and where they end.
-fn next_batch(plan: &Plan, text: &[u8], at: usize, pk_at: usize) -> (Vec<Vec<Vec<u8>>>, usize) {
-    let (mut batch, mut end) = (Vec::new(), at);
+/// Up to BATCH commands from the records at `at`, where they end, and how
+/// many records had no value to write.
+fn next_batch(
+    plan: &Plan,
+    text: &[u8],
+    at: usize,
+    pk_at: usize,
+) -> (Vec<Vec<Vec<u8>>>, usize, u64) {
+    let (mut batch, mut end, mut empty) = (Vec::new(), at, 0);
     while batch.len() < BATCH {
         let Some(record) = csv::next(text, end, plan.delimiter) else { break };
         end = record.end;
-        if let Some(cmd) = command(plan, &record.fields, pk_at) {
-            batch.push(cmd);
+        match command(plan, &record.fields, pk_at) {
+            // `HSET key` alone: every cell was empty or NULL
+            Some(cmd) if cmd.len() == 2 => empty += 1,
+            Some(cmd) => batch.push(cmd),
+            None => {}
         }
     }
-    (batch, end)
+    (batch, end, empty)
 }
 
 /// One pipelined batch: rows sent and error replies; `Err(exit code)` when
 /// the link is lost or `--strict` stops at an error.
 fn send(s: &mut Session, plan: &Plan, batch: &[Vec<Vec<u8>>]) -> Result<(u64, u64), u8> {
+    if batch.is_empty() {
+        return Ok((0, 0));
+    }
     let commands: Vec<Vec<&[u8]>> =
         batch.iter().map(|c| c.iter().map(Vec::as_slice).collect()).collect();
     let replies = s.pipeline(&commands).map_err(|e| {
@@ -142,7 +161,8 @@ fn send(s: &mut Session, plan: &Plan, batch: &[Vec<Vec<u8>>]) -> Result<(u64, u6
             return Err(3);
         }
     }
-    Ok((replies.len() as u64, errors))
+    // rows imported are the replies that were not errors
+    Ok((replies.len() as u64 - errors, errors))
 }
 
 /// `HSET <key> col val …` for the non-empty cells; `None` for a record
@@ -278,6 +298,6 @@ fn usage<T>(bad: &[u8]) -> Option<T> {
     if !bad.is_empty() {
         eprint_bytes(&[b"kevy-cli: import-csv: unexpected '", bad, b"'\n"]);
     }
-    eprint_bytes(&[b"usage: kevy-cli import-csv <file> (--prefix p --pk col | --table t | --key-column c) (--header | --columns a,b,...) [--delimiter c] [--null-marker s] [--resume] [--strict]\n"]);
+    eprint_bytes(&[b"usage: kevy-cli --kevy import-csv <file> (--prefix p --pk col | --table t | --key-column c) (--header | --columns a,b,...) [--delimiter c] [--null-marker s] [--resume] [--strict]\n"]);
     None
 }

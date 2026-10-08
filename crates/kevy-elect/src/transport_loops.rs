@@ -1,6 +1,5 @@
-//! Per-thread loop bodies for [`crate::transport::Transport`] —
-//! pulled out of `transport.rs` so that file stays under the
-//! project's 500-LOC ceiling. The listener / per-peer outbound /
+//! Per-thread loop bodies for [`crate::transport::Transport`]. The
+//! listener / per-peer outbound /
 //! orchestrator threads spawned by `Transport::spawn_with_callback`
 //! run these functions, and the helpers that spawn the listener and
 //! outbound threads live here with them; the handle type and shared
@@ -37,9 +36,9 @@ pub(crate) const READ_BUF_CAP: usize = 16 * 1024;
 pub(crate) const READ_RETRY_BACKOFF: Duration = Duration::from_millis(100);
 
 /// One inbound event the orchestrator processes. Either a decoded
-/// election message from a peer, or a "the connection from $peer
-/// went down" notification (so the orchestrator can clear any
-/// state that assumed the link was up).
+/// election message from a peer, or a "an inbound connection went
+/// down" notice, which is informational: DOWN detection is driven by
+/// missing heartbeats, not by sockets.
 #[derive(Debug)]
 pub(crate) enum InboundEvent {
     /// `(from_node_id, msg)`.

@@ -50,11 +50,13 @@ await db.flush();                  // 耐久性屏障
 |---|---|
 | `set(key, value, { ttlMs? })` | SET，可选带过期 |
 | `get(key)` / `getText(key)` | GET，返回 `Uint8Array` / UTF-8 文本；不存在或已过期时为 `undefined` |
+| `mget(keys)` / `mgetText(keys)` | 一次进入 wasm 读多个键；每个未命中为 `undefined` |
 | `del(key)` / `exists(key)` | DEL / EXISTS |
 | `expire(key, ttlMs)` / `persist(key)` / `pttl(key)` | PEXPIRE / PERSIST / PTTL（`-1` 无 TTL，`-2` 无 key）|
 | `incrby(key, delta?)` | INCRBY，返回新值 |
 | `dbsize()` / `flushall()` | DBSIZE / FLUSHALL |
 | `keys(pattern?, limit?)` | KEYS，Redis glob，可选上限 |
+| `cmd(...args)` | 模块编进去的任何命令（字符串、哈希、列表、集合、有序集合、位图、`IDX.*`、`VIEW.*`、`TABLE.*`、stream、geo），返回解码后的 RESP2 回复；事务、脚本和阻塞读会被拒绝 |
 | `tick()` | 手动执行一次 TTL 清扫 + 事件轮询；返回过期 key 数 |
 | `subscribe(channel, cb)` / `psubscribe(pattern, cb)` | SUBSCRIBE / PSUBSCRIBE；都返回退订函数 |
 | `publish(channel, payload)` | PUBLISH 给本 tab 订阅者，且（桥开着时）广播到其他同源 tab；返回本地接收者数 |
@@ -66,7 +68,7 @@ key 和 value 处处接受 `string | Uint8Array | ArrayBuffer`：字符串在边
 
 ## 绑定的工作方式（没有 wasm-bindgen）
 
-kevy 的零依赖法则延伸到工具链：边界两侧都没有绑定生成器。[`kevy-wasm`](https://docs.rs/kevy-wasm) crate 导出一套扁平的手写 C ABI——30 个 `extern "C"` symbol；`pkg/kevy.js` 是手写 loader，负责 TypedArray 边界、UTF-8 编解码、持久化泵和跨 tab 桥。约定如下：
+kevy 的零依赖法则延伸到工具链：边界两侧都没有绑定生成器。[`kevy-wasm`](https://docs.rs/kevy-wasm) crate 导出一套扁平的手写 C ABI，全是 `extern "C"` symbol；`pkg/kevy.js` 是手写 loader，负责 TypedArray 边界、UTF-8 编解码、持久化泵和跨 tab 桥。约定如下：
 
 - **实例**是 `kevy_open` 发出的 `u32` 句柄；其余每个调用都以句柄开头。`0` 永远不是合法句柄。
 - **入参字节**以 `(ptr, len)` 对传入，指向由 `kevy_alloc` 取得、用 `kevy_free` 归还的线性内存。
@@ -81,9 +83,9 @@ kevy 的零依赖法则延伸到工具链：边界两侧都没有绑定生成器
 
 浏览器没有文件系统，耐久性由宿主中介：开了持久化后，每笔写同时编码出与磁盘上 kevy AOF 相同的 RESP multi-bulk 帧（`kevy-persist` 格式——[persistence.md](persistence.md)）。loader 每个微任务把待写帧泵进存储一次，所以同步的一串写只花一次存储 append。`await db.flush()` 是耐久性屏障；`flush()` resolve 意味着后端已刷到磁盘。
 
-经 `cmd` 的写同样如此。引擎交给泵的是 native AOF 会为这条命令存下的帧，而不是它的 argv：`XADD *` 记下它选出的 id，组读取记下它做出的投递，相对过期记下绝对期限。重载之后，stream 和它的消费者组原样回来，条目、pending 列表、最后投递的 id 都一样。6.x 及以前，经 `cmd` 的写从不进日志，下次 open 时就丢了，除非中间跑过一次 compaction。
+经 `cmd` 的写同样如此。引擎交给泵的是 native AOF 会为这条命令存下的帧，而不是它的 argv：`XADD *` 记下它选出的 id，组读取记下它做出的投递，相对过期记下绝对期限。重载之后，stream 和它的消费者组原样回来，条目、pending 列表、最后投递的 id 都一样。
 
-声明过的索引、视图和表也会回来。每次 `IDX.CREATE`、`VIEW.CREATE`、`TABLE.DECLARE` 或删除，都会把整个 catalog 记成一帧，压缩后的镜像带着最新的那一帧；下次 open 时 catalog 先装回去，索引再从重放出来的键重建，所以重载后的查询和重载前答得一样。7.0 之前，每次重载都会丢掉它们。
+声明过的索引、视图和表也会回来。每次 `IDX.CREATE`、`VIEW.CREATE`、`TABLE.DECLARE` 或删除，都会把整个 catalog 记成一帧，压缩后的镜像带着最新的那一帧；下次 open 时 catalog 先装回去，索引再从重放出来的键重建，所以重载后的查询和重载前答得一样。
 
 **浏览器 tab 写出的日志能原样在 native kevy 里重放**——同一个 magic 头、同样的帧。把 `.aof` 从 OPFS 拷出来、指给 native embedded store（或服务器），键空间就回来了。反向同样成立：入站泵接受 native 写的日志。损坏的尾巴遵循 native 重放契约——完好前缀被应用、尾巴被丢弃，下一次 compaction 从在线状态重写存储。
 
@@ -144,7 +146,7 @@ db.publish("orders:new", "");
 
 ## Rust 面：WASI、边缘运行时、直接嵌入
 
-引擎本身——`kevy-embedded` 及其依赖闭包（`kevy-store`、`kevy-persist`、`kevy-hash`、`kevy-bytes`、`kevy-map`、`kevy-resp`）——两个 wasm target 都能编译；CI 在每次 push 上把整张清单加 `kevy-wasm` 一起 gate。网络 reactor 三件套（`kevy-rt`、`kevy-sys`、`kevy-uring`）有意留在闭包之外，wasm 构建因此保持干净。
+引擎本身——`kevy-embedded` 和它依赖的所有 kevy crate——两个 wasm target 都能编译；CI 在每次 push 上把整张清单加 `kevy-wasm` 一起 gate。网络 reactor 三件套（`kevy-rt`、`kevy-sys`、`kevy-uring`）有意留在闭包之外，wasm 构建因此保持干净。
 
 | Target | 命令 | 说明 |
 |---|---|---|
@@ -180,7 +182,7 @@ Cloudflare Workers 之类的边缘 isolate 照浏览器配方：每 isolate 一�
 
 ## FAQ
 
-**完整命令面在浏览器里都可用吗？**大部分可用。模块按浏览器能承载的全部 feature 构建——`core`、`persist`、`index`、`text`、`vector`、`streams-geo`——所以 `cmd` 除了 KV、TTL、计数器、扫描与 pub/sub，还能到达 `IDX.*`（二级索引、全文、向量检索）、`VIEW.*`、`TABLE.*`，以及 stream 和 geo 命令（7.0 起）。2026-08 之前它只有较小的那一刀，项目自己的首页因此在一个没编进索引的构建上演示二级索引。
+**完整命令面在浏览器里都可用吗？**大部分可用。模块按浏览器能承载的全部 feature 构建——`core`、`persist`、`index`、`text`、`vector`、`streams-geo`——所以 `cmd` 除了 KV、TTL、计数器、扫描与 pub/sub，还能到达 `IDX.*`（二级索引、全文、向量检索）、`VIEW.*`、`TABLE.*`，以及 stream 和 geo 命令（7.0 起）。
 
 **哪个已发布版本有：**npm 上 5.1.0 及更早带的是较小的那一刀 —— 在那里 `IDX.*`、`VIEW.*`、`TABLE.*` 会答 `unknown command`。stream 和 geo 从 7.0.0 起在包里；更早的版本对它们答 `unknown command`。
 

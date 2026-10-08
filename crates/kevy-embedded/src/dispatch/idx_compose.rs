@@ -1,6 +1,5 @@
 //! `IDX.QUERY COMPOSE` (key-ordered two-index algebra) and
-//! `IDX.QUERY HYBRID` (BM25 + KNN reciprocal-rank fusion) — split from
-//! `idx_query.rs` under the 500-LOC house rule.
+//! `IDX.QUERY HYBRID` (BM25 + KNN reciprocal-rank fusion).
 
 use crate::store::Store;
 

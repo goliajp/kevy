@@ -12,7 +12,10 @@
 //! ```
 //!
 //! Write verbs are opt-in: without `--allow-writes` the `kevy_write`
-//! tool is not advertised and calls to it are rejected. Exits cleanly
+//! tool is not advertised and calls to it are rejected; admin verbs
+//! (CLIENT, DEBUG and the like) count as writes. Verbs that change the
+//! connection's own state (QUIT, MULTI, SELECT and the like) are refused
+//! in every mode, since every request shares one connection. Exits cleanly
 //! on stdin EOF.
 
 /// The verb surface, read from the live server rather than baked in here.
@@ -176,7 +179,7 @@ fn dispatch(req: &proto::Request, cx: &mut ToolCx) -> Result<Value, (i64, String
 /// The `initialize` reply: protocol revision, capabilities, and identity.
 ///
 /// The version is `CARGO_PKG_VERSION`, so the handshake cannot report a
-/// release this binary is not — one of the six layers a version lives in.
+/// release this binary is not.
 fn initialize_result() -> Value {
     obj(vec![
         ("protocolVersion", s("2024-11-05")),

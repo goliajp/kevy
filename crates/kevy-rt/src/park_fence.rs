@@ -22,10 +22,8 @@
 //!
 //! These four functions exist as functions, rather than inline at the three
 //! call sites, for one reason: `tests/loom.rs` calls *these* and enumerates
-//! every interleaving of them. Before that the loom suite modelled the
-//! pattern with atomics it declared itself, so it proved the pattern sound
-//! and said nothing about whether kevy-rt implemented it — deleting a fence
-//! from production left the suite green. Now it does not.
+//! every interleaving of them, so the suite checks the fences kevy-rt
+//! actually runs.
 //!
 //! `ParkFlag` is a plain `AtomicBool` in every build except a `--cfg loom`
 //! one, where it becomes loom's instrumented atomic and the functions below

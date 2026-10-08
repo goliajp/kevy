@@ -3,8 +3,7 @@
 //! Grammar, error strings, and validation ORDER mirror the server's
 //! `crates/kevy/src/cmd_index.rs` byte-for-byte (the `dispatch_oracle`
 //! test compares the two wire replies), then the parsed spec routes to
-//! the Store's typed `idx_create*` capability. Split out of `idx.rs`
-//! for the 500-LOC house rule.
+//! the Store's typed `idx_create*` capability.
 //!
 //! Full wire syntax:
 //! `IDX.CREATE name ON PREFIX p FIELD f | FIELDS f… [WEIGHTS w…]

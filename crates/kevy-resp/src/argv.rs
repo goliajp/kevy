@@ -60,9 +60,35 @@ impl Argv {
     }
 
     /// Append one argument.
+    ///
+    /// # Panics
+    ///
+    /// If the arguments together pass 4 GiB: offsets are `u32`. The
+    /// request parsers refuse such a command before it gets here.
     pub fn push(&mut self, arg: &[u8]) {
         self.buf.extend_from_slice(arg);
-        self.ends.push(self.buf.len() as u32);
+        self.ends.push(u32::try_from(self.buf.len()).expect("an argv under 4 GiB"));
+    }
+
+    /// This argv in the borrowed form, over its own bytes, for code that
+    /// takes an [`crate::ArgvBorrowed`].
+    ///
+    /// ```
+    /// let mut a = kevy_resp::Argv::default();
+    /// a.push(b"GET");
+    /// a.push(b"k");
+    /// let b = a.as_borrowed();
+    /// assert_eq!((b.len(), b.get(1)), (2, Some(&b"k"[..])));
+    /// ```
+    #[must_use]
+    pub fn as_borrowed(&self) -> crate::ArgvBorrowed<'_> {
+        let mut b = crate::ArgvBorrowed::with_capacity(&self.buf, self.ends.len());
+        let mut start = 0;
+        for &end in &self.ends {
+            b.push_range(start, end as usize);
+            start = end as usize;
+        }
+        b
     }
 
     /// Number of arguments.
@@ -90,9 +116,10 @@ impl Argv {
     }
 
     /// Iterate the arguments as byte slices.
-    // missing_panics_doc: the expect is bounded by the `0..len` loop range —
-    // unreachable, not a caller-facing panic condition.
-    #[allow(clippy::missing_panics_doc)]
+    ///
+    /// # Panics
+    ///
+    /// Never panics: every index the iterator asks for lies in `0..len`.
     pub fn iter(&self) -> impl Iterator<Item = &[u8]> {
         (0..self.len()).map(move |i| self.get(i).expect("in range"))
     }

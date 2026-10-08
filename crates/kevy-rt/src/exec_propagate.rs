@@ -1,6 +1,5 @@
 //! Recording a write as something other than its argv: the cold side of
-//! [`Shard::post_write_housekeeping`], split from [`crate::exec_dispatch`]
-//! for the 500-line rule.
+//! [`Shard::post_write_housekeeping`].
 
 use kevy_resp::{Argv, ArgvView};
 
@@ -23,6 +22,29 @@ impl<C: Commands> Shard<C> {
         prop: crate::propagation::Propagate,
         args: &A,
     ) {
+        if let crate::propagation::Propagate::Split { aof, replicas } = prop {
+            self.record_split(&aof, &replicas);
+            return;
+        }
+        if let crate::propagation::Propagate::Many(frames) = prop {
+            // a script's writes replay all or nothing, as EXEC's do
+            let marked = frames.len() > 1;
+            if marked {
+                self.aof_begin_group();
+            }
+            for frame in &frames {
+                let total: usize = frame.iter().map(Vec::len).sum();
+                let mut argv = Argv::with_capacity(frame.len(), total);
+                for part in frame {
+                    argv.push(part);
+                }
+                self.record_frame(&argv);
+            }
+            if marked {
+                self.aof_end_group_logged();
+            }
+            return;
+        }
         if let crate::propagation::Propagate::Replace(frame) = prop {
             let total: usize = frame.iter().map(Vec::len).sum();
             let mut argv = Argv::with_capacity(frame.len(), total);
@@ -90,15 +112,37 @@ impl<C: Commands> Shard<C> {
         }
     }
 
+    /// A script's writes sent to the AOF only, the replicas only, or both
+    /// (`redis.set_repl`): each list recorded where it goes, the AOF's
+    /// bracketed when it holds more than one.
+    fn record_split(&mut self, aof: &[Vec<Vec<u8>>], replicas: &[Vec<Vec<u8>>]) {
+        let as_argv = |frame: &Vec<Vec<u8>>| {
+            let mut argv = Argv::with_capacity(frame.len(), frame.iter().map(Vec::len).sum());
+            frame.iter().for_each(|part| argv.push(part));
+            argv
+        };
+        if self.aof.is_some() && !aof.is_empty() {
+            let marked = aof.len() > 1;
+            if marked {
+                self.aof_begin_group();
+            }
+            for frame in aof {
+                self.log_write(&as_argv(frame));
+            }
+            if marked {
+                self.aof_end_group_logged();
+            }
+        }
+        for frame in replicas {
+            self.push_replicated(&as_argv(frame));
+        }
+    }
+
     fn record_frame(&mut self, argv: &Argv) {
         if self.aof.is_some() {
             self.log_write(argv);
         }
-        if let Some(src) = self.replicate.as_mut().map(|f| f.source_mut())
-            && !crate::replication_gate::is_applying_replicated()
-        {
-            src.push_mutation(argv);
-        }
+        self.push_replicated(argv);
     }
 }
 

@@ -156,7 +156,7 @@ FAILOVER ABORT
 | プレーン | ポート | 備考 |
 |---|---|---|
 | クライアントRESP | `server.port`（例：6004） | クライアントと`peers`のclient-portが指すアドレス |
-| レプリケーション | `listen_port_base + shard_i`。デフォルトのbase = クライアントポート + 10000 | `nshards`個の連続ポート。v3.15以降、**レプリカもこのリスナーをbindします**（昇格の対称性） |
+| レプリケーション | `listen_port_base + shard_i`。デフォルトのbase = クライアントポート + 10000 | `nshards`個の連続ポート。**レプリカもこのリスナーをbindします**（昇格の対称性） |
 | 選挙 | `elect_port_base`。デフォルト = クライアントポート + 200 | ノードごとに1本のコントロールプレーンリスナー |
 
 `FAILOVER`はレプリケーションポートの基点をターゲット自身から取得します。選挙後の自動再ターゲットはpeerの4つ目のフィールドから読み、それがなければ`クライアントポート + 10000`とみなします。1台のホストで複数インスタンスを動かす場合は、クライアントポートを最低`nshards`離してください。そうしないとインスタンス同士のレプリケーションポートレンジが衝突します。
@@ -178,7 +178,7 @@ FAILOVER ABORT
 | `min_replicas_max_lag_ms` | `10000` | 4段目の鮮度ウィンドウ。最新のackがこの境界より新しいレプリカだけが健全とみなされる。停滞レプリカはもはや`min_replicas_to_write`を満たさない |
 | `single_source` | `false` | シャードごとのfleetではなく、1本のストリームのupstream（組み込みライター） |
 
-`[cluster]`の選挙キー（[`crates/kevy-config/src/cluster.rs`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-config/src/cluster.rs)を参照）：`node_id`（32 BまでのASCII、一意）、`elect_port_base`、`peers`（`id@host:elect_port[:client_port],...`）。`node_id`と`peers`の両方が設定されない限り、electorは休眠したままです。
+`[cluster]`の選挙キー（[`crates/kevy-config/src/cluster.rs`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-config/src/cluster.rs)を参照）：`node_id`（32 BまでのASCII、一意）、`elect_port_base`、`peers`（`id@host:elect_port[:client_port[:repl_port_base]],...`）。`node_id`と`peers`の両方が設定されない限り、electorは休眠したままです。
 
 ### 可観測性
 
@@ -206,9 +206,10 @@ FAILOVER ABORT
 
 `ROLE`は同じ真実をRedisの配列の形で返します（`master` + オフセット + レプリカごとの`[ip, port, acked-offset]`、あるいは`slave` + upstream）。electクォーラムが構成されていれば、生きた選挙ロールが`REPLICAOF`の状態にもconfigにも優先します。実務でのラグの見張り方は、レプリカ上で`slave_lag_frames`をポーリングし（ステイルネス予算を超えて非ゼロが続いたらアラート）、プライマリ上で`WAIT 1 <小さいタイムアウト>`を「少なくとも1台のレプリカが追随しているか」の安価なend-to-endプローブとして使うことです。
 
-### ゲート
+### テストの方法
 
-本書が約束することはすべて実行可能です。[`bench/availgate.sh`](https://github.com/goliajp/kevy/blob/develop/bench/availgate.sh)は実プロセスに対して13個のclampを走らせます。フェーズ1（適用中のREADONLY、オフセット/ラグの真実、リンクdown/up検出、レプリカごとのackの真実、min-replicas）、フェーズ2（3ノードのクラッシュフェイルオーバーとMTTR上限、再起動ロールのクランプとフォーク破棄による再合流）、フェーズ3（`WAIT`の真実、20/20ラウンドのread-your-writesとfuture-tokenのMISDIRECT、SIGSTOPされたプライマリに対する`-STALE`、クォーラムリースのフェンスと再開）、フェーズ4（フル再同期の送出窓をまたぐ`-LOADING`契約、`PING`の免除）です。ここに書かれた主張とゲートが食い違ったら、**ゲートが勝ちます**。ドキュメントのバグとして報告してください。
+このページの約束はすべて、[`bench/availgate.sh`](https://github.com/goliajp/kevy/blob/develop/bench/availgate.sh)が実プロセスに対してテストしています：レプリカの読み取り専用応答、オフセットと遅延の報告、リンク切断、時間上限内のクラッシュフェイルオーバー、`WAIT`、read-your-writesトークン、`-STALE`、クォーラムリース、フル再同期中の`-LOADING`ウィンドウ。
+
 
 ## 関連項目
 

@@ -240,12 +240,8 @@ pub(crate) fn apply_auto(spec: &mut TableSpec, e: &AdviseEntry) -> Option<Vec<u8
     if spec.auto_added.len() >= spec.autodeclare {
         return None;
     }
-    let dot = e.name.iter().position(|&b| b == b'.')?;
-    let (table, suffix) = (&e.name[..dot], &e.name[dot + 1..]);
-    if table != spec.name {
-        return None;
-    }
-    let entry = auto_entry(spec, &e.name, suffix, &e.shape)?;
+    let suffix = spec.path_suffix(&e.name)?.to_vec();
+    let entry = auto_entry(spec, &e.name, &suffix, &e.shape)?;
     spec.auto_added.push(entry.clone());
     Some(entry)
 }
@@ -316,6 +312,11 @@ impl AdviseLog {
     /// deduplicate on (name, shape); a full log evicts its
     /// least-refused family for a NEW one (an existing family always
     /// just counts).
+    ///
+    /// # Panics
+    ///
+    /// Never panics: a full log is never empty, since [`AdviseLog::with_cap`]
+    /// raises a capacity of 0 to 1.
     pub fn observe(&mut self, name: &[u8], shape: AdviseShape, argv: &[Vec<u8>]) -> u64 {
         if let Some(e) = self.entries.iter_mut().find(|e| e.name == name && e.shape == shape) {
             e.count += 1;
@@ -373,9 +374,8 @@ pub(crate) fn narrow_advice(spec: &TableSpec, margin: Option<i64>) -> Option<Str
 }
 
 pub(crate) fn advice_of(e: &AdviseEntry, cat: &TableCatalog) -> Option<String> {
-    let dot = e.name.iter().position(|&b| b == b'.')?;
-    let (table, suffix) = (&e.name[..dot], &e.name[dot + 1..]);
-    let t = cat.get(table)?;
+    let (t, suffix) = cat.split_path(&e.name)?;
+    let table = &t.name;
     let show = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     match &e.shape {
         AdviseShape::Range => {

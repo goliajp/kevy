@@ -1,8 +1,7 @@
-//! Read-modify-write string ops split out of `string.rs` (500-LOC
-//! rule): `APPEND` / `GETSET` / `GETDEL` (INCRBYFLOAT is in `float_incr.rs`). All are
-//! encoding-aware across `Value::Str` / `Value::Int` / `Value::ArcBulk`
-//! — earlier `Str`-only arms replied WRONGTYPE where Redis succeeds;
-//! guard: `tests_string_encoding.rs`.
+//! Read-modify-write string ops: `APPEND` / `GETSET` / `GETDEL`
+//! (INCRBYFLOAT is in `float_incr.rs`). Each handles every string
+//! encoding — `Value::Str`, `Value::Int` and `Value::ArcBulk` — since a
+//! string is a string to the client whichever encoding holds it.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -15,8 +14,14 @@ impl Store {
     /// Append to a string, creating it if absent, and return the new
     /// length. An integer-encoded value is formatted back to bytes first —
     /// APPEND leaves nothing integer-encoded.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string,
+    /// and [`StoreError::TooLarge`] if the string would pass
+    /// [`crate::STRING_MAX_BYTES`]; nothing is written then.
     pub fn append(&mut self, key: &[u8], data: &[u8]) -> Result<usize, StoreError> {
-        self.tier_resolve(key, crate::value::COLD_TAG_STRING)?; // cold string pages in
+        self.append_ready(key, data.len())?;
         let outcome = match self.live_entry_mut(key) {
             Some(e) => match (e.value.weight(), &mut e.value) {
                 (before, Value::Str(v)) => {
@@ -27,7 +32,7 @@ impl Store {
                     *v = SmallBytes::from_vec(owned);
                     AppendOutcome::Reweigh(new_len, before)
                 }
-                // L2: Int — materialise digits, append, re-pick the
+                // Int — materialise digits, append, re-pick the
                 // encoding (canonical results go straight back to Int).
                 (before, Value::Int(n)) => {
                     let mut buf = itoa_i64_stack();
@@ -37,7 +42,7 @@ impl Store {
                     e.value = pick_value_for_set_owned(owned);
                     AppendOutcome::Reweigh(new_len, before)
                 }
-                // L1: APPEND on Arc-backed bulk → materialise to a fresh
+                // APPEND on Arc-backed bulk → materialise to a fresh
                 // Vec (no other reader has refs to the old Arc post-replace),
                 // append, then pick the new encoding via SET routing rules.
                 (before, Value::ArcBulk(a)) => {
@@ -65,8 +70,26 @@ impl Store {
             }
         }
     }
+    /// Page a cold string in, and check that `add` more bytes keep it
+    /// within [`crate::STRING_MAX_BYTES`] (an integer-encoded value is at
+    /// most 20).
+    fn append_ready(&mut self, key: &[u8], add: usize) -> Result<(), StoreError> {
+        self.tier_resolve(key, crate::value::COLD_TAG_STRING)?;
+        let held = match self.live_entry(key).map(|e| &e.value) {
+            Some(Value::Str(v)) => v.len(),
+            Some(Value::ArcBulk(a)) => a.len(),
+            _ => 0,
+        };
+        if held + add > crate::STRING_MAX_BYTES { Err(StoreError::TooLarge) } else { Ok(()) }
+    }
+
     /// `GETSET` — set to `val`, return the previous string (WRONGTYPE if the old
     /// value isn't a string). Clears any TTL, like SET.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string;
+    /// nothing is written then.
     pub fn getset(&mut self, key: &[u8], val: Vec<u8>) -> Result<Option<Vec<u8>>, StoreError> {
         self.tier_resolve(key, crate::value::COLD_TAG_STRING)?;
         let old = match self.live_entry(key) {
@@ -91,6 +114,11 @@ impl Store {
     }
 
     /// `GETDEL` — get then delete (WRONGTYPE if non-string).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a string;
+    /// the key is kept then.
     pub fn getdel(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, StoreError> {
         self.tier_resolve(key, crate::value::COLD_TAG_STRING)?;
         match self.live_entry(key) {

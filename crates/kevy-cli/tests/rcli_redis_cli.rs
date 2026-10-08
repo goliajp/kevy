@@ -382,6 +382,9 @@ fn help_hints_and_completion_come_from_the_servers_reference() {
         (file.stderr.as_str(), file.code),
         ("Test case 'get ' FAILED: expected 'wrong', got 'key'\n", 1)
     );
+    std::fs::write(&cases, "\"get \" \"wrong\"\n".repeat(256)).unwrap();
+    let many = cli(&["-p", &p, "--test_hint_file", cases.to_str().unwrap()], b"", &[]);
+    assert_eq!((many.stdout.as_str(), many.code), ("FAILURE: 0/256 passed\n", 255));
     std::fs::write(&cases, "\"get \"\n").unwrap();
     let missing = cli(&["-p", &p, "--test_hint_file", cases.to_str().unwrap()], b"", &[]);
     assert_eq!(
@@ -1374,6 +1377,11 @@ fn load_and_local_measurement_modes() {
     stopped.wait_for("Max latency so far: ");
     stopped.interrupt();
     stopped.wait_for("longer than the average latency.\n");
+    // the average is over the time measured, not the 100 s asked for
+    let printed = String::from_utf8_lossy(&stopped.stdout.lock().unwrap()).into_owned();
+    let avg = printed.split("(avg latency: ").nth(1).and_then(|t| t.split(' ').next());
+    let avg: f64 = avg.unwrap().parse().unwrap();
+    assert!(avg < 50.0, "{printed}");
     assert_eq!(stopped.finish(), 0);
 
     // kevy has no vector sets: VDIM is refused.
@@ -1472,7 +1480,7 @@ fn ldb_sessions_speak_the_debugger_and_end_on_its_word() {
          help    -- Show Lua script debugging commands.\n\n\
          \x1b[0;37;49m* Stopped at 1\x1b[0m\n\x1b[0;33;49m-> 1   local a = 1\x1b[0m\n\
          \x1b[0;35;49m<value> a = 1\x1b[0m\n\x1b[0;35;49m<retval> 5\x1b[0m\n\n\
-         (integer) 2\n\n(Lua debugging session ended)\n\n"
+         2\n\n(Lua debugging session ended)\n\n"
     );
     server.join().unwrap();
     // `restart` connects again and starts a new session on the new connection.
@@ -1493,10 +1501,12 @@ fn ldb_sessions_speak_the_debugger_and_end_on_its_word() {
             }
         }
     });
-    let run = cli(&["-p", &port, "--ldb", "--eval", path], b"restart\nc\n", &[("TERM", "dumb")]);
+    // on a terminal the restarted session still ends in standard output
+    let env = [("TERM", "dumb"), ("FAKETTY", "1")];
+    let run = cli(&["-p", &port, "--ldb", "--eval", path], b"restart\nc\n", &env);
     assert!(
         run.stdout.contains("* Stopped at 1\n\nLua debugging session started"),
-        "{}",
+        "{:?}",
         run.stdout
     );
     assert!(
@@ -1504,12 +1514,21 @@ fn ldb_sessions_speak_the_debugger_and_end_on_its_word() {
             "* Stopped again\n\n(integer) 2\n\n\
          (Lua debugging session ended -- dataset changes rolled back)\n\n"
         ),
-        "{}",
+        "{:?}",
         run.stdout
     );
     server.join().unwrap();
     let (port, server) = scripted_server(vec![b"+OK\r\n", b"*1\r\n+<endsession>\r\n-ERR no\r\n"]);
     let run = cli(&["-p", &port, "--ldb", "--eval", path], b"", &[]);
+    // the session ends in the mode it began in: raw on a pipe, standard on a terminal
+    assert!(
+        run.stdout.ends_with("\nEval debugging session can't start:\nERR no\n\n"),
+        "{:?}",
+        run.stdout
+    );
+    server.join().unwrap();
+    let (port, server) = scripted_server(vec![b"+OK\r\n", b"*1\r\n+<endsession>\r\n-ERR no\r\n"]);
+    let run = cli(&["-p", &port, "--ldb", "--eval", path], b"", TTY);
     assert!(
         run.stdout.ends_with("\nEval debugging session can't start:\n(error) ERR no\n"),
         "{}",

@@ -1,6 +1,5 @@
-//! io_uring reactor's bounded park — split out of [`crate::uring_reactor`]
-//! so that file stays under the project's 500-LOC ceiling. Same
-//! `impl Shard`, called from `run_uring`.
+//! io_uring reactor's bounded park. Same `impl Shard` as
+//! [`crate::uring_reactor`], called from `run_uring`.
 
 #![cfg(target_os = "linux")]
 
@@ -57,10 +56,4 @@ impl<C: Commands> Shard<C> {
         park_fence::clear_parked(&self.parked[me]);
         Ok(())
     }
-
-    // The `uring_nap` middle-rung was removed after both attempts
-    // (timeout-only variant kept here, and an inline state-machine
-    // refactor) deadlocked under Rust-client sequential -c1 load. See
-    // the idle-ladder comment in `run_uring` for the full story; the
-    // current path is spin → park.
 }

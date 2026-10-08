@@ -72,7 +72,6 @@ pub(crate) fn run(s: &mut Session) -> Option<u8> {
     })
 }
 
-// LOC-WAIVER: a table — one row per mode flag, in redis-cli's precedence.
 /// Whether any special mode, `--eval` or a `--test-hint*` is enabled.
 pub(crate) fn any(o: &Opts) -> bool {
     first_mode(o).is_some()

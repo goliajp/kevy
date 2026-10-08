@@ -4,12 +4,12 @@
 //! crate-internal):
 //!
 //! - `touch_on_access` — bump the per-entry LRU ordinal / LFU counter on
-//!   reads and writes (called only when `maxmemory > 0`).
+//!   reads and writes (called only when `maxmemory > 0` or tiering is on).
 //! - `evict_until_under_limit` — sample-based eviction loop run after a
 //!   write that pushed `used_memory` above the configured ceiling.
 //!
-//! All policies operate on N random samples per round (Redis-style; default
-//! `maxmemory-samples = 5`). Random samples avoid the O(`map.len()`) cost of
+//! All policies operate on 5 random samples per round, Redis's default
+//! `maxmemory-samples`; kevy's count is fixed. Random samples avoid the O(`map.len()`) cost of
 //! a "true" global LRU/LFU pick at the price of mild approximation — the
 //! exact same trade-off Redis ships with.
 //!
@@ -167,7 +167,7 @@ fn evict_one(store: &mut Store) -> bool {
 
 /// Pick the worst key from [`N_SAMPLES`] random samples, scored per
 /// `policy`, restricted to entries passing `eligible`. Cold stubs are
-/// NEVER candidates (tiering, RFC §1 D2): delete-evicting a 24-byte
+/// NEVER candidates: delete-evicting a 24-byte
 /// stub frees ~nothing and degenerates the loop; the demotion sampler
 /// must not re-spill what is already cold. Returns `None` when no
 /// eligible candidate exists (empty map, volatile-* with zero
@@ -266,6 +266,21 @@ fn score_entry(e: &Entry, word: Option<u64>, policy: EvictionPolicy, now: u64, c
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// volatile-ttl takes the soonest deadline first: one kept as Unix ms,
+    /// past what the monotonic nanoseconds reach, comes after every other.
+    #[test]
+    fn a_far_deadline_is_evicted_after_a_near_one() {
+        let now = now_ns();
+        let v = || crate::Value::Str(crate::SmallBytes::from_slice(b"v"));
+        let near = crate::deadline_at(now, core::time::Duration::from_secs(60));
+        let wall = crate::stream::now_unix_ns();
+        let far = crate::clock::deadline_at_unix_ms(99_999_999_999_999, now, wall);
+        let score = |at: u64| {
+            score_entry(&Entry::new(v(), Some(at)), None, EvictionPolicy::VolatileTtl, now, 0)
+        };
+        assert!(score(near) < score(far));
+    }
 
     #[test]
     fn lfu_increment_eventually_saturates() {

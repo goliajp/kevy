@@ -274,9 +274,9 @@ fn notify_keyspace_events_is_gettable_and_settable() {
             "the expiry-listener flags must be settable"
         );
 
-        // Read back what was written — Spring Data confirms the flags took.
+        // read back in Redis's letter order: `Ex` comes back as `xE`
         let back = ask(&[b"CONFIG", b"GET", b"notify-keyspace-events"]);
-        assert!(back.contains("Ex"), "the set value did not read back: {back:?}");
+        assert!(back.ends_with("$2\r\nxE\r\n"), "the set value did not read back: {back:?}");
 
         // A bad flag is refused by name, not silently kept.
         let bad = ask(&[b"CONFIG", b"SET", b"notify-keyspace-events", b"ZZZ"]);

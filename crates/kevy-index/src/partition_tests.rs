@@ -3,8 +3,9 @@
 use crate::{Catalog, IndexKind, IndexSpec, ValType, ValueSpec};
 use crate::{Partitioning, partition_owner};
 
+// str, so any bytes are a split point of the index's type
 fn spec(name: &str, kind: IndexKind) -> IndexSpec {
-    IndexSpec::builder(name, b"user:".to_vec(), kind, ValType::I64)
+    IndexSpec::builder(name, b"user:".to_vec(), kind, ValType::Str)
         .with_field(b"age".to_vec())
         .build()
         .unwrap()

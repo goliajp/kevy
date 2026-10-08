@@ -57,15 +57,15 @@ UDS 的信任边界是**文件系统**——Unix socket 上没有 RESP 层的 AU
 |---|---|---|---|
 | `KEVY_UNIX_SOCKET` | （目前仅 env） | 未设置 | 要绑定的文件系统路径。不设则只走 TCP。 |
 | `KEVY_BIND` | `--bind` | `127.0.0.1` | TCP 绑定地址；UDS 绑定与之独立。 |
-| `--port` | `--port` | `6379` | TCP 端口；设了 UDS 之后 TCP 照样绑定。 |
+| `KEVY_PORT` | `--port` | `6004` | TCP 端口；设了 UDS 之后 TCP 照样绑定。 |
 
 注意事项：
 
-- **路径必须事先不存在。**如果 `KEVY_UNIX_SOCKET` 指向的文件已经存在，kevy 拒绝启动——它不会覆盖一个不是自己创建的路径。重启前清理（`rm -f /tmp/kevy.sock`），或者每次运行用不同路径（`/run/kevy/$(date +%s).sock`）。这是刻意设计：静默 unlink 会让配置错误的 kevy 偷走别的服务的 socket。
+- **路径上已有的文件会被删掉。**绑定之前，kevy 会 unlink `KEVY_UNIX_SOCKET` 指向的文件，所以上一次停止或崩溃留下的 socket 文件不会妨碍重启。别的服务正在用的路径也会被这样删掉，所以要给 kevy 单独一个路径（比如放在 `/run/kevy/` 下）。
 - **设了环境变量就必然双绑定。**没有“只 UDS”模式——TCP 监听始终在。想禁掉 TCP，把它绑到一个你可控的回环地址，再用防火墙挡住。
 - **accept 循环归 shard 0。**接受的连接会分发到既有的 per-shard 运行时，所以 `--threads` 依然控制 socket 背后工作负载的并行度。
-- **哪个 reactor 在服务它。**两个都服务。io_uring reactor 用 multishot accept SQE 在这个 socket 上 accept；readiness reactor（Linux 上没有 io_uring 时的 epoll、macOS/BSD 上的 kqueue）把它和 TCP 监听一起注册。**在 changelog 里那个修复之前并非如此**：监听是在任何分片启动之前就绑好的，所以 socket 文件会出现、`connect()` 会成功地落进 backlog，但**只有 io_uring 真的去 accept** —— 任何别的 reactor 上的客户端都会永远等下去，而且拿不到任何报错。
-- **io_uring 路径。**Linux 上加 `KEVY_IO_URING=1` 时，UDS 的 accept 以 multishot accept SQE 的形式，走与 TCP 同一个 io_uring 实例——没有额外的 reactor 成本。UDS 上不设 `TCP_NODELAY`（它不是 IP socket）。
+- **哪个 reactor 在服务它。**两个都服务。io_uring reactor 用 multishot accept SQE 在这个 socket 上 accept；readiness reactor（Linux 上没有 io_uring 时的 epoll、macOS/BSD 上的 kqueue）把它和 TCP 监听一起注册。
+- **io_uring 路径。**Linux 上用 io_uring 时（内核允许就默认使用，`KEVY_IO_URING=0` 可以关掉），UDS 的 accept 以 multishot accept SQE 的形式，走与 TCP 同一个 io_uring 实例——没有额外的 reactor 成本。UDS 上不设 `TCP_NODELAY`（它不是 IP socket）。
 
 ## 取舍
 
@@ -75,7 +75,7 @@ UDS 的信任边界是**文件系统**——Unix socket 上没有 RESP 层的 AU
 |---|---|---|
 | 单操作开销下限 | 更低（没有 IP/校验和/端口/NAGLE） | 较高 |
 | 可达范围 | 仅同主机 | 任意主机 |
-| 身份 | 文件系统权限 | 端口 + 绑定地址 + AUTH |
+| 身份 | 文件系统权限 | 端口 + 绑定地址 |
 | 生命周期 | 磁盘上的 socket 文件；重启要清理 | 端口生命周期由内核管理 |
 | 可观测性 | `lsof` / `ss -xl` | `ss -tln`、`netstat`、`tcpdump` |
 | 客户端配置 | `unix:///path` 或 `-s /path` | `host:port` |
@@ -88,9 +88,9 @@ UDS 的信任边界是**文件系统**——Unix socket 上没有 RESP 层的 AU
 
 能——而且这是唯一的模式。设置 `KEVY_UNIX_SOCKET` 只是加一个 UDS 监听；TCP 监听原样不动。每个客户端各走各的就好。
 
-### 服务器拒绝启动，报"socket exists"？
+### 上一次运行留下的 socket 文件怎么办？
 
-这是刻意的。kevy 不会 `unlink` 一个不是自己创建的路径，否则一次配置错误的运行就能悄悄偷走别的服务的 socket。要么重启前删掉旧文件（`rm -f /tmp/kevy.sock`），要么每次运行用不同路径，比如 `/run/kevy/$(uuidgen).sock`。如果文件是 kevy 崩溃后残留的，手工删掉是安全的。
+kevy 启动时会把它删掉，再在同一个路径上绑定新的 socket，所以崩溃后重启不需要手工清理。也正因为 kevy 会删掉配置路径上的任何文件，不要让 `KEVY_UNIX_SOCKET` 指向别的服务在用的路径。
 
 ### UDS 比 TCP loopback 快多少？
 

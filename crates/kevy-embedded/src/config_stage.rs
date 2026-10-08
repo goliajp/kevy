@@ -7,8 +7,7 @@ use crate::config::ReplayMode;
 
 impl Config {
     /// Best-effort replay: recover the good records BEHIND a corrupt v2
-    /// record instead of dropping them (a production incident lost a
-    /// 231 MB well-formed tail over one bad frame). The skip is
+    /// record instead of dropping them. The skip is
     /// deterministic — length + CRC32C + an exactly-one-command parse must
     /// all agree before a record is trusted — and the open still reports
     /// `corrupt` so hosts still alert. [`ReplayMode::Strict`] (the
@@ -36,6 +35,11 @@ impl Config {
     /// let config = kevy_embedded::Config::default().with_stage_ring(1 << 20);
     /// assert_eq!(config.stage_bytes, 1 << 20);
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// If `bytes` is neither 0 nor a power of two of at least 64 KiB.
+    #[must_use]
     pub fn with_stage_ring(mut self, bytes: u64) -> Self {
         assert!(
             bytes == 0 || (bytes.is_power_of_two() && bytes >= 64 * 1024),
@@ -52,6 +56,7 @@ impl Config {
     /// let config = kevy_embedded::Config::default().with_mapped_aof(false);
     /// assert!(!config.mapped_aof);
     /// ```
+    #[must_use]
     pub fn with_mapped_aof(mut self, on: bool) -> Self {
         self.mapped_aof = on;
         self

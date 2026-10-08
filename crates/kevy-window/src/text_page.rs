@@ -15,7 +15,7 @@ use std::collections::HashMap;
 /// let mut cold = kevy_window::TextColdDir::new();
 /// assert!(cold.freeze_batch(&mut ts, b"t.body", &[b"d:1".to_vec(), b"d:2".to_vec()], dir.path())?);
 /// let stats = CorpusStats::new(3.0, 2.0, Default::default());
-/// let page = cold.cold_page(&kevy_window::ColdPageQuery::parse(b"red", &stats, 10));
+/// let page = cold.try_cold_page(&kevy_window::ColdPageQuery::parse(b"red", &stats, 10))?;
 /// let hit = &page.hits[0];
 /// assert_eq!(hit.key, b"d:1");
 /// assert!(hit.score > 0.0);
@@ -37,9 +37,9 @@ pub struct ColdHit {
     /// let mut cold = kevy_window::TextColdDir::new();
     /// assert!(cold.freeze_batch(&mut ts, b"t.body", &[b"d:1".to_vec(), b"d:2".to_vec()], dir.path())?);
     /// let stats = CorpusStats::new(3.0, 2.0, Default::default());
-    /// let page = cold.cold_page(&kevy_window::ColdPageQuery::parse(b"fig", &stats, 10));
+    /// let page = cold.try_cold_page(&kevy_window::ColdPageQuery::parse(b"fig", &stats, 10))?;
     /// assert!(page.hits.is_empty()); // d:3 is hot, so the cold side has no fig
-    /// let page = cold.cold_page(&kevy_window::ColdPageQuery::parse(b"green", &stats, 10));
+    /// let page = cold.try_cold_page(&kevy_window::ColdPageQuery::parse(b"green", &stats, 10))?;
     /// assert_eq!(page.hits[0].key, b"d:2");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -58,7 +58,7 @@ pub struct ColdHit {
     /// let mut cold = kevy_window::TextColdDir::new();
     /// assert!(cold.freeze_batch(&mut ts, b"t.body", &[b"d:1".to_vec(), b"d:2".to_vec()], dir.path())?);
     /// let stats = CorpusStats::new(3.0, 2.0, Default::default());
-    /// let page = cold.cold_page(&kevy_window::ColdPageQuery::parse(b"green apple", &stats, 10));
+    /// let page = cold.try_cold_page(&kevy_window::ColdPageQuery::parse(b"green apple", &stats, 10))?;
     /// // d:2 matches both terms and outranks d:1, which matches one
     /// assert!(page.hits[0].score > page.hits[1].score);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -79,7 +79,7 @@ pub struct ColdHit {
     /// let by_colour = |v: &[u8]| Some(v.to_vec());
     /// let sort = kevy_text::Sort::new(0, &by_colour);
     /// let q = kevy_window::ColdPageQuery::parse(b"apple", &stats, 10).with_sort(&sort);
-    /// assert_eq!(cold.cold_page(&q).hits[0].okey.as_deref(), Some(&b"green"[..]));
+    /// assert_eq!(cold.try_cold_page(&q)?.hits[0].okey.as_deref(), Some(&b"green"[..]));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub okey: Option<Vec<u8>>,
@@ -100,7 +100,7 @@ pub struct ColdHit {
 /// let colour = |v: &[u8]| Some(v.to_vec());
 /// let facets = [kevy_text::Facet::new(0, &colour)];
 /// let q = kevy_window::ColdPageQuery::parse(b"apple", &stats, 10).with_facets(&facets);
-/// let page = cold.cold_page(&q);
+/// let page = cold.try_cold_page(&q)?;
 /// assert_eq!((page.hits.len(), page.values.len(), page.facets.len()), (2, 2, 1));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -119,7 +119,7 @@ pub struct ColdPage {
     /// let mut cold = kevy_window::TextColdDir::new();
     /// assert!(cold.freeze_batch(&mut ts, b"t.body", &[b"d:1".to_vec(), b"d:2".to_vec()], dir.path())?);
     /// let stats = CorpusStats::new(3.0, 2.0, Default::default());
-    /// let page = cold.cold_page(&kevy_window::ColdPageQuery::parse(b"apple", &stats, 1));
+    /// let page = cold.try_cold_page(&kevy_window::ColdPageQuery::parse(b"apple", &stats, 1))?;
     /// assert_eq!(page.hits.len(), 1);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -139,7 +139,7 @@ pub struct ColdPage {
     /// let stats = CorpusStats::new(3.0, 2.0, Default::default());
     /// let is_red = |v: &[u8]| v == b"red";
     /// let filter = [kevy_text::Filter::new(0, &is_red)];
-    /// let page = cold.cold_page(&kevy_window::ColdPageQuery::parse(b"apple", &stats, 10).with_filter(&filter));
+    /// let page = cold.try_cold_page(&kevy_window::ColdPageQuery::parse(b"apple", &stats, 10).with_filter(&filter))?;
     /// assert_eq!(page.values[&b"d:1".to_vec()], [Some(b"red".to_vec())]);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -159,7 +159,7 @@ pub struct ColdPage {
     /// let stats = CorpusStats::new(3.0, 2.0, Default::default());
     /// let colour = |v: &[u8]| Some(v.to_vec());
     /// let facets = [kevy_text::Facet::new(0, &colour)];
-    /// let page = cold.cold_page(&kevy_window::ColdPageQuery::parse(b"apple", &stats, 10).with_facets(&facets));
+    /// let page = cold.try_cold_page(&kevy_window::ColdPageQuery::parse(b"apple", &stats, 10).with_facets(&facets))?;
     /// let mut counts: Vec<(Vec<u8>, u64)> = page.facets[0].iter().map(|b| (b.1.clone(), b.2)).collect();
     /// counts.sort();
     /// assert_eq!(counts, [(b"green".to_vec(), 1), (b"red".to_vec(), 1)]);

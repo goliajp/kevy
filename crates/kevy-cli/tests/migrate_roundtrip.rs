@@ -306,3 +306,83 @@ fn a_fresh_import_ignores_stale_progress_and_resume_honors_it() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A prefix holding glob characters names only the keys that start with
+/// it: `a*` must not reach `aX`, and `[x]` must not reach `x`.
+#[test]
+fn a_glob_character_in_a_prefix_is_matched_literally() {
+    let srv = Srv::start();
+    let mut c = srv.client();
+    for k in [&b"a*1"[..], b"aX1", b"[x]1", b"x1", b"q?1", b"qq1", b"b\\1", b"b1"] {
+        c.request(&[b"SET".to_vec(), k.to_vec(), b"v".to_vec()]).unwrap();
+    }
+    for (prefix, gone) in [(&b"a*"[..], 1), (b"[x]", 1), (b"q?", 1), (b"b\\", 1)] {
+        let n = kevy_cli::bulk::run_delete_prefix(&mut c, prefix, 0, DeleteMode::Unlink).unwrap();
+        assert_eq!(n, gone, "{}", String::from_utf8_lossy(prefix));
+    }
+    for k in [&b"aX1"[..], b"x1", b"qq1", b"b1"] {
+        let r = c.request(&[b"EXISTS".to_vec(), k.to_vec()]).unwrap();
+        assert_eq!(r, kevy_resp::Reply::Int(1), "{} was deleted", String::from_utf8_lossy(k));
+    }
+}
+
+#[test]
+fn copy_prefix_refuses_a_destination_inside_its_source() {
+    let srv = Srv::start();
+    let mut c = srv.client();
+    c.request(&[b"SET".to_vec(), b"a:1".to_vec(), b"v".to_vec()]).unwrap();
+    assert!(kevy_cli::bulk::run_copy_prefix(&mut c, b"a:", b"a:b:", 0).is_err());
+    assert!(kevy_cli::bulk::run_copy_prefix(&mut c, b"a:", b"z:", 0).is_ok());
+}
+
+/// A collection larger than one rebuild command takes, and a hash field
+/// with its own TTL, both come through a copy whole.
+#[test]
+fn a_large_collection_and_a_field_ttl_survive_a_copy() {
+    let srv = Srv::start();
+    let mut c = srv.client();
+    let mut push = vec![b"RPUSH".to_vec(), b"s:list".to_vec()];
+    push.extend((0..2500).map(|i| i.to_string().into_bytes()));
+    c.request(&push).unwrap();
+    let argv = |p: &[&str]| p.iter().map(|w| w.as_bytes().to_vec()).collect::<Vec<_>>();
+    c.request(&argv(&["HSET", "s:h", "keep", "1", "brief", "2"])).unwrap();
+    c.request(&argv(&["HPEXPIRE", "s:h", "60000", "FIELDS", "1", "brief"])).unwrap();
+    kevy_cli::bulk::run_copy_prefix(&mut c, b"s:", b"d:", 0).unwrap();
+    assert_eq!(c.request(&argv(&["LLEN", "d:list"])).unwrap(), kevy_resp::Reply::Int(2500));
+    let r = c.request(&argv(&["LINDEX", "d:list", "2499"])).unwrap();
+    assert_eq!(r, kevy_resp::Reply::Bulk(b"2499".to_vec()));
+    let kevy_resp::Reply::Array(ttls) =
+        c.request(&argv(&["HPTTL", "d:h", "FIELDS", "2", "keep", "brief"])).unwrap()
+    else {
+        panic!("HPTTL reply")
+    };
+    assert_eq!(ttls[0], kevy_resp::Reply::Int(-1), "keep has no TTL");
+    assert!(matches!(ttls[1], kevy_resp::Reply::Int(ms) if ms > 0 && ms <= 60_000), "{ttls:?}");
+}
+
+/// What `redis-cli --pipe` takes: RESP arrays and inline lines, mixed.
+/// Bytes that are neither, or a file that ends inside a command, are an
+/// error naming where, never a success that stopped early.
+#[test]
+fn import_takes_inline_commands_and_refuses_what_it_cannot_read() {
+    let srv = Srv::start();
+    let mut c = srv.client();
+    let dir = kevy_tmpdir::TmpDir::new("import-inline");
+    let file = |name: &str, bytes: &[u8]| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    };
+    let mixed =
+        file("mixed", b"SET a 1\r\n*3\r\n$3\r\nSET\r\n$1\r\nb\r\n$1\r\n2\r\nSET c \"x y\"\n\n");
+    let r = run_import(&mut c, &mixed, ImportStart::Fresh, OnErrorReply::Abort).unwrap();
+    assert_eq!(r.sent, 3);
+    let get = |c: &mut RespClient, k: &[u8]| c.request(&[b"GET".to_vec(), k.to_vec()]).unwrap();
+    assert_eq!(get(&mut c, b"c"), kevy_resp::Reply::Bulk(b"x y".to_vec()));
+    let junk = file("junk", b"SET d 1\r\n*1\r\n:5\r\n");
+    let e = run_import(&mut c, &junk, ImportStart::Fresh, OnErrorReply::Abort).unwrap_err();
+    assert!(e.to_string().contains("at byte 9"), "{e}");
+    let cut = file("cut", b"SET e 1\r\n*2\r\n$3\r\nGET");
+    let e = run_import(&mut c, &cut, ImportStart::Fresh, OnErrorReply::Abort).unwrap_err();
+    assert!(e.to_string().contains("ends inside a command"), "{e}");
+}

@@ -7,10 +7,9 @@
 //! (which shares every segment); the first write during that window
 //! clones the outer deque-of-Arcs (a pointer array — microseconds even
 //! at hundreds of millions of elements) plus ONLY the segment it
-//! touches, instead of the whole value. That turns the rc-soak's
-//! multi-second `Arc::make_mut` reactor stall on multi-GB single lists
-//! into a bounded ~one-segment clone (element-COW RFC under
-//! the element-COW RFC).
+//! touches, instead of the whole value. On a multi-GB list that bounds
+//! the reactor stall of `Arc::make_mut` to about one segment's clone,
+//! where cloning the whole value takes seconds.
 //!
 //! Lists at or below [`SEG_PROMOTE`] keep the flat `Value::List`
 //! representation — the segment indirection is only paid where the
@@ -34,8 +33,8 @@ use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 
 /// Elements per segment. 16K × 64 B elements ≈ 1 MB — a COW clone of
-/// one segment is ~1 ms worst-case (RFC Phase A: whole-value clone
-/// measured ~50-70 ms per million elements; a segment caps the bound).
+/// one segment is ~1 ms worst-case (a whole-value clone costs ~50-70 ms
+/// per million elements; a segment caps the bound).
 ///
 /// ```
 /// use kevy_store::ListData;
@@ -404,6 +403,12 @@ impl SegListData {
     /// let kept: Vec<&[u8]> = list.iter().map(Vec::as_slice).collect();
     /// assert_eq!(kept, [&b"b"[..]]);
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// Never panics on a normalised range: the back segment it takes exists
+    /// while more elements remain than `stop - start + 1`. `stop` below
+    /// `start` is outside the contract and overflows that count.
     pub fn trim_to(&mut self, start: usize, stop: usize) -> i64 {
         let mut delta = 0i64;
         // Drop from the front: whole segments below `start`.

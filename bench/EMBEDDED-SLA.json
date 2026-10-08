@@ -1,0 +1,75 @@
+{
+  "how": "lx64 (x86-64 Linux, ext4 under $HOME/captmp), bench/embedgate.sh --raw 10 at 85e8838ed, 2026-10-04; each run prints a cell's median over 15 rounds in ns per operation; p95_ns is the 95th percentile of the ten runs and bar_ns three times it",
+  "cells": {
+    "batch_get/256": {
+      "bar_ns": 225,
+      "p95_ns": 75,
+      "median_ns": 70
+    },
+    "batch_set/256": {
+      "bar_ns": 714,
+      "p95_ns": 238,
+      "median_ns": 222
+    },
+    "close_10k/256": {
+      "bar_ns": 311997,
+      "p95_ns": 103999,
+      "median_ns": 88546
+    },
+    "get_reopened/256": {
+      "bar_ns": 165,
+      "p95_ns": 55,
+      "median_ns": 50
+    },
+    "get_warm/16": {
+      "bar_ns": 102,
+      "p95_ns": 34,
+      "median_ns": 29
+    },
+    "get_warm/256": {
+      "bar_ns": 105,
+      "p95_ns": 35,
+      "median_ns": 33
+    },
+    "get_warm/4096": {
+      "bar_ns": 408,
+      "p95_ns": 136,
+      "median_ns": 126
+    },
+    "open_10k/256": {
+      "bar_ns": 13240083,
+      "p95_ns": 4413361,
+      "median_ns": 4285829
+    },
+    "set_cold/16": {
+      "bar_ns": 654,
+      "p95_ns": 218,
+      "median_ns": 209
+    },
+    "set_cold/256": {
+      "bar_ns": 1185,
+      "p95_ns": 395,
+      "median_ns": 363
+    },
+    "set_cold/4096": {
+      "bar_ns": 9399,
+      "p95_ns": 3133,
+      "median_ns": 2932
+    },
+    "set_warm/16": {
+      "bar_ns": 576,
+      "p95_ns": 192,
+      "median_ns": 187
+    },
+    "set_warm/256": {
+      "bar_ns": 807,
+      "p95_ns": 269,
+      "median_ns": 263
+    },
+    "set_warm/4096": {
+      "bar_ns": 5700,
+      "p95_ns": 1900,
+      "median_ns": 1847
+    }
+  }
+}

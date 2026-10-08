@@ -1,7 +1,5 @@
 //! The [`Store`]'s shared internals — per-shard [`Inner`], the
-//! last-clone [`DropGuard`], and the [`WeakStore`] handle (split out
-//! of `store.rs` to keep it under the 500-LOC project ceiling;
-//! behaviour unchanged).
+//! last-clone [`DropGuard`], and the [`WeakStore`] handle.
 
 // A discarded fsync. A transient failure self-heals — `dirty` stays
 // set and the next tick retries — but a persistent one (full disk,
@@ -135,6 +133,10 @@ pub(crate) struct Inner {
     /// state (the replica runner and the snapshot writers reach it here).
     #[cfg(feature = "index")]
     pub(crate) catalog: Option<Arc<crate::catalog_record::CatalogRegs>>,
+    /// The second and stamp-prefix epoch the last clock record on the AOF
+    /// (0) and on the replication stream and feed (1) carried.
+    #[cfg(any(feature = "persist", all(feature = "replicate", not(target_arch = "wasm32"))))]
+    pub(crate) clock_marks: [(u32, u32); 2],
 }
 
 impl Inner {
@@ -162,6 +164,11 @@ impl Inner {
             view_reg: None,
             #[cfg(feature = "index")]
             catalog: None,
+            #[cfg(any(
+                feature = "persist",
+                all(feature = "replicate", not(target_arch = "wasm32"))
+            ))]
+            clock_marks: [(0, 0); 2],
         }
     }
 }

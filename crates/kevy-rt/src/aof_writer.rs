@@ -1,9 +1,9 @@
-//! S3: the epoll/kqueue reactors' AOF writer lane — the poll-based
+//! The epoll/kqueue reactors' AOF writer lane — the poll-based
 //! counterpart of the io_uring offload (`uring_aof`). Appends queue on
-//! [`kevy_persist::Aof`] exactly as under S1; a per-shard thread drains
-//! them with sequential `write_all`s on a cloned O_APPEND handle
+//! [`kevy_persist::Aof`] as they do there; a per-shard thread drains
+//! them with sequential writes on a cloned O_APPEND handle
 //! (byte-identical to the synchronous path) and runs the fsyncs, so
-//! the reactor never blocks on either. Fsync completions carry the S2
+//! the reactor never blocks on either. Fsync completions carry the
 //! record watermark: under `always` the reply gate in `flush_conn`
 //! holds output until the covering fsync lands, and the lane wakes the
 //! shard through its poller waker to release it.
@@ -13,41 +13,20 @@
 //! queue drained provably covers every earlier record (the same
 //! drain-then-fsync contract the ring path keeps via SQ emptiness).
 
-// A discarded fsync. A transient failure self-heals — `dirty` stays
-// set and the next tick retries — but a persistent one (full disk,
-// read-only remount, EIO) means `appendfsync everysec` has quietly
-// become "never" with nothing saying so. Open question §2.
 #![expect(
     clippy::let_underscore_must_use,
-    reason = "a persistent fsync failure is invisible; an open question"
+    reason = "a conn whose flush failed is flushed again by the next tick"
 )]
 
 use std::fs::File;
-use std::io::Write;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
 use crate::Commands;
+use crate::aof_worker::{Done, Job, RETRY_AFTER, run_worker};
 use crate::shard::Shard;
 use kevy_sys::Waker;
-
-enum Job {
-    Append(Vec<u8>),
-    Fsync {
-        covers: u64,
-    },
-    /// Swap the lane onto a fresh handle (post-rewrite reopen). The
-    /// old clone points at the renamed-away inode; dropping it here
-    /// keeps that close off the reactor.
-    Reopen(File),
-}
-
-enum Done {
-    Appended,
-    Synced { covers: u64 },
-    Failed { what: &'static str, err: String },
-}
 
 /// Per-shard lane state. Lives on [`Shard`]; every method is a no-op
 /// unless [`Self::enabled`].
@@ -62,7 +41,7 @@ pub(crate) struct AofWriterLane {
     /// An append completed since the last fsync completion.
     dirty_since_sync: bool,
     last_sync: Instant,
-    /// Records fsync-proven durable (S2 semantics — compare against
+    /// Records fsync-proven durable (compare against
     /// [`kevy_persist::Aof::queued_watermark`] stamps).
     pub(crate) durable_watermark: u64,
     /// Conns whose output the always gate held; flushed on watermark
@@ -72,6 +51,10 @@ pub(crate) struct AofWriterLane {
     /// A structural op arrived while writes were in flight; the tick
     /// retries it after the drain.
     pub(crate) want_restructure: bool,
+    /// Reopens sent to the worker (see [`Done::Refused`]).
+    file: u64,
+    /// The file refused a write: offer the bytes again from then on.
+    retry_at: Option<Instant>,
 }
 
 impl Default for AofWriterLane {
@@ -87,6 +70,8 @@ impl Default for AofWriterLane {
             durable_watermark: 0,
             held_conns: Vec::new(),
             want_restructure: false,
+            file: 0,
+            retry_at: None,
         }
     }
 }
@@ -124,37 +109,6 @@ impl AofWriterLane {
     }
 }
 
-/// Worker body: strict submission order; a failed write retries in
-/// place (loud, 10 ms backoff) because the bytes exist only here — the
-/// same never-drop contract the ring path keeps by re-arming the SQE.
-fn run_worker(mut file: File, jobs: &Receiver<Job>, done: &Sender<Done>, waker: &Arc<Waker>) {
-    while let Ok(job) = jobs.recv() {
-        let d = match job {
-            Job::Append(bytes) => {
-                while let Err(e) = file.write_all(&bytes) {
-                    eprintln!("kevy: aof writer append failed: {e}; retrying");
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Done::Appended
-            }
-            Job::Fsync { covers } => match file.sync_data() {
-                Ok(()) => Done::Synced { covers },
-                Err(e) => Done::Failed { what: "fsync", err: e.to_string() },
-            },
-            Job::Reopen(f) => {
-                file = f;
-                continue;
-            }
-        };
-        if done.send(d).is_err() {
-            return; // shard gone
-        }
-        // Best-effort: a failed wake only delays the reap to the next
-        // natural poller wakeup.
-        let _ = waker.wake();
-    }
-}
-
 impl<C: Commands> Shard<C> {
     /// Writer-lane mode at reactor setup — DEFAULT ON for the
     /// epoll/kqueue reactor with an AOF (mirrors `uring_aof_setup`;
@@ -189,14 +143,13 @@ impl<C: Commands> Shard<C> {
     /// `maybe_sync` when the lane is off — byte-identical behavior.
     pub(crate) fn epoll_aof_tick(&mut self) {
         if !self.aof_lane.enabled {
-            if let Some(aof) = &mut self.aof {
-                let _ = aof.maybe_sync();
-            }
+            self.aof_sync_tick();
             return;
         }
         self.epoll_aof_reap();
         let holding = self.aof.as_ref().is_some_and(kevy_persist::Aof::swap_holding);
         if !holding
+            && self.epoll_aof_may_submit()
             && let Some(aof) = &mut self.aof
             && let Some((_, bytes)) = aof.take_pending()
         {
@@ -223,6 +176,7 @@ impl<C: Commands> Shard<C> {
     /// completions and release anything the always gate held.
     fn epoll_aof_reap(&mut self) {
         let mut advanced = false;
+        let mut refused: Vec<u8> = Vec::new();
         loop {
             let msg = match &self.aof_lane.chans {
                 Some((_, rx)) => rx.try_recv(),
@@ -232,6 +186,7 @@ impl<C: Commands> Shard<C> {
                 Ok(Done::Appended) => {
                     self.aof_lane.completed += 1;
                     self.aof_lane.dirty_since_sync = true;
+                    self.aof_write_ok();
                 }
                 Ok(Done::Synced { covers }) => {
                     self.aof_lane.fsync_inflight = false;
@@ -239,23 +194,75 @@ impl<C: Commands> Shard<C> {
                     self.aof_lane.last_sync = Instant::now();
                     self.aof_lane.durable_watermark = self.aof_lane.durable_watermark.max(covers);
                     advanced = true;
+                    self.aof_fsync_ok();
                 }
-                Ok(Done::Failed { what, err }) => {
-                    // Same contract as the ring path: the watermark
-                    // stays put (held replies stay held — no false
-                    // ack) and the tick resubmits.
+                Ok(Done::FsyncFailed(e)) => {
+                    // the watermark stays put, so held replies stay held;
+                    // the next try waits out the everysec window
                     self.aof_lane.fsync_inflight = false;
-                    eprintln!("kevy: shard {} aof writer {what} failed: {err}", self.id);
+                    self.aof_lane.last_sync = Instant::now();
+                    self.aof_fsync_failed(&e);
+                }
+                Ok(Done::SyncSkipped) => self.aof_lane.fsync_inflight = false,
+                Ok(Done::Refused { rest, err, file }) => {
+                    self.epoll_aof_refused(&rest, err.as_ref(), file, &mut refused);
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
+                    self.requeue_refused(refused);
                     self.epoll_aof_dead_lane();
                     return;
                 }
             }
         }
+        self.requeue_refused(refused);
         if advanced {
             self.epoll_release_held();
+        }
+    }
+
+    /// Bytes the worker gave back. Those meant for a log a swap replaced
+    /// are in its image; the rest go back in front of the queue.
+    fn epoll_aof_refused(
+        &mut self,
+        rest: &[u8],
+        err: Option<&std::io::Error>,
+        file: u64,
+        refused: &mut Vec<u8>,
+    ) {
+        self.aof_lane.completed += 1;
+        if file == self.aof_lane.file {
+            refused.extend_from_slice(rest);
+        }
+        if let Some(e) = err {
+            self.aof_lane.retry_at = Some(Instant::now() + RETRY_AFTER);
+            self.aof_write_failed(e);
+        }
+    }
+
+    /// After a refusal nothing new goes to the worker until the retry is
+    /// due and every refused byte is back in the queue; `Resume` then
+    /// reopens the worker, and the queue goes out in order. A rewrite or
+    /// snapshot in flight holds the retry: its swap needs the worker idle,
+    /// and drops the refused bytes anyway.
+    fn epoll_aof_may_submit(&mut self) -> bool {
+        let Some(at) = self.aof_lane.retry_at else { return true };
+        if Instant::now() < at || !self.aof_lane.appends_drained() || self.aof_swap_pending() {
+            return false;
+        }
+        if self.aof_lane.submit(Job::Resume).is_err() {
+            self.epoll_aof_dead_lane();
+            return false;
+        }
+        self.aof_lane.retry_at = None;
+        true
+    }
+
+    fn requeue_refused(&mut self, refused: Vec<u8>) {
+        if !refused.is_empty()
+            && let Some(aof) = &mut self.aof
+        {
+            aof.requeue_front(refused);
         }
     }
 
@@ -328,7 +335,7 @@ impl<C: Commands> Shard<C> {
         self.epoll_release_held();
     }
 
-    /// S3 stamp (the epoll counterpart of `uring_stamp_hold`): if the
+    /// The epoll counterpart of `uring_stamp_hold`: if the
     /// dispatch bracketed by `w0` appended queued records, mark the
     /// conn's pending output as held until the covering fsync. A conn
     /// holding replies for several batches keeps the highest stamp.
@@ -347,10 +354,14 @@ impl<C: Commands> Shard<C> {
     }
 
     /// May a structural file operation run right now? (The epoll
-    /// counterpart of `uring_aof_restructure_ready`.)
+    /// counterpart of `uring_aof_restructure_ready`.) Bytes the file
+    /// refused may wait in the queue: a rewrite or snapshot swap drops
+    /// them, as its image holds their records, and that swap is how a log
+    /// the disk will not let grow gets going again.
     pub(crate) fn epoll_aof_restructure_ready(&self) -> bool {
         !self.aof_lane.enabled
-            || (self.aof_lane.appends_drained() && self.aof.as_ref().is_none_or(queue_settled))
+            || (self.aof_lane.appends_drained()
+                && (self.aof_fault.write_failing() || self.aof.as_ref().is_none_or(queue_settled)))
     }
 
     /// Tick wrapper for the persistence trio (the epoll counterpart of
@@ -384,6 +395,8 @@ impl<C: Commands> Shard<C> {
                         self.epoll_aof_dead_lane();
                         return;
                     }
+                    self.aof_lane.file += 1;
+                    self.aof_lane.retry_at = None;
                 }
                 Some(Err(e)) => {
                     eprintln!("kevy: shard {} post-swap handle clone failed: {e}", self.id);

@@ -1,6 +1,5 @@
-//! The scalar IDX.QUERY / IDX.COUNT / IDX.VERIFY / COMPOSE grammar,
-//! split from `args.rs` for the 500-LOC house rule (a `#[path]` child of
-//! `args`, re-exported from it).
+//! The scalar IDX.QUERY / IDX.COUNT / IDX.VERIFY / COMPOSE grammar (a
+//! `#[path]` child of `args`, re-exported from it).
 
 use kevy_index::{Cursor, IndexValue, ValType};
 

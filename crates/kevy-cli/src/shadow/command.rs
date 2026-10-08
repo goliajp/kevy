@@ -61,9 +61,14 @@ pub(crate) fn run_on(client: &mut dyn crate::link::Link, args: &[String]) -> Exi
         );
         return ExitCode::FAILURE;
     };
-    let split =
-        |s: &str| -> Vec<Vec<u8>> { s.split_whitespace().map(|t| t.as_bytes().to_vec()).collect() };
-    match run(client, &split(&old), &split(&new), old_shape, new_shape, samples) {
+    // quoted words as redis-cli reads them (`MATCH "two words"`)
+    let (Some(old), Some(new)) =
+        (kevy_resp::split_args(old.as_bytes()), kevy_resp::split_args(new.as_bytes()))
+    else {
+        eprintln!("kevy-cli shadow: unbalanced quotes in --old or --new");
+        return ExitCode::FAILURE;
+    };
+    match run(client, &old, &new, old_shape, new_shape, samples) {
         Ok(report) => {
             print_report(&report);
             // A divergence is a finding, not a crash.

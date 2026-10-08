@@ -49,6 +49,11 @@ impl Socket {
 
     /// Accept one inbound connection. On a non-blocking listener with no pending
     /// connection this returns `Err` with kind `WouldBlock`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WouldBlock` on a non-blocking listener with nothing pending,
+    /// and the OS error from `accept(2)` otherwise.
     pub fn accept(&self) -> io::Result<Socket> {
         // SAFETY: `self.fd` is open for the life of this `Socket` — the type owns it and only `Drop` closes it. Both address-out pointers are
         // null, which `accept(2)` documents as "do not report the peer address".
@@ -61,6 +66,11 @@ impl Socket {
 
     /// Read into `buf`, returning the byte count (0 == EOF). Retries on EINTR.
     /// On a non-blocking socket with no data, returns `WouldBlock`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WouldBlock` on a non-blocking socket with no data, and the OS
+    /// error from `read(2)` other than `EINTR` otherwise.
     pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
             // SAFETY: `self.fd` is open for the life of this `Socket` — the type owns it and only `Drop` closes it. `buf` is a live mutable slice, so
@@ -120,6 +130,11 @@ impl Socket {
 
     /// A single `write` syscall; may write fewer bytes than requested, or return
     /// `WouldBlock` on a full non-blocking socket. Retries on EINTR.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WouldBlock` on a full non-blocking socket, and the OS error
+    /// from `write(2)` other than `EINTR` otherwise, such as `EPIPE`.
     pub fn write(&self, buf: &[u8]) -> io::Result<usize> {
         loop {
             // SAFETY: `self.fd` is open for the life of this `Socket` — the type owns it and only `Drop` closes it. `buf` is a live shared slice, so its
@@ -137,6 +152,11 @@ impl Socket {
     }
 
     /// Write the whole buffer (blocking-socket convenience).
+    ///
+    /// # Errors
+    ///
+    /// Returns `WriteZero` when a write accepts no bytes, and the first error
+    /// from [`Socket::write`] otherwise; part of `buf` may have been sent.
     pub fn write_all(&self, mut buf: &[u8]) -> io::Result<()> {
         while !buf.is_empty() {
             let n = self.write(buf)?;
@@ -148,12 +168,50 @@ impl Socket {
         Ok(())
     }
 
+    /// Shut both directions (`shutdown(2)` with `SHUT_RDWR`). On Linux, a
+    /// listening socket stops listening at once, even while
+    /// something else — an io_uring accept still in flight — holds a
+    /// reference that keeps the descriptor open; new connections are then
+    /// refused instead of queueing where nothing will accept them.
+    ///
+    /// # Errors
+    ///
+    /// The OS error: `ENOTCONN` for a socket that is not connected, which
+    /// on macOS and the BSDs includes a listening one.
+    ///
+    /// ```
+    /// # #[cfg(target_os = "linux")] {
+    /// let l = kevy_sys::Socket::tcp_listen([127, 0, 0, 1], 0, 16)?;
+    /// let port = l.local_port()?;
+    /// l.shutdown()?;
+    /// assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+    /// # }
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn shutdown(&self) -> io::Result<()> {
+        // SAFETY: `self.fd` is open for the life of this `Socket`;
+        // shutdown(2) takes plain integers.
+        if unsafe { ffi::shutdown(self.fd, crate::interrupt::SHUT_RDWR) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// Put the socket into non-blocking mode (`O_NONBLOCK`).
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `fcntl(2)`.
     pub fn set_nonblocking(&self) -> io::Result<()> {
         set_fd_nonblocking(self.fd)
     }
 
     /// Disable Nagle's algorithm (`TCP_NODELAY`) for low-latency replies.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `setsockopt(2)`, such as `EINVAL` on a
+    /// socket that is not TCP.
     pub fn set_nodelay(&self) -> io::Result<()> {
         let one: c_int = 1;
         // SAFETY: `self.fd` is open for the life of this `Socket` — the type owns it and only `Drop` closes it. `one` is a live `c_int` on this frame
@@ -175,6 +233,10 @@ impl Socket {
     }
 
     /// The local port this socket is bound to (host byte order).
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `getsockname(2)`.
     pub fn local_port(&self) -> io::Result<u16> {
         let mut addr = SockaddrIn::zeroed();
         let mut len = size_of::<SockaddrIn>() as u32;
@@ -193,6 +255,10 @@ impl Socket {
     /// listener to record the (ip, port) of every connected replica
     /// for `INFO replication` / `ROLE` reporting. IPv4 only —
     /// matches the rest of kevy-sys, which has not yet grown IPv6.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `getpeername(2)`, such as `ENOTCONN`.
     pub fn peer_addr(&self) -> io::Result<(std::net::Ipv4Addr, u16)> {
         let mut addr = SockaddrIn::zeroed();
         let mut len = size_of::<SockaddrIn>() as u32;
@@ -337,6 +403,11 @@ impl Socket {
     /// assert!(listener.local_port()? > 0);
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `socket(2)`, `setsockopt(2)`, `bind(2)` or
+    /// `listen(2)`, such as `EADDRINUSE` when the port is taken.
     pub fn tcp_listen(ip: [u8; 4], port: u16, backlog: i32) -> io::Result<Socket> {
         listen_inner(ip, port, backlog, false)
     }
@@ -351,6 +422,10 @@ impl Socket {
     /// assert_eq!(b.local_port()?, a.local_port()?);
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Socket::tcp_listen`].
     pub fn tcp_listen_reuseport(ip: [u8; 4], port: u16, backlog: i32) -> io::Result<Socket> {
         listen_inner(ip, port, backlog, true)
     }
@@ -369,6 +444,11 @@ impl Socket {
     /// std::fs::remove_file(&path)?;
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidInput` when `path` is empty or too long for a socket
+    /// address, and the OS error from `socket(2)`, `bind(2)` or `listen(2)`.
     pub fn unix_listen(path: &[u8], backlog: i32) -> io::Result<Socket> {
         // Best-effort unlink so subsequent bind doesn't EADDRINUSE on restart.
         // Convert path to a NUL-terminated CString for libc::unlink.

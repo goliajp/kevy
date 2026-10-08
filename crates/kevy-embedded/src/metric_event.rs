@@ -1,6 +1,5 @@
 //! The push-style half of the metric surface: [`KevyMetric`] events and
-//! the sink that carries them (child module via `#[path]`, split from
-//! `metric.rs` for the 500-LOC house rule; behaviour unchanged).
+//! the sink that carries them.
 
 use std::sync::Arc;
 
@@ -140,9 +139,7 @@ pub enum KevyMetric {
         elapsed_ms: u64,
         /// Bytes past the last replayable frame, summed across shards —
         /// dropped from the live file (and quarantined). Non-zero means the
-        /// store recovered LESS than the file held: alert on this. A
-        /// 3-day production silent-loss incident was exactly this signal
-        /// living only in stderr.
+        /// store recovered less than the file held: alert on this.
         ///
         /// ```
         /// # use std::sync::{Arc, Mutex};

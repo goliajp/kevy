@@ -57,7 +57,9 @@ impl Config {
             pipeline: 10,
             threshold: 2.0,
             weights: Vec::new(),
-            yes: std::env::var_os("REDISCLI_CLUSTER_YES").is_some_and(|v| v == "1"),
+            yes: ["KEVYCLI_CLUSTER_YES", "VALKEYCLI_CLUSTER_YES", "REDISCLI_CLUSTER_YES"]
+                .iter()
+                .any(|name| std::env::var_os(name).is_some_and(|v| v == "1")),
             only_masters: false,
             only_replicas: false,
             simulate: false,

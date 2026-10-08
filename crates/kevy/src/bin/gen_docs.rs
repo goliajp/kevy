@@ -1,11 +1,10 @@
-//! Generate `llms.txt` and `docs/verb-reference.md` from
-//! [`kevy::verb_meta::VERB_META`], the same table COMMAND DOCS and
-//! the MCP schema answer from. One source of truth, three faces.
+//! Generate `llms.txt`, `docs/verb-reference.md` and
+//! `web/src/commands.json` from [`kevy::verb_meta::VERB_META`], the same
+//! table COMMAND DOCS and the MCP schema answer from.
 //!
 //! ```text
-//! gen_docs <repo-root>          — (re)write both files
-//! gen_docs <repo-root> --check  — exit 1 if either file is stale
-//!                                  (the aigate phase-2 CI clamp)
+//! gen_docs <repo-root>          — (re)write all three files
+//! gen_docs <repo-root> --check  — exit 1 if any file is stale (for CI)
 //! ```
 
 // `write!` into a `String` returns a `Result` because `fmt::Write` must,
@@ -99,14 +98,15 @@ fn llms_txt() -> String {
          Read `compat` before you assume a verb behaves the way Redis's docs say. kevy\n\
          is wire-compatible, not behaviour-identical, and the differences that matter\n\
          are stated per verb rather than buried in a migration guide. Three that catch\n\
-         people: SCAN is not a cursor iterator (one call sweeps the whole keyspace and\n\
-         returns cursor 0); RANDOMKEY, SPOP and SRANDMEMBER are NOT random (they return\n\
-         the same members every time); and multi-key writes are atomic only within one\n\
-         shard — co-locate keys with a {{hashtag}} when you need them to move together.\n\n\
+         people: a SCAN cursor encodes (shard, position), so it is valid only on the\n\
+         server that issued it; a random pick with repeats (a negative count to\n\
+         SRANDMEMBER, HRANDFIELD or ZRANDMEMBER) is refused past 1048576 picks; and\n\
+         multi-key writes are atomic only within one shard — co-locate keys with a\n\
+         {{hashtag}} when you need them to move together.\n\n\
          Read `complexity` before you assume a cost. It was derived from THIS engine's\n\
          code, not copied from Redis — several genuinely differ in both directions:\n\
-         LINDEX and LSET are O(1) on our ring buffer where Redis's quicklist is O(N),\n\
-         while SINTER has no smallest-set-first ordering and ZSCAN copies the set.\n\n\
+         LINDEX and LSET are O(1) on a list of up to 16K elements where Redis's\n\
+         quicklist is O(N), while SINTER has no smallest-set-first ordering.\n\n\
          ## Docs\n\n\
          - [Verb reference](docs/verb-reference.md): every verb, arity, flags, syntax\n\
          - [Designing on kevy](docs/designing-on-kevy.md): the serving-engine model\n\
@@ -150,9 +150,9 @@ fn verb_reference() -> String {
          (kevy-specific surface; argument 1 is a catalog name, not a key).\n\n\
          **Complexity** is the cost of THIS engine's implementation, read out of the\n\
          code — not copied from Redis's reference. Several genuinely differ, and they\n\
-         look like typos and are not: `LINDEX` and `LSET` are O(1) on our ring buffer\n\
-         where Redis's quicklist is O(N), `SINTER` has no smallest-set-first ordering,\n\
-         and `SSCAN`/`ZSCAN` copy the whole collection in one batch.\n\n\
+         look like typos and are not: `LINDEX` and `LSET` are O(1) on a list of up to\n\
+         16K elements where Redis's quicklist is O(N), and `SINTER` has no\n\
+         smallest-set-first ordering.\n\n\
          **Redis compatibility** is `full`, `differs: …`, or `kevy-only`. This is the\n\
          column to read before a migration; it is also the column Redis's own reference\n\
          cannot have.\n\n",

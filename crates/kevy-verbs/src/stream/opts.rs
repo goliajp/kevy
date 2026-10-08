@@ -1,27 +1,15 @@
-//! Argument pieces several stream commands share: integers read the way a
-//! Redis server reads them, the trim options of `XADD` / `XTRIM`, and the
-//! bounds of an ID interval, `(` making one exclusive.
+//! Argument pieces several stream commands share: the trim options of
+//! `XADD` / `XTRIM`, and the bounds of an ID interval, `(` making one
+//! exclusive.
 
 use kevy_resp::{ArgvView, CmdError};
 use kevy_store::{
     APPROX_TRIM_LIMIT, StreamId, TrimMode, TrimRefs, TrimTo, parse_range_end, parse_range_start,
 };
 
-pub(super) const BAD_ID: &str = "ERR Invalid stream ID specified as stream command argument";
+use crate::args::arg_i64;
 
-/// A decimal `i64` with no `+`, no leading zero and no `-0`: `-7` reads
-/// as -7, while `07`, `+7` and `-0` are refused.
-pub(super) fn strict_i64(b: &[u8]) -> Option<i64> {
-    let digits = b.strip_prefix(b"-").unwrap_or(b);
-    let ok = !digits.is_empty()
-        && digits.len() <= 20
-        && digits.iter().all(u8::is_ascii_digit)
-        && (digits[0] != b'0' || b == b"0");
-    if !ok {
-        return None;
-    }
-    std::str::from_utf8(b).ok()?.parse().ok()
-}
+pub(super) const BAD_ID: &str = "ERR Invalid stream ID specified as stream command argument";
 
 /// The trim a command asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,7 +49,7 @@ impl TrimParser {
             return Ok(None);
         };
         if tok.eq_ignore_ascii_case(b"LIMIT") {
-            let n = strict_i64(next).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
+            let n = arg_i64(next).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
             let n = usize::try_from(n)
                 .map_err(|_| CmdError::Wire("ERR The LIMIT argument must be >= 0."))?;
             self.limit = Some(n);
@@ -82,7 +70,7 @@ impl TrimParser {
             _ => (false, next, 2),
         };
         let to = if maxlen {
-            let n = strict_i64(v).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
+            let n = arg_i64(v).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
             let n = u64::try_from(n)
                 .map_err(|_| CmdError::Wire("ERR The MAXLEN argument must be >= 0."))?;
             TrimTo::MaxLen(n)
@@ -116,7 +104,7 @@ impl TrimParser {
 }
 
 /// `KEEPREF` / `DELREF` / `ACKED`, in any case.
-fn refs_word(tok: &[u8]) -> Option<TrimRefs> {
+pub(super) fn refs_word(tok: &[u8]) -> Option<TrimRefs> {
     [
         (&b"KEEPREF"[..], TrimRefs::KeepRef),
         (b"DELREF", TrimRefs::DelRef),
@@ -168,15 +156,6 @@ fn exclusive_id(s: &[u8]) -> Result<StreamId, CmdError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn integers_read_as_a_redis_server_reads_them() {
-        assert_eq!(strict_i64(b"-7"), Some(-7));
-        assert_eq!(strict_i64(b"0"), Some(0));
-        for not in [&b"07"[..], b"+7", b"-0", b" 7", b"7 ", b"", b"-", b"9223372036854775808"] {
-            assert_eq!(strict_i64(not), None, "{not:?}");
-        }
-    }
 
     #[test]
     fn exclusive_bounds() {

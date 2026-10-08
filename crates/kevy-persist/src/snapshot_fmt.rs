@@ -1,7 +1,6 @@
 //! Binary snapshot wire format: magic/version/opcode constants plus the
 //! little-endian read/write primitives shared by the writer
 //! (`crate::snapshot_write`) and the loader (`crate::snapshot_read`).
-//! Split out of `lib.rs` to keep it under the 500-LOC house cap.
 
 use std::io::{self, Read, Write};
 
@@ -9,7 +8,7 @@ use std::io::{self, Read, Write};
 ///
 /// Format v2 stored each entry's TTL as **remaining millis** (relative), so a
 /// load re-anchored the deadline to load-time — a restart reset every key to a
-/// fresh full TTL (a production incident class). v3 stores the **absolute** Unix-ms
+/// fresh full TTL. v3 stores the **absolute** Unix-ms
 /// deadline, so a load reconstructs the original instant. v4 appends a
 /// consumer-group section to each `OP_STREAM` payload (groups + consumers
 /// plus PEL) — before that, SAVE/reshard silently dropped group state. The
@@ -60,6 +59,12 @@ pub(crate) const OP_AUX: u8 = 9;
 /// times, after `OP_EOF` and the aux frame (see `snapshot_group_reads`).
 /// Any version.
 pub(crate) const OP_GROUP_READS: u8 = 10;
+/// A run of row write stamps, after `OP_EOF`, the aux frame and the group
+/// reads (see `snapshot_stamps`). Any version.
+pub(crate) const OP_STAMPS: u8 = 11;
+/// An array record, in the keyspace stream like the other types (see
+/// `array_fmt`). Any version.
+pub(crate) const OP_ARRAY: u8 = 12;
 
 /// BufWriter capacity for bulk snapshot / AOF-rewrite writes. The 8 KiB
 /// default made SAVE ~12 % of disk bandwidth (tens of thousands of small

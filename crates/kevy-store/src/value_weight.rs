@@ -1,18 +1,19 @@
 //! `Value`'s two accounting questions: what does it weigh, and is freeing it
-//! heavy enough to hand to the bio thread.
-//!
-//! Split from `value.rs` for the file-length rule. Both are pure per-variant
-//! tables over the enum defined there, so they move as a pair and nothing in
-//! `value.rs` calls them.
+//! heavy enough to hand to the bio thread. Both are per-variant tables.
 
 use crate::value::{HEAP_HEAVY_BYTES, LIST_SLOT_BYTES, RANKTREE_SLOT_BYTES, Value};
 
 impl Value {
     /// Approximate heap bytes the value owns. Excludes the inline `Entry` /
     /// bucket slot — that's a separate per-entry constant accounted by the
-    /// store. Walks collections, so prefer the cached `Entry::weight` for
-    /// hot-path accounting and only call this when bootstrapping or after a
-    /// load-from-snapshot.
+    /// store. Walks collections, so hot-path accounting uses the weight
+    /// cached in each entry's side word, and this is called when
+    /// bootstrapping or after a load from a snapshot.
+    ///
+    /// ```
+    /// use kevy_store::Value;
+    /// assert_eq!(Value::Int(7).weight(), 0);
+    /// ```
     // LOC-WAIVER: pure per-variant weight table — one arm per stored encoding, no control flow
     pub fn weight(&self) -> u64 {
         match self {
@@ -22,8 +23,8 @@ impl Value {
             // One payload buffer plus the boxed inner; the column names
             // are the table's, shared by all its rows.
             Value::PackedRow(r) => r.footprint(),
-            // Arc<[u8]> heap = the byte slice itself (refcount overhead
-            // is amortised across shared clones).
+            // the boxed byte slice itself (refcount overhead is
+            // amortised across shared clones)
             Value::ArcBulk(a) => a.len() as u64,
             Value::Hash(h) => crate::hash_weight::flat_hash_weight(h),
             Value::List(l) => {
@@ -56,9 +57,9 @@ impl Value {
             | Value::SmallZSetInline(_) => 0,
             // The stub owns no heap — its 24 bytes live inline in the
             // Entry. The reclaimed value bytes are exactly the point:
-            // a cold key weighs key-heap + ENTRY_OVERHEAD only (B7).
+            // a cold key weighs key-heap + ENTRY_OVERHEAD only.
             Value::Cold(_) => 0,
-            // Each member's bytes live twice when they spill to heap (>22 B):
+            // Each member's bytes live twice when they spill to heap (>23 B):
             // once as the `by_member` key, once inside the rank tree's
             // `(Score, SmallBytes)` key — hence the ×2 on `heap_bytes`.
             // Members ≤23 B are inline in both slots (heap_bytes = 0).
@@ -69,6 +70,7 @@ impl Value {
                     + (z.by_score.len() as u64).saturating_mul(RANKTREE_SLOT_BYTES)
             }
             Value::Stream(s) => s.weight(),
+            Value::Array(a) => crate::seg_map::arc_box::<crate::array::ArrayData>() + a.weight(),
         }
     }
 
@@ -77,8 +79,13 @@ impl Value {
     /// variant decides off a sub-field cheap to inspect (no recursive
     /// walk), so it's safe to call on every overwrite-SET on the hot
     /// path. The threshold is intentionally conservative — small Arcs
-    /// and every short string stay on inline-drop where jemalloc small-
-    /// class is sub-µs and a cross-thread hand-off would lose.
+    /// and every short string are freed inline, where the allocator's
+    /// small-size free is sub-µs and a cross-thread hand-off would lose.
+    ///
+    /// ```
+    /// use kevy_store::Value;
+    /// assert!(!Value::Int(7).is_heap_heavy());
+    /// ```
     #[inline]
     // LOC-WAIVER: pure per-variant predicate table — one arm per stored encoding, no control flow
     pub fn is_heap_heavy(&self) -> bool {
@@ -127,6 +134,7 @@ impl Value {
             Value::Set(a) => alloc::sync::Arc::strong_count(a) == 1 && !a.is_empty(),
             Value::ZSet(a) => alloc::sync::Arc::strong_count(a) == 1 && !a.by_member.is_empty(),
             Value::Stream(a) => alloc::sync::Arc::strong_count(a) == 1 && a.length() > 0,
+            Value::Array(a) => alloc::sync::Arc::strong_count(a) == 1 && !a.is_empty(),
         }
     }
 }

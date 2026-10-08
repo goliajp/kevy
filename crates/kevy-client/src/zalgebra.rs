@@ -17,13 +17,24 @@ impl Connection {
     /// `ZINTERSTORE dest numkeys key…` — store the intersection of the
     /// given sorted sets into `dest` (unweighted, `AGGREGATE SUM`).
     /// Returns the destination's cardinality.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::zinterstore_with`].
     pub fn zinterstore(&mut self, dest: &[u8], keys: &[&[u8]]) -> KevyResult<usize> {
         self.zinterstore_with(dest, keys, None, ZAggregate::Sum)
     }
 
     /// `ZINTERSTORE dest numkeys key… [WEIGHTS w…] [AGGREGATE SUM|MIN|MAX]`
     /// — full option face. `weights`, when given, must have one entry
-    /// per key (the backend rejects a mismatch).
+    /// per key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] when `keys` is empty or `weights`
+    /// does not have one entry per key, on either backend and before
+    /// anything is sent, and otherwise the errors listed on [`Connection`]
+    /// for a write; a source of another type is a wrong-type error.
     pub fn zinterstore_with(
         &mut self,
         dest: &[u8],
@@ -32,6 +43,7 @@ impl Connection {
         aggregate: ZAggregate,
     ) -> KevyResult<usize> {
         check_keys(keys)?;
+        check_weights(keys, weights)?;
         match self {
             Self::Embedded(s) => s.zinterstore(dest, keys, weights, aggregate),
             Self::Remote(c) => zstore_request(c, b"ZINTERSTORE", dest, keys, weights, aggregate),
@@ -41,12 +53,20 @@ impl Connection {
     /// `ZUNIONSTORE dest numkeys key…` — store the union of the given
     /// sorted sets into `dest` (unweighted, `AGGREGATE SUM`). Returns
     /// the destination's cardinality.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::zunionstore_with`].
     pub fn zunionstore(&mut self, dest: &[u8], keys: &[&[u8]]) -> KevyResult<usize> {
         self.zunionstore_with(dest, keys, None, ZAggregate::Sum)
     }
 
     /// `ZUNIONSTORE dest numkeys key… [WEIGHTS w…] [AGGREGATE SUM|MIN|MAX]`
     /// — full option face, as in [`Self::zinterstore_with`].
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::zinterstore_with`].
     pub fn zunionstore_with(
         &mut self,
         dest: &[u8],
@@ -55,6 +75,7 @@ impl Connection {
         aggregate: ZAggregate,
     ) -> KevyResult<usize> {
         check_keys(keys)?;
+        check_weights(keys, weights)?;
         match self {
             Self::Embedded(s) => s.zunionstore(dest, keys, weights, aggregate),
             Self::Remote(c) => zstore_request(c, b"ZUNIONSTORE", dest, keys, weights, aggregate),
@@ -64,6 +85,12 @@ impl Connection {
     /// `ZINTERCARD numkeys key… [LIMIT n]` — cardinality of the
     /// intersection without materialising it. `limit = None` counts
     /// everything; `Some(n)` short-circuits at `n`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] when `keys` is empty, and otherwise
+    /// the errors listed on [`Connection`]; a source of another type is a
+    /// wrong-type error.
     pub fn zintercard(&mut self, keys: &[&[u8]], limit: Option<usize>) -> KevyResult<usize> {
         check_keys(keys)?;
         match self {
@@ -89,6 +116,19 @@ fn check_keys(keys: &[&[u8]]) -> KevyResult<()> {
         return Err(KevyError::InvalidInput("zset algebra needs at least one source key".into()));
     }
     Ok(())
+}
+
+/// One weight per key, as Redis requires; checked here so both backends
+/// refuse a mismatch the same way.
+fn check_weights(keys: &[&[u8]], weights: Option<&[f64]>) -> KevyResult<()> {
+    match weights {
+        Some(w) if w.len() != keys.len() => Err(KevyError::InvalidInput(format!(
+            "{} weights for {} keys: WEIGHTS needs one per key",
+            w.len(),
+            keys.len()
+        ))),
+        _ => Ok(()),
+    }
 }
 
 fn aggregate_tag(aggregate: ZAggregate) -> &'static [u8] {

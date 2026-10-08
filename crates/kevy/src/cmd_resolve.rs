@@ -1,5 +1,4 @@
-//! [`KevyCommands::resolve`]'s body — extracted from [`crate::lib`] to
-//! keep that file under the 500-LOC house rule.
+//! [`KevyCommands::resolve`]'s body.
 //!
 //! The runtime calls `Commands::resolve` once per parsed command and
 //! reads back `txn_kind` / `route` / `is_quit` / `is_write` /
@@ -47,9 +46,8 @@ pub(crate) fn kevy_resolve<A: ArgvView + ?Sized>(repl: &ReplicationState, args: 
 
 /// The general (non-GET/SET) resolution tail: one lookup per
 /// [`ResolvedCmd`] field. Single call site in [`kevy_resolve`];
-/// `inline(always)` keeps the split codegen-identical to the
-/// pre-split fused body (this is still the per-op path for every
-/// verb outside the tier-1 pair).
+/// `inline(always)` because this is the per-op path for every verb
+/// outside the GET/SET pair.
 #[inline(always)]
 fn resolve_general<A: ArgvView + ?Sized>(
     repl: &ReplicationState,
@@ -106,7 +104,7 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         b"CLIENT" => client_route(args),
         b"PING" | b"ECHO" | b"QUIT" | b"COMMAND" | b"CONFIG" | b"INFO" | b"CLUSTER" | b"DEBUG"
         | b"SHUTDOWN" | b"SELECT" | b"BLPOP" | b"BRPOP" | b"BZPOPMIN" | b"BRPOPLPUSH"
-        | b"BZPOPMAX" | b"BZMPOP" | b"BLMPOP" | b"BLMOVE"
+        | b"BZPOPMAX" | b"BZMPOP" | b"BLMPOP" | b"BLMOVE" | b"BLMOVEM"
         // Replication admin: answered from the conn's own shard —
         // args[1] is a host (REPLICAOF/SLAVEOF) or absent (ROLE),
         // never a key to route by.
@@ -123,18 +121,14 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         b"DBSIZE" => Route::Dbsize,
         b"FLUSHDB" | b"FLUSHALL" if kevy_verbs::flush_args_ok(args) => Route::Flush,
         b"SAVE" => Route::Save,
-        // SCHEDULE starts it now: no rewrite ever holds a save back here
-        b"BGSAVE" if args.len() == 1 || (args.len() == 2 && args[1].eq_ignore_ascii_case(b"SCHEDULE")) => {
-            Route::BgSave
+        b"BGSAVE" if args.len() == 1 => Route::BgSave,
+        b"BGSAVE" if args.len() == 2 && args[1].eq_ignore_ascii_case(b"SCHEDULE") => {
+            Route::BgSaveSchedule
         }
         b"BGREWRITEAOF" => Route::RewriteAof,
-        // MEMORY USAGE answers about a KEY, so it has to run on that key's
-        // shard. Without this arm it fell through to the default
-        // `Route::Single(1)` and was routed by hashing args[1] — the
-        // subcommand token — so `MEMORY USAGE k` ran on whichever shard owns
-        // the literal string "USAGE" and returned nil for every key that
-        // lives elsewhere. The other subcommands answer from instance-wide
-        // state and can run anywhere.
+        // MEMORY USAGE answers about a key, so it runs on that key's shard
+        // (args[2], not the subcommand token in args[1]); the other
+        // subcommands answer from instance-wide state and can run anywhere
         b"MEMORY" if args.len() >= 3 && args[1].eq_ignore_ascii_case(b"USAGE") => Route::Single(2),
         b"MEMORY" => Route::Local,
         b"MSET" if args.len() >= 3 && !args.len().is_multiple_of(2) => Route::MSet,
@@ -145,6 +139,7 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         b"PUBSUB" => Route::PubSub,
         b"RESET" => Route::Local,
         b"MSETNX" => Route::MSetNx,
+        b"MSETEX" => Route::MSetEx,
         b"ZRANGESTORE" if args.len() >= 5 => Route::StoreFromCopies { first: 2, count: 1, dst: 1 },
         // the destination is merged into too
         b"PFMERGE" if args.len() >= 2 => {
@@ -155,7 +150,9 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         b"SORT" if let Some(dst) = kevy_verbs::sort::store_destination(args) => {
             Route::StoreFromCopies { first: 1, count: 1, dst }
         }
-        b"SINTERCARD" | b"ZINTER" | b"ZUNION" | b"ZDIFF" => read_across_route(upper, args),
+        b"SINTERCARD" | b"SUNIONCARD" | b"SDIFFCARD" | b"ZINTER" | b"ZUNION" | b"ZDIFF" => {
+            read_across_route(upper, args)
+        }
         b"SINTER" if args.len() >= 2 => Route::Gather(MultiOp::SInter),
         b"SUNION" if args.len() >= 2 => Route::Gather(MultiOp::SUnion),
         b"SDIFF" if args.len() >= 2 => Route::Gather(MultiOp::SDiff),
@@ -199,6 +196,7 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         b"IDX.VERIFY" if args.len() == 2 => Route::Extension,
         b"IDX.LIST" if args.len() == 1 => Route::Extension,
         b"VIEW.QUERY" if args.len() >= 2 => Route::Extension,
+        b"VIEW.COUNT" if args.len() >= 2 => Route::Extension,
         b"VIEW.LIST" if args.len() == 1 => Route::Extension,
         b"VIEW.VERIFY" if args.len() == 2 => Route::Extension,
         b"VIEW.REBUILD" if args.len() == 2 => Route::Extension,
@@ -206,24 +204,24 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         // TABLE.DECLARE / TABLE.DROP are Local catalog mutations —
         // they fall through to the default arm like IDX.CREATE.
         b"TABLE.LIST" if args.len() == 1 => Route::Extension,
-        b"TABLE.VERIFY" if args.len() == 2 => Route::Extension,
+        b"TABLE.VERIFY"
+            if args.len() == 2 || args.len() == 4 && args[2].eq_ignore_ascii_case(b"SINCE") =>
+        {
+            Route::Extension
+        }
         b"PREFIX.STATS" if args.len() == 2 => Route::PrefixStats,
         b"PREFIX.DIGEST" if args.len() == 2 => Route::Extension,
         b"FEED.READ" if args.len() >= 4 => Route::FeedRead,
         b"FEED.TAIL" if args.len() == 2 => Route::FeedTail,
         b"FEED.SHARDS" if args.len() == 1 => Route::FeedShards,
-        // RPOPLPUSH / LMOVE move an element BETWEEN two keys, and
-        // the two keys can live on different shards. Without these arms they
-        // fell through to `Route::Single(1)` — hash args[1], the SOURCE — and
-        // the destination push ran on the source's shard, writing the element
-        // into a keyspace no reader would ever look in. The command still
-        // returned the moved value. 11 of 12 moves lost the element on an
-        // 8-shard server. See `kevy_rt::exec_listmove`.
-        //
-        // BRPOPLPUSH is NOT here: it is a blocking verb, so it stays
-        // `Route::Local` and is served through the park/wake path, which has
-        // its own destination-routing fix (see `cmd_block`).
+        // RPOPLPUSH / LMOVE move an element between two keys that can live
+        // on different shards, so the push must run on the destination's
+        // shard (see `kevy_rt::exec_listmove`). BRPOPLPUSH is not here: it is
+        // a blocking verb, stays `Route::Local` and is served through the
+        // park/wake path, which routes the destination itself (see
+        // `cmd_block`).
         b"RPOPLPUSH" if args.len() == 3 => Route::ListMove { from: ListEnd::Right, to: ListEnd::Left },
+        b"LMOVEM" => Route::ListMoveMany,
         b"LMOVE" if args.len() == 5 => {
             let end = |a: &[u8]| if a.eq_ignore_ascii_case(b"LEFT") { ListEnd::Left } else { ListEnd::Right };
             Route::ListMove { from: end(&args[3]), to: end(&args[4]) }
@@ -253,10 +251,7 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         // (see `crate::cmd_lua`), so Route::Local is fine for them.
         b"EVAL" | b"EVALSHA" | b"EVAL_RO" | b"EVALSHA_RO" => {
             if args.len() >= 4 {
-                let nk = std::str::from_utf8(&args[2])
-                    .ok()
-                    .and_then(|s| s.parse::<i64>().ok())
-                    .unwrap_or(0);
+                let nk = kevy_verbs::args::arg_i64(&args[2]).unwrap_or(0);
                 if nk >= 1 && (args.len() as i64) >= 3 + nk {
                     Route::Single(3)
                 } else {
@@ -282,11 +277,8 @@ fn route_for_verb<A: ArgvView + ?Sized>(repl: &ReplicationState, upper: &[u8], a
         }
         b"SLOWLOG" => Route::Slowlog(SlowlogSub::parse(args)),
         b"DEL" | b"UNLINK" => {
-            // A one-argument call names no key at all. Routing it to the
-            // multi-key path made it an EMPTY delete answering `:0`, where
-            // Redis — and this engine's own dispatch arm — say wrong number
-            // of arguments. Local is where that guard already lives, and is
-            // what the default arm below does with a short call.
+            // a one-argument call names no key; Local is where the
+            // wrong-number-of-arguments guard lives
             if args.len() < 2 {
                 Route::Local
             } else if args.len() == 2 {
@@ -360,7 +352,7 @@ fn read_across_route<A: ArgvView + ?Sized>(upper: &[u8], args: &A) -> Route {
         return Route::Local;
     }
     let numkeys = match upper {
-        b"SINTERCARD" => parse_zintercard(args).map(|(n, _)| n).ok(),
+        b"SINTERCARD" | b"SUNIONCARD" | b"SDIFFCARD" => parse_zintercard(args).map(|(n, _)| n).ok(),
         b"ZDIFF" => parse_zdiff(args).map(|p| p.numkeys).ok(),
         _ => parse_zcombine(args).map(|p| p.numkeys).ok(),
     };

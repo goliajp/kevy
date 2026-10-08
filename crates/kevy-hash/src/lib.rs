@@ -447,9 +447,8 @@ impl KevyHash for u32 {
 impl KevyHash for i32 {
     #[inline]
     fn kevy_hash(&self) -> u64 {
-        // Sign-extend to u64 so equal i32 values hash the same as if widened
-        // through the integer path; negatives' top bits still fmix64 away.
-        fmix64(mix(0, i64::from(*self) as u64))
+        // zero-extended through its bits, as `Hasher::write_i32` does
+        fmix64(mix(0, u64::from(self.cast_unsigned())))
     }
 }
 

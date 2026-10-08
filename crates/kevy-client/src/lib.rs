@@ -27,6 +27,7 @@
 //! - `kevy://host[:port][/db]`      — TCP RESP, kevy-native scheme
 //! - `redis://host[:port][/db]`     — TCP RESP, standard Redis URL (alias)
 //! - `tcp://host[:port]`            — TCP RESP, raw (no SELECT round-trip)
+//! - `kevys://host[:port][/db]?server_key=<hex>` — kevy's encrypted port
 //!
 //! Auth (`redis://user:pass@…`) and TLS (`rediss://`) are rejected up front
 //! — kevy ships without either. The crate covers the full string/hash/list/
@@ -35,12 +36,10 @@
 //! normal commands, so it needs its own socket and lives outside the
 //! `Connection` enum. `mem://<name>` / `file:///path` route through a
 //! process-local registry so the publisher and consumer can find each
-//! other when both opens use the same URL. The trait-vs-enum design
-//! decision is enum for now (closed two-backend universe); see ROADMAP
-//! for the trait extension path.
+//! other when both opens use the same URL.
 //!
 //! Beyond that base the wrap surface tracks the full server op surface:
-//! blocking pops (`blpop`/`brpop`/`bzpopmin`), hash field-TTL
+//! blocking pops (`blpop`/`brpop`/`bzpopmin`/`bzpopmax`), hash field-TTL
 //! (`hexpire`/`hpexpire`/`hpersist`/`httl`), zset algebra
 //! (`zinterstore`/`zunionstore`/`zintercard` + WEIGHTS/AGGREGATE),
 //! declarative indexes (`idx_*`), the CDC change feed (`feed_*`), and
@@ -64,6 +63,7 @@ mod collections;
 mod feed;
 mod hash_ttl;
 mod index;
+mod keyspace;
 mod pipeline;
 mod reply;
 mod scan;
@@ -125,6 +125,12 @@ impl Connection {
     /// pub/sub bus, so `Connection::publish` reaches a
     /// `Subscriber::connect_channels` opened with the same URL.
     ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] for a URL without `://`, an unknown
+    /// scheme or an empty `file://` path, and [`KevyError::Unsupported`] for
+    /// `rediss://`; then the error from opening the embedded store, or for a
+    /// server the I/O error from connecting, the handshake or the `SELECT`.
     #[doc = include_str!("lib_docs/connect.md")]
     pub fn connect(url: &str) -> KevyResult<Self> {
         let parsed = parse_url(url)?;
@@ -150,6 +156,10 @@ impl Connection {
     /// `PING`. Returns `()` on `+PONG`, propagates any IO or RESP error.
     /// The first thing every healthcheck calls.
     ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Connection`] (remote only; the embedded backend
+    /// always answers).
     #[doc = include_str!("lib_docs/ping.md")]
     pub fn ping(&mut self) -> KevyResult<()> {
         match self {
@@ -164,6 +174,9 @@ impl Connection {
 
     /// `SET key value`. Unconditional set (no NX/XX). Returns `()` on success.
     ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Connection`] for a write.
     #[doc = include_str!("lib_docs/set.md")]
     pub fn set(&mut self, key: &[u8], value: &[u8]) -> KevyResult<()> {
         match self {
@@ -178,6 +191,11 @@ impl Connection {
 
     /// `GET key`. `None` if absent or expired.
     ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Connection`]; a key holding another type is
+    /// [`StoreError::WrongType`] embedded and a `WRONGTYPE` `Protocol` error
+    /// remote.
     #[doc = include_str!("lib_docs/get.md")]
     pub fn get(&mut self, key: &[u8]) -> KevyResult<Option<Vec<u8>>> {
         match self {
@@ -194,6 +212,9 @@ impl Connection {
     /// `DEL key [key ...]`. Returns the count of keys that were actually
     /// removed (existing + dropped). Missing keys don't contribute.
     ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Connection`] for a write.
     #[doc = include_str!("lib_docs/del.md")]
     pub fn del(&mut self, keys: &[&[u8]]) -> KevyResult<usize> {
         match self {
@@ -214,6 +235,10 @@ impl Connection {
     /// `EXISTS key [key ...]`. Count of keys present (a single key can
     /// contribute >1 if passed multiple times, matching Redis semantics).
     ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Connection`] (remote only; the embedded backend
+    /// always answers).
     #[doc = include_str!("lib_docs/exists.md")]
     pub fn exists(&mut self, keys: &[&[u8]]) -> KevyResult<usize> {
         match self {
@@ -234,6 +259,11 @@ impl Connection {
     /// `INCR key`. Returns the post-increment value. Errors on non-integer
     /// stored value.
     ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Connection`] for a write; a value that is not an
+    /// integer, or an overflow, is a [`KevyError::Store`] embedded and a
+    /// `Protocol` error remote.
     #[doc = include_str!("lib_docs/incr.md")]
     pub fn incr(&mut self, key: &[u8]) -> KevyResult<i64> {
         match self {
@@ -248,6 +278,9 @@ impl Connection {
 
     /// `INCRBY key delta`. Negative delta is `DECRBY`. Returns post-value.
     ///
+    /// # Errors
+    ///
+    /// The same as [`Self::incr`].
     #[doc = include_str!("lib_docs/incr_by.md")]
     pub fn incr_by(&mut self, key: &[u8], delta: i64) -> KevyResult<i64> {
         match self {
@@ -263,130 +296,17 @@ impl Connection {
         }
     }
 
-    /// `PEXPIRE key ttl_ms`. Returns whether the key existed and got a TTL.
-    ///
-    #[doc = include_str!("lib_docs/expire.md")]
-    pub fn expire(&mut self, key: &[u8], ttl: Duration) -> KevyResult<bool> {
-        match self {
-            Self::Embedded(s) => s.expire(key, ttl),
-            Self::Remote(c) => {
-                let ms = ttl.as_millis().min(i64::MAX as u128) as i64;
-                let ms_s = ms.to_string();
-                match c.request_borrowed(&[b"PEXPIRE", key, ms_s.as_bytes()])? {
-                    Reply::Int(1) => Ok(true),
-                    Reply::Int(0) => Ok(false),
-                    Reply::Error(e) => Err(KevyError::Protocol(string(e))),
-                    other => Err(unexpected(other)),
-                }
-            }
-        }
-    }
-
-    /// `PERSIST key`. Returns whether a TTL was actually removed.
-    ///
-    #[doc = include_str!("lib_docs/persist.md")]
-    pub fn persist(&mut self, key: &[u8]) -> KevyResult<bool> {
-        match self {
-            Self::Embedded(s) => s.persist(key),
-            Self::Remote(c) => match c.request_borrowed(&[b"PERSIST", key])? {
-                Reply::Int(1) => Ok(true),
-                Reply::Int(0) => Ok(false),
-                Reply::Error(e) => Err(KevyError::Protocol(string(e))),
-                other => Err(unexpected(other)),
-            },
-        }
-    }
-
-    /// `PTTL key`. Returns ms remaining, -2 if no key, -1 if key has no TTL.
-    ///
-    #[doc = include_str!("lib_docs/ttl_ms.md")]
-    pub fn ttl_ms(&mut self, key: &[u8]) -> KevyResult<i64> {
-        match self {
-            Self::Embedded(s) => Ok(s.ttl_ms(key)),
-            Self::Remote(c) => match c.request_borrowed(&[b"PTTL", key])? {
-                Reply::Int(n) => Ok(n),
-                Reply::Error(e) => Err(KevyError::Protocol(string(e))),
-                other => Err(unexpected(other)),
-            },
-        }
-    }
-
-    /// `TYPE key`. Returns the value's type as a Redis-style string (e.g.
-    /// `"string"`, `"hash"`, `"list"`, `"set"`, `"zset"`, or `"none"` if
-    /// the key doesn't exist).
-    ///
-    #[doc = include_str!("lib_docs/type_of.md")]
-    pub fn type_of(&mut self, key: &[u8]) -> KevyResult<String> {
-        match self {
-            Self::Embedded(s) => Ok(s.type_of(key).to_string()),
-            Self::Remote(c) => match c.request_borrowed(&[b"TYPE", key])? {
-                Reply::Simple(s) => Ok(string(s)),
-                Reply::Error(e) => Err(KevyError::Protocol(string(e))),
-                other => Err(unexpected(other)),
-            },
-        }
-    }
-
-    /// `DBSIZE`. Total live keys at the time of the call.
-    ///
-    #[doc = include_str!("lib_docs/dbsize.md")]
-    pub fn dbsize(&mut self) -> KevyResult<usize> {
-        match self {
-            Self::Embedded(s) => Ok(s.dbsize()),
-            Self::Remote(c) => match c.request_borrowed(&[b"DBSIZE"])? {
-                Reply::Int(n) if n >= 0 => Ok(n as usize),
-                Reply::Error(e) => Err(KevyError::Protocol(string(e))),
-                other => Err(unexpected(other)),
-            },
-        }
-    }
-
-    /// `FLUSHALL`. Drops every key. Persistence remains opted-in; embedded
-    /// `with_persist` will rewrite the AOF on its next sync cycle.
-    ///
-    /// Named `flushall` — **not** `flush` — to avoid colliding with
-    /// `Write::flush`'s "sync buffered writes to disk" meaning; this WIPES the
-    /// store rather than persisting it.
-    ///
-    #[doc = include_str!("lib_docs/flushall.md")]
-    pub fn flushall(&mut self) -> KevyResult<()> {
-        match self {
-            Self::Embedded(s) => s.flushall(),
-            Self::Remote(c) => match c.request_borrowed(&[b"FLUSHALL"])? {
-                Reply::Simple(s) if s == b"OK" => Ok(()),
-                Reply::Error(e) => Err(KevyError::Protocol(string(e))),
-                other => Err(unexpected(other)),
-            },
-        }
-    }
-
-    /// `SET key value PX ttl_ms`. Convenience for the common
-    /// "cache with expiry" pattern; equivalent to `set` + `expire` but
-    /// atomic.
-    ///
-    #[doc = include_str!("lib_docs/set_with_ttl.md")]
-    pub fn set_with_ttl(&mut self, key: &[u8], value: &[u8], ttl: Duration) -> KevyResult<()> {
-        match self {
-            Self::Embedded(s) => s.set_with_ttl(key, value, ttl).map(|_| ()),
-            Self::Remote(c) => {
-                let ms = ttl.as_millis().min(i64::MAX as u128) as i64;
-                let ms_s = ms.to_string();
-                match c.request_borrowed(&[b"SET", key, value, b"PX", ms_s.as_bytes()])? {
-                    Reply::Simple(s) if s == b"OK" => Ok(()),
-                    Reply::Error(e) => Err(KevyError::Protocol(string(e))),
-                    other => Err(unexpected(other)),
-                }
-            }
-        }
-    }
-
     /// `MGET key [key ...]` — one reply per key, `None` for missing /
     /// wrong-type. Returns in the same order as `keys`.
     ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Connection`]; a key of another type reads as
+    /// `None`, not as an error.
     #[doc = include_str!("lib_docs/mget.md")]
     pub fn mget(&mut self, keys: &[&[u8]]) -> KevyResult<Vec<Option<Vec<u8>>>> {
         match self {
-            Self::Embedded(s) => keys.iter().map(|k| s.get(k)).collect(),
+            Self::Embedded(s) => s.mget(keys),
             Self::Remote(c) => {
                 let mut args: Vec<&[u8]> = Vec::with_capacity(keys.len() + 1);
                 args.push(b"MGET");
@@ -407,17 +327,18 @@ impl Connection {
         }
     }
 
-    /// `MSET key value [key value ...]` — set every pair atomically.
+    /// `MSET key value [key value ...]` — set every pair. The pairs that
+    /// live on one shard land together; across the shards of a sharded
+    /// server or a sharded embedded store there is no such guarantee, as
+    /// in Redis Cluster.
     ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Connection`] for a write.
     #[doc = include_str!("lib_docs/mset.md")]
     pub fn mset(&mut self, pairs: &[(&[u8], &[u8])]) -> KevyResult<()> {
         match self {
-            Self::Embedded(s) => {
-                for (k, v) in pairs {
-                    s.set(k, v)?;
-                }
-                Ok(())
-            }
+            Self::Embedded(s) => s.mset(pairs),
             Self::Remote(c) => {
                 let mut args: Vec<&[u8]> = Vec::with_capacity(pairs.len() * 2 + 1);
                 args.push(b"MSET");
@@ -440,14 +361,17 @@ impl Connection {
     /// The embedded backend has a real in-process pub/sub
     /// bus: when a [`Subscriber`] is open against the same `mem://<name>`
     /// or `file:///path` URL, this delivers there and returns the actual
-    /// receiver count. Anonymous `mem://` keeps the old "no subscribers,
-    /// returns 0" behaviour (the URL is its own bus, by design).
+    /// receiver count. Anonymous `mem://` has no bus and returns 0.
     ///
     /// The pub/sub *consumer* side lives in [`Subscriber`]. On the remote
     /// backend a subscribed TCP connection cannot send normal commands
     /// per the RESP spec; the embedded backend has no such restriction
     /// but `Subscriber` is still a distinct type for API symmetry.
     ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Connection`] (remote only; the embedded backend
+    /// always answers).
     #[doc = include_str!("lib_docs/publish.md")]
     pub fn publish(&mut self, channel: &[u8], message: &[u8]) -> KevyResult<usize> {
         match self {

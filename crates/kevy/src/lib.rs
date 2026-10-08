@@ -65,12 +65,15 @@ mod cmd_index_install;
 mod cmd_index_query;
 mod cmd_index_reduce;
 mod cmd_lua;
+mod cmd_lua_call;
+mod cmd_lua_hooks;
 mod cmd_repl;
 mod cmd_resolve;
 mod cmd_table;
 mod cmd_table_global;
 mod cmd_table_verify;
 mod cmd_view;
+mod cmd_view_args;
 mod cmd_view_reduce;
 mod commands;
 mod commands_ext;
@@ -90,6 +93,7 @@ mod replica_runner_events;
 mod replica_runner_routed;
 mod replica_trace;
 mod replication;
+mod script_rules;
 pub mod secure;
 mod secure_front;
 mod state;
@@ -338,9 +342,8 @@ fn build_runtime(cfg: &kevy_config::Config, commands: KevyCommands) -> Runtime<K
         runtime = runtime.with_feed(true).with_feed_buffer_size(cfg.feed.feed_buffer_size);
     }
     runtime = wire_tiering(runtime, cfg);
-    // UDS: opt-in via `KEVY_UNIX_SOCKET=/path/to/sock` env var. Lets
-    // local clients (and benches) skip TCP loopback overhead — fair
-    // comparison against valkey/redis's `unixsocket` config.
+    // UDS: opt-in via `KEVY_UNIX_SOCKET=/path/to/sock` (listed in
+    // `--help`), so local clients skip TCP loopback overhead
     if let Ok(path) = std::env::var("KEVY_UNIX_SOCKET")
         && !path.is_empty()
     {
@@ -409,8 +412,8 @@ pub fn drain_commands(
     }
 }
 
-/// Blocking single-connection handler. Shares command logic with the reactor;
-/// retained for tests and simple uses.
+/// Blocking single-connection handler for tests and simple uses. Shares
+/// command logic with the reactor.
 ///
 /// ```
 /// use std::io::{Read, Write};
@@ -430,6 +433,10 @@ pub fn drain_commands(
 /// assert_eq!(replies, b"+PONG\r\n+OK\r\n");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from reading the socket or writing a reply.
 pub fn handle_conn(kevy: &KevyCommands, conn: &Socket, store: &mut Store) -> io::Result<()> {
     let mut input: Vec<u8> = Vec::with_capacity(4096);
     let mut output: Vec<u8> = Vec::new();

@@ -1,6 +1,6 @@
 //! Sorted-set commands on one key: `ZADD` with its Redis 6.2 flags,
-//! point reads, counts and removals. Range reads and pops live in
-//! `zset_range`; the multi-key algebra is not here.
+//! point reads, counts and removals. Range reads live in `zset_range`,
+//! pops and ranks in `zset_pick`; the multi-key algebra is not here.
 
 use kevy_resp::{ArgvView, CmdError, encode_error, encode_null_bulk};
 use kevy_store::{ScoreCompare, SetCondition, Store, ZaddFlags};
@@ -120,6 +120,12 @@ fn removed(res: Result<usize, kevy_store::StoreError>, out: &mut Vec<u8>) -> Eff
 /// let (flags, incr, first) = kevy_verbs::cmd::parse_zadd_flags(&argv).unwrap();
 /// assert!(flags.condition() == kevy_store::SetCondition::IfAbsent && !incr && first == 3);
 /// ```
+///
+/// # Errors
+///
+/// Returns a syntax error when no score-member pair follows the flags or
+/// one is incomplete, and the error Redis gives for clashing flags: `XX`
+/// with `NX`, `GT` with `LT`, or either of them with `NX`.
 pub fn parse_zadd_flags<A: ArgvView + ?Sized>(
     args: &A,
 ) -> Result<(ZaddFlags, bool, usize), CmdError> {
@@ -147,11 +153,35 @@ pub fn parse_zadd_flags<A: ArgvView + ?Sized>(
         *flag = true;
         i += 1;
     }
+    // Redis's order: the score/member list, then NX with XX, then GT/LT
+    let elements = args.len() - i;
+    if elements == 0 || !elements.is_multiple_of(2) {
+        return Err(CmdError::Wire("ERR syntax error"));
+    }
+    let (condition, compare) = zadd_conditions(nx, xx, gt, lt)?;
+    let f = ZaddFlags::new(condition, compare).ok_or(CLASH)?.with_ch(ch);
+    Ok((f, incr, i))
+}
+
+/// NX/XX and GT/LT as the store's condition and comparison, refused as
+/// Redis refuses the clashing pairs.
+fn zadd_conditions(
+    nx: bool,
+    xx: bool,
+    gt: bool,
+    lt: bool,
+) -> Result<(SetCondition, ScoreCompare), CmdError> {
+    const CLASH: CmdError =
+        CmdError::Wire("ERR GT, LT, and/or NX options at the same time are not compatible");
     let condition = match (nx, xx) {
         (false, false) => SetCondition::Always,
         (true, false) => SetCondition::IfAbsent,
         (false, true) => SetCondition::IfPresent,
-        (true, true) => return Err(CLASH),
+        (true, true) => {
+            return Err(CmdError::Wire(
+                "ERR XX and NX options at the same time are not compatible",
+            ));
+        }
     };
     let compare = match (gt, lt) {
         (false, false) => ScoreCompare::Any,
@@ -159,20 +189,19 @@ pub fn parse_zadd_flags<A: ArgvView + ?Sized>(
         (false, true) => ScoreCompare::Less,
         (true, true) => return Err(CLASH),
     };
-    let f = ZaddFlags::new(condition, compare).ok_or(CLASH)?.with_ch(ch);
-    Ok((f, incr, i))
+    Ok((condition, compare))
 }
 
 /// `ZADD key [NX|XX] [GT|LT] [CH] [INCR] score member [score member ...]`.
 /// Without flags it takes the store's plain `zadd` path.
 fn zadd<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>) {
+    if args.len() < 4 {
+        return wrong_args(out, "zadd");
+    }
     let (flags, incr, first) = match parse_zadd_flags(args) {
         Ok(t) => t,
         Err(msg) => return encode_error(out, msg.as_wire()),
     };
-    if args.len() < first + 2 || !(args.len() - first).is_multiple_of(2) {
-        return wrong_args(out, "zadd");
-    }
     // one pair is the common call; it stays on the stack
     if args.len() - first == 2 {
         let Some(score) = arg_f64(&args[first]) else {

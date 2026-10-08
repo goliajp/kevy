@@ -2,25 +2,18 @@
 //! plus the pub/sub `publish` / `subscribe` / `psubscribe` entry points.
 //!
 //! All of these are thin facades over `kevy_store::Store` (the keyspace)
-//! and `pubsub::PubsubBus` (the in-process bus); they hold the embedded
-//! mutex for the duration of the underlying call, then drop it. AOF
+//! and `pubsub::PubsubBus` (the in-process bus); they hold the key's shard
+//! lock for the duration of the underlying call, then drop it. AOF
 //! logging + post-write eviction sweep run via `commit_write` from
-//! `store.rs`. Behaviour and ABI are unchanged from the original
-//! single-file layout — this module only exists to keep `store.rs` under
-//! the 500-LOC cap.
+//! `store.rs`.
 
 use crate::KevyResult;
 use std::time::Duration;
-
-use kevy_store::StoreError;
 
 use crate::pubsub::Subscription;
 use crate::store::ensure_writable;
 use crate::store::{Store, commit_write, store_err};
 
-// wasm has no replica runner, so the read-only guard is unconditionally a
-// no-op. Mirrors `replica_glue::ensure_writable`'s signature so the rest of
-// this file is target-agnostic.
 impl Store {
     // ---- string ops -----------------------------------------------------
 
@@ -28,6 +21,11 @@ impl Store {
     /// embedded API (Redis semantics: SET overwrites; NX/XX vetoes would
     /// return `false` but we don't expose those here — use [`Store::with`]
     /// for the full surface).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when the AOF append fails.
     pub fn set(&self, key: &[u8], value: &[u8]) -> KevyResult<bool> {
         ensure_writable(self)?;
         let mut g = self.wshard(key);
@@ -51,6 +49,10 @@ impl Store {
     /// `None` here (lazy expire-skip; the reaper / next write reclaims them).
     /// Only the true LRU/LFU policies fall back to the exclusive lock + mutating
     /// get so each access stamps the clock the eviction scorer ranks by.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Store(WrongType)` when `key` holds another type.
     pub fn get(&self, key: &[u8]) -> KevyResult<Option<Vec<u8>>> {
         if self.reads_use_shared_lock() {
             let g = self.rshard(key);
@@ -83,6 +85,10 @@ impl Store {
     /// [`Self::get`], which `into_owned`-copies). The lookup is non-mutating;
     /// the lock is policy-gated like [`Self::get`].
     /// This lane never stamps the LRU clock and never promotes a cold value.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Store(WrongType)` when `key` holds another type.
     pub fn get_shared_owned(&self, key: &[u8]) -> KevyResult<Option<kevy_store::GetShared>> {
         if self.reads_use_shared_lock() {
             let g = self.rshard(key);
@@ -102,6 +108,10 @@ impl Store {
     /// s.set(b"k", b"v").unwrap();
     /// assert_eq!(s.get_with(b"k", |v| v.map(<[u8]>::to_vec)).unwrap(), Some(b"v".to_vec()));
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Store(WrongType)` when `key` holds another type.
     pub fn get_with<R>(&self, key: &[u8], f: impl FnOnce(Option<&[u8]>) -> R) -> KevyResult<R> {
         if self.reads_use_shared_lock() {
             return self.rshard(key).store.get_shared_with(key, f).map_err(store_err);
@@ -111,6 +121,12 @@ impl Store {
 
     /// `DEL key1 [key2 ...]`. Returns the count of keys actually removed.
     /// Keys fan out to their owning shards.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when the AOF append fails. Keys on shards
+    /// visited before the failure stay deleted.
     pub fn del(&self, keys: &[&[u8]]) -> KevyResult<usize> {
         ensure_writable(self)?;
         let mut total = 0;
@@ -127,6 +143,10 @@ impl Store {
 
     /// `EXISTS key1 [key2 ...]`. Count of existing keys (duplicates counted
     /// multiple times, matching Redis).
+    ///
+    /// # Errors
+    ///
+    /// Never returns an error.
     pub fn exists(&self, keys: &[&[u8]]) -> KevyResult<usize> {
         let mut total = 0;
         for k in keys {
@@ -136,11 +156,24 @@ impl Store {
     }
 
     /// `INCR key`. Returns the post-increment value.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::incr_by`].
     pub fn incr(&self, key: &[u8]) -> KevyResult<i64> {
         self.incr_by(key, 1)
     }
 
     /// `INCRBY key delta`. Negative `delta` does DECR-style work.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, `KevyError::Store(WrongType)` when `key` holds another type,
+    /// and `KevyError::Io` when the AOF append fails;
+    /// `KevyError::Store(NotInteger)` when the value is not a base-10
+    /// integer, and `KevyError::Store(Overflow)` when the result would not
+    /// fit an `i64`.
     pub fn incr_by(&self, key: &[u8], delta: i64) -> KevyResult<i64> {
         ensure_writable(self)?;
         let mut g = self.wshard(key);
@@ -152,6 +185,11 @@ impl Store {
     /// `EXPIRE key seconds`. Returns `true` if a key was touched. The AOF
     /// records an absolute `PEXPIREAT` deadline (see [`Self::set_with_ttl`])
     /// so the TTL survives a restart unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when the AOF append fails.
     pub fn expire(&self, key: &[u8], ttl: Duration) -> KevyResult<bool> {
         ensure_writable(self)?;
         let mut g = self.wshard(key);
@@ -163,6 +201,11 @@ impl Store {
     }
 
     /// `PERSIST key`. Returns `true` if a TTL was actually cleared.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when the AOF append fails.
     pub fn persist(&self, key: &[u8]) -> KevyResult<bool> {
         ensure_writable(self)?;
         let mut g = self.wshard(key);
@@ -178,7 +221,8 @@ impl Store {
         self.wshard(key).store.pttl(key)
     }
 
-    /// `TYPE key` — `"string"`, `"hash"`, `"list"`, `"set"`, `"zset"`, or `"none"`.
+    /// `TYPE key` — `"string"`, `"hash"`, `"list"`, `"set"`, `"zset"`,
+    /// `"stream"`, `"array"`, or `"none"`.
     pub fn type_of(&self, key: &[u8]) -> &'static str {
         self.wshard(key).store.type_of(key)
     }
@@ -203,6 +247,12 @@ impl Store {
     /// and on drop).
     ///
     /// [`AppendFsync`]: crate::AppendFsync
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Closed` after shutdown, `KevyError::ReadOnly` on a
+    /// replica, and `KevyError::Io` when the AOF append fails. Shards flushed
+    /// before the failure stay flushed.
     pub fn flushall(&self) -> KevyResult<()> {
         ensure_writable(self)?;
         let r = self.try_for_each_shard(|inner| {
@@ -243,157 +293,6 @@ impl Store {
     /// Read-only aggregation under each shard's SHARED lock (see [`Self::dbsize`]).
     pub fn expired_keys_total(&self) -> u64 {
         self.sum_shards_u64_read(|i| i.store.expired_keys_total())
-    }
-
-    // ---- hash ops -------------------------------------------------------
-
-    /// `HSET key field value [field value ...]`. Returns count newly added.
-    pub fn hset(&self, key: &[u8], pairs: &[(&[u8], &[u8])]) -> KevyResult<usize> {
-        ensure_writable(self)?;
-        let mut g = self.wshard(key);
-        let added = g.store.hset(key, pairs).map_err(store_err)?;
-        let mut parts: Vec<&[u8]> = Vec::with_capacity(2 + pairs.len() * 2);
-        parts.push(b"HSET");
-        parts.push(key);
-        for (f, v) in pairs {
-            parts.push(f);
-            parts.push(v);
-        }
-        commit_write(&mut g, &parts)?;
-        Ok(added)
-    }
-
-    /// `HGET key field`. `None` if absent.
-    pub fn hget(&self, key: &[u8], field: &[u8]) -> KevyResult<Option<Vec<u8>>> {
-        let mut g = self.wshard(key);
-        Ok(g.store.hget(key, field).map_err(store_err)?.map(<[u8]>::to_vec))
-    }
-
-    /// `HDEL key field [field ...]`. Returns count actually removed.
-    pub fn hdel(&self, key: &[u8], fields: &[&[u8]]) -> KevyResult<usize> {
-        ensure_writable(self)?;
-        let mut g = self.wshard(key);
-        let removed = g.store.hdel(key, fields).map_err(store_err)?;
-        if removed > 0 {
-            let mut parts: Vec<&[u8]> = Vec::with_capacity(2 + fields.len());
-            parts.push(b"HDEL");
-            parts.push(key);
-            for f in fields {
-                parts.push(f);
-            }
-            commit_write(&mut g, &parts)?;
-        }
-        Ok(removed)
-    }
-
-    // ---- list ops -------------------------------------------------------
-
-    /// `LPUSH key value [value ...]`. Returns the new list length.
-    pub fn lpush(&self, key: &[u8], values: &[&[u8]]) -> KevyResult<usize> {
-        push_helper(self, key, values, b"LPUSH", kevy_store::Store::lpush)
-    }
-
-    /// `RPUSH key value [value ...]`. Returns the new list length.
-    pub fn rpush(&self, key: &[u8], values: &[&[u8]]) -> KevyResult<usize> {
-        push_helper(self, key, values, b"RPUSH", kevy_store::Store::rpush)
-    }
-
-    /// `LPOP key count`. Returns popped values from the head.
-    pub fn lpop(&self, key: &[u8], count: usize) -> KevyResult<Vec<Vec<u8>>> {
-        pop_helper(self, key, count, false)
-    }
-
-    /// `RPOP key count`. Symmetric to `LPOP` from the tail.
-    pub fn rpop(&self, key: &[u8], count: usize) -> KevyResult<Vec<Vec<u8>>> {
-        pop_helper(self, key, count, true)
-    }
-
-    /// `LLEN key`. Length of the list at `key`; 0 if absent.
-    pub fn llen(&self, key: &[u8]) -> KevyResult<usize> {
-        self.wshard(key).store.llen(key).map_err(store_err)
-    }
-
-    // ---- set ops --------------------------------------------------------
-
-    /// `SADD key member [member ...]`. Returns count newly added.
-    pub fn sadd(&self, key: &[u8], members: &[&[u8]]) -> KevyResult<usize> {
-        push_helper(self, key, members, b"SADD", kevy_store::Store::sadd)
-    }
-
-    /// `SREM key member [member ...]`. Returns count actually removed.
-    pub fn srem(&self, key: &[u8], members: &[&[u8]]) -> KevyResult<usize> {
-        ensure_writable(self)?;
-        let mut g = self.wshard(key);
-        let removed = g.store.srem(key, members).map_err(store_err)?;
-        if removed > 0 {
-            let mut parts: Vec<&[u8]> = Vec::with_capacity(2 + members.len());
-            parts.push(b"SREM");
-            parts.push(key);
-            for m in members {
-                parts.push(m);
-            }
-            commit_write(&mut g, &parts)?;
-        }
-        Ok(removed)
-    }
-
-    /// `SMEMBERS key`. Order implementation-defined; empty if absent.
-    pub fn smembers(&self, key: &[u8]) -> KevyResult<Vec<Vec<u8>>> {
-        self.wshard(key).store.smembers(key).map_err(store_err)
-    }
-
-    /// `SCARD key`. Member count; 0 if absent.
-    pub fn scard(&self, key: &[u8]) -> KevyResult<usize> {
-        self.wshard(key).store.scard(key).map_err(store_err)
-    }
-
-    // ---- zset ops -------------------------------------------------------
-
-    /// `ZADD key score member [score member ...]`. Returns count newly added.
-    pub fn zadd(&self, key: &[u8], pairs: &[(f64, &[u8])]) -> KevyResult<usize> {
-        ensure_writable(self)?;
-        let mut g = self.wshard(key);
-        let added = g.store.zadd(key, pairs).map_err(store_err)?;
-        let mut score_strs: Vec<Vec<u8>> = Vec::with_capacity(pairs.len());
-        for (s, _) in pairs {
-            score_strs.push(format!("{s}").into_bytes());
-        }
-        let mut parts: Vec<&[u8]> = Vec::with_capacity(2 + pairs.len() * 2);
-        parts.push(b"ZADD");
-        parts.push(key);
-        for (i, (_, m)) in pairs.iter().enumerate() {
-            parts.push(&score_strs[i]);
-            parts.push(m);
-        }
-        commit_write(&mut g, &parts)?;
-        Ok(added)
-    }
-
-    /// `ZREM key member [member ...]`. Returns count actually removed.
-    pub fn zrem(&self, key: &[u8], members: &[&[u8]]) -> KevyResult<usize> {
-        ensure_writable(self)?;
-        let mut g = self.wshard(key);
-        let removed = g.store.zrem(key, members).map_err(store_err)?;
-        if removed > 0 {
-            let mut parts: Vec<&[u8]> = Vec::with_capacity(2 + members.len());
-            parts.push(b"ZREM");
-            parts.push(key);
-            for m in members {
-                parts.push(m);
-            }
-            commit_write(&mut g, &parts)?;
-        }
-        Ok(removed)
-    }
-
-    /// `ZSCORE key member`. `Some(score)` if present.
-    pub fn zscore(&self, key: &[u8], member: &[u8]) -> KevyResult<Option<f64>> {
-        self.wshard(key).store.zscore(key, member).map_err(store_err)
-    }
-
-    /// `ZCARD key`. Member count; 0 if absent.
-    pub fn zcard(&self, key: &[u8]) -> KevyResult<usize> {
-        self.wshard(key).store.zcard(key).map_err(store_err)
     }
 
     // ---- pub/sub --------------------------------------------------------
@@ -447,48 +346,4 @@ impl Store {
         }
         sub
     }
-}
-
-// ─────────────────────────────────────────────────────────────────────────
-// Shared list/set push + list pop helpers. `&Store` so we can lock + AOF-log.
-// ─────────────────────────────────────────────────────────────────────────
-
-fn push_helper<F>(
-    s: &Store,
-    key: &[u8],
-    values: &[&[u8]],
-    verb: &'static [u8],
-    op: F,
-) -> KevyResult<usize>
-where
-    F: FnOnce(&mut kevy_store::Store, &[u8], &[&[u8]]) -> Result<usize, StoreError>,
-{
-    ensure_writable(s)?;
-    let mut g = s.wshard(key);
-    let n = op(&mut g.store, key, values).map_err(store_err)?;
-    let mut parts: Vec<&[u8]> = Vec::with_capacity(2 + values.len());
-    parts.push(verb);
-    parts.push(key);
-    for v in values {
-        parts.push(v);
-    }
-    commit_write(&mut g, &parts)?;
-    Ok(n)
-}
-
-fn pop_helper(s: &Store, key: &[u8], count: usize, from_tail: bool) -> KevyResult<Vec<Vec<u8>>> {
-    ensure_writable(s)?;
-    let mut g = s.wshard(key);
-    let popped = if from_tail {
-        g.store.rpop(key, count).map_err(store_err)?
-    } else {
-        g.store.lpop(key, count).map_err(store_err)?
-    };
-    if !popped.is_empty() {
-        let verb: &[u8] = if from_tail { b"RPOP" } else { b"LPOP" };
-        let count_str = popped.len().to_string();
-        let parts: [&[u8]; 3] = [verb, key, count_str.as_bytes()];
-        commit_write(&mut g, &parts)?;
-    }
-    Ok(popped)
 }

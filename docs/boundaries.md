@@ -13,8 +13,9 @@ request.
 
 **1. The Redis contract is not ours to break.** Anything kevy answers
 under a Redis command name means what Redis means by it. New capability
-arrives under its own namespace (`IDX.*`, `FEED.*`, `VIEW.*`, `FT.*`,
-`VEC.*`) rather than by overloading an existing verb. So: no
+arrives under its own namespace (`IDX.*`, `VIEW.*`, `FEED.*`,
+`TABLE.*`, `PREFIX.*`, `REPL.*`) rather than by overloading an existing
+verb. So: no
 "improved" SET semantics, no extra fields on an existing reply shape.
 
 **2. Meaning and planning stay in your application.** kevy stores and
@@ -41,14 +42,14 @@ replication and elections, each authenticated by keys
 
 | Area | Refused | Why, and what to use instead |
 |---|---|---|
-| Query | SQL as a query language, joins, cost-based planner, ad-hoc predicates in views | line 2 — declare an index or a view; `IDX.QUERY` / `VIEW.QUERY` name the access path explicitly |
+| Query | SQL as a query language, joins, cost-based planner, ad-hoc predicates on row fields in views (a query's FILTER reads only the VALUES its index stores) | line 2 — declare an index or a view; `IDX.QUERY` / `VIEW.QUERY` name the access path explicitly |
 | Query | Write-path callbacks / triggers | your writer already knows what it wrote; a callback hides latency inside the write |
 | Security | AUTH, TLS, ACLs, multi-user for clients | line 4 — terminate them in a proxy; kevy's own encryption, for `kevys://` clients and between nodes, is optional |
-| Cluster | Sharded multi-master, cross-DC active-active, CRDTs | single-DC, single-partition-tolerant by design; conflict-free merge is an application-level model |
+| Cluster | Several writers for the same key (multi-master with overlapping ownership; each prefix has one writer at a time — see [cluster.md](cluster.md)), cross-DC active-active, CRDTs | single-DC, single-partition-tolerant by design; conflict-free merge is an application-level model |
 | Cluster | Raft / strongly-consistent log replication | the quorum lease plus epoch fencing is the consistency this design offers; a full consensus log is a different product |
 | Cluster | Online resharding, gossip discovery, dynamic membership | line 3 — change the config and restart the member |
 | Storage | Cross-store transactions, tenancy semantics | outside the engine's boundary; compose them above it |
-| Platform | `no_std` / MCU targets for the server | the five stone crates are `no_std`-capable already; the server needs an OS |
+| Platform | `no_std` / MCU targets for the server | `kevy-store` and the crates it depends on, plus `kevy-madvise`, already build `no_std` ([iot.md](iot.md)); the server needs an OS |
 
 ## Where the function surface stands
 
@@ -57,11 +58,11 @@ computes scalar expressions so an application migrating off a
 relational database does not have to reimplement them, and it refuses —
 by name, never silently — everything that would require a planner.
 
-Two lines are gated on every change:
+Two numbers are checked on every change:
 
-- **Capability**: 82.5% of the function subset this arc serves folds
-  correctly, and that ratio may only rise.
-- **Honesty**: across all 89 probe files, **zero wrong answers**. A
+- **Coverage**: 82.5% of the SQL functions kevy sets out to support fold
+  correctly, and that share may only rise.
+- **Correctness**: across all 89 test files, **zero wrong answers**. A
   refusal names itself; a wrong answer would not.
 
 The second line is the one that matters when you are deciding whether

@@ -1,7 +1,5 @@
-//! Error surface of [`crate::replica::ReplicaClient`] — split from
-//! `replica.rs` so each file stays under the 500-LOC house rule.
-//! Re-exported from [`crate::replica`], so caller paths are
-//! unchanged.
+//! Error surface of [`crate::replica::ReplicaClient`], re-exported from
+//! [`crate::replica`].
 
 use crate::wire::WireError;
 use std::io;
@@ -128,7 +126,7 @@ pub enum ReplicaError {
     },
     /// While streaming a snapshot, the primary sent bytes that were
     /// neither a snapshot chunk nor `+SNAPSHOT_END`. Interleaving live
-    /// frames inside a snapshot is forbidden (see `docs/snapshot.md`).
+    /// frames inside a snapshot is forbidden (see `crates/kevy-replicate/docs/snapshot.md`).
     ///
     /// ```
     /// # mod doc { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/doc_primary.rs")); } use doc::*;

@@ -29,7 +29,7 @@ fn members(cmds: &KevyCommands, store: &mut Store) -> Vec<String> {
     for _ in 0..16 {
         cmds.on_shard_tick(store);
     }
-    let page = super::shard_page(&cmds.ctx(), b"adults", None, usize::MAX).unwrap();
+    let page = super::shard_page(&cmds.ctx(), b"adults", &[], None, usize::MAX).unwrap();
     page.into_iter().map(|(_, k)| String::from_utf8(k).unwrap()).collect()
 }
 
@@ -154,7 +154,7 @@ fn a_flush_clears_a_materialized_view_beside_a_virtual_one() {
     age(&mut store, "user:40", 40);
     cmds.on_write(&mut store, b"user:40");
     assert_eq!(members(&cmds, &mut store), ["user:40"]);
-    let page = super::shard_page(&cmds.ctx(), b"all", None, usize::MAX).unwrap();
+    let page = super::shard_page(&cmds.ctx(), b"all", &[], None, usize::MAX).unwrap();
     assert_eq!(page.len(), 1);
 }
 

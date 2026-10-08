@@ -1,9 +1,8 @@
 //! Reconcile derived keys against the rows that imply them.
 //!
-//! A consumer asked for this: they had to write boot-time verification
-//! that rebuilds every derived key from the rows and diffs, and observed
-//! that everyone maintaining link or claim keys needs exactly the same
-//! thing and will write it slightly differently and slightly wrong.
+//! Boot-time verification that rebuilds every derived key from the rows
+//! and diffs is the same job for anyone maintaining link or claim keys;
+//! this does it once.
 //!
 //! The recipe it checks is `docs/cookbook.md` §21 — derived state as a
 //! pure function of the row. Pass that same function here and the
@@ -129,12 +128,26 @@ pub struct ReconcileReport {
     /// # Ok::<(), kevy_embedded::KevyError>(())
     /// ```
     pub orphaned: Vec<Vec<u8>>,
+    /// Rows whose value is on disk and could not be read back: what they
+    /// imply is unknown, so derived keys they imply may show up as
+    /// orphaned. Exact count; `unreadable` holds examples.
+    ///
+    /// ```
+    /// assert_eq!(kevy_embedded::ReconcileReport::default().unreadable_count, 0);
+    /// ```
+    pub unreadable_count: u64,
+    /// Example rows that could not be read back.
+    ///
+    /// ```
+    /// assert!(kevy_embedded::ReconcileReport::default().unreadable.is_empty());
+    /// ```
+    pub unreadable: Vec<Vec<u8>>,
 }
 
 impl ReconcileReport {
     /// Whether the rows and their derived keys agree exactly.
     pub fn is_clean(&self) -> bool {
-        self.missing_count == 0 && self.orphaned_count == 0
+        self.missing_count == 0 && self.orphaned_count == 0 && self.unreadable_count == 0
     }
 
     /// Whether the sample lists were cut short — the counts are still
@@ -142,6 +155,7 @@ impl ReconcileReport {
     pub fn truncated(&self) -> bool {
         self.missing.len() as u64 != self.missing_count
             || self.orphaned.len() as u64 != self.orphaned_count
+            || self.unreadable.len() as u64 != self.unreadable_count
     }
 }
 
@@ -187,15 +201,20 @@ impl Snapshot {
     ) -> ReconcileReport {
         let mut report = ReconcileReport::default();
         let mut expected: HashSet<Vec<u8>> = HashSet::new();
-        self.each_prefix(rows_prefix, |k, v, _ttl| {
+        let mut unreadable: Vec<Vec<u8>> = Vec::new();
+        self.each_prefix_read(rows_prefix, |k, v, _ttl| {
             report.rows += 1;
-            expected.extend(derived(k, v));
+            match v {
+                Ok(v) => expected.extend(derived(k, v)),
+                Err(_) => unreadable.push(k.to_vec()),
+            }
         });
+        collect(unreadable.iter(), &mut report.unreadable_count, &mut report.unreadable);
         report.expected = expected.len() as u64;
 
         let mut present: HashSet<Vec<u8>> = HashSet::new();
         for p in derived_prefixes {
-            self.each_prefix(p, |k, _v, _ttl| {
+            self.each_prefix_keys(p, |k, _ttl| {
                 present.insert(k.to_vec());
             });
         }

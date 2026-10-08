@@ -125,6 +125,12 @@ impl Aof {
     /// # std::fs::remove_dir_all(&dir)?;
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from reading or adopting an existing ring at
+    /// `path`, reading the log's identity, or creating and mapping the new
+    /// ring.
     pub fn open_stage(
         &mut self,
         path: &Path,
@@ -161,6 +167,11 @@ impl Aof {
     /// # std::fs::remove_dir_all(&dir)?;
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from reading or adopting the ring at `path`, or
+    /// from removing it; a ring that is already gone is not an error.
     pub fn settle_stage(
         &mut self,
         path: &Path,
@@ -223,6 +234,7 @@ impl Aof {
         };
         self.file.flush()?;
         let file = self.file.get_mut();
+        let before = file.metadata()?.len();
         let mut failed = None;
         let end = stage.ring.for_each_pending(|run| {
             if failed.is_none() {
@@ -230,6 +242,9 @@ impl Aof {
             }
         });
         if let Some(e) = failed {
+            // the ring still holds every run and the next drain writes them
+            // all again, so the part that did land must not stay
+            file.set_len(before)?;
             return Err(e);
         }
         let len = file.metadata()?.len();

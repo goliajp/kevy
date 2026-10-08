@@ -1,8 +1,6 @@
 //! Durability methods on [`Store`] — `BGREWRITEAOF` and `SAVE` — plus
-//! their per-shard helpers. Extracted from `store.rs` to keep that file
-//! under the 500-LOC project ceiling. Behaviour is unchanged from the
-//! pre-split layout; this module hosts long-running disk paths
-//! separately from the hot lock/dispatch surface in `store.rs`.
+//! their per-shard helpers: the long-running disk paths, kept apart from
+//! the hot lock/dispatch surface in `store.rs`.
 
 // Temporary files, on the failure path of the write that created them.
 // The real error is the one being returned; a temp file that will not
@@ -33,12 +31,6 @@ impl Store {
     /// shard has upgraded to v2 (a rewrite ran), so a downgrade needs a
     /// keyspace export through a client. `None`: no AOF is configured —
     /// the question has no meaning for a memory-only store.
-    ///
-    /// From an embedder's dogfood report: their `doctor`
-    /// command exists to tell users "where you are and what to do
-    /// next", and this state was `pub(crate)` — so their CHANGELOG had
-    /// to declare the window closed unconditionally when it was open,
-    /// observable, and per-directory.
     #[cfg(all(feature = "persist", not(target_arch = "wasm32")))]
     pub fn downgradeable_to_v3(&self) -> Option<bool> {
         let mut any = false;
@@ -71,6 +63,11 @@ impl Store {
     ///
     /// Cost: one `fdatasync` per dirty shard; a no-op on clean shards.
     /// Under `appendfsync = always` it is a no-op (already durable).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Io` when writing out a shard's buffer or its
+    /// `fdatasync` fails; shards synced before it stay synced.
     pub fn fsync_aof(&self) -> KevyResult<()> {
         for shard in self.shards.iter() {
             let mut g = lock_write(shard);
@@ -81,10 +78,32 @@ impl Store {
         Ok(())
     }
 
+    /// Fsync each shard whose `appendfsync always` log holds appends a
+    /// [`crate::store_glue::DeferFsync`] scope left unsynced; other shards
+    /// and other policies are left alone.
+    pub(crate) fn sync_deferred_aof(&self) -> KevyResult<()> {
+        for shard in self.shards.iter() {
+            let mut g = lock_write(shard);
+            if let Some(aof) = &mut g.aof
+                && aof.fsync_policy() == kevy_persist::Fsync::Always
+                && aof.unsynced()
+            {
+                aof.sync_now()?;
+            }
+        }
+        Ok(())
+    }
+
     /// `BGREWRITEAOF`: rebuild every shard's AOF from current state.
     /// Synchronous (despite the RESP name). Returns the summed stats
     /// (`None` if persistence is off / no shard rewrote). Shards mid
     /// rewrite are skipped. Emits [`KevyMetric::Rewrite`] per shard.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Io` when a shard's rewrite fails to start, write
+    /// and sync its new log, or swap it in; that shard keeps its old log, and
+    /// shards rewritten before it keep their new ones.
     pub fn rewrite_aof(&self) -> KevyResult<Option<RewriteStats>> {
         let mut agg: Option<RewriteStats> = None;
         for shard in self.shards.iter() {
@@ -209,7 +228,7 @@ impl Store {
         for (i, shard) in self.shards.iter().enumerate() {
             let view = lock_write(shard).store.collect_snapshot();
             let image = kevy_persist::WithAux::new(&view, if i == 0 { aux.as_ref() } else { None });
-            // V2, like every other rewrite output: the wasm door's
+            // V2, like every other rewrite output: the wasm package's
             // host-mediated pump replays both formats, and its dump is
             // the log's upgrade point (mirroring the native
             // first-rewrite upgrade).
@@ -226,6 +245,11 @@ impl Store {
 
     /// Snapshot every shard to its `dump-{i}.rdb`, atomically. `Ok(false)`
     /// when persistence is disabled.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::Io` when writing a shard's snapshot or resetting
+    /// its log fails; shards saved before it keep their new snapshots.
     pub fn save_snapshot(&self) -> KevyResult<bool> {
         let Some(dir) = self.config.data_dir.as_ref() else {
             return Ok(false);
@@ -237,20 +261,20 @@ impl Store {
     }
 }
 
+/// A shard's frozen view, the catalog frame beside it, and the log reset
+/// the save started.
+type Frozen = (kevy_store::SnapshotView, Option<kevy_persist::Argv>, Option<std::path::PathBuf>);
+
 /// Save one shard's snapshot with the snapshot+log contract intact:
 /// after a successful save the AOF holds **only post-collect writes**,
 /// so a restart replays them over the snapshot without double-applying
-/// history (non-idempotent commands like RPUSH duplicated before this).
+/// history (a non-idempotent command like RPUSH would duplicate).
 ///
 /// Phase 1 (write lock): freeze the COW view + start the AOF tee — no
 /// write may land between the two (the tee atomicity contract). Phase 2
 /// (unlocked): serialize the view to the snapshot's durable tmp.
 /// Phase 3 (write lock): commit — snapshot rename and tee'd AOF reset
 /// adjacent, so the snapshot/log commit window stays microseconds.
-/// A shard's frozen view, the catalog frame beside it, and the log reset
-/// the save started.
-type Frozen = (kevy_store::SnapshotView, Option<kevy_persist::Argv>, Option<std::path::PathBuf>);
-
 pub(crate) fn save_shard_snapshot(shard: &RwLock<Inner>, path: &std::path::Path) -> KevyResult<()> {
     let (view, aux, reset_tmp) = freeze_for_save(shard)?;
     let image = kevy_persist::WithAux::new(&view, aux.as_ref());

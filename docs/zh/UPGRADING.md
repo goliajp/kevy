@@ -2,7 +2,9 @@
 
 两章，新的在前：**3.x → 4.0**（一次 API 定义型的 major：客户端线协议照旧，磁盘目录原样打开、格式在首次重写时升级，Rust 接口面改了这一次，此后冻结）和 **2.x → 3.x**（一次能力型的 major：一切照旧带过去）。每一章都明确写清：什么自动升级、什么需要改代码、以及怎么退回去。
 
-**从 6.4、6.3 或 6.2 上来？** 那几跳在 [upgrading-6.4-to-7.0.md](upgrading-6.4-to-7.0.md)、[upgrading-6.3-to-6.4.md](upgrading-6.3-to-6.4.md) 和 [upgrading-6.2-to-6.3.md](upgrading-6.2-to-6.3.md)，不在这一页。
+**从 4.x 或更新的版本上来？** 那几跳各有自己的指南，不在这一页：[upgrading-6.4-to-7.0.md](upgrading-6.4-to-7.0.md)、[upgrading-6.3-to-6.4.md](upgrading-6.3-to-6.4.md)、[upgrading-6.2-to-6.3.md](upgrading-6.2-to-6.3.md)、[upgrading-6.2.0-to-6.2.1.md](upgrading-6.2.0-to-6.2.1.md)、[upgrading-5.1-to-5.2.md](upgrading-5.1-to-5.2.md)、[upgrading-5.0-to-5.1.md](upgrading-5.0-to-5.1.md)、[upgrading-4-to-5.md](upgrading-4-to-5.md)。5.2 → 6.0 不需要指南：6.0.0 没有任何不兼容的改动（新增的内容见 CHANGELOG 里它的条目）。
+
+本页提到的 `kevy-cli` 工具按 kevy-cli 7.0 及以后的写法给出，即 `kevy-cli [连接选项] --kevy <工具>`；更早的 kevy-cli 把工具名作为第一个词。
 
 ---
 
@@ -250,7 +252,7 @@ kevy 3.x 是 2.x 的超集：每一个 2.x 负载原样可跑，服务器侧的�
 
 1. 在还在跑的 2.x 上拍一份快照（`SAVE` 或者你平常的备份方式），并留一份副本——为什么要留，见下面的“退回”。
 2. 停掉 2.x，用同样的参数和数据目录启动 3.x 二进制。
-3. 校验：`DBSIZE` 对得上；想要密码学级别的把握，就在升级前后各跑一次 `kevy-cli digest -p <port> <prefix>`——digest 相等即代表键空间完全一致。
+3. 校验：`DBSIZE` 对得上；想要密码学级别的把握，就在升级前后各跑一次 `kevy-cli -p <port> --kevy digest <prefix>`——digest 相等即代表键空间完全一致。
 
 滚动升级一对副本：先升副本，让它重新同步，然后把流量切过去，再升原来的主节点。（2.x 没有托管切主，所以从 2.x 出发，这就是常规的手工切换。一旦到了 3.15+，切主这一步本身就变成一个 verb——`FAILOVER host port`，见 [availability.md](availability.md)。）
 
@@ -267,7 +269,7 @@ kevy 3.x 是 2.x 的超集：每一个 2.x 负载原样可跑，服务器侧的�
 
 ## 3.x 加了什么（你为什么要升）
 
-带补水的声明式索引（`IDX.*`）、具名视图（`VIEW.*`）、写入时聚合（GROUP BY / 分布式 top-K）、无词典的 CJK 全文检索加 BM25、HNSW 向量 KNN（外加 BM25 + KNN 的混合融合）、带恢复点契约的 CDC feed（`FEED.*`）、embedded 作为主节点的复制、机器可读的契约（`COMMAND DOCS`、生成式参考文档、`kevy-mcp` 这个 MCP 服务器）、可用性这条弧（复制滞后真值、`FAILOVER`、多数派崩溃选举，以及 `WAIT` / `REPL.TOKEN` / `REPL.WAIT` 一致性阶梯——见 [availability.md](availability.md)），还有迁移工具链（`kevy-cli import/export/--verify/diff/inspect/digest`）。从 [designing-on-kevy.md](designing-on-kevy.md) 和 [cookbook.md](cookbook.md) 开始读；性能实测数字在 [PERFORMANCE.md](https://github.com/goliajp/kevy/blob/develop/PERFORMANCE.md)。
+带补水的声明式索引（`IDX.*`）、具名视图（`VIEW.*`）、写入时聚合（GROUP BY / 分布式 top-K）、无词典的 CJK 全文检索加 BM25、HNSW 向量 KNN（外加 BM25 + KNN 的混合融合）、带恢复点契约的 CDC feed（`FEED.*`）、embedded 作为主节点的复制、机器可读的契约（`COMMAND DOCS`、生成式参考文档、`kevy-mcp` 这个 MCP 服务器）、可用性这条弧（复制滞后真值、`FAILOVER`、多数派崩溃选举，以及 `WAIT` / `REPL.TOKEN` / `REPL.WAIT` 一致性阶梯——见 [availability.md](availability.md)），还有迁移工具链（`kevy-cli --kevy import/export/diff/inspect/digest`）。从 [designing-on-kevy.md](designing-on-kevy.md) 和 [cookbook.md](cookbook.md) 开始读；性能实测数字在 [PERFORMANCE.md](https://github.com/goliajp/kevy/blob/develop/PERFORMANCE.md)。
 
 这些没有一个是隐式生效的：一台跑着 2.x 负载的 3.x 服务器，目录是空的，而空目录上的索引钩子被 perfgate 棘轮盯着（相对 2.x 无回归）。
 
@@ -276,7 +278,7 @@ kevy 3.x 是 2.x 的超集：每一个 2.x 负载原样可跑，服务器侧的�
 3.x 服务器**写出**的是快照格式 v4；一旦存在 CDC feed 游标，写出的就是 v5。而 2.x 二进制最多只读到 v4：
 
 - 如果你从没开过 feed，一份 3.x 快照在 2.x 上加载得起来。
-- 如果 feed 曾经激活过（v5），2.x 会拒绝这个文件。退回路径：在 3.x 上 `kevy-cli export` → `kevy-cli import` 进一个全新的 2.x——或者拿出第 1 步那份升级前的备份，接受这中间的数据缺口。
+- 如果 feed 曾经激活过（v5），2.x 会拒绝这个文件。退回路径：在 3.x 上 `kevy-cli --kevy export` → `kevy-cli --kevy import` 进一个全新的 2.x——或者拿出第 1 步那份升级前的备份，接受这中间的数据缺口。
 
 3.x 里引入的 verb（`IDX.*`、`VIEW.*`、`FEED.*`……）在 2.x 二进制上自然重放不了——如果你用过它们，正确的退回路径是 export / import，不是 AOF 重放。
 
@@ -284,6 +286,6 @@ kevy 3.x 是 2.x 的超集：每一个 2.x 负载原样可跑，服务器侧的�
 
 - **3.0.0**——服务引擎的宣告（索引、视图、全文、ANN、CDC、上车坡道；十一列受 gate 的火车）。
 - **3.8.0**——性能弧（对着 valkey 9.1 和 redis-stack 7.4.7 里的 RediSearch 实测；裸接口面 1.6–3.3×，ANN 在召回 1.000 时领先 1.64×，FTS 单个常见词 93×；embedded 作为主节点的复制）。3.0.0 到 3.8.0 之间没有切过版本；3.8.0 包含 v3.1–v3.8 这几列火车。
-- **3.17.0**——可用性版本：AI 原生的服务接口面（机器可读的 verb 契约、生成式文档、`kevy-mcp`、混合检索）与可用性弧（复制心跳 / ACK 真值、`FAILOVER` + 多数派崩溃选举、一致性阶梯、CI 里的契约 gate）。包含 v3.9–v3.17 这几列火车；中间没有切过版本。
+- **3.17.0**——可用性版本：机器可读的接口面（verb 契约、生成式文档、`kevy-mcp`、混合检索）与可用性弧（复制心跳 / ACK 真值、`FAILOVER` + 多数派崩溃选举、一致性阶梯、CI 里的契约 gate）。包含 v3.9–v3.17 这几列火车；中间没有切过版本。
 - **3.17.1–3.17.4**——维护：`luna-core` Lua 运行时升级、文档 / 迁移那一波、首批采用者的反馈（`kevy-cli --embed`），以及文档 / i18n 的打磨波。
 - **3.18.0**——结构版本：LOC 债务清零且上限在 CI 里强制执行、又有六块石头做了 fuzz（首日收获：修掉四个真 bug）、miri / pedantic / missing-docs 扫荡、Rust 1.97.0。

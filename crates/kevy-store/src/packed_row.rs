@@ -49,22 +49,18 @@
 /// ```
 pub const PACKED_MAX: usize = u16::MAX as usize;
 
-/// The column names of one declared table, shared by every row in it.
-///
-/// A packed row has to be able to name its columns — `HGETALL`, the AOF
-/// rewrite and the snapshot writer all need field names, and none of them
-/// can reach the table catalog, which lives above the store. Carrying the
-/// names per row would reintroduce exactly the cost this type removes, so
-/// they live here: one allocation per TABLE, cloned into each row as a
-/// pointer.
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
 #[cfg(not(feature = "std"))]
 use alloc::vec;
 
 /// The column names a table's packed rows share, held once behind an
-/// `Arc` rather than per row — the whole point of the packed form is that
-/// a million rows of one table carry one copy of the names between them.
+/// `Arc` rather than per row, so a million rows of one table carry one
+/// copy of the names between them.
+///
+/// A packed row has to be able to name its columns — `HGETALL`, the AOF
+/// rewrite and the snapshot writer all need field names, and none of them
+/// can reach the table catalog, which lives above the store.
 ///
 /// ```
 /// use kevy_store::packed_row::{ColumnNames, PackedRow};
@@ -80,14 +76,11 @@ pub type ColumnNames = alloc::sync::Arc<[Vec<u8>]>;
 /// to its table's column names.
 ///
 /// Boxed as one indirection because `Value` is capped at 32 bytes and
-/// `Entry` at 48 — assertions that exist so a new variant cannot quietly
-/// undo the box-collection win, and they caught this one. The row is
-/// therefore two allocations, not one: a 48 B inner and the payload buffer.
-/// Costed against the alternatives before choosing — carrying the names
-/// behind an `Arc` in `Value` is 560 B for the measured row, this is 544 B,
-/// and a bare table id with no names at all would be 496 B but leaves the
-/// rewrite and the snapshot writer unable to name a column, which is the
-/// problem being solved.
+/// `Entry` is held at 40, so a new variant cannot widen every entry. The
+/// row is therefore two allocations, not one: a 32 B inner and the payload
+/// buffer. A bare table id in place of the names would be smaller, but
+/// would leave the rewrite and the snapshot writer unable to name a
+/// column.
 ///
 /// ```
 /// use kevy_store::packed_row::{ColumnNames, PackedRow};

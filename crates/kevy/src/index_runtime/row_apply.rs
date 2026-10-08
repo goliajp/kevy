@@ -1,7 +1,6 @@
 //! Row application — how one keyspace row becomes (or leaves) an
 //! index entry, for every index kind, plus the tick-incremental
-//! backfill driver. Split from the runtime parent for the 500-LOC
-//! house rule.
+//! backfill driver.
 //!
 //! Tier discipline: every row read here goes through the no-promote
 //! peek — ONE record read + one decode per cold row covers the primary
@@ -29,8 +28,7 @@ pub(super) type OldEntry = Option<(IndexValue, Vec<Option<Vec<u8>>>)>;
 /// read + one decode (never one per field), promotes nothing and never
 /// advances the 2nd-touch gate (backfill at 2048 rows/tick would
 /// otherwise thrash the hot tier). The peek's `Ok(None)`/`Err` arms
-/// replace the old `exists()` disambiguation probe exactly: a missing
-/// key / non-hash is not a row; a present hash whose primary field is
+/// tell the cases apart: a missing key / non-hash is not a row; a present hash whose primary field is
 /// missing or fails coercion is an excluded row.
 pub(super) fn apply_scalar_row(
     store: &mut Store,
@@ -153,8 +151,8 @@ fn apply_row_text(
 fn apply_row_agg(store: &mut Store, spec: &IndexSpec, a: &mut kevy_index::AggSegment, key: &[u8]) {
     // Both fields read with ONE row peek — a cold row costs one
     // record read, promotes nothing, never marks the gate. The peek's
-    // `Ok(None)`/`Err` arms carry the deleted-vs-excluded distinction
-    // the old `exists()` probe answered: missing key = not a row
+    // `Ok(None)`/`Err` arms carry the deleted-vs-excluded distinction:
+    // missing key = not a row
     // (retract); a present hash missing/failing a field = excluded,
     // counted; a present non-hash = excluded, counted.
     let group_field = spec.group_by().unwrap_or_default();

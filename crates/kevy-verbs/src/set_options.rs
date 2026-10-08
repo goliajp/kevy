@@ -14,7 +14,7 @@ use crate::{Effect, changed};
 
 /// When the write happens.
 #[derive(Clone, Copy)]
-enum Cond<'a> {
+pub(crate) enum Cond<'a> {
     Always,
     Nx,
     Xx,
@@ -26,7 +26,7 @@ enum Cond<'a> {
 
 /// What becomes of the deadline.
 #[derive(Clone, Copy)]
-enum Ttl<'a> {
+pub(crate) enum Ttl<'a> {
     Clear,
     Keep,
     Persist,
@@ -52,7 +52,7 @@ struct Opts<'a> {
 /// A deadline the options asked for: milliseconds from now, or a unix
 /// time in milliseconds.
 #[derive(Clone, Copy)]
-enum Deadline {
+pub(crate) enum Deadline {
     In(u64),
     At(u64),
 }
@@ -107,7 +107,7 @@ fn parse<A: ArgvView + ?Sized>(args: &A, from: usize, set: bool) -> Option<Opts<
 /// The deadline `ttl` names, checked as Redis checks it: a positive
 /// number whose milliseconds, from now for the relative forms, still fit
 /// an `i64`.
-fn deadline(ttl: Ttl<'_>, cmd: &str) -> Result<Option<Deadline>, String> {
+pub(crate) fn deadline(ttl: Ttl<'_>, cmd: &str) -> Result<Option<Deadline>, String> {
     let (raw, secs, relative) = match ttl {
         Ttl::Ex(v) => (v, true, true),
         Ttl::Px(v) => (v, false, true),
@@ -115,8 +115,33 @@ fn deadline(ttl: Ttl<'_>, cmd: &str) -> Result<Option<Deadline>, String> {
         Ttl::PxAt(v) => (v, false, false),
         Ttl::Clear | Ttl::Keep | Ttl::Persist => return Ok(None),
     };
-    let n = arg_i64(raw).ok_or_else(|| ERR_NOT_INT.to_string())?;
-    let invalid = || format!("ERR invalid expire time in '{cmd}' command");
+    let ms = expire_ms(raw, secs, relative, cmd)?;
+    Ok(Some(if relative { Deadline::In(ms) } else { Deadline::At(ms) }))
+}
+
+/// `raw` seconds (or milliseconds) as milliseconds, checked as Redis
+/// checks an expire time: positive, and — from now, for a relative one —
+/// still an `i64`.
+pub(crate) fn expire_ms(raw: &[u8], secs: bool, relative: bool, cmd: &str) -> Result<u64, String> {
+    checked_expire_ms(raw, secs, relative).map_err(|e| match e {
+        ExpireError::NotInteger => ERR_NOT_INT.to_string(),
+        ExpireError::Invalid => format!("ERR invalid expire time in '{cmd}' command"),
+    })
+}
+
+/// Why an expire time was refused.
+pub(crate) enum ExpireError {
+    NotInteger,
+    Invalid,
+}
+
+pub(crate) fn checked_expire_ms(
+    raw: &[u8],
+    secs: bool,
+    relative: bool,
+) -> Result<u64, ExpireError> {
+    let n = arg_i64(raw).ok_or(ExpireError::NotInteger)?;
+    let invalid = || ExpireError::Invalid;
     if n <= 0 || (secs && n > i64::MAX / 1000) {
         return Err(invalid());
     }
@@ -126,10 +151,10 @@ fn deadline(ttl: Ttl<'_>, cmd: &str) -> Result<Option<Deadline>, String> {
     if relative && ms > i64::MAX - (1 << 42) && ms.checked_add(now_ms() as i64).is_none() {
         return Err(invalid());
     }
-    Ok(Some(if relative { Deadline::In(ms as u64) } else { Deadline::At(ms as u64) }))
+    Ok(ms as u64)
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     kevy_store::now_unix_ms()
 }
 
@@ -217,7 +242,11 @@ fn set_reading<A: ArgvView + ?Sized>(
     if !o.get {
         encode_simple_string(out, "OK");
     }
-    changed(wrote)
+    if !wrote {
+        return Effect::Unchanged;
+    }
+    // older releases know none of these options: record what was written
+    crate::aof::records(crate::aof::string_written(store, key, &args[2]))
 }
 
 /// `(present, met)` from the old value, judged — and with GET sent —
@@ -253,7 +282,7 @@ fn judge_old(
 
 /// Whether the condition lets the write through. A digest that is not 16
 /// characters long is refused, but only once there is a value to compare.
-fn met(cond: Cond<'_>, present: bool, old: Option<&[u8]>) -> Result<bool, &'static str> {
+pub(crate) fn met(cond: Cond<'_>, present: bool, old: Option<&[u8]>) -> Result<bool, &'static str> {
     let digest_is = |d: &[u8]| {
         if d.len() != 16 {
             return Err("ERR must be exactly 16 hexadecimal characters");
@@ -337,10 +366,12 @@ pub(crate) fn getex<A: ArgvView + ?Sized>(
         (Ok(Some(v)), Ok(_)) => encode_bulk(out, &v),
     }
     let Ok(dl) = dl else { return Effect::Unchanged };
-    match dl {
-        Some(Deadline::At(at)) => changed(store.expire_at_unix_ms(key, at)),
-        Some(Deadline::In(ms)) => changed(store.expire(key, Duration::from_millis(ms))),
-        None if matches!(o.ttl, Ttl::Persist) => changed(store.persist(key)),
-        None => Effect::Read,
-    }
+    let moved = match dl {
+        Some(Deadline::At(at)) => store.expire_at_unix_ms(key, at),
+        Some(Deadline::In(ms)) => store.expire(key, Duration::from_millis(ms)),
+        None if matches!(o.ttl, Ttl::Persist) => store.persist(key),
+        None => return Effect::Read,
+    };
+    // recorded as the deadline it left, which every release reads
+    if moved { Effect::Record(crate::aof::deadline_written(store, key)) } else { Effect::Unchanged }
 }

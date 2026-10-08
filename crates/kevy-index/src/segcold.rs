@@ -95,6 +95,11 @@ pub fn decode_seg_key(ty: ValType, key: &[u8]) -> Option<(IndexValue, Vec<u8>)> 
 /// assert!(within(10) && within(15) && within(20));
 /// assert!(!within(9) && !within(21));
 /// ```
+///
+/// # Panics
+///
+/// Never panics: a framed value always ends in a terminator byte, which is
+/// the byte it rewrites.
 pub fn seg_bounds(min: &IndexValue, max: &IndexValue) -> (Vec<u8>, Vec<u8>) {
     let mut lo = Vec::new();
     frame_into(&mut lo, &min.order_bytes());

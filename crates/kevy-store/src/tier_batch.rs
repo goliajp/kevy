@@ -1,5 +1,4 @@
-//! The cold-batch read types behind [`Store::peek_hash_rows`]. Split
-//! from `tier_serve.rs` for the 500-LOC house rule.
+//! The cold-batch read types behind [`Store::peek_hash_rows`].
 
 use std::sync::Arc;
 
@@ -103,8 +102,14 @@ pub struct ColdRead {
 /// `reads` order, each the `vref.disk_len()` bytes at `vref.offset` of
 /// `file` (the store verifies and decodes them, so a wrong byte is
 /// caught, but a missing or reordered image pairs a record with the
-/// wrong key); an `Err` fails the whole batch, and the store treats
-/// none of it as read.
+/// wrong key).
+///
+/// # Panics
+///
+/// The store panics when the reader returns `Err` or a count of images
+/// other than one per read: the spill file is this process's own, written
+/// this boot, so a read it cannot complete is a defect to surface, not a
+/// condition to recover from.
 ///
 /// ```
 /// use kevy_store::{ColdBatchReader, ColdRead, Store};
@@ -161,6 +166,12 @@ pub trait ColdBatchReader {
     /// # std::fs::remove_dir_all(&dir)?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// An implementation returns the I/O error of any read it could not make.
+    /// The store treats that as fatal: the file is its own, written this
+    /// process lifetime, so [`Store::peek_hash_rows`] panics on it.
     fn read_batch(&mut self, reads: &[ColdRead]) -> std::io::Result<(Vec<Vec<u8>>, u64)>;
 }
 

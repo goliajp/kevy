@@ -8,11 +8,12 @@
 use crate::ast::{AlterKind, CreateIndex, CreateTable, CreateView, Stmt};
 use crate::{SqlError, ValType, typemap};
 
-/// Mirrors kevy-index `MAX_COMPOSITE_COLS` (asserted by the round-trip
-/// test — a drift fails there, loudly).
-const MAX_COMPOSITE_COLS: usize = 8;
-/// Mirrors kevy-index `MAX_TABLES`.
-const MAX_TABLES: usize = 64;
+use kevy_index::{MAX_COMPOSITE_COLS, MAX_TABLES};
+
+/// The refusal past [`MAX_TABLES`], in the server's words.
+fn table_limit() -> String {
+    format!("table limit reached ({MAX_TABLES})")
+}
 
 /// One declared secondary index (single column).
 #[derive(Debug)]
@@ -128,7 +129,7 @@ pub(crate) fn build(stmts: &[Stmt]) -> Result<Built, SqlError> {
             Stmt::Table(t) => {
                 let built = build_table(t, &tables, &mut notes)?;
                 if tables.len() >= MAX_TABLES {
-                    return Err(SqlError::at(t.line, t.col, "table limit reached (64)"));
+                    return Err(SqlError::at(t.line, t.col, table_limit()));
                 }
                 tables.push(built);
             }
@@ -161,7 +162,7 @@ pub(crate) fn build_lenient(stmts: &[Stmt]) -> (Built, Vec<(String, String)>) {
         match s {
             Stmt::Table(t) => match build_table(t, &tables, &mut notes) {
                 Ok(built) if tables.len() < MAX_TABLES => tables.push(built),
-                Ok(_) => dropped.push((t.name.clone(), "table limit reached (64)".into())),
+                Ok(_) => dropped.push((t.name.clone(), table_limit())),
                 Err(e) => dropped.push((t.name.clone(), e.message)),
             },
             Stmt::Index(ix) => {

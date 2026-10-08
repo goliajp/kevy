@@ -32,13 +32,14 @@ per-platform (darwin-arm64, linux-x64, linux-arm64) via `optionalDependencies`.
 ```js
 import { app, BrowserWindow, ipcMain } from "electron";
 import { createRequire } from "node:module";
+import path from "node:path";
 import { installKevyMain } from "@goliapkg/kevy-electron";
 
 const require = createRequire(import.meta.url);
 let kevy;
 
 app.whenReady().then(async () => {
-  kevy = await installKevyMain({ ipcMain, dir: "userData/kevy" }); // omit dir = in-memory
+  kevy = await installKevyMain({ ipcMain, dir: path.join(app.getPath("userData"), "kevy") }); // omit dir = in-memory
 
   const win = new BrowserWindow({
     webPreferences: {

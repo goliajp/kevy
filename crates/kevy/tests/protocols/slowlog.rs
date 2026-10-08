@@ -267,9 +267,47 @@ fn slowlog_unknown_subcommand_returns_error() {
     let mut c = srv.connect();
     c.write_all(&req(&[b"SLOWLOG", b"BOGUS"])).unwrap();
     let line = read_resp_line(&mut c);
-    assert_eq!(line[0], b'-', "unknown subcommand must be an error reply");
-    let body = String::from_utf8_lossy(&line);
-    assert!(body.contains("Unknown SLOWLOG subcommand"), "error body: {body}");
+    assert_eq!(line, b"-ERR unknown subcommand 'BOGUS'. Try SLOWLOG HELP.\r\n");
+    for (args, want) in [
+        (
+            &[&b"SLOWLOG"[..], b"GET", b"1", b"2"][..],
+            &b"-ERR unknown subcommand or wrong number of arguments for 'GET'. Try SLOWLOG HELP.\r\n"[..],
+        ),
+        (&[b"SLOWLOG", b"LEN", b"x"], b"-ERR wrong number of arguments for 'slowlog|len' command\r\n"),
+        (
+            &[b"SLOWLOG", b"RESET", b"x"],
+            b"-ERR wrong number of arguments for 'slowlog|reset' command\r\n",
+        ),
+        (
+            &[b"SLOWLOG", b"HELP", b"x"],
+            b"-ERR wrong number of arguments for 'slowlog|help' command\r\n",
+        ),
+        (&[b"SLOWLOG"], b"-ERR wrong number of arguments for 'slowlog' command\r\n"),
+    ] {
+        c.write_all(&req(args)).unwrap();
+        assert_eq!(read_resp_line(&mut c), want);
+    }
+}
+
+/// Every entry names its client, whichever shard ran the command: the
+/// SETs here land on all four shards, most of them forwarded from the
+/// connection's own.
+#[test]
+fn slowlog_entries_name_the_client_wherever_the_command_ran() {
+    let srv = Server::start(0, 256, 4);
+    let mut c = srv.connect();
+    c.write_all(&req(&[b"CLIENT", b"SETNAME", b"probe"])).unwrap();
+    read_exact_bytes(&mut c, b"+OK\r\n");
+    for i in 0..40u32 {
+        c.write_all(&req(&[b"SET", format!("named{i}").as_bytes(), b"v"])).unwrap();
+        read_exact_bytes(&mut c, b"+OK\r\n");
+    }
+    c.write_all(&req(&[b"SLOWLOG", b"GET", b"-1"])).unwrap();
+    let reply = read_resp_value(&mut c);
+    let count = |needle: &[u8]| reply.windows(needle.len()).filter(|w| *w == needle).count();
+    let port = c.local_addr().unwrap().port();
+    let addr = format!("127.0.0.1:{port}\r\n$5\r\nprobe\r\n");
+    assert!(count(addr.as_bytes()) >= 40, "{}", String::from_utf8_lossy(&reply));
 }
 
 #[test]

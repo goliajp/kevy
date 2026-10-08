@@ -27,33 +27,29 @@ kevy 以三种形态交付，全部构建自同一个引擎：
   Rust 二进制里，直接调用 `Store`。纯 Rust、零依赖，feature 分档从
   裸 `core` KV 一路到完整的索引/复制面——并且两个极端都够得着：
   浏览器（npm 上的 [`@goliapkg/kevy`](docs/zh/wasm.md)）和
-  655 KB 的 IoT 构建（[docs/iot.md](docs/iot.md)）。
+  600 KB 以内的静态 IoT 构建（[docs/iot.md](docs/iot.md)）。
 - **客户端**——`kevy-client`（阻塞式）与 `kevy-client-async`（每种
   运行时一个 feature flag：tokio / smol / async-std）。两者都接受
-  一个 URL，所以同一段代码既能对接 TCP 服务器（`kevy://host:port`），
-  也能对接进程内总线（`mem://name`）。
+  服务器 URL（`kevy://host:port`）；阻塞式客户端还能用同一种 URL
+  打开进程内 store（`mem://name`），所以同一段代码两边都能跑。
 
-## kevy 4——serving engine（服务引擎），一次定型
+## 服务引擎
 
-3.x 宣告 kevy 成为 **serving engine**：让原本要跑「RDS + 前置缓存」的
-应用把 kevy 当作主存储。在完整 Redis 兼容之上，你会得到：声明式二级
-索引（range / unique / CJK 全文 / 向量 ANN，含服务端混合 BM25 + KNN
-融合）加一跳 hydration、可组合视图（虚拟与物化 top-K）、带精确恢复点
-的 CDC feed（内建 outbox），以及带校验和验证的迁移工具链——全部
-derived-by-construction（在写路径里同步维护、永不漂移、可从数据
-重建）。3.x 主线补上了机器面——自描述的 verb 契约（`COMMAND DOCS`、
-生成的参考文档、`kevy-mcp` 里的官方 MCP 服务器）——以及可用性这条
-线：带心跳/ACK 滞后真值的流式复制、计划内零丢失交接（`FAILOVER`）
-加多数派崩溃选举，以及按需启用的一致性阶梯（`WAIT`、读己之写
-token、有界陈旧读、多数派围栏写入）——见
-[docs/zh/availability.md](docs/zh/availability.md)。
-4.0 把这一切一次定型：公开 Rust API 做了一次性整备——统一错误类型
-（`KevyError`）、统一 builder、借用化写面
-（[docs/UPGRADING.md](docs/UPGRADING.md)）——整个 6.x 只增不减（7.0 为了符合
-Rust API Guidelines 又改了一次，见 [docs/rust-api-7.0.md](docs/rust-api-7.0.md)）；
-运行时按实例作用域化，一个进程可以跑多个互不干扰的 kevy；同一个
-引擎现在还能进浏览器、上边缘设备（见下面两节）。
-4.0 还把容量上限抬了一档：数据集不必再装进 RAM。**透明分层存储**给
+kevy 的定位是给原本要跑「RDS + 前置缓存」的应用当主存储。在 Redis
+兼容之上，它有声明式二级索引（range / unique / CJK 全文 / 向量 ANN，
+含服务端混合 BM25 + KNN 融合）加一跳 hydration、可组合视图（虚拟与
+物化 top-K）、带精确恢复点的 CDC feed（内建 outbox），以及带校验和
+验证的迁移工具链。索引和视图在写路径里同步维护，也能从数据重建，所以
+不会和数据产生偏差。verb 契约可以自描述（`COMMAND DOCS`、生成的参考
+文档、`kevy-mcp` 里的 MCP 服务器）。可用性方面有带心跳/ACK 滞后报告
+的流式复制、计划内零丢失交接（`FAILOVER`）、多数派崩溃选举，以及按需
+启用的一致性阶梯（`WAIT`、读己之写 token、有界陈旧读、多数派围栏
+写入）——见 [docs/zh/availability.md](docs/zh/availability.md)。
+公开 Rust API 只有一个错误类型（`KevyError`）和一个 builder，并遵循
+Rust API Guidelines（[docs/rust-api-7.0.md](docs/rust-api-7.0.md)）。
+运行时按实例作用域化，一个进程可以跑多个互不干扰的 kevy；同一个引擎
+还能进浏览器、上边缘设备（见下面两节）。
+数据集不必装进 RAM。**透明分层存储**给
 整个 store 一个 RAM 预算——冷值下沉到可丢弃的磁盘 value log、访问时
 换回，冷键上每条命令语义精确不变，AOF 持久化契约逐字节不动——RAM
 决定键的上限、磁盘决定数据的上限。**TABLE 层**在声明期把关系式声明
@@ -62,7 +58,7 @@ Rust API Guidelines 又改了一次，见 [docs/rust-api-7.0.md](docs/rust-api-7
 index-only 查询即使全表皆冷也只读 RAM。见
 [docs/zh/tiering.md](docs/zh/tiering.md) 与
 [docs/zh/tables.md](docs/zh/tables.md)。
-每个 headline 指标都有门禁，并在每列 train 上复测：hydrated
+这些主要指标在每次发布前都会重新测量：hydrated
 行列表页 p99 < 1ms、写扇出 p99 < 200µs、ANN recall ≥ 0.9——见
 [设计地图](docs/designing-on-kevy.md)、[cookbook](docs/cookbook.md)
 与[性能页](PERFORMANCE.md)。
@@ -202,8 +198,10 @@ let v = conn.get(b"k").await?;
 # }
 ```
 
-从 `tokio`、`smol`、`async-std` 中**恰好**选一个作为 Cargo feature；
-零个或多个 feature 都会让 crate 拒绝编译。
+默认的运行时 feature 是 `tokio`。要用 `smol` 或 `async-std`，设
+`default-features = false` 再打开那一个；一个运行时都没有，或者同时开
+两个，crate 都不能编译。异步客户端只连服务器（`kevy://`、`redis://`、
+`tcp://`，以及通过 `connect_secure_url` 连的 `kevys://`）。
 
 ## 在浏览器里
 
@@ -242,14 +240,16 @@ loader API 与 ABI 契约见 [docs/zh/wasm.md](docs/zh/wasm.md)；
 
 同一个嵌入式库也能向下伸缩。`kevy-embedded` 按 feature 分档
 （`core` / `persist` / `index` / `text` / `vector` / `replicate` /
-`listener`；默认全开），其中 `core` 档编译出 **655 KB** 的二进制
-（预算 ≤ 700 KB），空 store 打开后 RSS 不到 2 MB——两条线都由
-[`bench/iotgate.sh`](bench/iotgate.sh) 作为 ratchet 强制执行。
+`listener` / `tier` / `streams-geo`，另有可选的 `host-log`；默认除
+`host-log` 外全开）。只用 `core` 档的程序编译成静态 musl 二进制最多
+600 KB（x86_64 实测 454 KB），空 store 打开后 RSS 不到 2 MB；任何一个
+数字超出，[`bench/iotgate.sh`](bench/iotgate.sh) 都会失败。
 
 - `aarch64` 与 `armv7` 的静态 musl 交叉构建在 CI 里有门禁。
-- 再往下到 Linux 之外：五个基础 crate（`kevy-store`、`kevy-hash`、
-  `kevy-bytes`、`kevy-map`、`kevy-madvise`）支持 `no_std` +
-  `alloc`，在 Cortex-M 目标（`thumbv7em-none-eabihf`）上验证过。
+- 再往下到 Linux 之外：`kevy-store` 和它依赖的 crate（`kevy-hash`、
+  `kevy-bytes`、`kevy-map`、`kevy-ranktree`、`kevy-sparse`、
+  `kevy-num`），再加上 `kevy-madvise`，支持 `no_std` + `alloc`；CI
+  在 Cortex-M 目标（`thumbv7em-none-eabihf`）上检查它们。
 
 档位表、预算与传感器缓存示例见 [docs/iot.md](docs/iot.md)。
 
@@ -318,29 +318,24 @@ recall 对齐（[`PERFORMANCE.md`](PERFORMANCE.md)）：
 
 ## 兼容性
 
-150 条命令的回复对照 valkey 9.1 逐字节校验，覆盖全部五种 Redis 数据
-类型（String、Hash、List、Set、Sorted Set）外加 Streams、Pub/Sub
-（频道 + 模式）、事务（`MULTI` / `EXEC` / `WATCH` / `UNWATCH`）、
-阻塞式 pop，以及标准的运维操作和持久化 verb。每条校验同时问 Redis；
-valkey 和 Redis 回答不同时，kevy 的回答必须是两者之一。完整命令清单见
+150 条命令的回复对照 valkey 9.1.2 逐字节校验，覆盖字符串、键、哈希、列表、
+集合、有序集合、stream、geo、HyperLogLog 和阻塞式 pop；每条校验同时问
+Redis 8.10.2，valkey 和 Redis 回答不同时，kevy 的回答必须是两者之一。
+事务和 pub/sub 由 kevy 自己的测试覆盖，不在这项对照里。完整清单和运行方法见
 [`MIGRATION-FROM-VALKEY.md`](MIGRATION-FROM-VALKEY.md)。
 
-针对 kevy 端到端验证过的客户端库：
+[`bench/clientgate.sh`](bench/clientgate.sh) 用下面这些客户端库连上 kevy
+服务端端到端地跑：每种数据类型的常用命令、一次 pub/sub 往返，以及通过库的
+原始命令接口发一条 kevy 自己的命令：
 
 | 语言 | 库 | 版本 |
 |---|---|---|
-| Java | [Jedis](https://github.com/redis/jedis) | 5.x |
-| .NET | [StackExchange.Redis](https://stackexchange.github.io/StackExchange.Redis/) | 2.x |
-| Go | [go-redis](https://github.com/redis/go-redis) | v9 |
-| Python | [redis-py](https://github.com/redis/redis-py) | 5.x |
-| Python | [Celery](https://docs.celeryq.dev/) | 5.6 |
-| Ruby | [Sidekiq](https://sidekiq.org/) | 6.5 |
-| Node.js | [ioredis](https://github.com/redis/ioredis) | 5.7 |
-| Node.js | [BullMQ](https://github.com/taskforcesh/bullmq) | 5.79 |
-| Node.js | [Bee Queue](https://github.com/bee-queue/bee-queue) | 1.7 |
-| Node.js | [node-redlock](https://github.com/mike-marcacci/node-redlock) | 5 |
-
-全部针对一个默认的 `kevy --port 6379` 实例不加修改地运行通过。
+| Node.js | [node-redis](https://github.com/redis/node-redis) | 6.3.0 |
+| Node.js | [ioredis](https://github.com/redis/ioredis) | 测试时的最新版 |
+| Go | [go-redis](https://github.com/redis/go-redis) | 9.22.0 |
+| .NET | [StackExchange.Redis](https://stackexchange.github.io/StackExchange.Redis/) | 3.x（3.2.1 及以上） |
+| Python | [redis-py](https://github.com/redis/redis-py) | 8.1.0 |
+| C | [hiredis](https://github.com/redis/hiredis) | 系统自带的包 |
 
 ## Crate 一览
 
@@ -348,10 +343,10 @@ valkey 和 Redis 回答不同时，kevy 的回答必须是两者之一。完整�
 |---|---|
 | [`kevy`](crates/kevy) | 服务器二进制和库入口 |
 | [`kevy-embedded`](crates/kevy-embedded) | 进程内 KV，提供 Redis 形态的 Rust API |
-| [`kevy-client`](crates/kevy-client) | 阻塞式 RESP 客户端；URL 立面统一服务器和进程内后端——**自己的版本线（2.x），不是 workspace 的 4.x** |
-| [`kevy-client-async`](crates/kevy-client-async) | `kevy-client` 的异步镜像，支持 tokio / smol / async-std——**同为 2.x** |
+| [`kevy-client`](crates/kevy-client) | 阻塞式 RESP 客户端；URL 立面统一服务器和进程内后端——**从 6.2.1 起与 workspace 同版本**（之前是自己的 2.x 版本线，见 [docs/upgrading-6.2.0-to-6.2.1.md](docs/upgrading-6.2.0-to-6.2.1.md)） |
+| [`kevy-client-async`](crates/kevy-client-async) | `kevy-client` 的异步镜像，支持 tokio / smol / async-std——**从 6.2.1 起与 workspace 同版本**，和 `kevy-client` 一样 |
 | [`kevy-cluster-rw`](crates/kevy-cluster-rw) | 主写 / 从读的客户端封装 |
-| [`kevy-cli`](crates/kevy-cli) | 运维 CLI：备份、恢复、冒烟测试 |
+| [`kevy-cli`](crates/kevy-cli) | 兼容 redis-cli 的 REPL，`--kevy` 后面是运维工具：备份与恢复、迁移工具链（import / export / verify / diff / inspect / digest）、SQL schema 编译 |
 | [`kevy-config`](crates/kevy-config) | TOML 配置 schema，处理 CLI/env/file 的优先级 |
 | [`kevy-resp-client`](crates/kevy-resp-client) | 底层 RESP2 客户端原语 |
 | [`kevy-bytes`](crates/kevy-bytes) | 拥有所有权的字节串，带 inline-or-heap 短字符串优化 |
@@ -365,14 +360,19 @@ valkey 和 Redis 回答不同时，kevy 的回答必须是两者之一。完整�
 | [`kevy-wasm`](crates/kevy-wasm) | 浏览器构建：手写 C ABI + `@goliapkg/kevy` loader |
 | [`kevy-lua`](crates/kevy-lua) | Lua 脚本桥接（基于 [luna](https://github.com/goliajp/luna) 运行时）|
 
-其余 crate（`kevy-store`、`kevy-verbs`、`kevy-rt`、`kevy-persist`、`kevy-sys`、
-`kevy-elect`、`kevy-replicate`、`kevy-scope`、`kevy-lua-host`、
-`kevy-chaos`、`kevy-bench`、`kevy-pubsub-bench`）是服务器和嵌入式
-库的内部基础设施——之所以发布它们是为了让 workspace 能可复现地
-构建，但终端用户通常用的是上面那些表面。
+其余已发布的 crate 是服务器和嵌入式库的组成部分：`kevy-store`、
+`kevy-verbs`、`kevy-rt`、`kevy-persist`、`kevy-sys`、`kevy-elect`、
+`kevy-replicate`、`kevy-scope`、`kevy-lua-host`、`kevy-index`、
+`kevy-text`、`kevy-vector`、`kevy-window`、`kevy-sql`、`kevy-mcp`
+（MCP 服务器）、`kevy-alloc`、`kevy-compress`、`kevy-crypto`、
+`kevy-noise`、`kevy-num`、`kevy-ranktree`、`kevy-scalar`、`kevy-seg`、
+`kevy-sparse`、`kevy-time`、`kevy-vlog`、`kevy-tmpdir` 和
+`kevy-bench`。大多数程序只用上表里的 crate。`kevy-ffi`、`kevy-jni`、
+`kevy-napi`（各语言绑定的原生部分）、`kevy-chaos`、
+`kevy-pubsub-bench` 和 `kevy-testnet` 不发布。
 
 **给 AI agent 与工具**：[`llms.txt`](llms.txt)（机器优先的索引）·
-[verb 参考](docs/verb-reference.md)（全部 251 个 verb，由服务器
+[verb 参考](docs/verb-reference.md)（全部 287 个 verb，由服务器
 自身的元数据生成——与 `COMMAND DOCS` 返回的是同一批行）。
 
 ## 主题指南
@@ -428,12 +428,11 @@ Stable Rust 1.97.0，Rust 2024 edition。在 Linux（`x86_64`、`aarch64`）
 
 workspace 当前处在 7.x 线上。持久化格式、RESP 线协议、公开的
 Rust API、CLI 参数、环境变量、TOML schema 以及驱逐语义在每条主线内
-**只增不减**——而且沿升级方向，磁盘格式跨 major 延续：v2.0 写出的
-快照或 AOF 在每一个 3.x 和 4.x 构建上都能原样加载，7.0 也能原样打开
-6.4 的目录（见 [docs/UPGRADING.md](docs/UPGRADING.md) 和每一跳的指南）。
-退回上一个 major 要按文档走一步，不保证原样可用。新增功能在 minor 发布里
-落地，不破坏既有代码。完整的稳定性契约见
-[`MIGRATION-FROM-VALKEY.md`](MIGRATION-FROM-VALKEY.md#v1x-stability-commitment)。
+**只增不减**——而且沿升级方向，磁盘格式跨 major 延续：每个 major 都能
+原样打开上一个 major 的快照和 AOF（7.0 原样打开 6.4 的目录；见
+[docs/UPGRADING.md](docs/UPGRADING.md) 和每一跳的指南）。退回上一个
+major 要按文档走一步，不保证原样可用。新增功能在 minor 发布里落地，
+不破坏既有代码。
 
 ## License
 

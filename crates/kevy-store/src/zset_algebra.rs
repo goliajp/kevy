@@ -219,9 +219,14 @@ impl Store {
     /// Extract one source key's scored members for the algebra ops:
     /// zsets as-is, sets with score 1.0 (Redis semantics), absent key
     /// = empty, any other type = `WrongType`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds neither a set nor a sorted set.
     pub fn zset_or_set_members(&mut self, key: &[u8]) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
         use crate::Value;
-        match self.live_entry(key) {
+        let tags = [crate::value_cold::COLD_TAG_SET, crate::value_cold::COLD_TAG_ZSET];
+        match self.read_entry_of(key, &tags)? {
             None => Ok(Vec::new()),
             Some(e) => match &e.value {
                 Value::ZSet(z) => Ok(z.by_member.iter().map(|(m, s)| (m.to_vec(), *s)).collect()),

@@ -223,6 +223,12 @@ pub unsafe fn mset_packed(db: *mut KevyDb, packed: &[u8]) -> i32 {
 /// }
 /// ```
 ///
+/// # Errors
+///
+/// Returns `Err(-1)` when `db` is null, and `Err(-2)` when the key holds
+/// a value that is not a string or when the read panics, including a
+/// panic inside `f`.
+///
 /// # Safety
 /// `db` must be a live handle from [`crate::kevy_open`] / [`crate::kevy_open_mem`].
 pub unsafe fn get_lent<R>(

@@ -27,12 +27,21 @@
 //!
 //!   | path | `decode` | [`Dict::decode`] |
 //!   |---|---|---|
-//!   | fast | 0.543 GB/s | **2.079 GB/s** |
-//!   | compaction | 0.045 GB/s | **1.265 GB/s** |
+//!   | fast | 0.388 GB/s | **2.124 GB/s** |
+//!   | compaction | 0.052 GB/s | **1.913 GB/s** |
 //!
 //!   `kevy-vlog` holds one `Dict` per file, so a cold read takes the
 //!   right column. `decode` stays for callers with nothing to hold it in,
 //!   and is honest about what it costs.
+//!
+//!   Held-out 4 KiB chunks of prose (1,300 Huffman-coded literals and
+//!   460 short matches each) are the hard case at the compaction level.
+//!   One literal stream decodes a lookup at a time and each record's own
+//!   table took nearly as long to build: about 0.65 GB/s on an Apple
+//!   M-series core. Four interleaved streams with the table stored in
+//!   canonical order reach about 1.05 GB/s there (fast level 1.4). On an
+//!   i7-10700K it went from 0.45 to 0.64 GB/s, where the sequence and
+//!   match loop shared with the fast level (about 1.0 GB/s) costs most.
 //!
 //!   The earlier "order of magnitude above" reading came from
 //!   `examples/k1_sanity`, which trains the dictionary on the same value
@@ -46,8 +55,8 @@
 //!
 //!   | path | `encode` | [`Dict::encode`] |
 //!   |---|---|---|
-//!   | fast | 35.2 us/value | **0.47 us** |
-//!   | compaction | 38.4 us/value | **2.86 us** |
+//!   | fast | 12.5 us/value | **0.47 us** |
+//!   | compaction | 11.3 us/value | **1.72 us** |
 //!
 //!   The frames are identical either way — `examples/decode_budget`
 //!   asserts that before it reports a number, because a speedup that
@@ -76,6 +85,9 @@
 //!   little-endian offsets, minimum match 4). With `TAG_LZ_DICT`
 //!   offsets may reach back past the start of output into the
 //!   caller-supplied dictionary, which is virtually prepended history.
+//! - `TAG_LZH` / `TAG_LZH_DICT`: the same tokens, literals pulled into
+//!   one block in front: raw, one Huffman stream, or from 256 literals
+//!   on four interleaved ones, which releases before 7.6 refuse.
 //!
 //! The dictionary is **a parameter, never a dependency**: this crate
 //! knows only bytes. Lifecycle (one dictionary per vlog file, seeded
@@ -105,8 +117,7 @@
 //! // with the same dictionary.
 //! assert_eq!(decode(b"", &encode_high(b"", value)).unwrap(), value);
 //!
-//! // A frame decoded against the WRONG dictionary is refused or wrong —
-//! // never a silent half-value. Truncation is refused outright.
+//! // truncation is refused outright
 //! assert!(decode(b"", &frame[..frame.len() / 2]).is_err());
 //! ```
 
@@ -156,8 +167,10 @@ fn parse_dict(dict: &[u8]) -> (Option<[u8; 256]>, &[u8]) {
 }
 
 /// Decode failure: the frame does not decode to exactly what its
-/// header promises. Corrupt and truncated frames land here — they are
-/// rejected, never mis-decoded.
+/// header promises. Truncated frames, and damage that puts an offset or
+/// a length out of range, land here. A frame carries no checksum, so
+/// damage that stays in range, or a different dictionary, can decode to
+/// other bytes without an error; integrity is the caller's to check.
 /// # Examples
 ///
 /// ```
@@ -208,12 +221,15 @@ fn finish_or_raw(frame: &mut Vec<u8>, tag: u8, ok: bool, input: &[u8]) {
 /// assert_eq!(kevy_compress::decode(&[], &frame).unwrap(), input);
 /// ```
 ///
-/// A frame decoded under a different dictionary than it was built with is
-/// refused rather than silently producing other bytes.
+/// A frame must be decoded with the dictionary it was built with. The
+/// frame does not record which one that was, so another dictionary of
+/// the right length can decode to other bytes without an error.
 ///
 /// ```
 /// let frame = kevy_compress::encode(b"shared prefix", b"shared prefix and more");
 /// assert_eq!(kevy_compress::decode(b"shared prefix", &frame).unwrap(),
+///            b"shared prefix and more");
+/// assert_ne!(kevy_compress::decode(b"shared prefiX", &frame).unwrap(),
 ///            b"shared prefix and more");
 /// ```
 #[must_use]
@@ -261,6 +277,15 @@ pub fn encode_high(dict: &[u8], input: &[u8]) -> Vec<u8> {
 /// Decode one frame produced by [`encode`]. `dict` must be the same
 /// bytes the encoder was given — the tag records whether the frame
 /// depends on it at all.
+///
+/// # Errors
+///
+/// Returns [`DecodeError`] when `frame` is empty, its length prefix is
+/// cut short or malformed, its tag is unknown, a raw frame's payload
+/// length differs from the recorded length, the frame needs a dictionary
+/// and `dict` has no content, or the compressed payload does not decode
+/// to exactly the recorded length.
+///
 /// # Examples
 ///
 /// ```

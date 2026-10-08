@@ -1,7 +1,6 @@
-//! Bareset local-shard cancel/single-shot/re-arm
-//! cycle handlers. Split out of [`crate::uring_bigbulk`] so that file
-//! stays under the 500-LOC house rule; every method here is on the
-//! same `impl<C: Commands> Shard<C>`.
+//! Bare-SET local-shard cancel/single-shot/re-arm cycle handlers. Every
+//! method here is on the same `impl<C: Commands> Shard<C>` as
+//! [`crate::uring_bigbulk`].
 //!
 //! Flow per local-shard bare-`SET key <BIG>`:
 //!
@@ -130,10 +129,8 @@ impl<C: Commands> Shard<C> {
         // is gone" signal — `uring_on_recv` clears it on EVERY terminal
         // (cancel or not), and that terminal always precedes the -ENOENT
         // ack, so it is already false here. Treat it as the target side
-        // being done: waiting only on `target_canceled` wedged the conn
-        // forever in BareSetCancelling under a deep pipeline of big-arg
-        // SETs (captured: big_arg=true recv_armed=false, target_canceled
-        // never set).
+        // being done; waiting only on `target_canceled` would leave the
+        // conn in BareSetCancelling forever.
         let multishot_gone = !uc.recv_armed;
         let Some(state) = uc.pending_big_arg.as_mut() else {
             // The body completed via multishot slabs while the cancel
@@ -229,6 +226,16 @@ impl<C: Commands> Shard<C> {
         debug_assert_eq!(body.len(), body_len);
         debug_assert_eq!(body.capacity(), body_len);
         let view = ThreeSliceView { verb: b"SET", key: &key, body: &body };
+        if !self.bareset_is_plain(cid, &key) {
+            // the command layer has work to do, or a reply is owed first:
+            // run it as any SET, paying the copy of the value
+            let w0 = self.always_hold_w0();
+            self.handle_command(cid, &view);
+            self.uring_stamp_hold(w0, cid, io);
+            self.mark_arm_pending(cid, io);
+            return;
+        }
+        self.commands.on_command();
         // No propagation-override take here (cf. post_write_housekeeping):
         // this path records a literal `SET` it built itself — deterministic,
         // never SPOP — and none can be pending anyway: every other dispatch
@@ -237,11 +244,7 @@ impl<C: Commands> Shard<C> {
         if self.aof.is_some() {
             self.log_write(&view);
         }
-        if let Some(src) = self.replicate.as_mut().map(|f| f.source_mut())
-            && !crate::replication_gate::is_applying_replicated()
-        {
-            src.push_mutation(&view);
-        }
+        self.push_replicated(&view);
         self.maybe_notify_dispatch(&view, None);
         self.wake_key(&key);
         let _ok = self.store.set(&key, body, None, kevy_store::SetCondition::Always);
@@ -250,11 +253,23 @@ impl<C: Commands> Shard<C> {
         for k in lua_wakes {
             self.wake_key(&k);
         }
+        self.deliver_script_publishes();
         if let Some(c) = self.conns.get_mut(&cid) {
             c.output.extend_from_slice(b"+OK\r\n");
         }
         self.uring_stamp_hold(w0, cid, io);
         self.mark_arm_pending(cid, io);
+    }
+}
+
+impl<C: Commands> Shard<C> {
+    /// The value may go straight into the store: the conn owes no earlier
+    /// reply and is not in a transaction or subscribed, and the command
+    /// layer says a SET there would do nothing but write the value.
+    fn bareset_is_plain(&self, cid: u64, key: &[u8]) -> bool {
+        self.conns.get(&cid).is_some_and(|c| {
+            c.multi.is_none() && c.pending.is_empty() && c.sub.is_empty() && c.psub.is_empty()
+        }) && self.commands.plain_set(&self.store, key)
     }
 }
 

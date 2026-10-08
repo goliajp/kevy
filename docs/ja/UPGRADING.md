@@ -2,7 +2,9 @@
 
 章は2つ、新しいものから。**3.x → 4.0**（APIの定義に関するメジャー。クライアントワイヤはそのまま、ディスクは無変更で開いて最初のリライトでフォーマットが昇格し、Rustの顔は一度だけ変わって、以後は凍結されます）と、**2.x → 3.x**（能力のメジャー。すべてが引き継がれました）です。各章は、何が自動でアップグレードされ、何にコード変更が要り、そしてどう戻すのかを明示します。
 
-**6.4、6.3 または 6.2 から来た方へ。** そのホップはこのページではなく [upgrading-6.4-to-7.0.md](upgrading-6.4-to-7.0.md)、[upgrading-6.3-to-6.4.md](upgrading-6.3-to-6.4.md)、[upgrading-6.2-to-6.3.md](upgrading-6.2-to-6.3.md) です。
+**4.x 以降から来た方へ。** それぞれのホップには専用のガイドがあり、このページではありません：[upgrading-6.4-to-7.0.md](upgrading-6.4-to-7.0.md)、[upgrading-6.3-to-6.4.md](upgrading-6.3-to-6.4.md)、[upgrading-6.2-to-6.3.md](upgrading-6.2-to-6.3.md)、[upgrading-6.2.0-to-6.2.1.md](upgrading-6.2.0-to-6.2.1.md)、[upgrading-5.1-to-5.2.md](upgrading-5.1-to-5.2.md)、[upgrading-5.0-to-5.1.md](upgrading-5.0-to-5.1.md)、[upgrading-4-to-5.md](upgrading-4-to-5.md)。5.2 → 6.0 にガイドは不要です：6.0.0 は互換性を何も壊していません（追加された内容は CHANGELOG の該当項目にあります）。
+
+このページで挙げる `kevy-cli` のツールは、kevy-cli 7.0 以降の書き方 `kevy-cli [接続オプション] --kevy <ツール>` で書いています。それより古い kevy-cli はツール名を最初の語として受け取っていました。
 
 ---
 
@@ -250,7 +252,7 @@ kevy 3.xは2.xのスーパーセットです。2.xのワークロードはすべ
 
 1. 稼働中の2.xサーバーでスナップショットを取り（`SAVE`または通常のバックアップ）、そのコピーを保管してください——理由は下の「ダウングレード」を参照。
 2. 2.xを止め、同じフラグとデータディレクトリで3.xのバイナリを起動します。
-3. 検証：`DBSIZE`が一致すること。暗号強度の保証が欲しければ、前後で`kevy-cli digest -p <port> <prefix>`を走らせてください——ダイジェストが等しければ、キー空間は同一です。
+3. 検証：`DBSIZE`が一致すること。暗号強度の保証が欲しければ、前後で`kevy-cli -p <port> --kevy digest <prefix>`を走らせてください——ダイジェストが等しければ、キー空間は同一です。
 
 レプリカのペアをローリングで上げる場合：先にレプリカをアップグレードし、再同期させ、トラフィックをそちらへフェイルオーバーしてから、元プライマリをアップグレードします。（2.xに管理されたフェイルオーバーはないので、2.xからだとこれは通常の手動の入れ替えになります。3.15以降に乗れば、そのフェイルオーバーの手順自体が1つのverbになります——`FAILOVER host port`、[docs/availability.md](availability.md)を参照。）
 
@@ -267,7 +269,7 @@ kevy 3.xは2.xのスーパーセットです。2.xのワークロードはすべ
 
 ## 3.xで加わるもの（アップグレードする理由）
 
-hydration付きの宣言型インデックス（`IDX.*`）、名前付きビュー（`VIEW.*`）、書き込み時の集約（GROUP BY / 分散top-K）、辞書不要のCJK全文検索とBM25、HNSWによるベクトルKNN（さらにBM25+KNNのハイブリッド融合）、recovery-point契約を持つCDCフィード（`FEED.*`）、組み込みをプライマリにするレプリケーション、機械可読な契約（`COMMAND DOCS`、生成されるリファレンス、`kevy-mcp` MCPサーバー）、可用性のアーク（レプリケーションのラグの真実、`FAILOVER`、クォーラムのクラッシュ選挙、`WAIT` / `REPL.TOKEN` / `REPL.WAIT`の整合性ラダー——[docs/availability.md](availability.md)）、そして移行ツールチェーン（`kevy-cli import/export/--verify/diff/inspect/digest`）です。[docs/designing-on-kevy.md](designing-on-kevy.md)と[docs/cookbook.md](cookbook.md)から始めてください。性能の実測値は[PERFORMANCE.md](https://github.com/goliajp/kevy/blob/develop/PERFORMANCE.md)にあります。
+hydration付きの宣言型インデックス（`IDX.*`）、名前付きビュー（`VIEW.*`）、書き込み時の集約（GROUP BY / 分散top-K）、辞書不要のCJK全文検索とBM25、HNSWによるベクトルKNN（さらにBM25+KNNのハイブリッド融合）、recovery-point契約を持つCDCフィード（`FEED.*`）、組み込みをプライマリにするレプリケーション、機械可読な契約（`COMMAND DOCS`、生成されるリファレンス、`kevy-mcp` MCPサーバー）、可用性のアーク（レプリケーションのラグの真実、`FAILOVER`、クォーラムのクラッシュ選挙、`WAIT` / `REPL.TOKEN` / `REPL.WAIT`の整合性ラダー——[docs/availability.md](availability.md)）、そして移行ツールチェーン（`kevy-cli --kevy import/export/diff/inspect/digest`）です。[docs/designing-on-kevy.md](designing-on-kevy.md)と[docs/cookbook.md](cookbook.md)から始めてください。性能の実測値は[PERFORMANCE.md](https://github.com/goliajp/kevy/blob/develop/PERFORMANCE.md)にあります。
 
 これらのどれも、暗黙に有効化されることはありません。2.xのワークロードを載せた3.xサーバーは空のカタログを持ち、空のカタログに対するインデックスフックはperfgateのラチェットに載っています（2.x比でリグレッションなし）。
 
@@ -276,7 +278,7 @@ hydration付きの宣言型インデックス（`IDX.*`）、名前付きビュ�
 3.xのサーバーはスナップショット形式v4を**書きます**。CDCフィードのカーソルが存在すればv5です。2.xのバイナリはv4までしか読めません。
 
 - フィードを一度も有効にしていないなら、3.xのスナップショットは2.xでロードされます。
-- フィードが有効だった（v5）なら、2.xはそのファイルを拒否します。ダウングレードの道筋：3.xで`kevy-cli export` → まっさらな2.xへ`kevy-cli import`。あるいは、手順1で取ったアップグレード前のバックアップを戻し、その間の差分を受け入れてください。
+- フィードが有効だった（v5）なら、2.xはそのファイルを拒否します。ダウングレードの道筋：3.xで`kevy-cli --kevy export` → まっさらな2.xへ`kevy-cli --kevy import`。あるいは、手順1で取ったアップグレード前のバックアップを戻し、その間の差分を受け入れてください。
 
 3.xで導入されたverb（`IDX.*`、`VIEW.*`、`FEED.*`、…）は、当然ながら2.xのバイナリではリプレイされません——それらを使っていたなら、正しいダウングレードはAOFのリプレイではなく、export/importの道です。
 
@@ -284,6 +286,6 @@ hydration付きの宣言型インデックス（`IDX.*`）、名前付きビュ�
 
 - **3.0.0** —— サービングエンジンの宣言（インデックス、ビュー、FTS、ANN、CDC、オンランプ。ゲートされた11本の列車）。
 - **3.8.0** —— 性能のアーク（valkey 9.1と、redis-stack 7.4.7のRediSearchに対する実測。素の面で1.6〜3.3倍、ANNは再現率1.000で1.64倍の先行、FTSの単一の一般的な語で93倍。組み込みをプライマリにするレプリケーション）。3.0.0と3.8.0のあいだにリリースは切られていません。3.8.0はv3.1〜v3.8の列車を含みます。
-- **3.17.0** —— 可用性のリリース。AIネイティブなサービングの面（機械可読なverb契約、生成されるドキュメント、`kevy-mcp`、ハイブリッド検索）と、可用性のアーク（レプリケーションのハートビート/ACKの真実、`FAILOVER` + クォーラムのクラッシュ選挙、整合性ラダー、CIの契約ゲート）。v3.9〜v3.17の列車を含みます。あいだにリリースは切られていません。
+- **3.17.0** —— 可用性のリリース。機械可読な面（verb契約、生成されるドキュメント、`kevy-mcp`、ハイブリッド検索）と、可用性のアーク（レプリケーションのハートビート/ACKの真実、`FAILOVER` + クォーラムのクラッシュ選挙、整合性ラダー、CIの契約ゲート）。v3.9〜v3.17の列車を含みます。あいだにリリースは切られていません。
 - **3.17.1〜3.17.4** —— メンテナンス。`luna-core` Luaランタイムのバージョン上げ、ドキュメント/移行の波、初期採用者のフィードバック（`kevy-cli --embed`）、そしてドキュメント/i18nの磨き上げの波。
 - **3.18.0** —— 構造のリリース。LOCの負債をゼロにし、その上限をCIで強制。さらに6つの石をfuzz（初日の収穫：実バグ4件を修正）。miri/pedantic/missing-docsの一掃、Rust 1.97.0。

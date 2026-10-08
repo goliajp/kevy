@@ -21,7 +21,7 @@ fn roundtrip_simple_set() {
 #[test]
 fn roundtrip_offset_zero_and_max() {
     // Offset is u64 in the API but wire envelope (RESP integer) caps
-    // at i64::MAX. See docs/wire.md + encode_frame's doc comment.
+    // at i64::MAX. See crates/kevy-replicate/docs/wire.md + encode_frame's doc comment.
     for offset in [0u64, 1, i64::MAX as u64] {
         let argv = argv_from(&[b"PING"]);
         let bytes = encode_frame(offset, &argv);
@@ -159,9 +159,8 @@ fn offset_with_extra_digits_overflow_rejected() {
     assert!(matches!(decode_frame(&bad), Err(WireError::BadOffset)));
 }
 
-// Snapshot-wire tests live in `tests/wire_snapshot.rs`
-// as an integration test so this file stays under the 500-LOC
-// project ceiling. Only public API there.
+// Snapshot-wire tests live in `tests/wire_snapshot.rs` as an
+// integration test; only public API there.
 
 #[test]
 fn encoded_bytes_are_exactly_what_spec_says() {

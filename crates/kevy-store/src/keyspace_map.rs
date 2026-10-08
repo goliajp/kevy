@@ -15,12 +15,14 @@ use kevy_map::{KevyMap, RawEntryMut};
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
 use crate::row_watch::Journal;
+use crate::stamps::Stamps;
 use crate::{Entry, SmallBytes};
 
 #[derive(Debug, Default)]
 pub(crate) struct Keyspace {
     map: KevyMap<SmallBytes, Entry>,
     pub(crate) rows: Option<Box<Journal>>,
+    pub(crate) stamps: Option<Box<Stamps>>,
 }
 
 impl Deref for Keyspace {
@@ -38,6 +40,22 @@ impl Keyspace {
         if let Some(j) = self.rows.as_deref_mut() {
             j.note(key, self.map.get(key));
         }
+        if let Some(s) = self.stamps.as_deref_mut() {
+            s.note(&mut self.map, key);
+        }
+    }
+
+    /// The table, for the stamp bookkeeping (the stamp lane is not the
+    /// rows' content, so nothing is recorded).
+    pub(crate) fn table_mut(&mut self) -> &mut KevyMap<SmallBytes, Entry> {
+        &mut self.map
+    }
+
+    /// The stamp state and the table it stamps, borrowed apart.
+    pub(crate) fn stamps_and_table(
+        &mut self,
+    ) -> (Option<&mut Stamps>, &mut KevyMap<SmallBytes, Entry>) {
+        (self.stamps.as_deref_mut(), &mut self.map)
     }
 
     /// The entry at `key`, for a write: the row is recorded first.
@@ -136,6 +154,9 @@ impl Keyspace {
         if let Some(j) = self.rows.as_deref_mut() {
             j.reset();
         }
+        if let Some(s) = self.stamps.as_deref_mut() {
+            s.reset();
+        }
         self.map.clear();
     }
 
@@ -143,6 +164,9 @@ impl Keyspace {
     pub(crate) fn detach(&mut self) -> KevyMap<SmallBytes, Entry> {
         if let Some(j) = self.rows.as_deref_mut() {
             j.reset();
+        }
+        if let Some(s) = self.stamps.as_deref_mut() {
+            s.reset();
         }
         core::mem::take(&mut self.map)
     }

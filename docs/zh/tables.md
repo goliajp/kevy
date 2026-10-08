@@ -45,7 +45,7 @@ TABLE.ENSURE ...       # TABLE.DECLARE 的开机形态——见下文
 TABLE.REPLACE ...      # 显式的 drop + declare + 重建
 TABLE.DROP name        # drops the table + its compiled indexes; 1|0
 TABLE.LIST             # name/prefix/pk + column/index/orderpath counts
-TABLE.VERIFY name      # component fsck + a bounded column spot check
+TABLE.VERIFY name [SINCE unix-ms]  # component fsck + a bounded column spot check (+ row freshness)
 ```
 
 ## 滑动窗口
@@ -75,12 +75,14 @@ TABLE.VERIFY name      # component fsck + a bounded column spot check
 - `PK` 指向一个已声明的列；它是文档加一个 `VERIFY` 面——行仍按键寻址，和今天完全一样。`serial` 式的 id 分配是一份配方（[序列配方](cookbook.md#3-序列)），不是引擎特性。
 - 最多 64 张表；每一种结构性拒绝都有名字（重复列、未知的 `VALUES` 列、名字冲突……），从不静默。
 
-`TABLE.VERIFY` **在调用那一刻、双向地现算每一个计数器**（4.1——此前 `coerce_failures` 是生命周期累计值，还把缺失列也吞了进去，没法和旁边现算的 `drift` 对读）：
+`TABLE.VERIFY` **在调用那一刻、双向地现算每一个计数器**：
 
 - **index→row**：`entries` / `bytes` / `duplicates` / `drift` / `checked`——每条持有的 entry 都从它的行重新推导。
 - **row→index**：前缀下的每一行按 cause 分类——走过的 `rows`、`coerce_failures`（存在但转换失败）、`excluded`（复合的 `str` 分量超 255 字节）、`absent`（分量列缺失：设计上的 NULL，不是错误），以及 **`missing`**（能推导出值却没有 entry 的行——忘了这张表存在的那个 writer，漂移走查在结构上看不见的唯一一类）。
 
 一切正常时 `entries = rows − excluded − absent − coerce_failures` 成立；每种排除原因都有了自己的名字，而不是一个解释不了的 entries 差值。另有有界抽查（每 shard 最多 64 行）断言*出现了的*已声明列可转换。任何组成索引仍在回填时，回答 `-INDEXBUILDING`。
+
+**行的新鲜度。** `TABLE.VERIFY name SINCE <unix-ms>` 多给一行：`rows`、`not_written_since`（最后一次写入早于那一秒的行）、`unstamped`（没有写入时间的行：在声明这张表之前、或在这个版本之前写入的）、`oldest_write_ms`。声明过的表里每一行都记着最后一次写入它的那一秒；AOF、重写后的 AOF、快照和复制流都会保留它，所以重启之后、副本上看到的数字都一样。它回答上面那些计数回答不了的问题：*从别处派生出来的*行，现在还有没有人在写。把读取切到这张表的那个时刻传进去；没写过的行数应该随着 writer 写到它们而下降，一直不降的那一部分，就是某个不写这张表的 writer（见 [table-migration.md](table-migration.md)）。时间按行记、精确到秒，和那个时刻同一秒的写入算作写过。嵌入式：`Store::table_freshness(name, since_ms)`。
 
 ## 复合 ORDERPATH 语义
 

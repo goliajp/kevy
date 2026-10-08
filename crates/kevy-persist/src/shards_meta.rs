@@ -7,7 +7,7 @@
 //! (with a `.premigration` backup) instead of silently stranding keys.
 //!
 //! Format v2: line 1 = shard count, line 2 = routing tag. The v1 file
-//! (embedded-store B2 sharding) was the bare count — [`ShardsMeta::read`]
+//! (embedded-store sharding) was the bare count — [`ShardsMeta::read`]
 //! still accepts it as `Routing::KevyHash`, and an old binary reading a v2
 //! file fails its whole-string `parse::<usize>()`, treats the dir as legacy
 //! and takes the lossless re-shard path. Both directions stay safe.
@@ -160,6 +160,10 @@ impl ShardsMeta {
     /// # std::fs::remove_dir_all(&dir)?;
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from writing `path`.
     pub fn write(&self, path: &Path) -> io::Result<()> {
         std::fs::write(path, format!("{}\n{}\n", self.n, self.routing.tag()))
     }

@@ -16,6 +16,11 @@ why = "an analysis callers supply for their own pipelines or tests; the trait do
 
 [[exempt]]
 rule = "enum-exhaustive"
+item = "kevy_bytes::scalar::ScalarRef"
+why = "the three shapes a Scalar slot can hold; every reader (printing a value back, reading it as a number) must handle each, and a wildcard arm has no correct text or number for a shape it does not know, so a new one must fail to compile in every reader"
+
+[[exempt]]
+rule = "enum-exhaustive"
 item = "kevy_text::segment::segment_opts::SortOrder"
 why = "the two directions of a total order; no third can exist, and callers match both"
 

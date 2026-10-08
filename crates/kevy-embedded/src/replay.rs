@@ -69,7 +69,12 @@ fn serves_family(verb: &[u8]) -> bool {
 /// internal record verbs.
 #[cfg(test)]
 pub(crate) fn replay_verbs() -> Vec<&'static str> {
-    let internal = [kevy_resp::ops_table::CONSUMER_SEEN, kevy_resp::ops_table::PENDING];
+    let internal = [
+        kevy_resp::ops_table::CONSUMER_SEEN,
+        kevy_resp::ops_table::PENDING,
+        kevy_resp::ops_table::CLOCK,
+        kevy_resp::ops_table::STAMPS,
+    ];
     kevy_verbs::VERBS
         .iter()
         .filter(|v| kevy_verbs::replayed(v.name.as_bytes()))

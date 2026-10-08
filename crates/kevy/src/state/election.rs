@@ -269,11 +269,10 @@ fn build_elector(
     };
     // Role clamp: in an elect quorum, the config role is an initial
     // PREFERENCE — write authority comes only from the election (win →
-    // the topology callback opens writes). The original clamp keyed on
-    // a persisted epoch > 0, but a first-generation primary that dies
-    // BEFORE any election restarts with an empty elect.meta and would
-    // come back writable into a cluster that has since chosen someone
-    // else (fork). Cold-start cost of the unconditional clamp is one
+    // the topology callback opens writes). The clamp is unconditional: a
+    // first-generation primary that dies before any election restarts
+    // with an empty elect.meta and must not come back writable into a
+    // cluster that has since chosen someone else. Cold-start cost is one
     // election round.
     if matches!(start_role, Role::Primary) {
         let epoch = kevy_elect::ElectorPersist::load(&persist).0;
@@ -388,7 +387,7 @@ mod tests {
         // A runtime built with more shards than the state was sized
         // for must not panic; the extra shard's offset is dropped.
         let e = ElectionState::new(2);
-        let r = ReplicationState::new(2, false, 0);
+        let r = ReplicationState::new(2, None, 0);
         e.set_view_offset(&r, 7, 100);
         assert_eq!(e.aggregate_offset(), 0);
         e.set_view_offset(&r, 1, 40);

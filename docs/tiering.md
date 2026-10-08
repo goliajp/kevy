@@ -272,6 +272,10 @@ byte-identical replies for semantic commands — order-free replies
 order by contract) are shape-compared instead — (memory-reporting
 commands are shape-compared — they legitimately differ), with
 demotion points forced deterministically, never timing-dependent.
+Lists, sets, sorted sets, streams and arrays are checked command by
+command the same way, every key pushed to disk before each command
+and each command run twice, so both the first (served) and the second
+(promoting) read are compared, along with what each write records.
 
 ### Promotion policy
 
@@ -291,15 +295,28 @@ demotion points forced deterministically, never timing-dependent.
   (what the key actually costs you now); the original value size rides
   inside the stub for re-accounting at promotion.
 
-## What spills (v1)
+## What spills
 
-Strings (above the 64-byte threshold) and **hashes** — a hash spills
-as one record carrying all its fields, which is what makes a cold
-table row cost one read, not one per field. Lists, sets, sorted sets
-and streams **stay hot** in v1 — a named limitation (collection spill
-is on the post-v4 list), not an error: they simply are not demotion
-candidates, and the budget arithmetic treats them as permanent hot
-bytes.
+Every type spills, each value whole as one record:
+
+- **Strings** above the 64-byte threshold.
+- **Hashes** — one record carrying all the fields, which is what makes
+  a cold table row cost one read, not one per field.
+- **Lists, sets, sorted sets, streams and arrays** up to **256 KiB**
+  of in-memory weight (`MEMORY USAGE`). A stream's record carries its
+  consumer groups, pending entries and consumers; an array's keeps its
+  numbers as numbers. Such a value is encoded and written, and later
+  read back and decoded, whole on the shard thread, at 1.5–2 µs per
+  KiB on the reference box (sorted sets read back slower), so the cap
+  keeps either step within the half millisecond a tick spends
+  demoting. A heavier collection stays in memory; the segmented forms
+  (past 16,384 elements) are always past the cap.
+
+Small values held inline (a short list or set kept in the key's own
+slot) never spill. A read of a cold value is served from one record
+read without bringing the value back; the second read brings it back,
+and a write brings it back first. A command of the wrong type is
+refused from the stub's type tag, without reading the record.
 
 ## `INFO` — the `# Tiering` section
 
@@ -324,6 +341,9 @@ server and embedded listener.
 | `promotions_total` | values paged back in since boot |
 | `peek_preads_total` | no-promote cold reads (one per cold **row**) |
 | `batch_submissions_total` | batched cold-read submissions (hydration pages) |
+| `cold_read_errors_total` | cold values that could not be read back from their spill file (the command got an error reply; nonzero means a damaged or missing spill file) |
+| `compact_errors_total` | value-log compaction passes that failed (retried on the next pass) |
+| `staged_reads_total` | cold reads done before their command ran, off the shard thread (server on io_uring) or with the shard unlocked (embedded) |
 | `vlog_raw_bytes` | value bytes before compression, over the vlog files on disk |
 | `vlog_payload_bytes` | compressed payload bytes on disk |
 | `vlog_frame_header_bytes` | per-record frame headers on disk (tag + original length) |
@@ -366,18 +386,40 @@ Stated honestly, with the measured/pending status of each number:
   and whole-hash-row at 145 µs across datasets from 20 GB to 120 GB on
   a 2 GB budget, with latency flat as the dataset grows 6×. The
   embedded numbers remain targets — the envelope drives the server.
-- **Embedded holds the shard lock during a cold read.** In-process
-  there is no reactor to hand the read to: a cold materialization
-  preads under the shard's write lock (the 1-shard default = the
-  whole store), stalling that shard's readers for the read's duration
-  — ~µs-class on NVMe, potentially ms-class on cloud block storage,
-  and proportionally longer for large values. The embedded config
-  caps the largest spillable value at **256 KiB by default**
-  (`max_spill_value`; `with_max_spill_value(bytes)`, 0 = unlimited) so
-  that window is bounded — an over-cap value simply stays hot. The
-  server leaves the cap unlimited (thread-per-core shards don't share
-  a lock). The drop-lock/pread/relock dance that removes the window
-  entirely is designed and explicitly post-v4.
+- **Embedded reads a single key's cold record with the shard
+  unlocked.** A command on one key takes the shard's lock, finds the
+  key cold, notes where its record is (pinning the file against
+  compaction), releases the lock, reads the record, and takes the lock
+  again; if the key changed meanwhile, the read made under the lock
+  serves it instead. Other keys on the shard are served during the
+  disk read. Commands over several keys and batched hydration still
+  read under the lock, stalling that shard's readers for the read —
+  ~µs-class on NVMe, potentially ms-class on cloud block storage. For
+  those the embedded config caps the largest spillable value at
+  **256 KiB by default** (`max_spill_value`;
+  `with_max_spill_value(bytes)`, 0 = unlimited) — an over-cap value
+  simply stays hot. The server leaves this cap unlimited for strings
+  and hashes (thread-per-core shards don't share a lock); a list, set,
+  sorted set, stream or array has its own 256 KiB cap on both, for the
+  reason given under [What spills](#what-spills).
+- **The server reads a single key's cold record off the shard thread.** When a command on one key finds the key
+  cold, its record's read goes to the ring and the shard serves other
+  connections and other shards' requests meanwhile; when the read is
+  in, the command runs with the record in hand. This holds whether the
+  connection's own shard owns the key or the request was forwarded
+  from another shard. A connection's replies, and the requests each
+  shard forwards, keep their order: commands behind a waiting one wait
+  with it. If the key changed while the read was out, the command
+  reads under the shard as before. The io_uring reactor reads on its
+  ring. The epoll reactor (used where io_uring is unavailable, such as
+  under Docker's default seccomp profile) hands the read to a few
+  reader threads per shard, but only when the process may use more
+  cores than it has shards: next to shards that busy-poll every core, a
+  reader thread waits for a time slice while its shard waits for it,
+  which measured slower than reading on the shard. With the default
+  `--threads` (one shard per core) epoll therefore reads on the shard;
+  run fewer shards than cores to move those reads off it.
+  `staged_reads_total` counts the reads served off the shard.
 - **Batched hydration: one read per row.** A `FIELDS` hydration page
   or `VIEW.HYDRATE` over cold rows coalesces its reads by log
   position and submits them as one batch (io_uring: linked reads on a
@@ -393,10 +435,9 @@ Stated honestly, with the measured/pending status of each number:
   budgeted per call with tick continuation; the stall clamp
   (spill-induced p99 ≤ 1 ms) is its own gate line, also pending its
   bench-box measurement.
-- **Idle costs converge to nearly nothing** (v4.1). Two mechanisms,
-  both required — "idempotent is not convergent" was the lesson of a
-  consumer measuring 300–500× idle CPU with tiering on and turning
-  the feature off:
+- **Idle costs converge to nearly nothing.** Two mechanisms, both
+  required — an idempotent tick that repeats its work is not one that
+  converges:
   - The per-tick index/view floor feed is served from a
     **generation cache**: an idle store recomputes nothing, and under
     write load every segment statistic is a running counter (O(1))
@@ -428,14 +469,12 @@ Stated honestly, with the measured/pending status of each number:
   replays clean, all 300 000 rows present, `used_memory` settling at
   35 MB, comfortably inside the bound.
 
-  **RSS is another matter, and this page used to overstate it.** It
-  claimed RSS stays ≤ budget × 1.05 throughout boot and called that
-  gated; neither was true. Measured peak RSS during that replay was
-  **137 MB — 2.15× the budget** — the same allocator overhead the
-  capacity sweep measures in steady state, and `tiergate`'s L11 line
-  has no measurement body yet (it reads `PENDING`). What holds through
-  boot is the **logical** bound, which is what the tier accounts for;
-  size the machine from RSS, not from the budget.
+  Peak RSS during that replay was **137 MB — 2.15× the budget**. That
+  measurement predates kevy-alloc and the process bound above, and
+  replay runs before the server accepts writes, so the bound's write
+  refusal does not apply during boot: what holds through boot is the
+  **logical** bound. `tiergate`'s L11 line measures boot RSS when run
+  with `TIERGATE_RUN_L11=1` on a dedicated machine.
 - Snapshot / `BGREWRITEAOF` / replication full-sync on a mostly-cold
   store stream cold values from the pinned log **without promoting
   anything** — peak extra RAM is one value, and zero cold values are
@@ -449,26 +488,15 @@ Stated honestly, with the measured/pending status of each number:
   cgroup container and on bare metal. It is the *logical* bound — the
   gate reports RSS beside it rather than clamping it. Measured
   2026-08-05: `used_memory` 253 MB against a 281 MB cap, with RSS
-  488 MB (1.93× the budget) reported. Reading that line as an RSS
-  guarantee is the mistake this page made two bullets up.
+  488 MB (1.93× the budget) reported — measured before kevy-alloc and
+  the process bound above existed.
 
-## Gate status (honesty ledger)
+## How the numbers are measured
 
-Everything above that is a mechanism claim is covered by tests and
-gates that run in this tree (the transparency suite, the tiered
-persistence suite, `bench/memgate.sh`, `bench/tiergate.sh`). The **envelope numbers** are measured on the dedicated bench box by
-`bench/capacity-envelope.sh`: cold-read p99, vlog space amplification
-under churn, and the capacity ratio all have numbers on this page.
-
-`bench/tiergate.sh` **in a fresh checkout still shows those lines
-pending**, and that is the design rather than a contradiction: the gate
-consumes a results file the bench box produces, so a tree that has not
-been handed one has not verified anything. Run the envelope, carry
-`bench/.capacity-envelope-results` back, and
-`TIERGATE_RUN_ENVELOPE=1 bash bench/tiergate.sh` turns the lines on the
-evidence rather than on this paragraph. A partial run writes to its own
-file for the same reason — the gate must never be handed a results file
-with lines silently missing.
+The mechanisms on this page are covered by tests that run in this
+tree. The envelope numbers (cold-read p99, value-log space
+amplification under churn, the capacity ratio) are measured on a
+dedicated machine by `bench/capacity-envelope.sh`.
 
 ## See also
 

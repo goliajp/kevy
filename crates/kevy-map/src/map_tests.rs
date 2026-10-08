@@ -567,6 +567,23 @@ fn clone_set_round_trip() {
 
 // --- raw_entry_mut --------------------------------------------------------
 
+/// A removal through the raw entry marks the slot as `remove` does: in a
+/// sparse table no probe runs through it, so it goes back to empty and
+/// leaves no tombstone behind.
+#[test]
+fn raw_entry_removal_in_a_sparse_table_leaves_no_tombstone() {
+    let mut m = KevyMap::<u64, u64>::with_capacity(1024);
+    for round in 0..200u64 {
+        m.insert(round, round);
+        match m.raw_entry_mut(&round) {
+            RawEntryMut::Occupied(occ) => assert_eq!(occ.remove(), round),
+            RawEntryMut::Vacant(_) => panic!("just inserted"),
+        }
+    }
+    assert!(m.is_empty());
+    assert_eq!(m.tombstones(), 0, "every slot in a sparse table could go back to empty");
+}
+
 #[test]
 fn raw_entry_mut_occupied_get_and_get_mut() {
     let mut m = KevyMap::<u64, u64>::new();

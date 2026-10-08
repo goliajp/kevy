@@ -12,8 +12,7 @@
 //!   - `KevyCommands::route` classifies EVAL/EVALSHA with
 //!     `numkeys ≥ 1` as `Route::Single(3)`, so the runtime sends
 //!     the command to KEYS[1]'s shard.
-//!   - The SCRIPT cache is a process-global `Mutex<HashMap>` in
-//!     `cmd_lua.rs`, shared by all shards.
+//!   - The SCRIPT cache is one catalog every shard shares.
 //!
 //! This test boots a real 4-shard kevy server in-process and runs
 //! the same canonical Lua patterns that surfaced the bugs.
@@ -29,22 +28,22 @@ use std::time::Duration;
 /// shard reaches an EVALSHA on another). A `SCRIPT FLUSH` from one
 /// test would therefore wipe scripts another test just loaded.
 /// Serialize via this gate.
-fn gate() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn gate() -> std::sync::MutexGuard<'static, ()> {
     static G: OnceLock<Mutex<()>> = OnceLock::new();
     G.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|p| p.into_inner())
 }
 
 use kevy_testnet::free_port;
 
-struct Server {
-    port: u16,
+pub(crate) struct Server {
+    pub(crate) port: u16,
     dir: std::path::PathBuf,
     stop: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Server {
-    fn start(nshards: usize) -> Server {
+    pub(crate) fn start(nshards: usize) -> Server {
         let port = free_port();
         let dir = kevy_tmpdir::unique_dir("lua-multishard");
         let mut cfg = kevy_config::Config::default();
@@ -74,7 +73,7 @@ impl Server {
         panic!("kevy server didn't bind {port}");
     }
 
-    fn req(&self, parts: &[&[u8]]) -> Vec<u8> {
+    pub(crate) fn req(&self, parts: &[&[u8]]) -> Vec<u8> {
         let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut buf = Vec::new();

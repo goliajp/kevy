@@ -110,6 +110,47 @@ impl ClientKillFilter {
     }
 }
 
+/// Why [`ClientListFilter::parse`] refused a `CLIENT LIST`.
+///
+/// ```
+/// use kevy_rt::ClientListError;
+/// let e = ClientListError::UnknownType(b"foo".to_vec());
+/// assert_eq!(e.to_string(), "Unknown client type 'foo'");
+/// assert_eq!(e.to_wire(), "ERR Unknown client type 'foo'");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ClientListError {
+    /// `TYPE` names no client type; the name as given.
+    UnknownType(Vec<u8>),
+    /// An `ID` that is not an integer.
+    InvalidId,
+    /// Any other shape.
+    Syntax,
+}
+
+impl ClientListError {
+    /// The error reply's text, as Redis words it.
+    #[must_use]
+    pub fn to_wire(&self) -> String {
+        format!("ERR {self}")
+    }
+}
+
+impl core::fmt::Display for ClientListError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::UnknownType(name) => {
+                write!(f, "Unknown client type '{}'", String::from_utf8_lossy(name))
+            }
+            Self::InvalidId => f.write_str("Invalid client ID"),
+            Self::Syntax => f.write_str("syntax error"),
+        }
+    }
+}
+
+impl std::error::Error for ClientListError {}
+
 /// Which clients a `CLIENT LIST` shows: all of them, one type, or some
 /// ids.
 ///
@@ -121,7 +162,7 @@ impl ClientKillFilter {
 /// assert_eq!(ClientListFilter::parse(&argv("CLIENT LIST type PubSub")), Ok(ClientListFilter::PubSub));
 /// assert_eq!(ClientListFilter::parse(&argv("CLIENT LIST ID 3 -1")), Ok(ClientListFilter::Ids(vec![3, -1])));
 /// assert_eq!(
-///     ClientListFilter::parse(&argv("CLIENT LIST TYPE foo")).unwrap_err(),
+///     ClientListFilter::parse(&argv("CLIENT LIST TYPE foo")).unwrap_err().to_wire(),
 ///     "ERR Unknown client type 'foo'",
 /// );
 /// ```
@@ -167,7 +208,14 @@ impl ClientListFilter {
     /// Read the argv of `CLIENT LIST …`, refusing as Redis refuses: an
     /// unknown type by name, a non-integer id, any other shape as a syntax
     /// error.
-    pub fn parse<A: ArgvView + ?Sized>(args: &A) -> Result<Self, String> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientListError::UnknownType`] for a `TYPE` other than
+    /// `NORMAL`, `PUBSUB`, `MASTER`, `REPLICA` or `SLAVE`,
+    /// [`ClientListError::InvalidId`] when an `ID` argument is not an integer,
+    /// and [`ClientListError::Syntax`] for any other shape.
+    pub fn parse<A: ArgvView + ?Sized>(args: &A) -> Result<Self, ClientListError> {
         let word = |i: usize| args.get(i).map(<[u8]>::to_ascii_uppercase);
         match (args.len(), word(2).as_deref()) {
             (2, _) => Ok(Self::All),
@@ -175,16 +223,14 @@ impl ClientListFilter {
                 Some(b"NORMAL") => Ok(Self::Normal),
                 Some(b"PUBSUB") => Ok(Self::PubSub),
                 Some(b"MASTER" | b"REPLICA" | b"SLAVE") => Ok(Self::Replication),
-                _ => {
-                    Err(format!("ERR Unknown client type '{}'", String::from_utf8_lossy(&args[3])))
-                }
+                _ => Err(ClientListError::UnknownType(args[3].to_vec())),
             },
             (4.., Some(b"ID")) => (3..args.len())
                 .map(|i| std::str::from_utf8(&args[i]).ok().and_then(|s| s.parse().ok()))
                 .collect::<Option<Vec<i64>>>()
                 .map(Self::Ids)
-                .ok_or_else(|| "ERR Invalid client ID".to_string()),
-            _ => Err("ERR syntax error".to_string()),
+                .ok_or(ClientListError::InvalidId),
+            _ => Err(ClientListError::Syntax),
         }
     }
 

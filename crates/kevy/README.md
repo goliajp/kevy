@@ -1,7 +1,8 @@
 # kevy
 
 A Redis-wire-compatible single-DC key–value server in pure Rust.
-Zero `crates.io` dependencies. Speaks RESP2, so `redis-cli`,
+No third-party dependencies (Lua scripting uses `luna-core`, our own
+Lua VM, published separately). Speaks RESP2, so `redis-cli`,
 `valkey-cli`, and every Redis client library work unchanged.
 
 ```sh
@@ -20,7 +21,7 @@ redis-cli -p 6379 GET hello
   prefers `io_uring` (kernel ≥ 5.19) and falls back to epoll. On
   macOS/BSD the reactor uses kqueue.
 - AOF + RDB snapshot persistence. Eight Redis eviction policies.
-- 98 commands reply-checked byte-for-byte against valkey 9.1.
+- 150 commands reply-checked byte-for-byte against valkey 9.1.
 - A 768 KB stripped binary that boots into under 5 MB of RSS.
 
 ## Install
@@ -40,7 +41,7 @@ ships the `kevy` binary, an annotated `kevy.toml.example`, the README,
 and both license files; a matching `.sha256` is published alongside.
 
 ```sh
-TAG=v2.0.20
+TAG=v7.0.0
 TARGET=x86_64-unknown-linux-gnu   # or aarch64-unknown-linux-gnu, aarch64-apple-darwin
 curl -L "https://github.com/goliajp/kevy/releases/download/$TAG/kevy-$TAG-$TARGET.tar.gz" | tar -xz
 sudo install "kevy-$TAG-$TARGET/kevy" /usr/local/bin/kevy
@@ -91,6 +92,7 @@ CLI flags → environment variables → TOML file → built-in defaults.
 ```sh
 kevy --bind 0.0.0.0 --port 7000 --threads 4 --dir /var/lib/kevy
 # env-var equivalents: KEVY_BIND  KEVY_PORT  KEVY_THREADS  KEVY_DIR  KEVY_AOF
+# also from the environment: KEVY_CLUSTER  KEVY_ACCEPT_SHARDS  KEVY_PACKED_ROWS  KEVY_TIER_BUDGET
 
 kevy --config /etc/kevy/kevy.toml
 ```
@@ -113,12 +115,9 @@ auto_aof_rewrite_min_size    = "64mb"
 [memory]
 maxmemory          = "1gb"
 maxmemory_policy   = "allkeys-lru"
-maxmemory_samples  = 5
 
 [metrics]
-enabled            = true
-bind               = "127.0.0.1"
-port               = 9100         # Prometheus scrape: http://host:9100/metrics
+listen_port        = 9100         # Prometheus scrape: http://127.0.0.1:9100/metrics; 0 (default) = off
 ```
 
 The full annotated schema is in
@@ -147,28 +146,37 @@ the last fsync.
 
 ### Metrics
 
-Set `[metrics] enabled = true`. The server exposes a Prometheus-format
-endpoint at `http://<metrics-bind>:<metrics-port>/metrics`. Key
-exported series:
+Set `[metrics] listen_port` to a non-zero port. The server then serves
+a Prometheus-format endpoint at `http://127.0.0.1:<listen_port>/metrics`;
+it binds loopback only, so scrape it from the same host or through a
+proxy. Exported series:
 
 | Series | Meaning |
 |---|---|
-| `kevy_connections_active` | Current open client connections |
-| `kevy_commands_total{cmd=…}` | Per-command command count |
-| `kevy_cmd_latency_ns_bucket{cmd=…}` | Histogram of per-command latency |
-| `kevy_keys_total{shard=…}` | Key count per shard |
-| `kevy_aof_lag_ms` | AOF write-to-fsync lag |
-| `kevy_memory_rss_bytes` | Resident set size |
+| `kevy_uptime_seconds` | Seconds since the server started |
+| `kevy_maxclients` | Configured maximum client connections |
+| `kevy_used_memory_bytes` | Keyspace memory in use |
+| `kevy_used_memory_peak_bytes` | Peak keyspace memory |
+| `kevy_maxmemory_bytes` | Configured `maxmemory` (0 = unlimited) |
+| `kevy_evicted_keys_total` | Keys evicted because of `maxmemory` |
+| `kevy_expired_keys_total` | Keys removed because their TTL ran out |
+| `kevy_keys_total` | Keys across all shards |
+| `kevy_expires_total` | Keys that carry a TTL |
+| `kevy_build_info{version=…}` | Always 1; the label is the server version |
 
 ### Backup and restore
 
 ```sh
-kevy-cli backup --to ./snapshot-2026-07-01.kbackup   # safe online
-kevy-cli restore --from ./snapshot-2026-07-01.kbackup --to /var/lib/kevy
+redis-cli -p 6379 SAVE                                   # snapshot on disk first
+kevy-cli --kevy backup --data-dir /var/lib/kevy --to ./2026-07-01.kevybkp
+kevy-cli --kevy restore --from ./2026-07-01.kevybkp --to /var/lib/kevy-restored
 ```
 
-`backup` runs against a live server; `restore` writes into a fresh
-data directory and the server picks the contents up on the next boot.
+Both tools work on files and do not connect to a server. `backup` packs
+the snapshot and AOF files of a data directory into one `.kevybkp`
+file; against a running server, run it after `SAVE` replies. `restore`
+unpacks the file into a data directory, and the server loads it on its
+next start.
 
 ### Cluster routing (single node, key-aware)
 
@@ -250,7 +258,9 @@ default `kevy --port 6379` instance, including the script-heavy paths:
 | Gossip discovery | Topology is declarative. | Operator-managed config. |
 | Online resharding | Resharding is offline. | Plan capacity at the cluster boundary. |
 
-The detailed charter rationale lives in
+The reasons are in
+[`docs/boundaries.md`](https://github.com/goliajp/kevy/blob/develop/docs/boundaries.md);
+moving from valkey or Redis is covered in
 [`MIGRATION-FROM-VALKEY.md`](https://github.com/goliajp/kevy/blob/develop/MIGRATION-FROM-VALKEY.md).
 
 ## Reproducing the benchmarks

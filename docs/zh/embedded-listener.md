@@ -46,9 +46,9 @@ HGET HMGET HGETALL HLEN LRANGE LLEN SMEMBERS SCARD SISMEMBER
 ZSCORE ZCARD ZRANGE FEED.READ FEED.TAIL FEED.SHARDS INFO
 ```
 
-被挡在外面的包括每一个写 verb、`MULTI`、阻塞 pop、pub/sub，以及各个扩展平面（`IDX.*` / `VIEW.*`——那些请在进程内通过类型化 API 查询）。`FEED.*` 这三个需要 `replicate` cargo feature（默认开启）。
+被拒绝的有：每一个写 verb、`MULTI`、阻塞 pop、pub/sub，以及扩展 verb（`IDX.*` / `VIEW.*`——那些请在进程内通过类型化 API 查询）。`FEED.*` 这三个需要 `replicate` cargo feature（默认开启）。
 
-`INFO` 回答一份 embedded 形态的小报告——crate 版本、shard 数、键数，以及 `listener:readonly`——足够让看板认出自己在跟什么说话。
+`INFO` 回答一份 embedded 形态的小报告——crate 版本、shard 数、键数，以及 `listener:readonly`——足够让看板认出自己在跟什么说话。开着分层时，后面还有一个 `# Tiering` 段，字段名和服务器的一样（`tier_budget_bytes`、`cold_keys`、`cold_bytes`、`vlog_size_bytes`、`demotions_total`、`promotions_total` 等）。
 
 那句拒绝文本是一份契约：工具可以靠“试写一次、匹配 `READONLY embedded listener`”来探测“这是一台真服务器，还是一扇 embedded 的窗”。
 

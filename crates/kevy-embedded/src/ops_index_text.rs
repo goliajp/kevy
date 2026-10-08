@@ -1,7 +1,7 @@
 //! Text-index specifics for the embedded API: declaring a multi-field
 //! text index, and gathering the corpus statistics a global BM25 scores
-//! against. Split from `ops_index.rs` for the 500-LOC house rule (a
-//! `#[path]` child module, so it reaches `Store`'s private fields).
+//! against. A `#[path]` child of `ops_index.rs`, so it reaches `Store`'s
+//! private fields.
 
 use kevy_index::{IndexKind, IndexSpec, ValType};
 
@@ -22,6 +22,18 @@ impl Store {
     /// `values` names hash fields stored per document with the type their
     /// bytes compare as — what `FILTER` reads. An index that never
     /// filters declares none.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KevyError::InvalidInput` for an empty `prefix` or no
+    /// `fields`;
+    /// `KevyError::Io` of kind `InvalidInput` when the declaration is refused
+    /// or an index with that name exists or the catalog is full;
+    /// `KevyError::InvalidInput` when the index memory floor would exceed the
+    /// tiering budget;
+    /// `KevyError::Closed` after `Store::shutdown`, `KevyError::ReadOnly` on
+    /// a replica, and `KevyError::Io` when recording the catalog change in
+    /// the AOF fails.
     pub fn idx_create_text(
         &self,
         name: &[u8],
@@ -88,7 +100,7 @@ impl Store {
                     &mut n_docs,
                     &mut total_len,
                     &mut df,
-                );
+                )?;
                 for (t, d) in tokdf {
                     *df.entry(t).or_insert(0) += d;
                 }

@@ -128,8 +128,7 @@ fn collect_scored(keys: &[Vec<u8>], got: &HashMap<Vec<u8>, Gathered>) -> (Vec<Sc
 }
 
 /// Combine the gathered inputs per `combine` and build the step-2 store
-/// Op. Extracted verbatim from [`Shard::finalize_zstore_agg`] (single
-/// call site, `inline(always)`) purely for the 50-LOC fn rule.
+/// Op, for [`Shard::finalize_zstore_agg`].
 #[inline(always)]
 fn build_store_op(
     combine: ZCombine,

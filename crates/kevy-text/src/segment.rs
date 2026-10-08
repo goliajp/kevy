@@ -94,6 +94,8 @@ type DocRecord = (u32, u32, Vec<IndexedField>);
 #[derive(Debug, Default)]
 pub struct TextSegment {
     postings: HashMap<Vec<u8>, Buckets>,
+    /// The postings' terms in byte order, for prefix and typo expansion.
+    dict: crate::dict::Dict,
     /// key → (doc id, dl, the field texts and the weights they were
     /// indexed with). The weights are stored rather than re-read from
     /// the spec so a removal re-derives exactly the term frequencies
@@ -249,7 +251,8 @@ impl TextSegment {
                     self.many_slots += e.get().index_len() - before;
                 }
                 std::collections::hash_map::Entry::Vacant(v) => {
-                    self.token_bytes += v.key().len() as u64 + 48;
+                    self.token_bytes += term_bytes(v.key());
+                    self.dict.insert(v.key());
                     v.insert(Buckets::new_one(tf, dl, id));
                 }
             }
@@ -339,7 +342,8 @@ impl TextSegment {
                 self.postings_total -= 1;
                 if list.is_empty() {
                     self.postings.remove(&t);
-                    self.token_bytes -= t.len() as u64 + 48;
+                    self.dict.remove();
+                    self.token_bytes -= term_bytes(&t);
                 }
             }
             if let Some(pos) = self.positions.as_mut() {
@@ -355,6 +359,9 @@ impl TextSegment {
         if let Some(dv) = self.values.as_mut() {
             dv.clear(old_id);
         }
+        if self.dict.wants_rebuild() {
+            self.dict.rebuild(self.postings.keys().map(Vec::as_slice));
+        }
         self.id_key[old_id as usize] = None;
         self.free_ids.push(old_id);
     }
@@ -363,6 +370,13 @@ impl TextSegment {
 /// One document's term of the docs-table byte formula: key stored
 /// twice, each field's text + a small header, and the record fixed
 /// cost — the exact per-entry term `recompute_stats` walks.
+/// A distinct term's bytes: its postings key (48 with the map slot) and
+/// its copy in the ordered dictionary's runs (12 more for its end offset
+/// and its eight-byte head).
+pub(crate) fn term_bytes(t: &[u8]) -> u64 {
+    2 * t.len() as u64 + 48 + 12
+}
+
 fn doc_record_bytes(key: &[u8], fields: &[IndexedField]) -> u64 {
     let text: usize = fields.iter().map(|(t, _)| t.len() + 4).sum();
     (2 * key.len() + text + 110) as u64
@@ -470,6 +484,13 @@ pub(crate) use segment_phrase::{distinct_tokens, field_spans};
 #[path = "segment_scope.rs"]
 mod segment_scope;
 
+#[path = "segment_scoped.rs"]
+mod segment_scoped;
+
 #[cfg(test)]
 #[path = "segment_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "segment_scoped_tests.rs"]
+mod scoped_tests;

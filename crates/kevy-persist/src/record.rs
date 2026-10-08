@@ -5,8 +5,7 @@
 //! len+CRC — false accept ~2⁻³² per candidate), streaming replay (record
 //! boundaries without parsing RESP), torn-tail detection without a full
 //! parse, and integrity — a flipped payload bit fails the CRC instead of
-//! replaying silently (crashgate's payload-flip cell caught v1 doing
-//! exactly that). v1 files stay readable forever; a rewrite upgrades them.
+//! replaying silently. v1 files stay readable forever; a rewrite upgrades them.
 
 use std::io::{self, Write};
 
@@ -112,6 +111,10 @@ pub(crate) fn write_record<W: Write>(w: &mut W, payload: &[u8]) -> io::Result<()
 /// assert_eq!(consumed, image.len());
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from writing to `w`.
 pub fn write_record_multibulk<W: Write, A: ArgvView + ?Sized>(
     mut w: W,
     args: &A,

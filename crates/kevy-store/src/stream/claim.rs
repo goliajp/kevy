@@ -190,8 +190,9 @@ pub struct XClaimOpts {
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     pub retrycount_override: Option<u64>,
-    /// `FORCE`: claim even if the entry isn't in the PEL yet (creates
-    /// a fresh PEL row with delivery_count=1).
+    /// `FORCE`: claim even if the entry isn't in the PEL yet. The fresh
+    /// PEL row counts the claim as a delivery, as Redis does: its
+    /// delivery count is 2, or 1 under `JUSTID`, which counts none.
     ///
     /// ```
     /// # use kevy_store::*;
@@ -209,6 +210,8 @@ pub struct XClaimOpts {
     /// assert!(s.xclaim(b"s", b"g", b"bob", &[id], &plain, 150)?.is_empty());
     /// let forced = XClaimOpts::default().with_force(true);
     /// assert_eq!(s.xclaim(b"s", b"g", b"bob", &[id], &forced, 150)?.len(), 1);
+    /// let g = s.stream_group_peek(b"s", b"g").unwrap();
+    /// assert_eq!(g.pending_entry(id).unwrap().delivery_count, 2);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     pub force: bool,
@@ -333,6 +336,10 @@ impl StreamData {
     /// `XCLAIM key group consumer min-idle-ms id [id ...] [...]`.
     /// Returns the IDs successfully claimed (the dispatcher decides
     /// whether to emit JUSTID or full entries).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::NoSuchKey`] if the stream has no group named `group`.
     pub fn claim(
         &mut self,
         group: &[u8],
@@ -400,18 +407,11 @@ pub(super) fn claim_one(
         return false;
     }
     if !entries.contains_key(&id) {
-        if let Some(p) = g.pel.remove(&id)
-            && let Some(cs) = g.consumers.get_mut(p.consumer.as_slice())
-        {
-            cs.pel_count = cs.pel_count.saturating_sub(1);
-        }
+        g.drop_pending(&id);
         return false;
     }
-    if let Some(existing) = g.pel.get(&id) {
-        let idle = now_ms.saturating_sub(existing.delivery_time_ms);
-        if idle < opts.min_idle_ms {
-            return false;
-        }
+    if g.pel.get(&id).is_some_and(|p| p.idle_at(now_ms) < opts.min_idle_ms) {
+        return false;
     }
     // a time past the claim's own, or an idle time reaching before the
     // epoch, is the claim's own time
@@ -444,10 +444,8 @@ pub(super) fn transfer_ownership_counts(
     new_owner: &SmallBytes,
 ) {
     match prev {
-        Some(p) if p.consumer != *new_owner => {
-            if let Some(cs) = g.consumers.get_mut(p.consumer.as_slice()) {
-                cs.pel_count = cs.pel_count.saturating_sub(1);
-            }
+        Some(p) if !p.owned_by(new_owner.as_slice()) => {
+            g.disown(p);
             if let Some(cs) = g.consumers.get_mut(new_owner.as_slice()) {
                 cs.pel_count = cs.pel_count.saturating_add(1);
             }

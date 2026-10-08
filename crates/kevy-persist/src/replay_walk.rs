@@ -1,10 +1,7 @@
 //! The byte-level walk over v2 frames.
 //!
-//! Split out of `replay.rs` when that file hit the workspace's 500-line
-//! ceiling for the third time in a day — the third trip is the signal to
-//! cut, not to shave another comment. The boundary is the one that was
-//! already there: this file decides what a stretch of bytes IS, and
-//! `replay.rs` decides what to do about it and what to report.
+//! This file decides what a stretch of bytes is; `replay.rs` decides what
+//! to do about it and what to report.
 
 use std::io::{self, Read};
 
@@ -23,8 +20,8 @@ pub(crate) enum ReplayStop {
     /// partial frame from a crash mid-append is at most one record, and a
     /// claim of megabytes with megabytes behind it is corruption wearing
     /// truncation's clothes. Separated from `TruncatedTail` so the operator
-    /// message stops calling it "a partial frame (crash mid-append,
-    /// recoverable)": CI printed exactly that for 27,485,178 bytes.
+    /// message does not call it "a partial frame (crash mid-append,
+    /// recoverable)".
     LengthOutranFile {
         claimed: u64,
         available: u64,
@@ -122,18 +119,24 @@ pub(crate) fn walk_v2(
             Ok(h) => h,
             Err(stop) => break stop,
         };
-        payload.clear();
-        payload.resize(len as usize, 0);
-        match read_fully(r, &mut payload) {
-            Ok(n) if n < payload.len() => break outran(len, n),
+        // the buffer only grows: zeroing it to each record's length cost a
+        // pass over every record
+        let len_us = len as usize;
+        if payload.len() < len_us {
+            payload.resize(len_us, 0);
+        }
+        let record = &mut payload[..len_us];
+        match read_fully(r, record) {
+            Ok(n) if n < len_us => break outran(len, n),
             Ok(_) => {}
             Err(e) => return Err(e),
         }
-        if crate::crc32c::crc32c(&payload) != crc {
-            w.preview_len = preview_of(&payload, &mut w.preview);
+        let payload = &payload[..len_us];
+        if crate::crc32c::crc32c(payload) != crc {
+            w.preview_len = preview_of(payload, &mut w.preview);
             break ReplayStop::CorruptFrame(String::from("record checksum mismatch"));
         }
-        if !apply_record(&payload, len, &mut args, apply, &mut w) {
+        if !apply_record(payload, len, &mut args, apply, &mut w) {
             break ReplayStop::CorruptFrame(String::from(
                 "checksummed record does not hold exactly one command",
             ));
@@ -156,7 +159,6 @@ pub(crate) fn apply_record(
             // which snapshot the log continues was settled before replay
             if crate::log_base::base_of(args).is_none() {
                 route_frame(args, apply, w);
-                w.replayed += 1;
             }
             w.pos += 8 + u64::from(len);
             true
@@ -169,7 +171,9 @@ pub(crate) fn apply_record(
 }
 
 /// Apply one parsed command, or hold it inside an open transaction, or
-/// act on a transaction marker.
+/// act on a transaction marker. `replayed` counts the commands handed
+/// on, not the markers and not a transaction's held commands until its
+/// commit arrives.
 fn route_frame(args: &mut Argv, apply: &mut Option<Sink<'_>>, w: &mut V2Walk) {
     match txn_marker(args) {
         Some(TxnMarker::Begin) => {
@@ -183,17 +187,19 @@ fn route_frame(args: &mut Argv, apply: &mut Option<Sink<'_>>, w: &mut V2Walk) {
             w.txn_at = w.pos;
         }
         Some(TxnMarker::Commit) => {
-            if let Some(buffered) = w.txn.take()
-                && let Some(f) = apply.as_mut()
-            {
-                for mut a in buffered {
-                    f.deliver(&mut a);
+            if let Some(buffered) = w.txn.take() {
+                w.replayed += buffered.len() as u64;
+                if let Some(f) = apply.as_mut() {
+                    for mut a in buffered {
+                        f.deliver(&mut a);
+                    }
                 }
             }
         }
         None => match w.txn.as_mut() {
             Some(buf) => buf.push(std::mem::take(args)),
             None => {
+                w.replayed += 1;
                 if let Some(f) = apply.as_mut() {
                     f.deliver(args);
                 }

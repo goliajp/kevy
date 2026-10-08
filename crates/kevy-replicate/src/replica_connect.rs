@@ -168,6 +168,16 @@ impl ReplicaClient {
     /// assert_eq!(client.expected_offset(), 42);
     /// # Ok::<(), kevy_replicate::replica::ReplicaError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReplicaError::Io`] when no address resolves or connects
+    /// within the timeout, the socket fails during the handshake, or on an
+    /// encrypted link the primary's handshake reply fails authentication;
+    /// [`ReplicaError::HandshakeRejected`] when the primary closes the
+    /// connection instead of acknowledging, which on an encrypted link is also
+    /// how it refuses this replica's key; and [`ReplicaError::AckMalformed`]
+    /// when its reply is not `+ACK <generation> <offset>`.
     pub fn connect_with<A: ToSocketAddrs>(
         addr: A,
         opts: &ConnectOptions,

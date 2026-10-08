@@ -3,8 +3,6 @@
 //! (accept_ready, flush_conn, flush_dirty, maybe_auto_rewrite_aof), and
 //! cross-shard send/backlog plumbing live in [`crate::shard`]; the
 //! *semantics* (routing, execution, reduction) live in [`crate::exec`].
-//! Split out so each file stays under the 500-LOC house rule without
-//! breaking the established two-impl-block layering.
 
 // Wakes and poller edits are advisory: a wake that does not land
 // delays the work to the next natural wakeup, and deleting an fd
@@ -16,6 +14,7 @@ use std::io;
 use std::sync::atomic::Ordering;
 
 use crate::Commands;
+use crate::exec_ext::Deliver;
 use crate::message::{Inbound, Part};
 use crate::shard::Shard;
 
@@ -27,7 +26,7 @@ impl<C: Commands> Shard<C> {
     /// into the connection's read buffer — no per-cmd memcpy. We swap
     /// `conn.input` onto the stack (`mem::take`) for the parse-and-dispatch
     /// loop so the borrowed argv doesn't conflict with `&mut self`; a
-    /// cursor advances past each command and ONE final `drain` moves the
+    /// cursor advances past each command and one final `drain` moves the
     /// (usually empty) unparsed tail to the front before the buf is
     /// swapped back into the connection (if it still exists). Cross-
     /// shard / MULTI queue / AOF call `args.to_argv()` at the handoff
@@ -58,7 +57,7 @@ impl<C: Commands> Shard<C> {
             // Connection was closed mid-batch; drop the rest of the buf.
             return Ok(());
         }
-        // ONE tail drain (usually empty) — `dispatch_batch`'s cursor already
+        // one tail drain (usually empty) — `dispatch_batch`'s cursor already
         // walked the cmds, so nothing memmoves per command.
         input_buf.drain(..outcome.consumed);
         if let Some(c) = self.conns.get_mut(&conn_id) {
@@ -74,25 +73,28 @@ impl<C: Commands> Shard<C> {
     /// (see `crate::exec_hold`), then flush what it wrote.
     pub(crate) fn resume_held(&mut self) -> io::Result<()> {
         for conn_id in self.take_released() {
-            let w0 = self.always_hold_w0();
-            self.aof_begin_fsync_window();
-            let outcome = self.dispatch_held_input(conn_id);
-            self.aof_end_group()?;
-            self.epoll_stamp_hold(w0, conn_id);
-            let Some(outcome) = outcome else { continue };
-            if outcome.protocol_error {
-                self.protocol_error(conn_id);
-            }
-            self.flush_conn(conn_id)?;
+            self.run_released_polled(conn_id)?;
         }
         Ok(())
     }
 
+    /// Dispatch a released connection's input and write its replies.
+    pub(crate) fn run_released_polled(&mut self, conn_id: u64) -> io::Result<()> {
+        let w0 = self.always_hold_w0();
+        self.aof_begin_fsync_window();
+        let outcome = self.dispatch_held_input(conn_id);
+        self.aof_end_group()?;
+        self.epoll_stamp_hold(w0, conn_id);
+        let Some(outcome) = outcome else { return Ok(()) };
+        if outcome.protocol_error {
+            self.protocol_error(conn_id);
+        }
+        self.flush_conn(conn_id)
+    }
+
     /// Drain the readable socket into `conn.input` (until WouldBlock / EOF /
     /// error; EOF and errors flag the conn closing). Returns `false` when
-    /// the conn no longer exists. Extracted verbatim from
-    /// [`Self::conn_readable`] (single call site, `inline(always)`) purely
-    /// for the 50-LOC fn rule — codegen is the manual-inline equivalent.
+    /// the conn no longer exists. Called from [`Self::conn_readable`].
     #[inline(always)]
     fn read_socket_into_input(&mut self, conn_id: u64) -> bool {
         let Some(conn) = self.conns.get_mut(&conn_id) else {
@@ -140,9 +142,8 @@ impl<C: Commands> Shard<C> {
     }
 
     /// The fsync-only bracket for reactor batches: one fsync per batch
-    /// under `always`, NO transaction markers — a pipelined batch is
-    /// not a transaction, and the marker pair cost ~65 B per
-    /// single-command batch. Pair with [`Self::aof_end_group`] (COMMIT
+    /// under `always`, no transaction markers — a pipelined batch is
+    /// not a transaction. Pair with [`Self::aof_end_group`] (COMMIT
     /// is skipped there when no marker window is open).
     #[inline]
     pub(crate) fn aof_begin_fsync_window(&mut self) {
@@ -168,20 +169,16 @@ impl<C: Commands> Shard<C> {
     #[inline]
     pub(crate) fn aof_end_group_logged(&mut self) {
         if let Err(e) = self.aof_end_group() {
-            eprintln!("kevy: shard {} aof group sync failed: {e}", self.id);
+            self.aof_write_failed(&e);
         }
     }
 
     /// Drain inbound cross-core messages from every peer ring; returns
     /// whether any were processed (the epoll reactor's entry point).
     ///
-    /// Fast-path split: a perf
-    /// diagnostic showed `uring_drain_inbound` at 3.59 % self at -c1
-    /// despite the Acquire-load short-circuit — almost all of that
-    /// was the cost of *calling* a non-trivial monomorphised function
-    /// per busy-poll iter. Split the fast-path Acquire check into a
-    /// tiny `#[inline]` wrapper that LLVM can fold into the reactor
-    /// loop body and outline the cold drain logic as
+    /// Fast-path split: the Acquire check is a tiny `#[inline]` wrapper
+    /// that folds into the reactor loop body, so an idle busy-poll
+    /// iteration pays no call; the cold drain logic is outlined as
     /// `#[inline(never)]` so its bulk stays off the hot iTLB pages.
     #[inline]
     pub(crate) fn drain_inbound(&mut self) -> io::Result<bool> {
@@ -202,39 +199,26 @@ impl<C: Commands> Shard<C> {
     /// the only fallible step — the AOF group sync — downgrades to a
     /// logged error, so no `Err` is ever built).
     #[inline(never)]
-    // LOC-WAIVER: data-driven Inbound message dispatch table — one arm
-    // per cross-core message variant, inside the peer-ring bit-walk.
     pub(crate) fn drain_inbound_core_slow<const DIRECT_FLUSH: bool>(
         &mut self,
     ) -> io::Result<usize> {
-        // Callers already paid the Acquire load. We do the
-        // `lock xchg` swap unconditionally here. AcqRel-on-swap
-        // synchronises with the Release `fetch_or` in `send_to`; bits
-        // set BETWEEN the caller's load and our swap are still
-        // atomically captured.
+        // AcqRel on the swap pairs with the Release `fetch_or` in
+        // `send_to`: bits set after the caller's load are still captured.
         let me = self.id;
         let dirty = self.inbound_dirty[me].swap(0, Ordering::AcqRel);
         if dirty == 0 {
-            // A peer raced — caller observed bit, but a concurrent
-            // drainer already cleared it. Defensive (single-drainer per
-            // shard today, so this branch is dead).
             return Ok(0);
         }
-        // Count of messages processed — the reactor's nap rung uses the
-        // batch size as its aggregation signal (a RequestBatch counts
-        // its inner requests: that is the unit being aggregated).
+        // messages processed, a batch counted by its requests: the
+        // reactor's nap rung reads it as the aggregation signal
         let mut did: usize = 0;
-        // Per-source, per-call budget. Without one, a peer ring fed as
-        // fast as it drains keeps the `while pop()` below alive
-        // indefinitely: the zadd-storm heartbeat caught the hot-key
-        // owner inside ONE drain call for 1.6 s, during which its own
-        // direct clients — accepts, fresh-conn recvs — starved (the
-        // "zadd >3 s pause": not a wedge, not the kernel, this loop).
-        // The budget bounds an iteration to low single-digit ms; a
-        // whole envelope may overshoot it (batches are not split), and
-        // an exhausted source has its dirty bit put BACK, because a
-        // bit lost here strands the ring's tail until that peer's next
-        // send — forever, if the storm just ended.
+        // Per-source, per-call budget: a peer ring fed as fast as it
+        // drains would keep the `while pop()` below alive indefinitely
+        // and starve this shard's own clients (accepts, fresh-conn
+        // recvs). The budget bounds an iteration to low single-digit ms;
+        // a whole envelope may overshoot it (batches are not split), and
+        // an exhausted source has its dirty bit put back, because a bit
+        // lost here strands the ring's tail until that peer's next send.
         const DRAIN_SRC_BUDGET: usize = 2048;
         let mut mask = dirty;
         while mask != 0 {
@@ -246,102 +230,13 @@ impl<C: Commands> Shard<C> {
             let src_start = did;
             while let Some(msg) = self.inboxes[src].as_mut().expect("peer inbox").pop() {
                 did += 1;
-                match msg {
-                    Inbound::Request { origin, conn, seq, op } => {
-                        let part = self.exec_op(op);
-                        self.reply_forwarded(origin, None, conn, seq, part);
-                    }
-                    Inbound::ExtDelta { from, token, payload } => {
-                        self.on_ext_delta(from, token, &payload)
-                    }
-                    Inbound::ExtAck { token } => self.on_ext_ack_flush::<DIRECT_FLUSH>(token)?,
-                    Inbound::Response { conn, seq, part } => {
-                        self.xshard_inflight = self.xshard_inflight.saturating_sub(1);
-                        self.fold(conn, seq, part);
-                        if DIRECT_FLUSH {
-                            self.flush_conn(conn)?;
-                        } else {
-                            // The folded reply may have
-                            // appended bytes to `conn.output` via
-                            // `drain_front`. Push to the dirty list
-                            // so the io_uring arm loop drains it
-                            // into `arm_pending` and submits the
-                            // write SQE.
-                            self.mark_pending_write_dirty(conn);
-                        }
-                    }
-                    // Batched single-key dispatches to this (owning) shard:
-                    // exec each locally, reply as one `ResponseBatch` to the
-                    // origin.
-                    Inbound::RequestBatch { origin, reqs, spare } => {
-                        // Aggregation unit = inner requests, not envelopes.
-                        did += reqs.len().saturating_sub(1);
-                        self.run_request_batch::<DIRECT_FLUSH>(origin, reqs, spare)?;
-                    }
-                    Inbound::ResponseBatch { resps, spare } => {
-                        did += resps.items.len().saturating_sub(1);
-                        self.fold_response_batch::<DIRECT_FLUSH>(src, resps, spare)?;
-                    }
-                    // Fire-and-forget batched pub/sub delivery; appended
-                    // subscriber output is flushed via `flush_dirty` (epoll)
-                    // or the arm/write loop (io_uring).
-                    Inbound::Adopt { sock, unix } => self.balance.adopt(sock, unix),
-                    Inbound::DeliverPublish(batch) => {
-                        for m in &batch {
-                            self.deliver_publish(&m.0, &m.1);
-                        }
-                    }
-                    // ── Cross-shard BLOCK arbiter (see `block_xshard`) ──
-                    Inbound::BlockArm { origin, conn, key, kind, serve_argv, proto } => {
-                        self.target_arm(origin, conn, key, kind, serve_argv, proto)
-                    }
-                    Inbound::BlockReady { conn, key } => self.origin_on_ready(conn, &key),
-                    Inbound::BlockServeReq { origin, conn, key } => {
-                        let reply = self.target_serve(origin, conn, &key);
-                        self.send_to(origin, Inbound::BlockServeResp { conn, key, reply });
-                    }
-                    Inbound::BlockServeResp { conn, key, reply } => {
-                        self.origin_on_serve_resp(conn, key, reply);
-                        if DIRECT_FLUSH {
-                            self.flush_conn(conn)?;
-                        } else {
-                            // See the `Inbound::Response` branch above.
-                            self.mark_pending_write_dirty(conn);
-                        }
-                    }
-                    Inbound::RenameCommitted { src } => {
-                        self.log_rename_source_committed(&src);
-                    }
-                    Inbound::BlockServeAck { origin, conn } => {
-                        self.target_release_escrow(origin, conn);
-                    }
-                    Inbound::BlockServeAbort { origin, conn } => {
-                        self.target_apply_escrow(origin, conn);
-                    }
-                    Inbound::BlockCancel { origin, conn } => self.target_cancel(origin, conn),
-                    // ── WAIT / REPL.WAIT barriers ──
-                    Inbound::ReplWaitArm { origin, conn, seq, need, deadline_ms } => {
-                        self.arm_repl_wait(origin, conn, seq, need, deadline_ms);
-                    }
-                    Inbound::ReplApplyArm { origin, conn, seq, min_offset, deadline_ms } => {
-                        self.arm_repl_apply(origin, conn, seq, min_offset, deadline_ms);
-                    }
-                    // A shard's (possibly deferred) barrier answer.
-                    // Mirrors `Inbound::Response` minus the
-                    // `xshard_inflight` bookkeeping — these were never
-                    // counted in-flight (a parked waiter must not pin
-                    // the origin in the busy-poll rung).
-                    Inbound::ReplDone { conn, seq, n } => {
-                        self.fold(conn, seq, Part::Int(n));
-                        if DIRECT_FLUSH {
-                            self.flush_conn(conn)?;
-                        } else {
-                            self.mark_pending_write_dirty(conn);
-                        }
-                    }
+                // a message held behind a cold read runs when the read is in
+                let run = if self.cold.on { self.cold_defer(src, msg) } else { Some(msg) };
+                if let Some(msg) = run {
+                    did += self.handle_inbound::<DIRECT_FLUSH>(src, msg)?;
                 }
                 if did - src_start >= DRAIN_SRC_BUDGET {
-                    // The ring may hold more; the bit MUST go back or
+                    // The ring may hold more; the bit must go back or
                     // its tail strands until the peer's next send.
                     self.inbound_dirty[me].fetch_or(1 << src, Ordering::Release);
                     break;
@@ -351,6 +246,117 @@ impl<C: Commands> Shard<C> {
         Ok(did)
     }
 
+    /// Run one message from shard `src`; the count of requests it carried
+    /// past the first (a batch is aggregated as its inner requests).
+    #[inline(always)]
+    // LOC-WAIVER: data-driven Inbound message dispatch table — one arm
+    // per cross-core message variant.
+    pub(crate) fn handle_inbound<const DIRECT_FLUSH: bool>(
+        &mut self,
+        src: usize,
+        msg: Inbound,
+    ) -> io::Result<usize> {
+        let mut extra = 0;
+        match msg {
+            Inbound::Request { origin, conn, seq, op } => {
+                let part = self.exec_op(op);
+                if self.take_save_hold() {
+                    let w0 = None;
+                    self.hold_save_reply(Deliver::Remote { origin, w0, conn, seq, part });
+                } else {
+                    self.reply_forwarded(origin, None, conn, seq, part);
+                }
+            }
+            Inbound::ExtDelta { from, token, payload } => self.on_ext_delta(from, token, &payload),
+            Inbound::ExtAck { token } => self.on_ext_ack_flush::<DIRECT_FLUSH>(token)?,
+            Inbound::Response { conn, seq, part } => {
+                self.xshard_inflight = self.xshard_inflight.saturating_sub(1);
+                self.fold(conn, seq, part);
+                if DIRECT_FLUSH {
+                    self.flush_conn(conn)?;
+                } else {
+                    // The folded reply may have
+                    // appended bytes to `conn.output` via
+                    // `drain_front`. Push to the dirty list
+                    // so the io_uring arm loop drains it
+                    // into `arm_pending` and submits the
+                    // write SQE.
+                    self.mark_pending_write_dirty(conn);
+                }
+            }
+            // Batched single-key dispatches to this (owning) shard:
+            // exec each locally, reply as one `ResponseBatch` to the
+            // origin.
+            Inbound::RequestBatch { origin, reqs, spare } => {
+                // Aggregation unit = inner requests, not envelopes.
+                extra = reqs.len().saturating_sub(1);
+                self.run_request_batch::<DIRECT_FLUSH>(origin, reqs, spare)?;
+            }
+            Inbound::ResponseBatch { resps, spare } => {
+                extra = resps.items.len().saturating_sub(1);
+                self.fold_response_batch::<DIRECT_FLUSH>(src, resps, spare)?;
+            }
+            Inbound::Adopt { sock, unix } => self.balance.adopt(sock, unix),
+            // Fire-and-forget batched pub/sub delivery; appended
+            // subscriber output is flushed via `flush_dirty` (epoll)
+            // or the arm/write loop (io_uring).
+            Inbound::DeliverPublish(batch) => {
+                for m in &batch {
+                    self.deliver_publish(&m.0, &m.1);
+                }
+            }
+            // Cross-shard BLOCK arbiter (see `block_xshard`)
+            Inbound::BlockArm { origin, conn, key, kind, serve_argv, proto } => {
+                self.target_arm(origin, conn, key, kind, serve_argv, proto)
+            }
+            Inbound::BlockReady { conn, key } => self.origin_on_ready(conn, &key),
+            Inbound::BlockServeReq { origin, conn, key } => {
+                let reply = self.target_serve(origin, conn, &key);
+                self.send_to(origin, Inbound::BlockServeResp { conn, key, reply });
+            }
+            Inbound::BlockServeResp { conn, key, reply } => {
+                self.origin_on_serve_resp(conn, key, reply);
+                if DIRECT_FLUSH {
+                    self.flush_conn(conn)?;
+                } else {
+                    // See the `Inbound::Response` branch above.
+                    self.mark_pending_write_dirty(conn);
+                }
+            }
+            Inbound::RenameCommitted { src } => {
+                self.log_rename_source_committed(&src);
+            }
+            Inbound::BlockServeAck { origin, conn } => {
+                self.target_release_escrow(origin, conn);
+            }
+            Inbound::BlockServeAbort { origin, conn } => {
+                self.target_apply_escrow(origin, conn);
+            }
+            Inbound::BlockCancel { origin, conn } => self.target_cancel(origin, conn),
+            // WAIT / REPL.WAIT barriers
+            Inbound::ReplWaitArm { origin, conn, seq, need, deadline_ms } => {
+                self.arm_repl_wait(origin, conn, seq, need, deadline_ms);
+            }
+            Inbound::ReplApplyArm { origin, conn, seq, min_offset, deadline_ms } => {
+                self.arm_repl_apply(origin, conn, seq, min_offset, deadline_ms);
+            }
+            // A shard's (possibly deferred) barrier answer.
+            // Mirrors `Inbound::Response` minus the
+            // `xshard_inflight` bookkeeping — these were never
+            // counted in-flight (a parked waiter must not pin
+            // the origin in the busy-poll rung).
+            Inbound::ReplDone { conn, seq, n } => {
+                self.fold(conn, seq, Part::Int(n));
+                if DIRECT_FLUSH {
+                    self.flush_conn(conn)?;
+                } else {
+                    self.mark_pending_write_dirty(conn);
+                }
+            }
+        }
+        Ok(extra)
+    }
+
     /// Signal that `cid` just had output appended
     /// (forwarded reply folded, BLPOP served, etc.) so the io_uring
     /// arm loop visits it on the next iter. Routes via `self.dirty`;
@@ -358,7 +364,7 @@ impl<C: Commands> Shard<C> {
     /// per-`UringConn` `arm_queued` flag dedupes the final push, so
     /// a redundant call here costs at most one extra Vec entry.
     ///
-    /// We deliberately do NOT short-circuit on `conn.pending_write`:
+    /// We deliberately do not short-circuit on `conn.pending_write`:
     /// that flag tracks the pub/sub write-coalesce state (cleared
     /// only when the entire `write_buf` drains in `uring_on_write`).
     /// A forwarded reply that lands while `pending_write` is still
@@ -383,6 +389,7 @@ impl<C: Commands> Shard<C> {
         if let Some(conn) = self.conns.remove(&conn_id) {
             if !conn.cluster {
                 self.balance.left(self.id);
+                self.clients.close(conn_id);
             }
             let fd = conn.sock.raw();
             let _ = self.poller.delete(fd);

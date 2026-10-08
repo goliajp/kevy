@@ -150,9 +150,8 @@ fn recv_timeout_returns_timeout_when_empty() {
 #[test]
 fn subscription_is_send_and_sync() {
     // Static-assert via trait bounds: this won't compile if Subscription
-    // stops being Send + Sync. Closes a gap an embed consumer hit in
-    // production (`Arc<Subscription>` failed because the `mpsc::Receiver`
-    // field was !Sync). See type-level doc for the trade-off.
+    // stops being Send + Sync (`Arc<Subscription>` needs both; a bare
+    // `mpsc::Receiver` field is !Sync). See type-level doc for the trade-off.
     fn require_send_sync<T: Send + Sync>() {}
     require_send_sync::<Subscription>();
 }
@@ -259,4 +258,18 @@ fn try_recv_returns_none_under_concurrent_blocking_recv() {
     // Cleanup: publish so the blocker returns; otherwise it hits the 2s timeout.
     s.publish(b"slow", b"x");
     let _ = blocker.join();
+}
+
+#[test]
+fn a_subscription_outlives_every_store_handle() {
+    let s = store();
+    let sub = s.subscribe(&[b"ch"]);
+    // the subscribe ack
+    assert!(sub.try_recv().unwrap().is_some());
+    drop(s);
+    assert!(matches!(
+        sub.recv_timeout(std::time::Duration::from_millis(20)),
+        Err(KevyError::TimedOut)
+    ));
+    assert!(matches!(sub.try_recv(), Ok(None)));
 }

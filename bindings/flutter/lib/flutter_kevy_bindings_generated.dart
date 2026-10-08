@@ -66,7 +66,8 @@ class FlutterKevyBindings {
   /// Execute one command; argv[0] is the verb ("SET", "IDX.CREATE", …).
   /// Writes the RESP reply to *out. Returns 0 on success — note a protocol
   /// error (-ERR …) is still a successful call with a RESP error in *out.
-  /// Non-zero = the call itself was misused; *out is empty, do not free.
+  /// -1 = the call was misused, -2 = the engine panicked; either way *out is
+  /// empty, do not free.
   int kevy_cmd(
     ffi.Pointer<KevyDbHandle> db,
     int argc,
@@ -101,8 +102,9 @@ class FlutterKevyBindings {
       >();
 
   /// Scalar fast path — GET/SET without argv or RESP framing. The lane the
-  /// mobile bindings' hot loop lives on. kevy_get: 1 hit / 0 miss / neg
-  /// misuse; kevy_set: 0 ok / neg misuse (ttl_ms 0 = no TTL).
+  /// mobile bindings' hot loop lives on. kevy_get: 1 hit / 0 miss / -1
+  /// misuse / -2 the store refused the read (another type) or a panic;
+  /// kevy_set: 0 ok / neg misuse (ttl_ms 0 = no TTL).
   int kevy_get(
     ffi.Pointer<KevyDbHandle> db,
     ffi.Pointer<ffi.Uint8> key,
@@ -169,11 +171,53 @@ class FlutterKevyBindings {
         )
       >();
 
+  /// Batch SET — apply n sets in one crossing (amortizes the per-call boundary a
+  /// binding pays once per key on a bulk load). keys[i]/vals[i] point at
+  /// key_lens[i]/val_lens[i] bytes. Durability is unchanged from kevy_set. 0 ok /
+  /// -1 misuse or a set the store refused / -2 a panic. Not a transaction: the
+  /// sets before a failing one stay applied.
+  int kevy_set_many(
+    ffi.Pointer<KevyDbHandle> db,
+    int n,
+    ffi.Pointer<ffi.Pointer<ffi.Uint8>> keys,
+    ffi.Pointer<ffi.Size> key_lens,
+    ffi.Pointer<ffi.Pointer<ffi.Uint8>> vals,
+    ffi.Pointer<ffi.Size> val_lens,
+  ) {
+    return _kevy_set_many(db, n, keys, key_lens, vals, val_lens);
+  }
+
+  late final _kevy_set_manyPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Int32 Function(
+            ffi.Pointer<KevyDbHandle>,
+            ffi.Size,
+            ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+            ffi.Pointer<ffi.Size>,
+            ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+            ffi.Pointer<ffi.Size>,
+          )
+        >
+      >('kevy_set_many');
+  late final _kevy_set_many = _kevy_set_manyPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<KevyDbHandle>,
+          int,
+          ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+          ffi.Pointer<ffi.Size>,
+          ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+          ffi.Pointer<ffi.Size>,
+        )
+      >();
+
   /// Zero-copy GET: a bulk value comes back as an Arc clone (refcount bump, no
-  /// byte copy) whose bytes the returned buffer VIEWS — the analog of MMKV
+  /// byte copy) whose bytes the returned buffer views — the analog of MMKV
   /// returning a view of its mmap page. In the out KevyBuf, ptr/len are the value
-  /// view; cap is an OPAQUE owner handle. Free ONLY with kevy_buf_free_shared()
-  /// (NOT kevy_buf_free). 1 hit / 0 miss / neg misuse.
+  /// view; cap is an opaque owner handle. Free it only with kevy_buf_free_shared()
+  /// (not kevy_buf_free). 1 hit / 0 miss / -1 misuse / -2 the store refused the
+  /// read (another type) or a panic.
   int kevy_get_shared(
     ffi.Pointer<KevyDbHandle> db,
     ffi.Pointer<ffi.Uint8> key,
@@ -382,7 +426,8 @@ class FlutterKevyBindings {
   /// Flush every shard's AOF (a REAL fsync), write the feed continuity
   /// marker, then refuse every later write (reads stay available) — the
   /// deterministic teardown: kevy_shutdown(db); exit(0). Idempotent.
-  /// 0 = ok, -1 = misuse, -2 = I/O failure (store still usable; retry).
+  /// 0 = ok, -1 = misuse, -2 = I/O failure or a panic; writes are refused
+  /// from the start of the call either way, reads stay available.
   int kevy_shutdown(ffi.Pointer<KevyDbHandle> db) {
     return _kevy_shutdown(db);
   }
@@ -415,7 +460,8 @@ class FlutterKevyBindings {
   /// Block until one frame is queued or timeout_ms elapses (0 = wait forever).
   /// Parks the thread — no busy-poll — so a push-style poller can wait in the
   /// kernel instead of spinning kevy_sub_next.
-  /// 1 = frame written to *out; 0 = timeout; negative = misuse / bus closed.
+  /// 1 = frame written to *out; 0 = timeout; negative = misuse. A subscription
+  /// keeps its store alive, so timeout_ms 0 waits until a frame arrives.
   int kevy_sub_wait(
     ffi.Pointer<KevySubHandle> sub,
     int timeout_ms,
@@ -465,7 +511,7 @@ class FlutterKevyBindings {
 
   /// Blocking kevy_sub_next_raw: parks up to timeout_ms (0 = wait forever).
   /// 1 = payload written to *out; 0 = timeout OR a control/ack frame was
-  /// consumed (no payload) — re-wait; negative = misuse / bus closed.
+  /// consumed (no payload) — re-wait; negative = misuse.
   int kevy_sub_wait_raw(
     ffi.Pointer<KevySubHandle> sub,
     int timeout_ms,

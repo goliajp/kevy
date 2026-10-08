@@ -81,6 +81,10 @@ impl AsyncWrite for TcpStream {
 /// AsyncConnection::from_transport(tcp).ping().await?;
 /// # Ok(()) }
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error from resolving `host` or connecting.
 pub async fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
     let stream = TcpStream::connect((host, port)).await?;
     stream.set_nodelay(true).ok();

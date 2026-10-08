@@ -1,8 +1,7 @@
 //! kevy-lua — Redis EVAL / EVALSHA / SCRIPT surface backed by luna-core.
 //!
-//! kevy's script-host layer. Thin "cement" crate (per the
-//! stone-cement-stone model) — it carries no algorithmic content, only
-//! the bridge between kevy-rt's command dispatch path, kevy-resp's
+//! kevy's script-host layer. A thin crate — it carries no algorithmic
+//! content, only the bridge between kevy-rt's command dispatch path, kevy-resp's
 //! wire codec, and luna-core's sandboxed `Vm`.
 //!
 //! Design lock-in:
@@ -46,20 +45,31 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-use luna_core::runtime::value::Value;
-use luna_core::vm::exec::Vm;
 use std::cell::Cell;
 use std::rc::Rc;
 
+mod args;
+mod bit;
 mod dispatch;
+mod errfmt;
 mod host;
+mod known;
 mod marshal;
 mod pool;
+mod redislib;
 mod resp;
+mod resp3_parse;
+mod settings;
 mod shebang;
+mod structlib;
 
 mod cjson;
+mod cjson_decode;
+mod cjson_encode;
+mod cjson_strtod;
 mod cmsgpack;
+mod cmsgpack_decode;
+mod cmsgpack_encode;
 /// SHA-1 digest helpers. Exposed because the operator-side wire
 /// layer (kevy-rt's SCRIPT LOAD / EVALSHA codec) needs to convert
 /// between the 20-byte digest used as a cache key and the 40-char
@@ -69,9 +79,45 @@ pub mod sha1;
 /// Re-export so callers can name the dialect without depending on
 /// luna-core directly.
 pub use luna_core::version::LuaVersion;
+pub use shebang::ScriptFlags;
 
-pub(crate) use dispatch::{DISPATCH_KEY, DispatchHandle, DispatchSlot};
-use pool::{dialect_slot, format_lua_error, version_tag};
+/// Whether the running script has asked, with `redis.setresp(3)`, for
+/// its `redis.call`s to be answered in RESP3: the host's dispatch answers
+/// in the protocol this names. `false` outside a script, and until the
+/// script asks.
+///
+/// ```
+/// let mut b = kevy_lua::Bridge::new(|_argv: &[&[u8]], _ro: bool| {
+///     if kevy_lua::calls_want_resp3() { b"%0\r\n".to_vec() } else { b"*0\r\n".to_vec() }
+/// });
+/// assert_eq!(b.eval(b"return type(redis.call('HGETALL', 'h').map)", &[], &[]), b"$3\r\nnil\r\n");
+/// assert_eq!(b.eval(b"redis.setresp(3) return type(redis.call('HGETALL', 'h').map)", &[], &[]), b"$5\r\ntable\r\n");
+/// assert!(!kevy_lua::calls_want_resp3());
+/// ```
+#[must_use]
+pub fn calls_want_resp3() -> bool {
+    dispatch::with_current(|run| run.resp3.get()).unwrap_or(false)
+}
+
+/// The flags `script`'s `#!lua` line declares: `Ok(None)` for a script
+/// without one, `Err` with the error reply for a line Redis would refuse.
+///
+/// ```
+/// assert!(kevy_lua::script_flags(b"#!lua flags=no-writes\nreturn 1").unwrap().unwrap().no_writes());
+/// assert_eq!(kevy_lua::script_flags(b"#!lua flags=bogus\n").unwrap_err(), b"-ERR Unexpected flag in script shebang: bogus\r\n");
+/// ```
+///
+/// # Errors
+///
+/// Returns the error reply Redis gives for the `#!` line: an engine
+/// other than Lua, an unknown option or Lua version, or a line that is
+/// not well formed.
+pub fn script_flags(script: &[u8]) -> Result<Option<ScriptFlags>, Reply> {
+    shebang::parse(script).map(|(sh, _)| sh.flags).map_err(|msg| errfmt::err_line(&msg))
+}
+
+pub(crate) use dispatch::DispatchHandle;
+use pool::dialect_slot;
 
 /// Lua 5.1 / 5.2 / 5.3 / 5.4 / MacroLua / 5.5 — six fixed slots.
 /// `MacroLua` sits between `Lua54` and `Lua55` (it's a 5.4-superset
@@ -81,9 +127,10 @@ use pool::{dialect_slot, format_lua_error, version_tag};
 /// insert can't silently re-index the VM pool.
 const N_DIALECTS: usize = 6;
 
-/// 200 M ≈ 5 s on modern hardware; matches Redis's default
-/// `lua-time-limit`. Overridable via [`Bridge::set_instr_budget`].
-/// `0` = unlimited (no budget cap).
+/// 200 M ≈ 5 s on modern hardware, the same length as Redis's default
+/// `lua-time-limit`; unlike Redis, which only starts answering BUSY then,
+/// a script that uses it up is aborted with an error. Overridable via
+/// [`Bridge::set_instr_budget`]. `0` = unlimited (no budget cap).
 const DEFAULT_INSTR_BUDGET: i64 = 200_000_000;
 
 /// A wire-level reply: just the encoded RESP bytes.
@@ -154,34 +201,31 @@ pub type ScriptSha1 = [u8; 20];
 /// ```
 /// let mut bridge = kevy_lua::Bridge::with_no_dispatch();
 /// // no shebang runs under Lua 5.1; `#!lua version=5.3` opts into 5.3
-/// assert_eq!(bridge.eval(b"return 7 / 2", &[], &[]), b"$3\r\n3.5\r\n");
+/// assert_eq!(bridge.eval(b"return tostring(7 / 2)", &[], &[]), b"$3\r\n3.5\r\n");
 /// assert_eq!(bridge.eval(b"#!lua version=5.3\nreturn 7 // 2", &[], &[]), b":3\r\n");
 /// ```
 pub struct Bridge {
     /// Lazily-spawned VM per dialect. First EVAL hitting a dialect
     /// creates the VM; reused for every subsequent script on that
     /// dialect. Six fixed slots indexed by [`dialect_slot`].
-    vms: [Option<Vm>; N_DIALECTS],
-    /// Host dispatch closure invoked by `redis.call` / `redis.pcall`.
-    /// `Rc` so cheaply cloned into per-Vm userdata at construction
-    /// time without consuming the original.
+    vms: [Option<pool::VmSlot>; N_DIALECTS],
+    /// Host dispatch closure invoked by `redis.call` / `redis.pcall`,
+    /// lent to each run.
     dispatch: DispatchHandle,
     /// Read-only mode flag set by [`Bridge::eval_ro`] /
     /// [`Bridge::evalsha_ro`] before running the script and cleared
-    /// right after. `Rc<Cell<...>>` so every per-dialect Vm's
-    /// dispatch userdata sees the same bit without us having to
-    /// walk the pool. Shared with each `DispatchSlot`.
-    read_only: Rc<Cell<bool>>,
-    /// Per-Vm instruction budget applied at construction time
-    /// (`Vm::sandbox(...).with_instr_budget(N)`). Default 200 M
-    /// (the original hard-coded value). The kevy
-    /// operator wires `[lua] time_limit_ms` through here via
+    /// right after.
+    read_only: Cell<bool>,
+    /// The host's hooks a run lends its natives (`os.clock`, `redis.log`,
+    /// `redis.set_repl`, `redis.acl_check_cmd`).
+    hooks: dispatch::Hooks,
+    /// `redis.REDIS_VERSION`, set before the VMs are built.
+    version: &'static str,
+    /// Results are written in RESP3, for a client that speaks it.
+    resp3_replies: bool,
+    /// Instruction budget each script starts with; `0` = no cap. The
+    /// kevy server wires `[lua] time_limit_ms` through here via
     /// [`Bridge::set_instr_budget`].
-    ///
-    /// Changes only affect VMs spawned **after** the setter call;
-    /// the kevy-side wiring sets it before any EVAL so this is fine
-    /// in practice. If a config reload needs to take effect on
-    /// in-flight VMs, call `script_flush` afterwards.
     instr_budget: i64,
     /// Allow-mask, one bit per [`dialect_slot`]. `true` at slot `i`
     /// means dialect `i` is permitted; an EVAL whose shebang asks
@@ -189,14 +233,14 @@ pub struct Bridge {
     /// default.
     allow: [bool; N_DIALECTS],
     /// SHA1 → raw script bytes (including shebang). Populated by
-    /// `script_load` and by every successful `eval`. EVALSHA reads
+    /// `script_load` and by every `eval` (before the script runs). EVALSHA reads
     /// from here; SCRIPT FLUSH empties it; SCRIPT EXISTS probes it.
     ///
     /// Per-shard cache: kevy runs thread-per-core and each shard
     /// owns its own Bridge, so we don't share a global cache. The
     /// trade-off (cache miss on first hit per shard) is dwarfed by
     /// the locking we'd otherwise need.
-    script_cache: std::collections::HashMap<ScriptSha1, Vec<u8>>,
+    script_cache: std::collections::HashMap<ScriptSha1, Rc<[u8]>>,
 }
 
 impl Bridge {
@@ -208,7 +252,7 @@ impl Bridge {
     /// command name at index 0) plus a `read_only` flag and must
     /// return RESP reply bytes. When `read_only` is true the
     /// dispatcher MUST reject write commands with
-    /// `-READONLY can't write against a read-only script\r\n` so
+    /// `-ERR Write commands are not allowed from read-only scripts.\r\n` so
     /// `EVAL_RO` / `EVALSHA_RO` deliver Redis semantics. kevy-rt
     /// owns the canonical command-flag table and does this check
     /// natively in production; tests provide a stub dispatcher
@@ -216,7 +260,7 @@ impl Bridge {
     ///
     /// For embedders that don't need real keyspace access (e.g.
     /// pure-computation EVAL), [`Bridge::with_no_dispatch`] installs
-    /// a default that returns `-ERR redis.call: no dispatch wired`
+    /// a default that returns `-ERR redis.call: no host dispatch wired`
     /// for every call.
     ///
     /// ```
@@ -234,29 +278,19 @@ impl Bridge {
         Self {
             vms: [const { None }; N_DIALECTS],
             dispatch: Rc::new(dispatch),
-            read_only: Rc::new(Cell::new(false)),
+            read_only: Cell::new(false),
+            hooks: dispatch::Hooks {
+                clock: uptime_secs,
+                log: |_, _| {},
+                repl: |_| {},
+                check: |_| Ok(()),
+            },
+            version: "7.4.0",
+            resp3_replies: false,
             allow: [true; N_DIALECTS],
             script_cache: std::collections::HashMap::new(),
             instr_budget: DEFAULT_INSTR_BUDGET,
         }
-    }
-
-    /// Override the per-Vm instruction budget (~5 s ≈ 200 M instr by
-    /// default). `0` disables the cap (unlimited execution).
-    ///
-    /// Setting it does NOT affect already-spawned VMs in the pool —
-    /// you can pair the call with [`Bridge::script_flush`] to force
-    /// a respawn under the new budget, or leave existing VMs as-is
-    /// and only catch new dialects.
-    ///
-    /// ```
-    /// let mut b = kevy_lua::Bridge::with_no_dispatch();
-    /// b.set_instr_budget(10_000);
-    /// // a runaway script is stopped and reported, not left spinning
-    /// assert!(b.eval(b"while true do end", &[], &[]).starts_with(b"-"));
-    /// ```
-    pub fn set_instr_budget(&mut self, n: i64) {
-        self.instr_budget = n;
     }
 
     /// Bridge with a no-op dispatcher: every `redis.call` returns a
@@ -278,10 +312,8 @@ impl Bridge {
 
     /// Restrict which Lua dialects this bridge will spawn VMs for.
     /// An EVAL with `#!lua version=N` for a non-allowed dialect is
-    /// rejected with a `-ERR` reply. The 5.1 default is always
-    /// accessible via scripts with no shebang regardless of this
-    /// setting (you can't disable the ecosystem-default dialect
-    /// without taking a different `with_allowed_dialects` API).
+    /// rejected with a `-ERR` reply. A script with no shebang runs as
+    /// 5.1, so leaving 5.1 out of the list refuses those scripts too.
     ///
     /// Passing an empty slice = no restriction = all five dialects
     /// permitted (the constructor default).
@@ -317,46 +349,15 @@ impl Bridge {
     /// assert!(b.eval(b"error('boom')", &[], &[]).starts_with(b"-"));
     /// ```
     pub fn eval(&mut self, script: &[u8], keys: &[&[u8]], args: &[&[u8]]) -> Reply {
-        // P4: peel off the `#!lua version=N` shebang first so we know
-        // which dialect Vm to route to before parsing the body.
-        let (sh, body) = match shebang::parse(script) {
-            Ok(t) => t,
-            Err(e) => return resp::err(format!("{e}").as_bytes()),
-        };
-        if !self.allow[dialect_slot(sh.version)] {
-            return resp::err(
-                format!("dialect {} disabled by [lua] allow_dialects", version_tag(sh.version))
-                    .as_bytes(),
-            );
-        }
-        let src = match std::str::from_utf8(body) {
-            Ok(s) => s,
-            Err(_) => return resp::err(b"script body is not valid UTF-8"),
-        };
-        // Redis EVAL semantics: every script that successfully runs
-        // (or even compiles) is added to the SCRIPT cache so a later
-        // EVALSHA can find it. We insert before running so a script
-        // that runs forever still gets a SCRIPT EXISTS hit (matches
-        // Redis behaviour).
         let digest = sha1::sha1(script);
-        self.script_cache.entry(digest).or_insert_with(|| script.to_vec());
-        let vm = self.vm_for(sh.version);
-        // Bind KEYS / ARGV freshly per invocation. The `redis` host
-        // table was installed once when the Vm was constructed.
-        host::bind_keys_argv(vm, keys, args);
-        match vm.eval(src) {
-            Ok(results) => {
-                let first = results.first().copied().unwrap_or(Value::Nil);
-                marshal::value(vm, first)
-            }
-            Err(e) => resp::err(format_lua_error(&e).as_bytes()),
-        }
+        self.script_cache.entry(digest).or_insert_with(|| script.into());
+        self.eval_known(digest, script, keys, args)
     }
 
     /// Read-only variant of [`Bridge::eval`]. The dispatcher receives
     /// `read_only = true` for every `redis.call` from this script;
     /// kevy-rt rejects write commands with
-    /// `-READONLY can't write against a read-only script\r\n`.
+    /// `-ERR Write commands are not allowed from read-only scripts.\r\n`.
     /// Redis 7.0+ `EVAL_RO`.
     ///
     /// All other semantics (KEYS / ARGV / SHA1 cache fill /
@@ -366,14 +367,14 @@ impl Bridge {
     /// // the host sees the read-only flag and refuses writes under it
     /// let mut b = kevy_lua::Bridge::new(|argv: &[&[u8]], read_only: bool| {
     ///     if read_only && argv[0] == b"SET" {
-    ///         b"-READONLY can't write against a read-only script\r\n".to_vec()
+    ///         b"-ERR Write commands are not allowed from read-only scripts.\r\n".to_vec()
     ///     } else {
     ///         b"+OK\r\n".to_vec()
     ///     }
     /// });
     /// let script = b"return redis.pcall('SET', KEYS[1], 'v')";
     /// assert_eq!(b.eval(script, &[b"k"], &[]), b"+OK\r\n");
-    /// assert!(b.eval_ro(script, &[b"k"], &[]).starts_with(b"-READONLY"));
+    /// assert!(b.eval_ro(script, &[b"k"], &[]).starts_with(b"-ERR Write commands are not allowed"));
     /// ```
     pub fn eval_ro(&mut self, script: &[u8], keys: &[&[u8]], args: &[&[u8]]) -> Reply {
         self.read_only.set(true);
@@ -399,7 +400,7 @@ impl Bridge {
         r
     }
 
-    /// Run a previously-cached script by SHA1 hex.
+    /// Run a previously-cached script by its 20-byte SHA1 digest.
     ///
     /// Returns `-NOSCRIPT ...` if the script isn't in the cache.
     /// Identical to running `eval` with the cached bytes — the same
@@ -413,10 +414,10 @@ impl Bridge {
     /// assert!(b.evalsha([0; 20], &[], &[]).starts_with(b"-NOSCRIPT"));
     /// ```
     pub fn evalsha(&mut self, sha1: ScriptSha1, keys: &[&[u8]], args: &[&[u8]]) -> Reply {
-        let Some(script) = self.script_cache.get(&sha1).cloned() else {
+        let Some(script) = self.script_cache.get(&sha1).map(Rc::clone) else {
             return resp::err(b"NOSCRIPT No matching script. Please use EVAL.");
         };
-        self.eval(&script, keys, args)
+        self.eval_known(sha1, &script, keys, args)
     }
 
     /// Cache a script without running it. Returns the SHA1 digest;
@@ -430,7 +431,7 @@ impl Bridge {
     /// ```
     pub fn script_load(&mut self, script: &[u8]) -> ScriptSha1 {
         let digest = sha1::sha1(script);
-        self.script_cache.insert(digest, script.to_vec());
+        self.script_cache.insert(digest, script.into());
         digest
     }
 
@@ -479,3 +480,9 @@ const _: () = {
     const fn send_sync<T: Send + Sync>() {}
     send_sync::<FlushMode>();
 };
+
+/// Seconds since this process first asked, for a host without a CPU clock.
+fn uptime_secs() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}

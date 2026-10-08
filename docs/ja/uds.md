@@ -57,15 +57,15 @@ UDSの信頼境界は**ファイルシステム**です。UnixソケットにRES
 |---|---|---|---|
 | `KEVY_UNIX_SOCKET` | （今のところenv専用） | 未設定 | bindするファイルシステムパス。未設定ならTCPのみ。 |
 | `KEVY_BIND` | `--bind` | `127.0.0.1` | TCPのbindアドレス。UDSのbindとは独立。 |
-| `--port` | `--port` | `6379` | TCPポート。UDS設定時もbindされる。 |
+| `KEVY_PORT` | `--port` | `6004` | TCPポート。UDS設定時もbindされる。 |
 
 注意：
 
-- **パスが事前に存在してはいけません。** `KEVY_UNIX_SOCKET`が既存ファイルを指している場合、kevyは起動を拒否します。自分が作ったのではないパスを上書きしないためです。再起動時に掃除する（`rm -f /tmp/kevy.sock`）か、実行ごとのパス（`/run/kevy/$(date +%s).sock`）を使ってください。これは意図的な仕様です。黙ってunlinkしてしまうと、設定を誤ったkevyが他サービスのソケットを奪いかねません。
+- **パスにある既存のファイルは削除されます。** kevyはbindの前に`KEVY_UNIX_SOCKET`のパスにあるものをunlinkするので、停止やクラッシュで残ったソケットファイルが再起動を妨げることはありません。他のサービスが使っているパスも同じように消されるため、kevy専用のパス（たとえば`/run/kevy/`の下）を使ってください。
 - **環境変数が設定されていれば常にデュアルバインド。** UDS専用モードはなく、TCPリスナーも必ず上がります。TCPを禁止したければ、管理下にあるループバック専用アドレスにbindし、ファイアウォールで塞いでください。
 - **acceptループはシャード0が所有します。** acceptされた接続は既存のシャード別ランタイムへディスパッチされるので、ソケット越しのワークロードの並列性も引き続き`--threads`で制御できます。
-- **どのreactorがこれを供するか。** 両方です。io_uring reactorはmultishot accept SQEでこのソケットをacceptし、readiness reactor（Linuxでio_uringがない場合のepoll、macOS/BSDのkqueue）はTCPのリスナと並べて登録します。**changelogに記した修正より前はそうではありませんでした**：リスナはどのシャードよりも先にバインドされるため、ソケットファイルは現れ、`connect()`はbacklogへ成功しますが、**実際にacceptしていたのはio_uringだけ**でした——他のreactorのクライアントは、エラーひとつ得られないまま永遠に待ちます。
-- **io_uringパス。** Linuxで`KEVY_IO_URING=1`のとき、UDSのacceptはTCPと同じio_uringインスタンスを通るmultishot accept SQEとして動き、余計なreactorコストはかかりません。`TCP_NODELAY`はUDSには設定されません（IPソケットではないためです）。
+- **どのreactorがこれを供するか。** 両方です。io_uring reactorはmultishot accept SQEでこのソケットをacceptし、readiness reactor（Linuxでio_uringがない場合のepoll、macOS/BSDのkqueue）はTCPのリスナと並べて登録します。
+- **io_uringパス。** Linuxでio_uringを使うとき（カーネルが許せばデフォルトで使われ、`KEVY_IO_URING=0`で無効にできます）、UDSのacceptはTCPと同じio_uringインスタンスを通るmultishot accept SQEとして動き、余計なreactorコストはかかりません。`TCP_NODELAY`はUDSには設定されません（IPソケットではないためです）。
 
 ## トレードオフ
 
@@ -75,7 +75,7 @@ UDSの信頼境界は**ファイルシステム**です。UnixソケットにRES
 |---|---|---|
 | opあたりのフロア | 低い（IP/checksum/port/NAGLEなし） | 高い |
 | 到達範囲 | 同一ホストのみ | 任意のホスト |
-| ID | ファイルシステムのパーミッション | port + bindアドレス + AUTH |
+| ID | ファイルシステムのパーミッション | port + bindアドレス |
 | ライフサイクル | ディスク上のソケットファイル。再起動時に掃除が必要 | ポートのライフサイクルはカーネル管理 |
 | 観測 | `lsof` / `ss -xl` | `ss -tln`、`netstat`、`tcpdump` |
 | クライアント設定 | `unix:///path`または`-s /path` | `host:port` |
@@ -88,9 +88,9 @@ UDSの信頼境界は**ファイルシステム**です。UnixソケットにRES
 
 はい。むしろそれが唯一のモードです。`KEVY_UNIX_SOCKET`を設定するとUDSリスナーが追加され、TCPリスナーはそのまま生き続けます。クライアントごとに都合のよいほうを使ってください。
 
-### サーバーが「socket exists」と言って起動を拒否します。
+### 前回の実行で残ったソケットファイルはどうなりますか？
 
-意図的な仕様です。kevyは自分が作っていないパスを`unlink`しません。設定を誤った実行が他サービスのソケットを黙って奪うのを防ぐためです。再起動前に古いファイルを消す（`rm -f /tmp/kevy.sock`）か、`/run/kevy/$(uuidgen).sock`のような実行ごとのパスを使ってください。kevyがクラッシュしてファイルが残った場合は、手で消して問題ありません。
+kevyは起動時にそれを削除し、同じパスに新しいソケットをbindします。クラッシュ後の再起動でも手作業の掃除は要りません。設定したパスにあるものは何でも削除されるので、`KEVY_UNIX_SOCKET`を他のサービスが使うパスに向けないでください。
 
 ### UDSはTCPループバックよりどれくらい速いですか？
 

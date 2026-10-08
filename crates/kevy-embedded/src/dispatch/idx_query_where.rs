@@ -1,6 +1,6 @@
 //! The scalar driving-shape head (`RANGE` / `EQ` / composite `WHERE`)
-//! plus `IDX.COUNT` — split from `idx_query.rs` for the 500-LOC house
-//! rule (a `#[path]` child, sharing its parent's imports path).
+//! plus `IDX.COUNT` (a `#[path]` child of `idx_query.rs`, sharing its
+//! imports).
 
 use kevy_index::{IndexValue, WhereClause};
 

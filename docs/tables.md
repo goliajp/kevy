@@ -75,7 +75,7 @@ TABLE.ENSURE ...       # TABLE.DECLARE's boot form — see below
 TABLE.REPLACE ...      # explicit drop + declare + rebuild
 TABLE.DROP name        # drops the table + its compiled indexes; 1|0
 TABLE.LIST             # name/prefix/pk + counts + the window (or -)
-TABLE.VERIFY name      # component fsck + a bounded column spot check
+TABLE.VERIFY name [SINCE unix-ms]  # component fsck + a bounded column spot check (+ row freshness)
 ```
 
 ## The sliding window
@@ -151,9 +151,7 @@ migrations, `declare` when a duplicate name means a bug.
   silent.
 
 `TABLE.VERIFY` recomputes **every counter fresh, at the moment of the
-call, in both directions** (4.1 — before, `coerce_failures` was a
-lifetime tally that also swallowed absent columns, so it could not be
-read against the fresh `drift` beside it):
+call, in both directions**:
 
 - **index→row**: `entries` / `bytes` / `duplicates` / `drift` /
   `checked` — every held entry re-derived from its row.
@@ -171,6 +169,21 @@ surfacing as an unexplained entries diff. A bounded spot check (up to
 64 sampled rows per shard) additionally asserts every *present*
 declared column coerces to its declared type. It answers
 `-INDEXBUILDING` while any component index is still backfilling.
+
+**Row freshness.** `TABLE.VERIFY name SINCE <unix-ms>` adds one row:
+`rows`, `not_written_since` (rows last written before that second),
+`unstamped` (rows with no write time: written before the table was
+declared, or before this version) and `oldest_write_ms`. Every row of a
+declared table carries the second it was last written; the AOF, a
+rewritten AOF, a snapshot and the replication stream all keep it, so a
+restart or a replica reports the same numbers. It answers what the
+counters above cannot: whether rows *derived from somewhere else* are
+still being written. Pass the moment reads were cut over to a table; the
+count of rows not written since should fall as the writers touch them,
+and a share that never falls is a writer that does not write this table
+(see [table-migration.md](table-migration.md)). The time is per row and
+to the second, and a write in the same second as the moment counts as
+written since. Embedded: `Store::table_freshness(name, since_ms)`.
 
 ## Composite ORDERPATH semantics
 

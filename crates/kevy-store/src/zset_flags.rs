@@ -1,6 +1,6 @@
 //! `ZADD` condition flags (Redis 6.2): `NX` / `XX` / `GT` / `LT` /
-//! `CH` / `INCR`. Split from `zset.rs` (500-LOC rule). The no-flags
-//! hot path stays `zadd` / `zadd` — nothing here taxes it.
+//! `CH` / `INCR`. The no-flags hot path stays [`Store::zadd`]; nothing
+//! here taxes it.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -131,6 +131,11 @@ pub struct ZaddReport {
 impl Store {
     /// Flags-aware `ZADD`: each pair is added or updated as `flags`
     /// allow, and the report says what actually happened.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set. Pairs before
+    /// the error are already applied.
     pub fn zadd_flags(
         &mut self,
         key: &[u8],
@@ -166,6 +171,12 @@ impl Store {
 
     /// `ZADD … INCR` — a conditional `ZINCRBY`: returns the new score,
     /// or `None` when the flags veto the operation (Redis replies nil).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set;
+    /// [`StoreError::ScoreIsNan`] if the new score would be NaN, with nothing
+    /// written.
     pub fn zadd_incr(
         &mut self,
         key: &[u8],

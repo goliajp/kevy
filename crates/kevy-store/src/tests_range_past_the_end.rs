@@ -2,19 +2,13 @@
 //! element.
 //!
 //! Redis floors a negative start at zero and caps only the end; a start
-//! past the last index makes the window empty. `range_bounds` has had
-//! that rule right all along — and `getrange` and `zrevrange` had each
-//! written a clamp of their own beside it, both capping the start UP to
-//! the last index. `GETRANGE k 99 200` on a 24-byte value answered the
-//! last byte; `ZREVRANGE z 5 10` on three members answered a member.
+//! past the last index makes the window empty. `getrange` and
+//! `zrevrange` take their bounds from `range_bounds`, so `GETRANGE k 99
+//! 200` on a 24-byte value and `ZREVRANGE z 5 10` on three members are
+//! both empty. The expected values are valkey's.
 //!
-//! Both surfaces of this engine agreed with each other, which is why
-//! the wire-versus-facade differential passed them and the three-way
-//! against a real valkey 9.1 did not — 204 of 206, and these were the
-//! two. The values below are valkey's.
-//!
-//! The tests are here, beside the one implementation both surfaces now
-//! call, rather than in either of them.
+//! The tests are here, beside the one implementation both the server
+//! and the embedded surface call.
 
 use crate::Store;
 

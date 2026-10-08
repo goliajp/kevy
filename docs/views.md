@@ -94,7 +94,7 @@ preserving), `VIEW.DROP name`.
 
 1. **Components are named indexes.** Leaves carry a shape (`RANGE min
    max` | `EQ v`, coerced to the referenced index's type at CREATE);
-   the view layer holds no predicates of its own. Trees are depth ≤ 3,
+   a view's definition holds no predicates of its own. Trees are depth ≤ 3,
    ≤ 4 leaves; `AND`/`OR` may be re-ordered by the engine, `DIFF` is
    fixed left-minus-right.
 2. **A view stores membership + order only** — never field values.
@@ -106,6 +106,28 @@ preserving), `VIEW.DROP name`.
    FIELDS f…` reads those fields on the targets' owning shards in a
    second internal fan-out. Missing target = nil row fields. Targets
    take no predicates.
+
+### Narrowing a page: FILTER and VIEW.COUNT
+
+`VIEW.QUERY name FILTER field RANGE min max | FILTER field EQ value …`
+keeps only the members whose entry in the view's `ORDER BY` index passes
+every clause (ANDed). `field` must be one of the `VALUES` that index
+declares: the test reads the value stored with the index entry, the same
+path `IDX.QUERY … FILTER` takes, so no row is read. The predicate lives in
+the query, never in the view, so rule 1 holds. A field the ORDER BY index
+does not store is refused by name, as is a bound that is not a value of
+the field's declared type. The cursor stays the `(order, key)` position,
+so a filtered page resumes the filtered walk.
+
+`VIEW.COUNT name [FILTER …]` returns how many members `VIEW.QUERY` with
+the same clauses would page through, exactly, summed across shards. A
+materialized view without FILTER answers from its set size; anything else
+walks the ORDER BY index once.
+
+```
+VIEW.QUERY ready_jobs FILTER owner EQ ana LIMIT 10
+VIEW.COUNT ready_jobs FILTER owner EQ ana
+```
 
 ## Modes and cost model
 
@@ -176,7 +198,7 @@ global snapshot (SCAN-class).
 
 Typed API behind the `index` cargo feature (on by default) — the
 tree is passed as a value, no text grammar in-process, and every
-call returns `KevyResult` (4.0's single error currency):
+call returns `KevyResult`, the crate's one error type:
 
 ```rust
 use kevy_embedded::{
@@ -225,8 +247,9 @@ fn main() -> kevy_embedded::KevyResult<()> {
   already be declared (`KevyError::InvalidInput` otherwise).
 - `view_query(name, after, limit)` pages `(key, order_value)` rows;
   the returned cursor resumes exclusively (DESC views page from the
-  large end). `view_count` / `view_list` / `view_drop` complete the
-  face.
+  large end). `view_query_filtered` / `view_count_filtered` take
+  `ValueFilter`s, the in-process FILTER. `view_count` / `view_list` /
+  `view_drop` complete the face.
 - No `VIA`/`FIELDS` — in-process callers dereference and read fields
   directly with `hget`.
 

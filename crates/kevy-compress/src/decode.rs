@@ -68,20 +68,115 @@ pub(crate) fn reserve_for(orig_len: usize, payload_len: usize) -> usize {
     orig_len.min(payload_len.saturating_mul(256).saturating_add(1024))
 }
 
+/// Bytes the output buffer runs past its limit, so a literal or a match
+/// of up to 16 bytes is copied as 16 in one go, and a longer one in
+/// steps of 16, without a call into `memcpy` per token.
+const WILD: usize = 32;
+
+/// The output of one frame: a zeroed buffer of the frame's ceiling (see
+/// [`reserve_for`]) plus [`WILD`], filled from the front.
+struct Out {
+    buf: Vec<u8>,
+    o: usize,
+    limit: usize,
+}
+
+impl Out {
+    fn new(orig_len: usize, payload_len: usize) -> Out {
+        let limit = reserve_for(orig_len, payload_len);
+        Out { buf: alloc::vec![0; limit + WILD], o: 0, limit }
+    }
+
+    /// `src[at..at + len]`, read 16 at a time when that stays in `src`.
+    fn literals(&mut self, src: &[u8], at: usize, len: usize) -> Result<(), DecodeError> {
+        let end = at.checked_add(len).ok_or(DecodeError)?;
+        if end > src.len() || self.o + len > self.limit {
+            return Err(DecodeError);
+        }
+        if len <= 16 && at + 16 <= src.len() {
+            self.buf[self.o..self.o + 16].copy_from_slice(&src[at..at + 16]);
+        } else {
+            self.buf[self.o..self.o + len].copy_from_slice(&src[at..end]);
+        }
+        self.o += len;
+        Ok(())
+    }
+
+    /// The match `dist` back in `dict ++ output`, `len` long.
+    #[inline]
+    fn copy_match(&mut self, dict: &[u8], dist: usize, len: usize) -> Result<(), DecodeError> {
+        if dist == 0 || dist > self.o + dict.len() || self.o + len > self.limit {
+            return Err(DecodeError);
+        }
+        let mut len = len;
+        if dist > self.o {
+            // starts in the dictionary and may run on into the output
+            let start = dict.len() - (dist - self.o);
+            let n = (dict.len() - start).min(len);
+            let mut i = 0;
+            // 16 at a time while that stays in the dictionary; the bytes
+            // written past n are overwritten by what follows
+            while i < n && start + i + 16 <= dict.len() {
+                let step: [u8; 16] = dict[start + i..start + i + 16].try_into().expect("16 bytes");
+                self.buf[self.o + i..self.o + i + 16].copy_from_slice(&step);
+                i += 16;
+            }
+            if i < n {
+                self.buf[self.o + i..self.o + n].copy_from_slice(&dict[start + i..start + n]);
+            }
+            self.o += n;
+            len -= n;
+        }
+        if len > 0 {
+            self.repeat(dist, len);
+        }
+        Ok(())
+    }
+
+    /// `len` bytes from `dist` back in the output, written 16 at a time
+    /// and up to 30 past `len`. A distance under 16 is a pattern of that
+    /// period, so a multiple of it of at least 16 is read behind instead.
+    fn repeat(&mut self, dist: usize, len: usize) {
+        let (o, mut d, mut i) = (self.o, dist, 0);
+        if d < 16 {
+            // whole periods one byte at a time up to at least 16, which is
+            // then a period 16-byte steps can read behind
+            let p = 16usize.div_ceil(d) * d;
+            for k in 0..p {
+                self.buf[o + k] = self.buf[o + k - d];
+            }
+            i = p;
+            d = p;
+        }
+        while i < len {
+            // through a register, not memmove: the source ends at or before
+            // the destination starts
+            let step: [u8; 16] = self.buf[o + i - d..o + i - d + 16].try_into().expect("16 bytes");
+            self.buf[o + i..o + i + 16].copy_from_slice(&step);
+            i += 16;
+        }
+        self.o += len;
+    }
+
+    fn finish(mut self, orig_len: usize) -> Result<Vec<u8>, DecodeError> {
+        if self.o != orig_len {
+            return Err(DecodeError);
+        }
+        self.buf.truncate(self.o);
+        Ok(self.buf)
+    }
+}
+
 /// Decode an LZ payload whose history is `dict ++ output`.
 pub(crate) fn lz(dict: &[u8], payload: &[u8], orig_len: usize) -> Result<Vec<u8>, DecodeError> {
-    let mut out = Vec::with_capacity(reserve_for(orig_len, payload.len()));
+    let mut out = Out::new(orig_len, payload.len());
     let mut p = 0;
     loop {
         let token = *payload.get(p).ok_or(DecodeError)?;
         p += 1;
         let lit_len = read_len(payload, &mut p, (token >> 4) as usize)?;
-        let lit_end = p.checked_add(lit_len).ok_or(DecodeError)?;
-        if lit_end > payload.len() || out.len() + lit_len > orig_len {
-            return Err(DecodeError);
-        }
-        out.extend_from_slice(&payload[p..lit_end]);
-        p = lit_end;
+        out.literals(payload, p, lit_len)?;
+        p += lit_len;
         if p == payload.len() {
             break;
         }
@@ -90,18 +185,16 @@ pub(crate) fn lz(dict: &[u8], payload: &[u8], orig_len: usize) -> Result<Vec<u8>
         let dist = usize::from(u16::from_le_bytes(off_bytes));
         p += 2;
         let len = read_len(payload, &mut p, (token & 0x0f) as usize)? + 4;
-        if dist == 0 || dist > out.len() + dict.len() || out.len() + len > orig_len {
-            return Err(DecodeError);
-        }
-        copy_match(dict, &mut out, dist, len);
+        out.copy_match(dict, dist, len)?;
     }
-    if out.len() == orig_len { Ok(out) } else { Err(DecodeError) }
+    out.finish(orig_len)
 }
 
 /// The literal section by flag: raw slice (0), inline-table Huffman
 /// (1), or the dictionary's file-scoped table (2 — a frame that needs
-/// it cannot decode without its dictionary). Returns the literals and
-/// the section's byte length.
+/// it cannot decode without its dictionary); 3 and 4 are 1 and 2 as
+/// four interleaved streams. Returns the literals and the section's
+/// byte length.
 fn read_literal_block<'a>(
     flag: u8,
     rest: &'a [u8],
@@ -128,6 +221,20 @@ fn read_literal_block<'a>(
             };
             Ok((alloc::borrow::Cow::Owned(out), bits.div_ceil(8) as usize))
         }
+        3 => {
+            let (l, used) = crate::huff::quad_decode_inline(rest, lit_total)?;
+            Ok((alloc::borrow::Cow::Owned(l), used))
+        }
+        4 => {
+            let (l, used) = match table {
+                Some(t) => crate::huff::quad_read(rest, t.quad(), lit_total)?,
+                None => {
+                    let t = crate::huff::QuadTable::from_lens(lens.ok_or(DecodeError)?);
+                    crate::huff::quad_read(rest, &t, lit_total)?
+                }
+            };
+            Ok((alloc::borrow::Cow::Owned(l), used))
+        }
         _ => Err(DecodeError),
     }
 }
@@ -148,43 +255,6 @@ fn read_len(payload: &[u8], p: &mut usize, nibble: usize) -> Result<usize, Decod
     }
 }
 
-/// Copy `len` bytes from `dist` back in the virtual history
-/// (`dict ++ out`) onto the end of `out`. Bounds were checked by the
-/// caller; this splits into the three copy shapes.
-fn copy_match(dict: &[u8], out: &mut Vec<u8>, dist: usize, len: usize) {
-    if dist <= out.len() {
-        let start = out.len() - dist;
-        if dist >= len {
-            // Non-overlapping, entirely inside the output: one bulk copy.
-            out.extend_from_within(start..start + len);
-        } else {
-            // Overlapping: a repeating pattern by definition. Double
-            // the available run — always whole periods, so the final
-            // partial copy still lands on pattern phase.
-            let mut remaining = len;
-            loop {
-                let avail = out.len() - start;
-                if avail >= remaining {
-                    out.extend_from_within(start..start + remaining);
-                    break;
-                }
-                out.extend_from_within(start..start + avail);
-                remaining -= avail;
-            }
-        }
-    } else {
-        // Starts in the dictionary; may run across into the output.
-        let dstart = dict.len() - (dist - out.len());
-        let in_dict = (dict.len() - dstart).min(len);
-        out.extend_from_slice(&dict[dstart..dstart + in_dict]);
-        let rest = len - in_dict;
-        if rest > 0 {
-            // Continues at the first produced byte — same virtual run.
-            copy_match(dict, out, dist, rest);
-        }
-    }
-}
-
 /// Decode a high-level payload: `[varint lit_total][flag]
 /// [literal block][sequence stream]`. Literals come back as one bulk
 /// pass (Huffman table loop or a plain slice), then the byte-aligned
@@ -201,18 +271,14 @@ pub(crate) fn lz_high(
     let (&flag, rest) = rest.split_first().ok_or(DecodeError)?;
     let (lits, seq_start) = read_literal_block(flag, rest, lit_total, lens, table)?;
     let seqs = rest.get(seq_start..).ok_or(DecodeError)?;
-    let mut out = Vec::with_capacity(reserve_for(orig_len, payload.len()));
+    let mut out = Out::new(orig_len, payload.len());
     let (mut p, mut lp) = (0usize, 0usize);
     loop {
         let token = *seqs.get(p).ok_or(DecodeError)?;
         p += 1;
         let lit_len = read_len(seqs, &mut p, (token >> 4) as usize)?;
-        let lit_end = lp.checked_add(lit_len).ok_or(DecodeError)?;
-        if lit_end > lits.len() || out.len() + lit_len > orig_len {
-            return Err(DecodeError);
-        }
-        out.extend_from_slice(&lits[lp..lit_end]);
-        lp = lit_end;
+        out.literals(&lits, lp, lit_len)?;
+        lp += lit_len;
         if p == seqs.len() {
             break;
         }
@@ -221,10 +287,10 @@ pub(crate) fn lz_high(
         let dist = usize::from(u16::from_le_bytes(off_bytes));
         p += 2;
         let len = read_len(seqs, &mut p, (token & 0x0f) as usize)? + 4;
-        if dist == 0 || dist > out.len() + dict.len() || out.len() + len > orig_len {
-            return Err(DecodeError);
-        }
-        copy_match(dict, &mut out, dist, len);
+        out.copy_match(dict, dist, len)?;
     }
-    if out.len() == orig_len && lp == lits.len() { Ok(out) } else { Err(DecodeError) }
+    if lp != lits.len() {
+        return Err(DecodeError);
+    }
+    out.finish(orig_len)
 }

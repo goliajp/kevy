@@ -18,7 +18,8 @@ Errors are part of kevy's user-facing contract. Adding, renaming, or repurposing
 | `-ERR wrong number of arguments for '<cmd>' command` | argc doesn't match the command's accepted shapes. | Re-issue with the documented argument count. |
 | `-ERR value is not an integer or out of range` | INCR/DECR-class command on a value that isn't a parsable i64, or numeric arg out of range. | Use `SET` to overwrite with a parsable integer; clamp the input. |
 | `-ERR no such key` | RENAME / RENAMENX / COPY / GETEX targets a key that does not exist. | Treat the key as absent (use `EXISTS` to pre-check if needed). |
-| `-ERR kevy only supports DB 0` | `SELECT N` issued with N ≠ 0. | kevy has no multi-DB; use separate instances or namespaced keys. |
+| `-ERR count is out of range, at most 1048576 picks with repeats` | `SRANDMEMBER` / `HRANDFIELD` / `ZRANDMEMBER` with a count below -1048576 on a key that has members. The reply is built whole in memory, so kevy bounds it; Redis builds whatever it is asked for. | Ask in batches of at most 1048576. |
+| `-ERR DB index is out of range` | `SELECT N` issued with N ≠ 0: kevy has one database. | Use separate instances or namespaced keys. |
 | `-ERR MULTI calls can not be nested` | `MULTI` sent while already inside a MULTI block. | Wait for `EXEC` / `DISCARD` before opening another transaction. |
 | `-ERR EXEC without MULTI` | `EXEC` sent with no open transaction. | Pair with `MULTI`, or drop the command. |
 | `-ERR DISCARD without MULTI` | `DISCARD` sent with no open transaction. | Pair with `MULTI`, or drop the command. |
@@ -39,9 +40,9 @@ Errors are part of kevy's user-facing contract. Adding, renaming, or repurposing
 | `-NOREPLICAS Not enough good replicas to write.` | Primary with `min_replicas_to_write = N` sees fewer than N healthy replicas. | Back off and retry; restore the replicas (see [docs/availability.md](https://github.com/goliajp/kevy/blob/develop/docs/availability.md)). |
 | `-NOREPLICAS primary lost quorum; writes fenced` | An elect-quorum primary cannot reach a strict majority of its peers (partition minority side); writes self-fence for the lease window. | Back off and retry — the fence lifts when the partition heals, or the majority elects a new primary your routing client will find. |
 | `-STALE replica is stale; read the primary or raise replica_max_staleness_ms` | Read sent to a replica whose last primary heartbeat is older than its `replica_max_staleness_ms` bound. | Read the primary until the replica catches up, or raise/disable the bound. |
-| `-READONLY can't write against a read-only script` | Script was evaluated via `EVAL_RO` / `EVALSHA_RO` and attempted a write. | Use the writable `EVAL` / `EVALSHA` variant. |
+| `-ERR Write commands are not allowed from read-only scripts.` | Script was evaluated via `EVAL_RO` / `EVALSHA_RO` and attempted a write. | Use the writable `EVAL` / `EVALSHA` variant. |
 | `-NOSCRIPT No matching script. Please use EVAL.` | `EVALSHA <sha>` requested a script not in the cache. | Call `EVAL` directly (kevy auto-caches) or `SCRIPT LOAD` first. |
-| `-LOADING kevy is loading the dataset in memory` | Read sent to a replica while it is receiving a full-resync snapshot from its primary. | Wait and retry (the window is bounded by the snapshot ship); `PING`, `INFO`, and `HELLO` are answered during loading, so health checks and monitoring keep working. |
+| `-LOADING kevy is loading the dataset in memory` | Read sent to a replica while it is receiving a full-resync snapshot from its primary. | Wait and retry (the window is bounded by the snapshot ship); the commands Redis runs while loading still answer — `INFO`, `HELLO`, `CLIENT`, `CONFIG GET`, `SHUTDOWN` among them; `PING` does not, as in Redis, so a health check sees the replica as not ready. |
 | `-ERR No such client address in the list` | Legacy-form `CLIENT KILL <addr:port>` matched no connection. | List live connections with `CLIENT LIST` and re-issue with an existing `addr`; the filtered form (`CLIENT KILL ID\|ADDR\|LADDR …`) returns a count of 0 instead of erroring. |
 
 ### Prefixes kevy never emits
@@ -99,7 +100,7 @@ No. `EXECABORT` means the transaction was rejected as a batch; nothing in the qu
 
 The extension verbs follow the same prefix contract. Every error is
 self-explaining: it names the verb and the object and points at the
-discovery surface (an agent that hits one can recover in-band).
+discovery surface, so a client can recover in-band.
 
 | Prefix | Emitted when | Recovery |
 |---|---|---|
@@ -109,13 +110,3 @@ discovery surface (an agent that hits one can recover in-band).
 | `INDEXBUILDING index '<name>' is still building (poll IDX.LIST until state=ready)` | query raced the post-create backfill | poll `IDX.LIST` `state`; see docs/migration.md |
 | `INDEXOVERBUDGET index '<name>' build exceeded MAXMEM (raise maxmemory or DROP the index)` | build hit the memory budget | raise `maxmemory` or `IDX.DROP` |
 | `FEEDRESYNC <gen> <tail>` | a FEED cursor is no longer servable (generation bump or past-backlog) | restart consumption from a fresh snapshot + the returned cursor; see docs/cdc.md |
-
-## Updating this catalog
-
-If you add or modify a code path that emits a `-<PREFIX> ...` reply:
-
-1. Update the row in [Core reference](#core-reference) (or add a new one).
-2. Extend the wire-level chaos test at [crates/kevy/tests/wire_torture_chaos.rs](https://github.com/goliajp/kevy/blob/develop/crates/kevy/tests/wire_torture_chaos.rs) if a new prefix is introduced.
-3. Note the change in [CHANGELOG.md](https://github.com/goliajp/kevy/blob/develop/CHANGELOG.md) for the release that ships it.
-
-Errors are part of the client contract. Silent message changes can break ecosystem libraries that pattern-match on them.

@@ -1,6 +1,6 @@
 //! `Store::tick` — the Manual-mode maintenance cadence, the same
 //! per-shard body the background reaper drives. A `#[path]` child of
-//! `store.rs`, split under the 500-LOC rule.
+//! `store.rs`.
 
 use kevy_store::ExpireStats;
 

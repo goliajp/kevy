@@ -1,6 +1,5 @@
 //! The value types of a consumer group: pending entries, per-consumer
 //! counters, and the ID arguments of `XGROUP CREATE` / `XREADGROUP`.
-//! Split from `group.rs` to keep it under the 500-LOC cap.
 
 use super::StreamId;
 #[cfg(not(feature = "std"))]
@@ -82,6 +81,48 @@ pub struct PelEntry {
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
     pub delivery_count: u64,
+}
+
+/// The delivery time of a pending entry no consumer owns — one `XNACK`
+/// released. No delivery happens at this unix-ms instant, so it cannot
+/// be mistaken for one; the owner is then empty.
+///
+/// ```
+/// assert_eq!(kevy_store::RELEASED_DELIVERY, u64::MAX);
+/// ```
+pub const RELEASED_DELIVERY: u64 = u64::MAX;
+
+impl PelEntry {
+    /// Whether no consumer owns the entry (`XNACK` released it): an
+    /// `XPENDING` shows it with no consumer and idle `-1`, and any claim
+    /// takes it whatever its minimum idle time.
+    ///
+    /// ```
+    /// # use kevy_store::*;
+    /// # let mut s = Store::new();
+    /// # let f = vec![(b"f".to_vec(), b"v".to_vec())];
+    /// # s.xadd(b"s", XAddIdSpec::AutoAll, f, MissingStream::Create, 1)?;
+    /// # s.xgroup_create(b"s", b"g", GroupCreateMode::AtId(StreamId::MIN), MissingStream::Refuse)?;
+    /// # s.xreadgroup(b"s", b"g", b"alice", ReadGroupId::New, None, AckMode::Pending, 100)?;
+    /// let id = StreamId::new(1, 0);
+    /// s.xnack(b"s", b"g", &[id], NackMode::Silent, None, NackUnpending::Skip)?;
+    /// assert!(s.stream_group_peek(b"s", b"g").unwrap().pending_entry(id).unwrap().is_released());
+    /// # Ok::<(), kevy_store::StoreError>(())
+    /// ```
+    pub fn is_released(&self) -> bool {
+        self.delivery_time_ms == RELEASED_DELIVERY
+    }
+
+    /// Idle time at `now_ms`: unbounded for a released entry.
+    pub(crate) fn idle_at(&self, now_ms: u64) -> u64 {
+        if self.is_released() { u64::MAX } else { now_ms.saturating_sub(self.delivery_time_ms) }
+    }
+
+    /// Whether `consumer` owns the entry; a released one has no owner,
+    /// not even a consumer named by the empty string.
+    pub(crate) fn owned_by(&self, consumer: &[u8]) -> bool {
+        !self.is_released() && self.consumer.as_slice() == consumer
+    }
 }
 
 /// A delivery count after one more delivery. It stops at `i64::MAX`

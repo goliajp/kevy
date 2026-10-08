@@ -54,8 +54,7 @@ pub enum ReadConsistency {
     /// ```
     #[default]
     Eventual,
-    /// The primary, so the read sees every write it has acknowledged
-    /// (`READCONSISTENT` semantics).
+    /// The primary, so the read sees every write it has acknowledged.
     ///
     /// ```
     /// use kevy_cluster_rw::{ReadConsistency, ReadWriteClient};

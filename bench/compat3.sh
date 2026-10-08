@@ -65,6 +65,7 @@ strip_idx() { sed -E 's/^[0-9]+\) //'; }
 kv_p=0; kv_f=0   # kevy  vs valkey
 kr_p=0           # kevy = redis where redis and valkey answer differently
 rv_p=0; rv_f=0   # redis vs valkey
+ro_p=0; ro_f=0   # kevy vs redis, for what valkey does not serve
 fmt() { printf '%s' "$1" | tr '\n' '|'; }
 check_impl() {
   local mode=$1; shift
@@ -89,6 +90,14 @@ check_impl() {
   fi
 }
 check() { check_impl x "$@"; }
+# Redis only: valkey has no such command, so redis is the one reference.
+checkr() {
+  local r k
+  r=$(run redis "$@"); k=$(run kevy "$@")
+  if [ "$k" = "$r" ]; then ro_p=$((ro_p + 1)); else
+    ro_f=$((ro_f + 1)); echo "  kevy≠redis   [$*]  redis=[$(fmt "$r")]  kevy=[$(fmt "$k")]"
+  fi
+}
 checku() { check_impl u "$@"; }
 
 for pair in "valkey:$(anchor_pin valkey)" "redis:$(anchor_pin redis)"; do
@@ -831,12 +840,51 @@ check BRPOP bl 0
 check RPUSH bl2 only
 check BLPOP miss bl2 0 '' '' '' '' '' '' '' # served from the second key
 
+# --- arrays (Redis 8.8+; valkey has none, so redis is the reference) ---
+checkr ARSET ar 0 a b c
+checkr ARSET ar 9223372036854775813 far
+checkr ARMSET ar 5 7 6 x
+checkr ARGET ar 1
+checkr ARGET ar 99
+checkr ARGET ar -1
+checkr ARMGET ar 0 4 9223372036854775813
+checkr ARGETRANGE ar 0 6
+checkr ARGETRANGE ar 6 4
+checkr ARLEN ar
+checkr ARCOUNT ar
+checkr ARNEXT ar
+checkr ARINSERT ar i1 i2
+checkr ARSEEK ar 100
+checkr ARINSERT ar at100
+checkr ARSCAN ar 0 18446744073709551614
+checkr ARSCAN ar 200 0 LIMIT 2
+checkr ARGREP ar - + RE '^[a-c]$' WITHVALUES
+checkr ARGREP ar 0 200 GLOB 'I*' NOCASE
+checkr ARGREP ar - + MATCH a EXACT x
+checkr ARGREP ar 0 9 RE '(a'
+checkr ARMSET nums 0 1.5 1 2 2 -3 3 abc 4 1e3
+checkr AROP nums 0 10 SUM
+checkr AROP nums 4 0 MIN
+checkr AROP nums 0 10 XOR
+checkr AROP nums 0 10 USED
+checkr AROP nums 0 10 MATCH 2
+checkr ARLASTITEMS ar 3 REV
+checkr ARDEL ar 1 2 3
+checkr ARDELRANGE ar 0 0 100 200
+checkr ARRING ring 3 r1 r2 r3 r4
+checkr ARGETRANGE ring 0 2
+checkr ARLASTITEMS ring 3
+checkr ARSET s 0 v
+checkr TYPE ar
+checkr ARINFO nope
+
 # --- slowlog (GET carries timestamps → LEN/RESET only) ---
 check SLOWLOG RESET
 check SLOWLOG LEN
 
-echo "### RESULT  kevy vs valkey: $kv_p/$((kv_p + kr_p + kv_f)) match, $kr_p answer as redis where it and valkey differ   |   redis vs valkey: $rv_p/$((rv_p + rv_f)) match"
+echo "### RESULT  kevy vs valkey: $kv_p/$((kv_p + kr_p + kv_f)) match, $kr_p answer as redis where it and valkey differ   |   redis vs valkey: $rv_p/$((rv_p + rv_f)) match   |   kevy vs redis where valkey has no such command: $ro_p/$((ro_p + ro_f)) match"
 docker compose down >/dev/null 2>&1
 # Correctness gate: exit non-zero if kevy gave an answer neither reference
-# gives, or differed from valkey where the references agree.
-[ "$kv_f" -eq 0 ]
+# gives, differed from valkey where the references agree, or differed from
+# redis on a command only redis serves (and none of those ran is a failure).
+[ "$kv_f" -eq 0 ] && [ "$ro_f" -eq 0 ] && [ "$ro_p" -gt 0 ]

@@ -17,8 +17,7 @@
 //! The accounting is the point of doing this at all. Each source
 //! reports how many names *only it* contributed — and every non-zero
 //! number there is a row that backfilling from any single source would
-//! have missed. That is the 89 % / 76 % drift the lesson was paid for,
-//! measured on your own data instead of quoted from someone else's.
+//! have missed.
 //!
 //! ```
 //! use kevy_cli::backfill_keys::{Source, collect};
@@ -275,6 +274,12 @@ pub struct Union {
 /// assert!(err.to_string().contains("does not exist"));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the I/O error of the connection, an error when a `SCAN` or
+/// member-listing reply has the wrong shape, and the I/O error from
+/// reading a file source.
 pub fn collect(client: &mut dyn Link, sources: &[Source]) -> io::Result<Union> {
     let mut per_source: Vec<BTreeSet<Vec<u8>>> = Vec::with_capacity(sources.len());
     let mut names: Vec<Vec<u8>> = Vec::new();
@@ -410,7 +415,8 @@ pub(crate) fn run_on(client: &mut dyn Link, args: &[String]) -> ExitCode {
             eprintln!("kevy-cli backfill-keys: {msg}");
             eprintln!(
                 "usage: kevy-cli --kevy backfill-keys [--from-index <key>] \
-                 [--from-prefix <p> [--keep-prefix]] [--from-file <path>] …"
+                 [--from-prefix <p>] [--from-file <path>] … [--keep-prefix] \
+                 (--keep-prefix applies to every --from-prefix)"
             );
             return ExitCode::FAILURE;
         }

@@ -175,7 +175,7 @@ impl<'a, K, V> RawOccupiedEntryMut<'a, K, V> {
     /// map keeps none.
     #[inline]
     pub fn aux(&self) -> Option<u64> {
-        self.map.aux.as_ref().map(|lane| lane[self.slot])
+        self.map.aux.as_ref().and_then(|l| l.words.as_ref()).map(|lane| lane[self.slot])
     }
 
     /// The stored value and the entry's side word, both to change.
@@ -184,7 +184,10 @@ impl<'a, K, V> RawOccupiedEntryMut<'a, K, V> {
         // SAFETY: see [`get`]. The value lives in the slot array and the
         // word in the side lane: two allocations, so the borrows are disjoint.
         let kv = unsafe { (*self.map.slots_ptr.as_ptr().add(self.slot)).assume_init_mut() };
-        (&mut kv.1, self.map.aux.as_mut().map(|lane| &mut lane[self.slot]))
+        (
+            &mut kv.1,
+            self.map.aux.as_mut().and_then(|l| l.words.as_mut()).map(|lane| &mut lane[self.slot]),
+        )
     }
 
     /// Shared access to the stored key.
@@ -202,10 +205,15 @@ impl<'a, K, V> RawOccupiedEntryMut<'a, K, V> {
     /// This is the load-bearing method — it is what makes the API
     /// strictly more expressive than `get_mut`+`remove`.
     pub fn remove(self) -> V {
-        self.map.set_meta(self.slot, DELETED);
+        // the same mark `KevyMap::remove` writes: a tombstone only where a
+        // probe could have walked through this slot
+        let mark = self.map.erase_mark(self.slot);
+        self.map.set_meta(self.slot, mark);
         self.map.occupied -= 1;
-        self.map.deleted += 1;
-        // SAFETY: slot was full; we just marked it DELETED so it won't
+        if mark == DELETED {
+            self.map.deleted += 1;
+        }
+        // SAFETY: slot was full; we just marked it erased so it won't
         // be re-read as occupied. `ptr::read` moves the (K, V) out;
         // dropping `k` here is correct because we don't return it.
         let (_k, v) =

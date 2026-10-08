@@ -1,8 +1,7 @@
-//! Append-only command log. Split out from `lib.rs` to keep that file
-//! under the 500-LOC house rule; the snapshot writer/reader stays there.
+//! Append-only command log.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufWriter, Seek, SeekFrom, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -12,19 +11,20 @@ use kevy_resp::ArgvView;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use crate::aof_mapped::{MapHandle, Mapped, sync_handles};
-use crate::aof_rewrite::RewriteStats;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use crate::aof_stage::Stage;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use crate::aof_stage_off::{MapHandle, Mapped, Stage, sync_handles};
 use crate::estimate_multibulk_bytes;
+use crate::log_writer::LogWriter;
 pub use crate::modes::Fsync;
 use crate::modes::ReplayMode;
 use crate::record::RECORD_HEADER;
 use crate::record_pieces::{record_header, write_frame};
 
-/// 9-byte file-format header written at the start of every kevy-managed
-/// AOF. `replay_aof` strips it before parsing RESP, so
+/// 9-byte header of a V1 (record format 1) kevy-managed AOF; new logs
+/// start with [`crate::AOF2_MAGIC`] instead. `replay_aof` strips either
+/// before parsing, so
 /// non-kevy bytes accidentally written into the AOF path (e.g. a deploy
 /// pipeline redirecting shell stderr into the file) get the same loud
 /// rejection as any other corrupt frame. Legacy AOFs (no magic) still
@@ -49,15 +49,11 @@ use crate::record_pieces::{record_header, write_frame};
 /// ```
 pub const AOF_MAGIC: &[u8; 9] = b"KEVYAOF1\n";
 
-/// AOF write buffer capacity. `BufWriter`'s default is 8 KiB — a single
-/// 4 KiB value fills it in two writes, so the append path spends ~half
-/// its time in the `write` syscall (perf-measured: SET 4 KiB, 52% in
-/// `write`/`ksys_write`, on both tmpfs and ext4). MMKV's mmap append
-/// pays no syscall at all; a larger buffer amortises the write across
-/// many appends the same way. `No` and `EverySec` empty the buffer on
-/// every tick, so its size does not widen the loss window.
-/// 256 KiB holds ~64 4 KiB appends per syscall; per-shard cost is one
-/// such buffer.
+/// AOF write buffer capacity: 256 KiB holds ~64 4 KiB appends per
+/// `write` syscall, where an 8 KiB buffer would pay one per
+/// couple of appends. `No` and `EverySec` empty the buffer on every tick,
+/// so its size does not widen the loss window; per-shard cost is one such
+/// buffer.
 pub(crate) const AOF_BUF_CAP: usize = 256 * 1024;
 
 /// An append-only command log. Each write command is appended as a RESP
@@ -89,7 +85,7 @@ pub(crate) const AOF_BUF_CAP: usize = 256 * 1024;
 /// ```
 #[derive(Debug)]
 pub struct Aof {
-    pub(crate) file: BufWriter<File>,
+    pub(crate) file: LogWriter,
     /// A begin marker has been written and its commit marker has not.
     pub(crate) in_txn: bool,
     pub(crate) path: PathBuf,
@@ -126,7 +122,7 @@ pub struct Aof {
     /// Recycled tee buffer (two-phase rewrite): the worker returns each
     /// appended generation's buffer CLEARED, and the next generation
     /// grows into its warm pages instead of faulting a fresh range —
-    /// the reactor-vs-worker mmap churn convicted in the S5-E finding.
+    /// so the reactor and the worker do not churn mmaps.
     pub(crate) tee_spare: Option<Vec<u8>>,
     /// The pre-swap log's graveyard hardlink, awaiting an off-thread
     /// unlink (see `swap_image` — rename must not drop a multi-GB
@@ -135,6 +131,10 @@ pub struct Aof {
     /// Off-thread swap window open: the driver holds queue drains and
     /// fsyncs while the worker renames over the live path.
     pub(crate) swap_hold: bool,
+    /// Queued bytes, at the queue's front, that only the log being
+    /// swapped away still needed: the file refused them before the swap
+    /// window opened, and the image the swap installs already holds them.
+    pub(crate) stale_front: usize,
     /// Where `open` quarantined a dropped tail, if it had to repair one —
     /// surfaced so the store's open report can name the file.
     open_quarantine: Option<PathBuf>,
@@ -156,12 +156,12 @@ pub struct Aof {
     /// taken down around a file swap, so the swap maps the new file.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) maps: bool,
-    /// `Some` = queued-append mode (RFC v3-aof-offload S1): encoded
+    /// `Some` = queued-append mode: encoded
     /// record bytes accumulate here instead of hitting `file`, and the
     /// DRIVER (the io_uring reactor) drains them via
     /// [`Aof::take_pending`] as async write SQEs at
     /// [`Aof::append_offset`]. `None` = every append writes
-    /// synchronously — today's behavior, and the epoll / test default.
+    /// synchronously (the default without a driver).
     ///
     /// Contract for the driver: before any structural file operation
     /// (truncate, rewrite finish, fsync-policy upgrade to Always) the
@@ -175,7 +175,7 @@ pub struct Aof {
     /// non-overlapping explicit offsets in their SQEs.
     pub(crate) queued_offset: u64,
     /// Monotone count of records ever pushed into `queue`. The uring
-    /// driver's Always reply-gate (S2) compares this watermark against
+    /// driver's `always` reply gate compares this watermark against
     /// the fsync-proven durable watermark; unlike file offsets it never
     /// resets across a rewrite swap, so held replies cannot wedge.
     pub(crate) queued_seq: u64,
@@ -184,21 +184,21 @@ pub struct Aof {
 impl Aof {
     /// The on-disk record format this file currently speaks.
     ///
-    /// A `V1` answer means a 3.x binary can still open this file — the
-    /// downgrade window `UPGRADING.md` describes is a *state*, and this
-    /// is where an embedder reads it instead of telling their users
-    /// "assume it closed" (an embedder's dogfood ask: their `doctor`
-    /// command wanted to say "you can still swap the binary back" and
-    /// could not, because this was `pub(crate)`).
+    /// A `V1` answer means a 3.x binary can still open this file (the
+    /// downgrade window `UPGRADING.md` describes); `V2` means it cannot.
     #[must_use]
     pub fn format(&self) -> crate::AofFormat {
         self.format
     }
 
     /// Open (creating if needed) `path` for appending. New files get the
-    /// 9-byte `AOF_MAGIC` header so replays can identify the file as
+    /// [`crate::AOF2_MAGIC`] header so replays can identify the file as
     /// kevy-managed. Pre-existing files (legacy bare-RESP or already-
     /// magic'd) are left untouched.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::open_after_replay`].
     pub fn open(path: &Path, fsync: Fsync) -> io::Result<Self> {
         Self::open_with_repair(path, fsync, ReplayMode::Strict)
     }
@@ -210,6 +210,10 @@ impl Aof {
     /// away) and only the bytes after the LAST recoverable record are
     /// quarantined + truncated — so a mid-file corruption no longer costs
     /// the good tail behind it.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::open_after_replay`].
     pub fn open_with_repair(path: &Path, fsync: Fsync, mode: ReplayMode) -> io::Result<Self> {
         Self::open_after_replay(path, fsync, mode, None)
     }
@@ -219,6 +223,12 @@ impl Aof {
     /// a mapped log's unused zero preallocation. A v2 file is cut back to
     /// that length without the second walk the repair would make — with
     /// the same parser, it would stop at the same byte.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from opening or creating `path`, writing the
+    /// header, reading the file to settle its tail, or quarantining and
+    /// truncating a damaged tail.
     pub fn open_after_replay(
         path: &Path,
         fsync: Fsync,
@@ -229,7 +239,7 @@ impl Aof {
         let (file, size, format, quarantined) = Self::prepare_file(path, resync, settled)?;
         Ok(Aof {
             in_txn: false,
-            file: BufWriter::with_capacity(AOF_BUF_CAP, file),
+            file: LogWriter::with_capacity(AOF_BUF_CAP, file),
             path: path.to_path_buf(),
             fsync,
             dirty: false,
@@ -244,6 +254,7 @@ impl Aof {
             tee_spare: None,
             swap_trash: None,
             swap_hold: false,
+            stale_front: 0,
             open_quarantine: quarantined,
             last_rewrite_at: Instant::now(),
             format,
@@ -306,9 +317,14 @@ impl Aof {
 
     /// Switch the fsync policy at runtime (called by `CONFIG SET
     /// appendfsync`). When tightening to `Always`, also flushes + fsyncs
-    /// any bytes still in the BufWriter so the new "every write is on
+    /// any bytes still in the write buffer so the new "every write is on
     /// disk before reply" contract is honoured starting on the next
     /// append, not after the dirty backlog clears.
+    ///
+    /// # Errors
+    ///
+    /// When tightening to `Always`, returns the I/O error from writing what is
+    /// queued or mapped into the file, or from the fsync.
     pub fn set_fsync(&mut self, fsync: Fsync) -> io::Result<()> {
         let upgrading_to_always =
             matches!(fsync, Fsync::Always) && !matches!(self.fsync, Fsync::Always);
@@ -330,12 +346,27 @@ impl Aof {
     /// Append one command, applying the fsync policy. V2 files get the
     /// checksummed record envelope; a V1 file keeps its bare-RESP form
     /// until a rewrite upgrades it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from writing the record or from the fsync that
+    /// `Always` requires. A record already in the write buffer is counted
+    /// before a refusal by the file is reported.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a record does not fit the staging slot reserved at its exact
+    /// size, which cannot happen.
     pub fn append<A: ArgvView + ?Sized>(&mut self, args: &A) -> io::Result<()> {
         // the frame goes from the caller's slices into each sink directly;
         // the tee is always V2 because the rewrite output it lands in is
         let v2 = matches!(self.format, crate::AofFormat::V2);
         let head = (v2 || self.rewrite_tee.is_some()).then(|| record_header(args));
         let own = if v2 { head.as_ref() } else { None };
+        self.ensure_mapped()?;
+        // a record that reached the write buffer is owed to the file even
+        // when the file refuses it now: account for it, then report
+        let mut rebased = Ok(());
         if let Some(q) = &mut self.queue {
             write_frame(q, own, args)?;
             self.queued_seq += 1;
@@ -348,7 +379,7 @@ impl Aof {
             })?;
             if !staged {
                 write_frame(&mut self.file, own, args)?;
-                self.stage_bypassed()?;
+                rebased = self.stage_bypassed();
             }
         } else {
             write_frame(&mut self.file, own, args)?;
@@ -362,6 +393,12 @@ impl Aof {
         };
         self.size_bytes =
             self.size_bytes.saturating_add(estimate_multibulk_bytes(args)).saturating_add(overhead);
+        self.sync_after_append()?;
+        rebased?;
+        self.file.take_error()
+    }
+
+    fn sync_after_append(&mut self) -> io::Result<()> {
         match self.fsync {
             // Inside a group-commit window, defer the fsync to `end_group`
             // (one per batch, still before the batch's replies). Outside
@@ -373,6 +410,7 @@ impl Aof {
             Fsync::Always => {
                 self.file.flush()?;
                 self.file.get_ref().sync_data()?;
+                self.dirty = false;
             }
             Fsync::EverySec | Fsync::No => self.dirty = true,
         }
@@ -380,8 +418,14 @@ impl Aof {
     }
 
     /// Empty the log (after a snapshot has captured the full state). The
-    /// post-truncate file keeps the `AOF_MAGIC` header so replays of
-    /// the freshly-trimmed log still identify as kevy-managed.
+    /// post-truncate file starts with the [`crate::AOF2_MAGIC`] header
+    /// (an empty log restarts in V2), so replays still identify it as
+    /// kevy-managed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from flushing, unmapping, truncating, writing the
+    /// header or syncing the file.
     pub fn truncate(&mut self) -> io::Result<()> {
         self.flush_queued()?;
         self.unmap()?;
@@ -433,57 +477,5 @@ impl Aof {
     #[inline]
     pub fn rewrites_total(&self) -> u64 {
         self.rewrites_total
-    }
-
-    /// BGREWRITEAOF: rebuild a compact AOF from `store`'s current state and
-    /// atomically swap it in.
-    ///
-    /// **Synchronous** — the calling shard blocks for the rewrite's
-    /// duration. Each shard owns its own AOF, so the shards' rewrites
-    /// proceed independently; per-shard blocking matches Redis's `BGSAVE`
-    /// cost in a typical single-key-per-shard workload. Concurrent
-    /// (rewrite-during-writes) incrementalisation is deliberately not
-    /// attempted here.
-    ///
-    /// Writes to a `<path>.rewrite` temp file with fsync, then `rename(2)`s
-    /// it over the live AOF. The append handle is reopened against the new
-    /// file before this call returns, so subsequent `append` calls land in
-    /// the rewritten log.
-    pub fn rewrite_from<S: crate::SnapshotSource>(
-        &mut self,
-        store: &S,
-    ) -> io::Result<RewriteStats> {
-        // Flush any pending writes to the OLD file first so the snapshot
-        // accounts for everything the caller intended to durabilise.
-        self.flush_queued()?;
-        self.unmap()?;
-        self.file.flush()?;
-
-        let tmp = crate::aof_util::rewrite_tmp_path(&self.path);
-        let RewriteStats { keys, bytes } = crate::dump_aof(&tmp, store)?;
-
-        // Atomic replacement. After this, the OLD file descriptor in
-        // `self.file` is open against an unlinked inode; new writes would
-        // go nowhere visible. Reopen against the new path.
-        std::fs::rename(&tmp, &self.path)?;
-        let f = OpenOptions::new().append(true).open(&self.path)?;
-        self.file = BufWriter::with_capacity(AOF_BUF_CAP, f);
-        self.format = crate::AofFormat::V2; // the rewrite output always is
-        self.size_bytes = bytes;
-        self.queued_offset = bytes;
-        self.size_at_last_rewrite = bytes;
-        self.last_rewrite_at = Instant::now();
-        self.dirty = false;
-        self.rewrites_total = self.rewrites_total.saturating_add(1);
-        self.after_file_change()?;
-        Ok(RewriteStats { keys, bytes })
-    }
-
-    /// Is a non-blocking rewrite mid-flight (between
-    /// [`Self::begin_concurrent_rewrite`] and `finish`/`abort`)? While true,
-    /// don't start another rewrite — `append` is teeing into the diff buffer.
-    #[inline]
-    pub fn is_rewriting(&self) -> bool {
-        self.rewrite_tee.is_some()
     }
 }

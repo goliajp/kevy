@@ -1,17 +1,14 @@
 //! Slow-iteration breakdown for the poll reactors — the opt-in
 //! `KEVY_DEBUG_SLOW_ITER_MS` dump.
 //!
-//! The tick-gap gauge says a single loop iteration occasionally takes
-//! half a second on epoll (the epoll tick-cadence findings in
-//! `bench/`); it cannot say WHERE. This records coarse phase
-//! boundaries and prints the breakdown for any iteration over the
-//! threshold, so the seat is named by a measurement instead of a guess.
+//! The tick-gap gauge says when a single loop iteration runs long; it
+//! cannot say where. This records coarse phase boundaries and prints the
+//! breakdown for any iteration over the threshold.
 //!
 //! Coarse on purpose. Timers around small steps are unreliable — an
-//! optimizing build can sink stores past a clock read, and the SPG
-//! sort-spill arc burned eight rounds on exactly that. These phases are
-//! whole syscall-and-loop segments and the target is ~500 ms, so the
-//! per-mark resolution is irrelevant to the verdict.
+//! optimizing build can sink stores past a clock read. These phases are
+//! whole syscall-and-loop segments and the target is hundreds of ms, so
+//! the per-mark resolution does not matter.
 //!
 //! Cost when off: one `bool` test per mark, no clock read at all.
 

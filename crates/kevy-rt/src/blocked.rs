@@ -1,11 +1,6 @@
-// The pieces consumed by the follow-up XREAD BLOCK / XREADGROUP BLOCK
-// sprints (`BlockKind::XReadBlock`, `BlockKind::XReadGroupBlock`,
-// `BlockHint::XReadBlock`, …) are marked here; once those sprints connect
-// callers the corresponding warnings re-fire automatically.
-#![expect(dead_code, reason = "stream BlockKind / BlockHint variants land in v2-7d.3 / .4")]
-
-//! Per-shard blocked-client registry, shared by `BLPOP` / `BRPOP` /
-//! `XREAD BLOCK` / `XREADGROUP BLOCK`.
+//! Per-shard blocked-client registry, shared by every blocking command
+//! (`BLPOP` / `BRPOP`, `BZPOP*`, `BLMOVE` / `BRPOPLPUSH` / `BLMOVEM`,
+//! `BLMPOP` / `BZMPOP`, `XREAD BLOCK` / `XREADGROUP BLOCK`).
 //!
 //! Design: when a command blocks, the conn's `argv` + `proto` is stashed
 //! under every key it watches. A subsequent write to any of those keys wakes
@@ -91,7 +86,7 @@ pub enum BlockKind {
     /// `BRPOPLPUSH source destination timeout` — atomic blocking
     /// right-pop from `source` + left-push to `destination`. Parks
     /// on `source` only. Reply: single bulk of the moved element on
-    /// success, nil bulk on timeout. Deprecated since Redis 6.2 in
+    /// success, null array on timeout (as every blocking command). Deprecated since Redis 6.2 in
     /// favour of BLMOVE, but Bee Queue (and many older clients)
     /// still emit it.
     ///
@@ -296,6 +291,7 @@ impl BlockedClients {
     }
 
     #[inline]
+    #[expect(dead_code, reason = "no caller asks whether a key is watched")]
     pub(crate) fn is_watched(&self, key: &[u8]) -> bool {
         self.by_key.contains_key(key)
     }
@@ -330,6 +326,12 @@ impl BlockedClients {
             self.by_key.remove(key);
         }
         waiter
+    }
+
+    /// Put a waiter popped from `key` back at the head of its queue, as
+    /// it was: its retry found nothing to serve.
+    pub(crate) fn push_back_oldest(&mut self, key: &[u8], waiter: BlockedClient) {
+        self.by_key.entry(key.to_vec()).or_default().push_front(waiter);
     }
 
     /// Drop every waiter copy belonging to `conn_id`. Called on (a) successful
@@ -390,6 +392,13 @@ impl BlockedClients {
     }
 }
 
+/// The key a served blocking command gave data to, if it feeds one.
+fn fed_key(argv: &Argv) -> Option<Vec<u8>> {
+    let verb = String::from_utf8_lossy(argv.get(0)?).to_ascii_uppercase();
+    let idx = kevy_resp::ops_table::spec(&verb)?.wake_idx?;
+    kevy_resp::ops_table::wake_key(argv, idx).map(<[u8]>::to_vec)
+}
+
 impl<C: Commands> Shard<C> {
     /// Periodic reactor tick: fire one timeout reply per blocked waiter whose
     /// `deadline_ms <= now`. Cheap when no one is parked (`is_empty()` short-
@@ -418,49 +427,60 @@ impl<C: Commands> Shard<C> {
             // the request dispatched and no response. The wake path
             // (`wake_blocked_on_key`) and both cross-shard paths
             // (`block_xshard::deliver_block` / the xshard timeout sweep)
-            // already do this; this one was the odd sibling out.
+            // retire it the same way.
             conn.next_emit += 1;
             self.dirty.push(w.conn_id);
         }
     }
 
-    /// Wake the oldest waiter on `key` (FIFO, matching Redis) and retry its
-    /// command. Called by the dispatcher after a write that may have produced
-    /// new data for blocked readers — `LPUSH` / `RPUSH` for `BLPOP` /
-    /// `BRPOP`; `XADD` for `XREAD BLOCK` / `XREADGROUP BLOCK`. The retry
-    /// re-runs the original command via `Commands::dispatch_into`; if the
-    /// data has already been consumed in a race window, the retry sees an
-    /// empty list / stream and a `None` from this fn — the waiter has
-    /// already been popped out of the registry so it stays unblocked (the
-    /// next tick or a fresh client request resolves it). One push wakes one
-    /// waiter only (Redis semantics — a single LPUSH does not feed two
-    /// BLPOP clients).
+    /// Serve the waiters on `key` oldest first (FIFO, matching Redis),
+    /// each by retrying its command, for as long as a retry answers: one
+    /// `LPUSH q a b c` serves three `BLPOP q` clients, one `XADD` every
+    /// `XREAD BLOCK` on the stream. Called by the dispatcher after a write
+    /// that may have given blocked readers data. A retry that answers
+    /// nothing (the write added nothing, or the data is already taken)
+    /// leaves that waiter parked as it was, deadline included, and stops.
+    /// A served command that itself feeds a key (`BLMOVE src dst` pushes
+    /// onto `dst`) wakes that key's waiters in turn.
     pub(crate) fn wake_blocked_on_key(&mut self, key: &[u8]) {
-        if self.blocked.is_empty() {
-            return;
-        }
-        let Some(waiter) = self.blocked.pop_oldest_on_key(key) else {
-            return;
-        };
-        self.blocked.drop_for_conn(waiter.conn_id);
-        let Some(conn) = self.conns.get_mut(&waiter.conn_id) else {
-            return;
-        };
-        conn.blocked = false;
-        let proto = waiter.proto;
-        let before = conn.output.len();
-        match proto {
-            RespVersion::V2 => {
-                self.commands.dispatch_into(&mut self.store, &waiter.argv, &mut conn.output)
+        let mut fed: Vec<Vec<u8>> = Vec::new();
+        while !self.blocked.is_empty() {
+            let Some(waiter) = self.blocked.pop_oldest_on_key(key) else {
+                break;
+            };
+            let Some(conn) = self.conns.get_mut(&waiter.conn_id) else {
+                self.blocked.drop_for_conn(waiter.conn_id);
+                continue;
+            };
+            let before = conn.output.len();
+            match waiter.proto {
+                RespVersion::V2 => {
+                    self.commands.dispatch_into(&mut self.store, &waiter.argv, &mut conn.output)
+                }
+                RespVersion::V3 => self.commands.dispatch_into_resp3(
+                    &mut self.store,
+                    &waiter.argv,
+                    &mut conn.output,
+                ),
             }
-            RespVersion::V3 => {
-                self.commands.dispatch_into_resp3(&mut self.store, &waiter.argv, &mut conn.output)
+            let ran = conn.output.len() > before;
+            let key_idx = crate::exec_propagate::served_key_idx(waiter.kind, waiter.argv.len());
+            if !ran {
+                self.record_served(&waiter.argv, key_idx, false);
+                self.blocked.push_back_oldest(key, waiter);
+                break;
+            }
+            conn.blocked = false;
+            conn.next_emit += 1;
+            self.dirty.push(waiter.conn_id);
+            self.blocked.drop_for_conn(waiter.conn_id);
+            self.record_served(&waiter.argv, key_idx, true);
+            if let Some(dst) = fed_key(&waiter.argv) {
+                fed.push(dst);
             }
         }
-        let ran = conn.output.len() > before;
-        conn.next_emit += 1;
-        self.dirty.push(waiter.conn_id);
-        let key_idx = crate::exec_propagate::served_key_idx(waiter.kind, waiter.argv.len());
-        self.record_served(&waiter.argv, key_idx, ran);
+        for dst in fed {
+            self.wake_key(&dst);
+        }
     }
 }

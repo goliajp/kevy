@@ -151,3 +151,24 @@ fn a_length_prefix_that_misses_the_crlf_is_a_protocol_error() {
     assert!(matches!(parse_reply(b"=8\r\ntxt:abcd\r\n"), Ok(Some(_))));
     assert!(matches!(parse_reply(b"$4\r\nabcd\r"), Ok(None)));
 }
+
+#[test]
+fn deep_nesting_is_refused_rather_than_overflowing_the_stack() {
+    for open in [&b"*1\r\n"[..], b"%1\r\n+k\r\n", b"~1\r\n", b">1\r\n", b"|1\r\n+k\r\n+v\r\n"] {
+        let mut wire = open.repeat(1_000_000);
+        wire.extend_from_slice(b":1\r\n");
+        assert!(parse_reply(&wire).is_err(), "{:?}", String::from_utf8_lossy(open));
+    }
+    // 128 levels is still a reply
+    let mut wire = b"*1\r\n".repeat(128);
+    wire.extend_from_slice(b":1\r\n");
+    assert!(parse_reply(&wire).unwrap().is_some());
+}
+
+#[test]
+fn an_attribute_map_keeps_its_doubles_out_of_the_reply_text() {
+    let wire: &[u8] = b"|1\r\n+score\r\n,9.5\r\n,1.25\r\n";
+    let (reply, _, texts) = parse_reply_keeping_double_text(wire).unwrap().unwrap();
+    assert_eq!(reply, Reply::Double(1.25));
+    assert_eq!(texts, [b"1.25".to_vec()]);
+}

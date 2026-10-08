@@ -30,7 +30,7 @@ kevy-cli -p 6004 IDX.QUERY posts MATCH "search" LIMIT 10 FIELDS title
 - `IDX.VERIFY posts` / `IDX.LIST`——实时的 entries / bytes / postings / token 统计。
 - `IDX.DROP posts`——删掉这条声明（目录变更，写入日志并随复制下发）。
 
-`MATCH` 接受 `LIMIT`（≤ 1000）和 `FIELDS`；没有 `CURSOR` 形态（原因见“匹配与排名”）。
+`MATCH` 接受“匹配与排名”一节列出的子句；`LIMIT` 最大 1000，没有 `CURSOR` 形态（原因也在那一节）。
 
 ## 快速上手（embedded）
 
@@ -81,7 +81,7 @@ bigram 方案就是 CJK 故事的全部：没有词典要随包发布，没有�
 
 - **没有游标。** BM25 的深分页是反模式（第 N 页要求把它上面的一切重新打分）；`LIMIT` 封顶在 1000。
 
-那一层表面的每个子句，如今都会执行：
+下面每个子句都会执行：
 
 | 子句 | 它做什么 |
 |---|---|
@@ -96,9 +96,7 @@ bigram 方案就是 CJK 故事的全部：没有词典要随包发布，没有�
 
 `"带引号的短语"` 和 `word*` 前缀写在 `MATCH` 文本本身里。`FILTER`、`SORT`、`DISTINCT`、`FACET` 读取索引在 `VALUES` 声明时保存下来的字段；指名一个它没保存的字段是错误，而那个错误会把它保存了哪些字段告诉你。
 
-一个受理却被忽略的子句会比报错更糟——被丢掉的 `FILTER` 返回未经过滤的行，那是一个穿着成功回复外衣的错误答案。所以这些关键字在其中任何一个能工作之前，就已经被冻结并按名字拒绝了。
-
-（这推翻了此前的一条边界。本页的旧版本说短语查询与布尔查询刻意不在范围内——“如果你需要这些，你描述的是一个搜索引擎”。对一个止步于排序查找的 text kind 来说那是对的，而目标变了。）
+一个受理却被忽略的子句会比报错更糟——被丢掉的 `FILTER` 返回未经过滤的行，那是一个穿着成功回复外衣的错误答案。所以 kevy 执行不了的子句一律报错，不会被跳过。
 
 ## 混合检索（BM25 + KNN）
 
@@ -109,7 +107,7 @@ IDX.QUERY HYBRID posts MATCH "rust storage" embs KNN <f32-le-blob>
     [LIMIT n] [RRFK k] [EF ef] [FIELDS f…]
 ```
 
-每个命中的融合分数是两份结果列表上的 `Σ 1/(k + rank_i)`（`RRFK` 默认 60——标准的融合常数；用的是排名位次而非原始分数，所以 BM25 和距离之间不需要相互校准）。KNN 那一半见 [vector-search.md](vector-search.md)。HYBRID 是服务器 verb；embedded 调用方自己跑 `idx_match` + `idx_knn`，在进程内融合。
+每个命中的融合分数是两份结果列表上的 `Σ 1/(k + rank_i)`（`RRFK` 默认 60——标准的融合常数；用的是排名位次而非原始分数，所以 BM25 和距离之间不需要相互校准）。KNN 那一半见 [vector-search.md](vector-search.md)。embedded 调用方可以通过 `Store::dispatch_argv` 发同样的 `IDX.QUERY HYBRID`，也可以自己跑 `idx_match` + `idx_knn`，在进程内融合。
 
 ## 生命周期与一致性
 
@@ -135,7 +133,7 @@ Top-K 求值用 MaxScore 剪枝（最罕见的词优先；常见词的列表一�
 
 ## 定容
 
-`bytes ≈ Σ_token (token_len + 48) + postings × 64 + Σ_doc (key_len + text_len + 72)`（文档保留原文，好让更新能精确移除自己的词元），由 `IDX.VERIFY` / `IDX.LIST` 实时报告（text kind 报 entries / bytes / postings / tokens）。`bench/textgate.sh` 拿这条公式跟真实 RSS 增长对钳。
+`bytes ≈ Σ_token (2 × token_len + 60) + postings × 64 + Σ_doc (key_len + text_len + 72)`（文档保留原文，好让更新能精确移除自己的词元；每个不同的词元存两份：一份是倒排表的键，一份在前缀查询和容错查询读取的有序词典里；两个以上字段的索引为 `IN <field…>` 再给每个字段存一张倒排表：`Σ_token (token_len + 48) + Σ_(词元, 字段) 24 + field_postings × 30`，只含一篇文档的表把它存在表内，`field_postings` 是含两篇以上文档的表里（词元，文档，字段）倒排项的个数），由 `IDX.VERIFY` / `IDX.LIST` 实时报告（text kind 报 entries / bytes / postings / tokens）。`bench/textgate.sh` 拿这条公式跟真实 RSS 增长对钳。
 
 重建走标准的 backfill 骨架（服务器上按 tick 增量推进，embedded 侧同步完成）。
 

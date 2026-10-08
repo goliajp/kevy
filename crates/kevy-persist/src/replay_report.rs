@@ -1,14 +1,13 @@
 //! What a replay restored and what it could not, as numbers a host can
-//! alert on. Split from `replay.rs` for the 500-LOC house rule.
+//! alert on.
 
 #[cfg(doc)]
 use crate::{replay_aof, replay_aof_resync};
 
-/// What one [`replay_aof`] pass restored — and, crucially, what it could
-/// NOT: `dropped_bytes` and `corrupt` are the machine-readable form of the
+/// What one [`replay_aof`] pass restored — and what it could not:
+/// `dropped_bytes` and `corrupt` are the machine-readable form of the
 /// WARN line, so a host can turn "the AOF lost bytes at boot" into an
-/// alert instead of a needle in stderr (the 3-day silent-loss incident was
-/// exactly this signal going unwatched).
+/// alert instead of a needle in stderr.
 ///
 /// ```
 /// use kevy_persist::{Aof, Argv, Fsync, replay_aof_quiet};
@@ -171,4 +170,24 @@ pub struct ReplayReport {
     /// # Ok::<(), std::io::Error>(())
     /// ```
     pub resynced_ranges: Vec<(u64, u64)>,
+    /// Transactions left out: their commit marker never came — the log
+    /// ended inside one, or a resync skipped bytes while one was open.
+    /// Their commands are in neither `commands` nor the store.
+    ///
+    /// ```
+    /// use kevy_persist::{AOF2_MAGIC, Aof, Argv, replay_aof_quiet, write_record_multibulk};
+    ///
+    /// let path = std::env::temp_dir().join(format!("report-txn-doc-{}.aof", std::process::id()));
+    /// let mut log = AOF2_MAGIC.to_vec();
+    /// let set = Argv::from(vec![b"SET".to_vec(), b"k".to_vec(), b"v".to_vec()]);
+    /// for frame in [Argv::from(vec![Aof::TXN_BEGIN.to_vec()]), set] {
+    ///     write_record_multibulk(&mut log, &frame, &mut Vec::new())?;
+    /// }
+    /// std::fs::write(&path, &log)?; // the crash came before the commit
+    /// let report = replay_aof_quiet(&path, Default::default(), |_| panic!("nothing applies"))?;
+    /// assert_eq!((report.commands, report.txn_discarded), (0, 1));
+    /// # std::fs::remove_file(&path)?;
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub txn_discarded: u64,
 }

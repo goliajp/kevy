@@ -145,7 +145,7 @@ fn refused_verb(p: &P<'_>, verb: &str) -> Option<SqlError> {
     Some(p.refuse(&verb.to_ascii_uppercase(), teach))
 }
 
-fn parse_statement(p: &mut P<'_>) -> Result<Option<Stmt>, SqlError> {
+pub(crate) fn parse_statement(p: &mut P<'_>) -> Result<Option<Stmt>, SqlError> {
     let Tok::Ident(verb) = &p.peek().tok else {
         return Err(p.err_here("expected a statement (CREATE \u{2026})"));
     };

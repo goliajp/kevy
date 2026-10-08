@@ -329,6 +329,12 @@ pub use run::{select_card, table_ddl};
 /// assert!(e.message.contains("add: CREATE INDEX ON orders (status)"));
 /// # Ok::<(), kevy_sql::SqlError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the first [`SqlError`], with its line and column: a script that
+/// does not lex or parse, a table that cannot be declared, a view over a
+/// table the script does not create, or a view that cannot be planned.
 pub fn compile(sql: &str) -> Result<Compilation, SqlError> {
     let toks = lex::lex(sql)?;
     let stmts = parse::parse_script(&toks)?;

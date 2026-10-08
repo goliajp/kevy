@@ -152,7 +152,7 @@ pub(crate) fn pipe_file(keep_reader: bool) -> (std::fs::File, Option<std::io::Pi
 
 #[cfg(unix)]
 pub(crate) fn onto(aof: &mut Aof, file: std::fs::File) {
-    aof.file = std::io::BufWriter::with_capacity(crate::aof::AOF_BUF_CAP, file);
+    aof.file = crate::log_writer::LogWriter::with_capacity(crate::aof::AOF_BUF_CAP, file);
 }
 
 #[cfg(unix)]

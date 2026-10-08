@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 /// What `Store::open` restored — and what it could not. The pull-style
-/// twin of [`KevyMetric::Replay`] (`Store::open_report()`), so a host can
+/// twin of the `KevyMetric::Replay` event (`Store::open_report()`), so a host can
 /// turn "the AOF lost bytes at boot" into a health-check verdict without
 /// wiring a metric sink or scraping stderr.
 ///

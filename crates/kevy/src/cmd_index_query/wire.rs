@@ -57,8 +57,7 @@ pub(crate) fn hex(b: &[u8]) -> Vec<u8> {
 
 /// One prefetched hydration row: per-field values (`Ok(Some)`), a
 /// missing target (`Ok(None)`) or a non-hash target (`Err`) — the
-/// latter two both encode as all-nil, exactly what the per-field
-/// `hget` loop used to produce.
+/// latter two both encode as all-nil.
 pub(crate) type HydrationRow = kevy_store::PeekRow;
 
 /// Batched FIELDS hydration prefetch: ONE [`Store::peek_hash_rows`]
@@ -82,9 +81,8 @@ pub(crate) fn peek_hydration(
 }
 
 /// Append `[fcount u8][(flen u32|MAX=nil, bytes)*]` for one hit from
-/// its prefetched [`HydrationRow`] — byte-identical to the retired
-/// per-field `hget` loop (missing key / wrong type / missing field all
-/// encode nil).
+/// its prefetched [`HydrationRow`] (missing key / wrong type / missing
+/// field all encode nil).
 pub(crate) fn encode_hydration_row(chunk: &mut Vec<u8>, nfields: usize, row: &HydrationRow) {
     chunk.push(nfields as u8);
     let vals = match row {

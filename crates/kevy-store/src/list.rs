@@ -17,7 +17,7 @@ use alloc::sync::Arc;
 /// does not fit. Returns whether the promotion happened, which is the only
 /// thing the caller does differently.
 ///
-/// Split from `list_push_at` for the 50-line rule. `slot` must be a
+/// `slot` must be a
 /// `Value::SmallListInline`; the caller checks, and the `else` here pushes
 /// nothing rather than asserting, because a wrong caller should not be a
 /// panic in the write path.
@@ -40,8 +40,6 @@ fn push_inline(slot: &mut Value, v: &[u8], front: bool) -> bool {
 }
 
 impl Store {
-    // ---- lists ---------------------------------------------------------
-
     /// Borrow the key's flat list mutably; promote inline → heap if
     /// needed. `create == true` materialises a fresh empty heap list
     /// when the key is missing (the `lset/lpop/rpop/lrem/ltrim` legacy
@@ -61,8 +59,8 @@ impl Store {
                 Entry::new(Value::List(Arc::default()), None),
             );
         }
-        // A.8: see hash.rs::hash_mut — promote out-of-scope, then
-        // re-borrow as the heap variant.
+        // promote out of the borrow's scope, then re-borrow as the heap
+        // variant (the borrow checker rejects the in-place match)
         let is_inline =
             matches!(self.map.get(key).map(|e| &e.value), Some(Value::SmallListInline(_)));
         if is_inline {
@@ -125,11 +123,19 @@ impl Store {
     }
 
     /// `LPUSH` — prepend each value in turn; returns the new length.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn lpush(&mut self, key: &[u8], values: &[&[u8]]) -> Result<usize, StoreError> {
         self.list_push(key, values, true, true)
     }
 
     /// `RPUSH` — append each value; returns the new length.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn rpush(&mut self, key: &[u8], values: &[&[u8]]) -> Result<usize, StoreError> {
         self.list_push(key, values, false, true)
     }
@@ -143,11 +149,19 @@ impl Store {
     /// assert_eq!(s.lpushx(b"q", &[b"b".as_slice()])?, 2);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn lpushx(&mut self, key: &[u8], values: &[&[u8]]) -> Result<usize, StoreError> {
         self.list_push(key, values, true, false)
     }
 
     /// `RPUSHX` — [`Self::rpush`] onto a list that exists; `0` otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn rpushx(&mut self, key: &[u8], values: &[&[u8]]) -> Result<usize, StoreError> {
         self.list_push(key, values, false, false)
     }
@@ -161,6 +175,7 @@ impl Store {
         front: bool,
         create: bool,
     ) -> Result<usize, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         let Some((first, rest)) = values.split_first() else {
             return Ok(self.list_len(key));
         };
@@ -248,7 +263,6 @@ impl Store {
         self.insert_entry_at(SmallBytes::from_slice(key), Entry::new(value, None)).0
     }
 
-    /// `LPOP`/`RPOP` shared body — pop up to `count` from one end.
     /// Force-promote an inline list at `key` to its heap variant
     /// (no-op if already heap or absent). Used by mutating paths that
     /// only support the heap representations (pop/lrem/lset/ltrim).
@@ -266,7 +280,14 @@ impl Store {
     }
 
     /// `LSET` — errors with `NoSuchKey` / `OutOfRange` like Redis.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list,
+    /// [`StoreError::NoSuchKey`] when it is absent, and
+    /// [`StoreError::OutOfRange`] when `idx` is outside the list.
     pub fn lset(&mut self, key: &[u8], idx: i64, val: &[u8]) -> Result<(), StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         self.promote_list_inline_to_heap(key);
         let delta = if self.is_seglist(key) {
             let l = self.seglist_mut(key);
@@ -292,6 +313,10 @@ impl Store {
     /// - `-1` when `pivot` was not found in the list.
     ///
     /// Matches Redis semantics.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn linsert(
         &mut self,
         key: &[u8],
@@ -303,6 +328,7 @@ impl Store {
             InsertPosition::Before => idx,
             InsertPosition::After => idx + 1,
         };
+        self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         self.promote_list_inline_to_heap(key);
         let (result, delta) = if self.is_seglist(key) {
             let l = self.seglist_mut(key);
@@ -331,7 +357,12 @@ impl Store {
     }
 
     /// `LREM` — remove `count` occurrences (>0 head, <0 tail, 0 all).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn lrem(&mut self, key: &[u8], count: i64, val: &[u8]) -> Result<usize, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         self.promote_list_inline_to_heap(key);
         let (removed, delta) = if self.is_seglist(key) {
             self.seglist_mut(key).remove_occurrences(val, count)
@@ -347,7 +378,12 @@ impl Store {
     }
 
     /// `LTRIM` — keep only `[start, stop]` (deleting emptied key).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` is not a list.
     pub fn ltrim(&mut self, key: &[u8], start: i64, stop: i64) -> Result<(), StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_LIST)?;
         self.promote_list_inline_to_heap(key);
         let delta = if self.is_seglist(key) {
             let l = self.seglist_mut(key);
@@ -402,8 +438,6 @@ fn promote_flat_to_seg(slot: &mut Value, v: &[u8], front: bool) {
     *slot = Value::SegList(Arc::new(seg));
 }
 
-/// The flat-list LREM walk (unchanged semantics; hoisted out of the
-/// method so the seg/flat dispatch stays within the fn-LOC cap).
 /// A flat list's weight change: `bytes` of items in or out, plus its
 /// deque's slots, which follow its capacity (they stay allocated as items
 /// leave, and grow in steps as items arrive).
@@ -411,6 +445,10 @@ pub(crate) fn flat_delta(l: &ListData, cap_before: usize, bytes: i64) -> i64 {
     (l.capacity() as i64 - cap_before as i64) * crate::value::LIST_SLOT_BYTES as i64 + bytes
 }
 
+/// LREM on a flat list: remove up to `|count|` items equal to `val`, from
+/// the head when `count > 0`, from the tail when `count < 0`, every one
+/// when `count == 0`. Returns the number removed and the weight change of
+/// the removed items' bytes.
 fn flat_lrem(l: &mut ListData, count: i64, val: &[u8]) -> (usize, i64) {
     let mut r = 0usize;
     let mut d: i64 = 0;

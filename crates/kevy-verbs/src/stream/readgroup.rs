@@ -13,8 +13,9 @@ use kevy_store::{
 };
 
 use super::claim_record::ReadMarks;
-use super::opts::{BAD_ID, strict_i64};
+use super::opts::BAD_ID;
 use crate::Effect;
+use crate::args::arg_i64;
 use crate::reply::store_err;
 
 const PLUS: &str = "ERR The + ID is meaningless in the context of XREADGROUP: you want to read \
@@ -146,7 +147,7 @@ fn parse<A: ArgvView + ?Sized>(args: &A) -> Result<Parsed, CmdError> {
         let tok = &args[i];
         if tok.eq_ignore_ascii_case(b"COUNT") {
             let n = args.get(i + 1).ok_or(CmdError::Wire("ERR syntax error"))?;
-            let n = strict_i64(n).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
+            let n = arg_i64(n).ok_or(CmdError::Wire(crate::reply::ERR_NOT_INT))?;
             // zero or less reads everything
             p.count = usize::try_from(n).ok().filter(|n| *n > 0);
             i += 2;

@@ -1,7 +1,5 @@
 //! Write-side io_uring completion handlers: the per-tick output-limit
-//! sweep and the write-progress pump. Split out of [`crate::uring_io`]
-//! so that file stays under the 500-LOC house rule; every method here is
-//! on the same `impl<C: Commands> Shard<C>` and is only ever called from
+//! sweep and the write-progress pump. Every method here is on the same `impl<C: Commands> Shard<C>` and is only ever called from
 //! `run_uring`.
 
 use crate::Commands;
@@ -75,7 +73,7 @@ impl<C: Commands> Shard<C> {
                     uc.arcs_in_flight = 0;
                     uc.write_byte_cap = 0;
                     uc.write_inflight_bytes = 0;
-                    // H1.C: per-conn pending_write flag tracks the
+                    // per-conn pending_write flag tracks the
                     // pub/sub dirty-list dedup. write_buf was swapped
                     // from conn.output earlier; once fully sent and
                     // conn.output is empty too, the conn is idle wrt
@@ -87,7 +85,7 @@ impl<C: Commands> Shard<C> {
                         conn.pending_write = false;
                     }
                 } else {
-                    // A.4: leave the unsent tail in place. write_off
+                    // leave the unsent tail in place. write_off
                     // advances to the cap; the next arm_conns iter
                     // submits the next chunk starting from there.
                     uc.write_off = uc.write_byte_cap;
@@ -130,7 +128,7 @@ impl<C: Commands> Shard<C> {
         if uc.write_off >= uc.write_buf.len() {
             uc.write_buf.clear();
             uc.write_off = 0;
-            // H1.C: see comment in the arc-write branch above.
+            // see the comment in the arc-write branch above
             if let Some(conn) = self.conns.get_mut(&cid)
                 && conn.output.is_empty()
             {

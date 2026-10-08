@@ -9,10 +9,10 @@ use crate::big::Big;
 use crate::scan::{Kind, scan};
 
 /// The weight of a subnormal's lowest bit.
-const MIN_EXP: i64 = -16445;
+pub(crate) const MIN_EXP: i64 = -16445;
 /// The highest exponent of a normal value's lowest bit: (2^64-1)·2^16320
 /// is the largest finite value.
-const MAX_EXP: i64 = 16320;
+pub(crate) const MAX_EXP: i64 = 16320;
 
 /// An x87 extended-precision value.
 ///
@@ -26,12 +26,12 @@ const MAX_EXP: i64 = 16320;
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LongDouble {
-    negative: bool,
-    value: Value,
+    pub(crate) negative: bool,
+    pub(crate) value: Value,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Value {
+pub(crate) enum Value {
     Zero,
     Infinite,
     NotANumber,
@@ -43,6 +43,17 @@ enum Value {
 }
 
 impl LongDouble {
+    /// The largest finite value, `LDBL_MAX`; its negation is the lowest.
+    ///
+    /// ```
+    /// use kevy_num::LongDouble;
+    /// let big = LongDouble::parse_exact(b"1.1897314953572317650e4932").unwrap();
+    /// assert_eq!(LongDouble::MAX.compare(&big), Some(core::cmp::Ordering::Equal));
+    /// assert!(!(LongDouble::MAX + LongDouble::MAX).is_finite());
+    /// ```
+    pub const MAX: LongDouble =
+        LongDouble { negative: false, value: Value::Finite { m: u64::MAX, e: MAX_EXP } };
+
     /// `b` as a long double when all of it is one `strtold` literal: no
     /// white space around it, not NaN, and inside the format's range.
     /// Infinities pass.
@@ -78,6 +89,38 @@ impl LongDouble {
     /// ```
     pub fn is_finite(&self) -> bool {
         matches!(self.value, Value::Zero | Value::Finite { .. })
+    }
+
+    /// How the two values order, as C compares two `long double`s: `-0`
+    /// and `0` are equal, and a NaN orders with nothing.
+    ///
+    /// ```
+    /// use core::cmp::Ordering;
+    /// use kevy_num::LongDouble;
+    /// let (a, b) = (LongDouble::from(-0.0), LongDouble::from(0.0));
+    /// assert_eq!(a.compare(&b), Some(Ordering::Equal));
+    /// assert_eq!(LongDouble::from(1.5).compare(&b), Some(Ordering::Greater));
+    /// assert_eq!(LongDouble::from(f64::NAN).compare(&b), None);
+    /// ```
+    pub fn compare(&self, o: &LongDouble) -> Option<core::cmp::Ordering> {
+        use core::cmp::Ordering;
+        let magnitude = |v: &LongDouble| match v.value {
+            Value::Zero => Some((0u8, 0i64, 0u64)),
+            Value::Finite { m, e } => Some((1, e, m)),
+            Value::Infinite => Some((2, 0, 0)),
+            Value::NotANumber => None,
+        };
+        let (a, b) = (magnitude(self)?, magnitude(o)?);
+        if a.0 == 0 && b.0 == 0 {
+            return Some(Ordering::Equal);
+        }
+        let sign = |v: &LongDouble, m: (u8, i64, u64)| v.negative && m.0 != 0;
+        Some(match (sign(self, a), sign(o, b)) {
+            (false, false) => a.cmp(&b),
+            (true, true) => b.cmp(&a),
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+        })
     }
 
     /// Append the value as C's `printf("%.<decimals>Lf")` prints it.
@@ -123,6 +166,7 @@ impl LongDouble {
 /// assert_eq!(out, b"0.10000000000000000555");
 /// ```
 impl From<f64> for LongDouble {
+    #[inline]
     fn from(v: f64) -> LongDouble {
         let negative = v.is_sign_negative();
         let value = if v.is_nan() {
@@ -141,6 +185,22 @@ impl From<f64> for LongDouble {
             Value::Finite { m: f << lz, e: e - i64::from(lz) }
         };
         LongDouble { negative, value }
+    }
+}
+
+/// The same value with the other sign; exact.
+///
+/// ```
+/// use kevy_num::LongDouble;
+/// let mut out = Vec::new();
+/// (-LongDouble::from(2.5)).write_fixed(&mut out, 1);
+/// assert_eq!(out, b"-2.5");
+/// ```
+impl core::ops::Neg for LongDouble {
+    type Output = LongDouble;
+
+    fn neg(self) -> LongDouble {
+        LongDouble { negative: !self.negative, value: self.value }
     }
 }
 
@@ -167,22 +227,7 @@ impl core::ops::Add for LongDouble {
                 return LongDouble { negative: self.negative && o.negative, value: Zero };
             }
             (Finite { m: ma, e: ea }, Finite { m: mb, e: eb }) => {
-                let e = ea.min(eb);
-                let (mut a, mut b) = (Big::from_u64(ma), Big::from_u64(mb));
-                a.shl((ea - e) as u64);
-                b.shl((eb - e) as u64);
-                if self.negative == o.negative {
-                    return LongDouble {
-                        negative: self.negative,
-                        value: round(a.add(&b), e, false),
-                    };
-                }
-                let (d, b_larger) = a.abs_diff(&b);
-                let negative = if b_larger { o.negative } else { self.negative };
-                return LongDouble {
-                    negative: negative && !d.is_zero(),
-                    value: round(d, e, false),
-                };
+                return crate::add::finite((self.negative, ma, ea), (o.negative, mb, eb));
             }
         };
         // the x87 "indefinite" NaN carries the sign bit
@@ -209,7 +254,7 @@ fn scaled(m: u64, e: i64, decimals: u32) -> Big {
 }
 
 /// `n · 2^e`, plus a sliver below `n` when `sticky`, to the format.
-fn round(n: Big, e: i64, sticky: bool) -> Value {
+pub(crate) fn round(n: Big, e: i64, sticky: bool) -> Value {
     if n.is_zero() {
         return Value::Zero;
     }

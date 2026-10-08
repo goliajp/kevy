@@ -1,7 +1,6 @@
 //! [`Runtime::run`] — validate config, build the cross-shard mesh and
 //! every [`Shard`], spawn one thread per core, and join. Cold startup
-//! path (runs once per process); split out of `runtime.rs` for the
-//! 500-LOC house rule and decomposed into per-stage helpers.
+//! path (runs once per process), decomposed into per-stage helpers.
 
 // Teardown. `join` returns what the thread panicked with and the
 // thread is already being abandoned; a flush on the way out has
@@ -42,6 +41,7 @@ struct Shared {
     pubsub: PubSubReg,
     pubsub_patterns: PubSubPatternReg,
     restore_gate: Arc<crate::restore_gate::RestoreGate>,
+    clients: Arc<crate::client_dir::ClientDirectory>,
 }
 
 impl Shared {
@@ -72,14 +72,13 @@ impl Shared {
             (0..n).map(|_| Arc::new(CachePadded::new(park_fence::new_flag()))).collect();
         // Per-shard inbox-dirty bitmaps (one u64 bit per peer src).
         // Senders OR a bit on the target's dirty word; the target's
-        // `drain_inbound_core` swaps and short-circuits when 0.
+        // `drain_inbound` short-circuits when 0, `drain_inbound_core_slow` swaps.
         assert!(
             n <= 64,
             "kevy-rt: shard count {n} exceeds 64 — inbound_dirty bitmap holds one bit per peer in a u64. Reduce --threads or extend to a multi-word bitmap.",
         );
-        // Pad each Arc<AtomicU64> to a full 64-byte cache
-        // line. A `perf c2c` diagnostic showed cross-shard fetch_or vs. owner
-        // swap on adjacent atomics bounced cache lines between cores.
+        // a cache line each: senders' fetch_or and the owner's swap would
+        // otherwise bounce a shared line between cores
         let inbound_dirty: Vec<Arc<CachePadded<AtomicU64>>> =
             (0..n).map(|_| Arc::new(CachePadded::new(AtomicU64::new(0)))).collect();
         Ok(Shared {
@@ -93,12 +92,22 @@ impl Shared {
             pubsub: Arc::new(RwLock::new(HashMap::new())),
             pubsub_patterns: Arc::new(RwLock::new(Vec::new())),
             restore_gate: Arc::new(crate::restore_gate::RestoreGate::new(n)),
+            clients: Arc::new(crate::client_dir::ClientDirectory::new()),
         })
     }
 }
 
 impl<C: Commands> Runtime<C> {
     /// Spawn one thread per shard and run until `stop` is set.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error before any shard starts when the data directory is
+    /// already locked by another server, a cluster or replication port range
+    /// passes 65535 (`InvalidInput`), the shared state or the shard layout on
+    /// disk cannot be set up, the Unix socket or a shard's listener or files
+    /// cannot be opened, or a shard thread cannot be spawned. Once the shards
+    /// run, it returns the first error a shard thread stopped with.
     pub fn run(mut self, stop: Arc<AtomicBool>) -> io::Result<()> {
         let _dir_lock = self.claim_data_dir()?;
         let n = self.nshards;
@@ -165,8 +174,7 @@ impl<C: Commands> Runtime<C> {
             ));
         }
         // Same overflow check for the replication port range
-        // (`base + 0 .. base + n`). See Issue Ledger I2 for the
-        // per-shard listener decision.
+        // (`base + 0 .. base + n`), one listener per shard
         if let Some(base) = self.replication_port_base
             && base as usize + n > u16::MAX as usize + 1
         {
@@ -271,7 +279,7 @@ impl<C: Commands> Runtime<C> {
                 Some(base) => Some(kevy_sys::Socket::tcp_listen(self.ip, base + id as u16, 1024)?),
                 None => None,
             };
-            // Replication listener (per Issue Ledger I2): per-shard
+            // Replication listener: per-shard
             // deterministic port, same `tcp_listen` (no SO_REUSEPORT)
             // pattern as cluster. A replica's shard-aware client will
             // connect to every `base + id` to mirror the full keyspace.
@@ -315,6 +323,7 @@ impl<C: Commands> Runtime<C> {
                 #[cfg(target_os = "linux")]
                 aof_offload: Default::default(),
                 aof_lane: Default::default(),
+                aof_fault: Default::default(),
                 pending_fsync_policy: None,
                 held_responses: Vec::new(),
                 rewrite_handoff: None,
@@ -356,12 +365,18 @@ impl<C: Commands> Runtime<C> {
                 backlog_nonempty: 0,
                 request_batch_nonempty: 0,
                 held: Vec::new(),
+                cold: crate::cold_wait::ColdWaits::default(),
                 publish_batch_nonempty: 0,
                 parked: shared.parked.clone(),
                 restore_gate: Arc::clone(&shared.restore_gate),
+                clients: Arc::clone(&shared.clients),
                 inbound_dirty: shared.inbound_dirty.clone(),
                 data_dir: self.data_dir.clone(),
                 aof,
+                aof_clock: 0,
+                repl_clock: 0,
+                aof_epoch: 0,
+                repl_epoch: 0,
                 replicate: if self.enable_replication || self.feed_enabled {
                     let budget = if self.feed_enabled {
                         self.replication_buffer_size.max(self.feed_buffer_size)
@@ -390,6 +405,7 @@ impl<C: Commands> Runtime<C> {
                 repl_waiters: Vec::new(),
                 seen_promotion_epoch: None,
                 persist: crate::persist_worker::PersistWorker::new(),
+                pq: crate::persist_queue::PersistQueue::default(),
                 auto_aof_rewrite_pct: self.auto_aof_rewrite_pct,
                 auto_aof_rewrite_bytes: self.auto_aof_rewrite_bytes,
                 auto_aof_rewrite_interval_secs: self.auto_aof_rewrite_interval_secs,
@@ -400,23 +416,18 @@ impl<C: Commands> Runtime<C> {
                 pubsub_patterns: shared.pubsub_patterns.clone(),
                 psub_local: HashMap::new(),
                 subs_by_channel: HashMap::new(),
+                pubsub_frames: Default::default(),
                 publish_batch: (0..n).map(|_| Vec::new()).collect(),
                 request_batch: (0..n).map(|_| Default::default()).collect(),
                 // Seed from the live config at construction, not default():
-                // these flags were otherwise blind until the first 100 ms
-                // shard tick, so a write landing before that never fired
-                // its keyspace notification (CI-visible flake; a real
-                // startup gap for any pre-configured notify_keyspace_events).
+                // otherwise a write landing before the first 100 ms shard
+                // tick would fire no keyspace notification
                 notify_flags: self.commands.live_runtime_config().notify_flags.unwrap_or_default(),
                 spin_limit: self.spin_limit,
                 arms_accept: self.accept_shards.is_none_or(|n| id < n),
                 balance: crate::accept_balance::AcceptBalance::new(&accept),
                 route_hint: None,
-                max_clients_per_shard: if self.max_clients == 0 {
-                    0
-                } else {
-                    self.max_clients.div_ceil(n)
-                },
+                max_clients: self.max_clients,
                 rejected_connections: 0,
                 input_hard_limit: std::env::var("KEVY_DEBUG_INPUT_LIMIT")
                     .ok()
@@ -433,6 +444,7 @@ impl<C: Commands> Runtime<C> {
                 blocked: crate::blocked::BlockedClients::new(),
                 origin_blocks: std::collections::HashMap::new(),
                 xwaiters: crate::block_xshard::XShardWaiters::default(),
+                op_wakes: Vec::new(),
                 serve_confirm: std::collections::HashMap::new(),
                 reply_scratch: Vec::with_capacity(4096),
                 argv_pool: kevy_resp::ArgvPool::new(),

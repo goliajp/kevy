@@ -70,8 +70,12 @@ fn pad(func: &'static str, args: &[Scalar], left: bool) -> Result<Scalar, Scalar
     if len <= 0 {
         return Ok(Scalar::Text(String::new()));
     }
-    let len = len as usize;
     let have = s.chars().count();
+    // PG sizes the worst case, four bytes per character, before it pads;
+    // with nothing to pad with, the result is at most the input
+    let longest = if fill.is_empty() { len.min(have as i64) } else { len };
+    crate::strings::fits(func, longest.checked_mul(4))?;
+    let len = len as usize;
     if have >= len {
         return Ok(Scalar::Text(s.chars().take(len).collect()));
     }

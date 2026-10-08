@@ -1,5 +1,4 @@
-//! Sharding (B2) + server-dir-interop tests for the embedded store.
-//! Split from `store_tests.rs` to keep both under the 500-LOC house rule.
+//! Sharding and server-dir-interop tests for the embedded store.
 
 use super::tests::tmp_dir;
 use crate::PubsubEvent;
@@ -237,4 +236,41 @@ fn open_discards_a_torn_reshard_journal() {
     drop(s);
     assert!(!dir.join("reshard.journal").exists());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_rename_between_shards_lands_on_the_destination_shard_and_survives_a_reopen() {
+    let dir = kevy_tmpdir::TmpDir::new("embedded-rename-across");
+    let cfg = || Config::default().with_persist(dir.path()).with_shards(4);
+    let n = 4;
+    // a source and a destination that hash to different shards
+    let src = b"from".to_vec();
+    let dst = (0..)
+        .map(|i| format!("to-{i}").into_bytes())
+        .find(|k| crate::shard::shard_idx(k, n) != crate::shard::shard_idx(&src, n))
+        .unwrap();
+    let taken = (0..)
+        .map(|i| format!("taken-{i}").into_bytes())
+        .find(|k| crate::shard::shard_idx(k, n) != crate::shard::shard_idx(&src, n))
+        .unwrap();
+    {
+        let s = Store::open(cfg()).unwrap();
+        s.set_with_ttl(&src, b"v", std::time::Duration::from_secs(600)).unwrap();
+        s.set(&taken, b"keep").unwrap();
+        assert!(!s.renamenx(&src, &taken).unwrap(), "RENAMENX leaves an existing key");
+        assert!(s.rename(&src, &dst).unwrap());
+        assert_eq!(s.get(&dst).unwrap().as_deref(), Some(&b"v"[..]));
+        assert_eq!(s.get(&src).unwrap(), None);
+        assert!(s.rename(&dst, &taken).unwrap(), "RENAME replaces");
+        s.shutdown().unwrap();
+    }
+    let s = Store::open(cfg()).unwrap();
+    assert_eq!(s.get(&taken).unwrap().as_deref(), Some(&b"v"[..]));
+    assert!(s.ttl_ms(&taken) > 500_000, "the TTL came along");
+    assert_eq!((s.get(&src).unwrap(), s.get(&dst).unwrap()), (None, None));
+    assert_eq!(s.dbsize(), 1);
+    assert!(matches!(
+        s.rename(b"absent", &dst),
+        Err(crate::KevyError::Store(kevy_store::StoreError::NoSuchKey))
+    ));
 }

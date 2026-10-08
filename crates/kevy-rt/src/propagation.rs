@@ -13,7 +13,7 @@
 //! The verb body (which knows what it actually removed) calls
 //! [`set_override`] right after mutating the store;
 //! `Shard::post_write_housekeeping` — which runs immediately after
-//! *every* write dispatch on the same thread — consumes it with ONE
+//! *every* write dispatch on the same thread — consumes it with one
 //! take of the override shared by the AOF append and the replication
 //! push, so disk and replicas always record the very same frame.
 //! Every setter also arms a flag that the post-write step reads on every
@@ -107,6 +107,31 @@ pub enum Propagate {
     /// assert_eq!(record(b"SPOP", b"empty", &[]), Propagate::Suppress);
     /// ```
     Suppress,
+    /// Record these frames instead of the client's argv, all or nothing:
+    /// what a script wrote, command by command (see [`script_begin`]).
+    ///
+    /// ```
+    /// use kevy_rt::propagation::Propagate;
+    /// let set = vec![b"SET".to_vec(), b"k".to_vec(), b"v".to_vec()];
+    /// let del = vec![b"DEL".to_vec(), b"j".to_vec()];
+    /// assert_ne!(Propagate::Many(vec![set, del]), Propagate::AsIs);
+    /// ```
+    Many(Vec<Vec<Vec<u8>>>),
+    /// Record different frames to the AOF and to the replicas: a script
+    /// that sent some writes to one of them only (`redis.set_repl`).
+    ///
+    /// ```
+    /// use kevy_rt::propagation::Propagate;
+    /// let set = vec![b"SET".to_vec(), b"k".to_vec(), b"v".to_vec()];
+    /// let split = Propagate::Split { aof: vec![set], replicas: vec![] };
+    /// assert_ne!(split, Propagate::Suppress);
+    /// ```
+    Split {
+        /// What the AOF records.
+        aof: Vec<Vec<Vec<u8>>>,
+        /// What the replicas get.
+        replicas: Vec<Vec<Vec<u8>>>,
+    },
 }
 
 thread_local! {
@@ -127,6 +152,17 @@ thread_local! {
     static NOTIFY: Cell<Option<Notify>> = const { Cell::new(None) };
     /// Whether this shard publishes keyspace events at all.
     static NOTIFY_WANTED: Cell<bool> = const { Cell::new(false) };
+}
+
+pub use crate::script_record::{script_begin, script_collect, script_end, script_set_repl};
+
+/// Take the record the command that just ran asked for, and its deferred
+/// effect, leaving none behind (for a script keeping its writes' records).
+pub(crate) fn take_for_script() -> (Propagate, Option<kevy_verbs::Effect>) {
+    let over = OVERRIDE.with(Cell::take).unwrap_or(Propagate::AsIs);
+    let deferred = DEFERRED.with(Cell::take);
+    NOTIFY.with(Cell::take);
+    (over, deferred)
 }
 
 /// Whether the shard running on this thread publishes keyspace events:
@@ -272,6 +308,33 @@ pub fn discard_override() {
     NOTIFY.with(Cell::take);
 }
 
+use core::cell::RefCell;
+
+thread_local! {
+    /// Internal frames produced inside a shard tick (the SEGMENTED
+    /// stitch): queued here because the tick runs in the commands
+    /// layer, which has no AOF handle. The reactor drains the queue
+    /// right after the tick and logs each frame — to the AOF only,
+    /// never the replication stream: a replica runs its own window
+    /// tick over its own data dir and seals its own segments.
+    static TICK_FRAMES: RefCell<Vec<Vec<Vec<u8>>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Queue one internal frame for the reactor to log after this tick.
+///
+/// ```
+/// // a tick that sealed a segment asks for it to be logged to the AOF
+/// kevy_rt::propagation::push_tick_frame(vec![b"SEGMENTED".to_vec(), b"seg-000001".to_vec()]);
+/// ```
+pub fn push_tick_frame(argv: Vec<Vec<u8>>) {
+    TICK_FRAMES.with(|q| q.borrow_mut().push(argv));
+}
+
+/// Drain the tick's queued frames (reactor side).
+pub(crate) fn take_tick_frames() -> Vec<Vec<Vec<u8>>> {
+    TICK_FRAMES.with(|q| core::mem::take(&mut *q.borrow_mut()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,31 +398,4 @@ mod tests {
         set_override(Propagate::Replace(vec![b"SREM".to_vec()]));
         assert!(matches!(take_override(), Propagate::Replace(_)));
     }
-}
-
-use core::cell::RefCell;
-
-thread_local! {
-    /// Internal frames produced inside a shard tick (the SEGMENTED
-    /// stitch): queued here because the tick runs in the commands
-    /// layer, which has no AOF handle. The reactor drains the queue
-    /// right after the tick and logs each frame — to the AOF only,
-    /// never the replication stream: a replica runs its own window
-    /// tick over its own data dir and seals its own segments.
-    static TICK_FRAMES: RefCell<Vec<Vec<Vec<u8>>>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Queue one internal frame for the reactor to log after this tick.
-///
-/// ```
-/// // a tick that sealed a segment asks for it to be logged to the AOF
-/// kevy_rt::propagation::push_tick_frame(vec![b"SEGMENTED".to_vec(), b"seg-000001".to_vec()]);
-/// ```
-pub fn push_tick_frame(argv: Vec<Vec<u8>>) {
-    TICK_FRAMES.with(|q| q.borrow_mut().push(argv));
-}
-
-/// Drain the tick's queued frames (reactor side).
-pub(crate) fn take_tick_frames() -> Vec<Vec<Vec<u8>>> {
-    TICK_FRAMES.with(|q| core::mem::take(&mut *q.borrow_mut()))
 }

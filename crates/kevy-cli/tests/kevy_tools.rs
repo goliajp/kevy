@@ -437,3 +437,31 @@ fn an_accepted_auth_leaves_the_tool_working_on_the_same_connection() {
     assert_eq!(sent[0], ["AUTH", "p"], "a one-argument AUTH without --user");
     assert_eq!(sent[1..], [["PREFIX.DIGEST".to_string(), "u:".to_string()]], "{sent:?}");
 }
+
+/// A LIST that does not answer an array, or a shadowed command the server
+/// refuses, is an error: doctor would otherwise pass on "no tables" and
+/// shadow would compare zero rows against a writer that was never wrong.
+#[test]
+fn doctor_and_shadow_report_a_reply_they_cannot_read() {
+    use kevy_cli::shadow::{Shape, run};
+    let (port, _) = auth_server(b"+OK\r\n");
+    let mut c = kevy_resp_client::RespClient::connect("127.0.0.1", port).unwrap();
+    assert!(kevy_cli::doctor::table_names(&mut c).is_err(), "+OK is not a table list");
+
+    let srv = Srv::start();
+    let mut c = kevy_resp_client::RespClient::connect("127.0.0.1", srv.port).unwrap();
+    let get = [b"KEYS".to_vec(), b"*".to_vec()];
+    let typo = [b"KEYZ".to_vec(), b"*".to_vec()];
+    let e = run(&mut c, &get, &typo, Shape::Flat, Shape::Flat, 1).unwrap_err();
+    assert!(e.to_string().contains("--new command failed"), "{e}");
+    assert!(run(&mut c, &get, &get, Shape::Flat, Shape::Flat, 1).is_ok());
+
+    // a quoted word is one argument, as redis-cli reads it
+    let p = srv.port();
+    let set = cli(&["-p", &p, "SADD", "two words", "x"]);
+    assert_eq!(set.code, 0, "{}", set.stderr);
+    let quoted = r#"SMEMBERS "two words""#;
+    let agrees =
+        cli(&["-p", &p, "--kevy", "shadow", "--old", quoted, "--new", quoted, "--samples", "1"]);
+    assert!(agrees.code == 0, "{}{}", agrees.stdout, agrees.stderr);
+}

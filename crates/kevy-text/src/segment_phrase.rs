@@ -19,7 +19,8 @@ use crate::positions::{Positions, walk};
 use crate::token::{tokenize, tokenize_spans};
 
 /// Whether the query is the ordinary pruned term query — no phrase, prefix,
-/// typo, field, filter, sort, distinct or facet clause.
+/// typo, filter, sort, distinct or facet clause. A field scope keeps it
+/// pruned: it walks the per-field lists instead of the merged ones.
 ///
 /// Split out of `matches_query_faceted` for the 50-line rule. It reads
 /// better as a name than as eight `&&`s, and the name is the thing the
@@ -27,14 +28,12 @@ use crate::token::{tokenize, tokenize_spans};
 fn is_plain_term_query(
     phrases: &[Vec<Vec<u8>>],
     prefixes: &[Vec<u8>],
-    want: &[usize],
     opts: &QueryOpts,
     facets: &[crate::Facet],
 ) -> bool {
     phrases.is_empty()
         && prefixes.is_empty()
         && opts.typo == 0
-        && want.is_empty()
         && opts.filter.is_empty()
         && opts.sort.is_none()
         && opts.distinct.is_none()
@@ -148,11 +147,13 @@ impl TextSegment {
             return empty();
         };
         let (bare, phrases, prefixes) = parse_clauses(text);
-        if is_plain_term_query(&phrases, &prefixes, &want, &opts, facets) {
-            return crate::FacetedMatches {
-                hits: self.matches_scored(text, limit, opts.stats),
-                facets: Vec::new(),
+        if is_plain_term_query(&phrases, &prefixes, &opts, facets) {
+            let hits = if want.is_empty() {
+                self.matches_scored(text, limit, opts.stats)
+            } else {
+                self.matches_scoped(text, limit, opts.stats, &want)
             };
+            return crate::FacetedMatches { hits, facets: Vec::new() };
         }
         // A filtered or sorted query takes the full walk deliberately.
         // MaxScore
@@ -207,11 +208,8 @@ impl TextSegment {
     /// of its expansion terms, best `limit` hits.
     ///
     /// `prefix` is ASCII-lowercased first so it matches the stored token
-    /// form (Latin tokens are lowercased on the way in). This scans the
-    /// term dictionary; an ordered dictionary would binary-search to the
-    /// prefix range instead — the cost it trades is one linear pass over
-    /// the distinct terms, weighed against the write-path cost of keeping
-    /// the dictionary ordered.
+    /// form (Latin tokens are lowercased on the way in). The expansion
+    /// reads the prefix's range of the ordered term dictionary.
     pub fn matches_prefix(
         &self,
         prefix: &[u8],
@@ -248,14 +246,14 @@ impl TextSegment {
             if typo == 0 {
                 terms.push(t.clone());
             } else {
-                terms.extend(self.expand_typo(t, typo).into_iter().map(<[u8]>::to_vec));
+                terms.extend(self.expand_typo(t, typo).iter().map(<[u8]>::to_vec));
             }
         }
         for phrase in &phrases {
             terms.extend(phrase.iter().cloned());
         }
         for pfx in &prefixes {
-            terms.extend(self.expand_prefix(pfx).into_iter().map(<[u8]>::to_vec));
+            terms.extend(self.expand_prefix(pfx).iter().map(<[u8]>::to_vec));
         }
         terms.sort();
         terms.dedup();
@@ -276,7 +274,7 @@ impl TextSegment {
             .into_iter()
             .map(|t| {
                 let df = match self.fields.as_ref() {
-                    Some(fs) if !want.is_empty() => fs.docs_in(&t, &want).len(),
+                    Some(fs) if !want.is_empty() => fs.df_in(&t, &want),
                     _ => self.postings.get(&t).map_or(0, super::Buckets::len),
                 };
                 (t, df as u32)

@@ -10,6 +10,7 @@
 //! assert_eq!(out, b"+OK\r\n");
 //! ```
 
+pub use crate::array_resp3::array_resp3;
 #[cfg(feature = "streams-geo")]
 pub use crate::geo::geo_search;
 pub use crate::mpop::{blmpop, bzmpop, lmpop, zmpop};

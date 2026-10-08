@@ -144,6 +144,8 @@ OPTIONS:
     --threads <N>       Shard count (default: 0 = available_parallelism())
     --dir <PATH>        Data directory for snapshot + AOF (default: .)
     --no-aof            Disable the AOF (in-memory only / cache-only mode)
+    --accept-shards <N> Accept new connections on the first N shards only
+                        (1..=threads; default: every shard)
     --tiering-budget <B> Enable transparent tiering with this RAM budget:
                         \"auto\" (0.70 x detected memory bound), \"70%\"
                         (percent of the bound), or absolute (\"4gb\")
@@ -156,7 +158,8 @@ OPTIONS:
 
 Precedence (top wins): CLI flags > env vars > TOML file > built-in defaults.
 Env vars: KEVY_BIND, KEVY_PORT, KEVY_THREADS, KEVY_DIR, KEVY_AOF, KEVY_CLUSTER,
-KEVY_TIER_BUDGET (auto | N% | bytes/size literal).
+KEVY_ACCEPT_SHARDS, KEVY_PACKED_ROWS (on/off), KEVY_TIER_BUDGET (auto | N% |
+bytes/size literal). KEVY_UNIX_SOCKET=<path> also listens on a Unix socket.
 
 EXAMPLES:
     kevy                        # 127.0.0.1:6004, all cores, AOF on
@@ -170,13 +173,12 @@ Docs: https://github.com/goliajp/kevy"
     );
 }
 
-/// Parse CLI into `(--config PATH, CliOverrides)`. Backward-compatible with
-/// the pre-`kevy-config` flag set: `--bind`, `--port`, `--threads`, `--dir`,
-/// `--no-aof` all still work and override env + file values.
+/// Parse CLI into `(--config PATH, CliOverrides)`. Flags override env +
+/// file values.
 ///
 /// Strict, like the env and TOML layers: an unknown flag, a flag given
 /// twice, a missing value or a value that does not parse exits 2 naming
-/// it. (`--port abc` used to be dropped, and the server listened on 6004.)
+/// it.
 fn parse_cli() -> (Option<PathBuf>, CliOverrides) {
     parse_args(std::env::args().skip(1)).unwrap_or_else(|msg| {
         eprintln!("kevy: {msg} (kevy --help lists the flags)");
@@ -292,8 +294,8 @@ fn is_loopback(bind: [u8; 4]) -> bool {
 /// Valkey/Redis "protected-mode" style advisory. kevy has no auth
 /// (a deliberate non-goal); the only safe deployment for a non-loopback
 /// bind is a trust-bounded network (docker-compose internal, kubernetes
-/// pod network, VPC private subnet). For public exposure, front with
-/// stunnel/nginx + IP allowlist.
+/// pod network, VPC private subnet). For public exposure, front it with a
+/// TLS proxy that checks client certificates.
 fn warn_unprotected_bind(bind: [u8; 4]) {
     let [a, b, c, d] = bind;
     eprintln!("kevy WARN: bind={a}.{b}.{c}.{d} is not loopback, and kevy has no AUTH or TLS.");

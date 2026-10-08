@@ -14,7 +14,7 @@
 //! — the receiver-local monotonic clock, never wall-clock; no cross-
 //! host clock-sync assumptions.
 //!
-//! See [`docs/protocol.md`](../../docs/protocol.md) for the wire-level
+//! See [`docs/protocol.md`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-elect/docs/protocol.md) for the wire-level
 //! spec this struct implements.
 //!
 //! ```
@@ -40,8 +40,8 @@ use crate::elector_inbound::PeerView;
 use crate::message::{Message, Role};
 use crate::persist::{ElectorPersist, NoPersist};
 
-/// Top-level state machine for a single kevy node in the v3-cluster
-/// Phase 1.5 election. One per process (election is per-node, not
+/// Top-level state machine for a single kevy node in the cluster
+/// election. One per process (election is per-node, not
 /// per-shard).
 ///
 /// A one-node cluster elects itself once the cold-start grace window
@@ -116,9 +116,8 @@ pub struct Elector {
 }
 
 /// One message + recipient that the elector wants to send. The
-/// transport layer drains
-/// `Transport` each loop iteration and writes to the
-/// per-peer TCP connections.
+/// transport layer collects these each loop iteration and writes them
+/// to the per-peer TCP connections.
 ///
 /// ```
 /// use std::time::Instant;
@@ -429,7 +428,9 @@ impl Elector {
     /// Process one inbound message (from `from_node_id`) at `now`.
     /// Updates per-peer view, applies the state machine transitions
     /// the spec defines, returns any outbound messages the
-    /// transition produced.
+    /// transition produced. A message from a node not among this
+    /// elector's peers is ignored, so it neither lends quorum nor votes;
+    /// an ACCEPT counts for its sender, and this node's own for nothing.
     ///
     /// ```
     /// use std::time::Instant;
@@ -444,15 +445,21 @@ impl Elector {
     /// ```
     pub fn on_message(&mut self, from_node_id: &str, msg: Message, now: Instant) -> Vec<Outbound> {
         let mut out = Vec::new();
+        if !self.peer_ids.iter().any(|p| p == from_node_id) {
+            return out;
+        }
+        // this node's own heartbeat or vote is already counted as itself
+        let from_self = from_node_id == self.node_id;
         match msg {
+            Message::Hb { .. } | Message::Accept { .. } if from_self => {}
             Message::Hb { epoch, node_id: _, role, repl_offset } => {
                 self.on_hb(from_node_id, epoch, role, repl_offset, now)
             }
             Message::Offer { new_epoch, candidate_id, repl_offset } => {
                 self.on_offer(new_epoch, candidate_id, repl_offset, &mut out)
             }
-            Message::Accept { epoch, accepter_id } => {
-                self.on_accept(epoch, accepter_id, now, &mut out)
+            Message::Accept { epoch, accepter_id: _ } => {
+                self.on_accept(epoch, from_node_id.to_string(), now, &mut out)
             }
             Message::Announce { epoch, new_primary_id, new_primary_addr } => {
                 self.on_announce(epoch, &new_primary_id, new_primary_addr, &mut out)

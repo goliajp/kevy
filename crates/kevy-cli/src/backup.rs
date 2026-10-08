@@ -1,4 +1,4 @@
-//! `kevy-cli backup` / `kevy-cli restore` subcommands.
+//! `kevy-cli --kevy backup` / `kevy-cli --kevy restore`.
 //!
 //! Backups bundle a kevy `data_dir` (snapshot + AOF) into a single
 //! `.kevybkp` file using a tiny custom container format (std-only,
@@ -16,10 +16,8 @@
 //!   eof marker   : u16 = 0
 //! ```
 //!
-//! Backup ordering: typically the operator issues a `BGSAVE` first
-//! against the live kevy via TCP, then runs `kevy-cli backup` once
-//! the snapshot has flushed. (kevy-cli backup can do this in one
-//! call too — see the `--bgsave` flag.)
+//! Backup ordering: against a live kevy, send `SAVE` first (it replies
+//! once the snapshot is on disk), then run `kevy-cli backup`.
 //!
 //! ```
 //! use kevy_cli::backup::{pack, unpack};
@@ -41,15 +39,13 @@ use std::path::Path;
 
 const MAGIC: &[u8; 8] = b"KEVYBKP1";
 
-/// Pack every regular file under `data_dir` into `out_path`.
-/// Subdirectories are skipped, and the data dir stopped being flat when
-/// tiering landed: `tier/<shard>/vlog-*.dat` holds demoted values and
+/// Pack every regular file under `data_dir` into `out_path`, and print a
+/// one-line summary to stderr.
+/// Subdirectories are skipped: `tier/<shard>/vlog-*.dat` holds demoted values and
 /// `segs-<shard>/` holds cold index segments. Skipping them is correct
 /// because both are **derived** — a snapshot materialises cold values
 /// rather than referencing them, so the backup carries the data without
-/// the spill area and a restore rebuilds it — measured end to end
-/// against a store whose values had actually been demoted, not
-/// reasoned about.
+/// the spill area and a restore rebuilds it.
 ///
 /// That safety is a property of what lives down there, not of the skip.
 /// `subdirectories_are_derived_spill_only` pins the set, so a future
@@ -68,6 +64,12 @@ const MAGIC: &[u8; 8] = b"KEVYBKP1";
 /// assert!(pack(data.path(), &bundle).is_err());
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns `AlreadyExists` when `out_path` exists (a backup is never
+/// overwritten), and the I/O error from listing `data_dir`, reading one of
+/// its files, or writing the bundle.
 pub fn pack(data_dir: impl AsRef<Path>, out_path: impl AsRef<Path>) -> io::Result<u64> {
     let (data_dir, out_path) = (data_dir.as_ref(), out_path.as_ref());
     let out = OpenOptions::new().create_new(true).write(true).open(out_path)?;
@@ -140,7 +142,7 @@ fn copy_file_body(w: &mut impl Write, path: &Path, body_len: u64) -> io::Result<
 
 /// Unpack the container at `in_path` into `target_dir` (created if
 /// missing; refuses to overwrite an existing non-empty dir to avoid
-/// clobbering live data).
+/// clobbering live data), and print a one-line summary to stderr.
 ///
 /// ```
 /// use kevy_cli::backup::{pack, unpack};
@@ -157,6 +159,12 @@ fn copy_file_body(w: &mut impl Write, path: &Path, body_len: u64) -> io::Result<
 /// assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
 /// # Ok::<(), std::io::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns `AlreadyExists` when `target_dir` is not empty, `InvalidData`
+/// when `in_path` is not a well-formed bundle, and the I/O error from
+/// reading it or writing the restored files.
 pub fn unpack(in_path: impl AsRef<Path>, target_dir: impl AsRef<Path>) -> io::Result<u64> {
     let (in_path, target_dir) = (in_path.as_ref(), target_dir.as_ref());
     std::fs::create_dir_all(target_dir)?;

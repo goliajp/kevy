@@ -50,7 +50,7 @@ pub(super) fn classify(groups: &[Reply]) -> Health {
 
 /// The `name` of every row a LIST verb answers.
 pub(super) fn listed_names(client: &mut dyn Link, verb: &[u8]) -> io::Result<Vec<String>> {
-    let Reply::Array(rows) = client.request_borrowed(&[verb])? else { return Ok(Vec::new()) };
+    let rows = super::list_rows(client.request_borrowed(&[verb])?, &String::from_utf8_lossy(verb))?;
     Ok(rows
         .iter()
         .filter_map(|r| {

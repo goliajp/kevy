@@ -121,9 +121,11 @@ impl Segment {
         max: &IndexValue,
         cursor: Option<&Cursor>,
     ) -> Walker<'_> {
+        // a cursor below `min` (or of a type that sorts before the
+        // segment's) cannot move the walk under the range
         let start = match cursor {
-            Some(c) => self.after(&c.value, &c.key),
-            None => self.start_at_value(min),
+            Some(c) if c.value >= *min => self.after(&c.value, &c.key),
+            _ => self.start_at_value(min),
         };
         self.walk_to(start, max)
     }

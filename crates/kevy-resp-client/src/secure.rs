@@ -79,6 +79,11 @@ impl SecureStream {
     /// let refused = SecureStream::connect("127.0.0.1", port, [0; 32], None);
     /// assert!(refused.is_err()); // this server does not hold that key
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from connecting or setting `TCP_NODELAY`, and the
+    /// errors of [`Self::handshake`].
     pub fn connect(
         host: &str,
         port: u16,
@@ -103,6 +108,14 @@ impl SecureStream {
     /// assert_eq!(s.socket().peer_addr()?.port(), port);
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `ConnectionRefused` when the server closes the connection
+    /// during the handshake (a wrong `server_key`, or a client key the server
+    /// does not list), `InvalidData` when the server's reply fails the Noise
+    /// handshake, the I/O error from the socket or from the system random
+    /// source, and `Unsupported` on a platform without one.
     pub fn handshake(
         mut sock: TcpStream,
         server_key: [u8; 32],
@@ -195,6 +208,10 @@ impl SecureStream {
     /// assert_eq!(&reply, b"+PONG\r\n");
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from duplicating the socket handle.
     pub fn writer(&self) -> io::Result<SecureWriter> {
         Ok(SecureWriter { sock: self.sock.try_clone()?, tx: Arc::clone(&self.tx) })
     }

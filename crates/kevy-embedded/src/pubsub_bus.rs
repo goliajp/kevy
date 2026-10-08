@@ -1,7 +1,6 @@
 //! The in-process pub/sub bus — the per-`Inner` registry that maps
-//! channel names + patterns to per-subscription `Sender`s. Extracted
-//! from `pubsub.rs` to keep that file under the 500-LOC house rule;
-//! the `Subscription` user-facing handle still lives in `pubsub.rs`.
+//! channel names + patterns to per-subscription `Sender`s. The
+//! `Subscription` user-facing handle lives in `pubsub.rs`.
 
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;

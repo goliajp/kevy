@@ -1,7 +1,5 @@
 //! The tick path of [`crate::Elector`] — heartbeat scheduling, DOWN
-//! detection and the candidacy lifecycle — kept apart from `elector.rs`
-//! so that file stays under the project's 500-LOC ceiling. Same
-//! `impl Elector`, called from [`crate::Elector::tick`].
+//! detection and the candidacy lifecycle. Same `impl Elector`, called from [`crate::Elector::tick`].
 
 use std::time::Instant;
 
@@ -131,8 +129,7 @@ impl Elector {
             self.role = Role::Replica;
             self.offer_at = None;
             self.accept_votes.clear();
-            let jitter =
-                self.jitter.sample(self.config.election_backoff_jitter, now, &self.node_id);
+            let jitter = self.jitter.sample(self.config.election_backoff_jitter, &self.node_id);
             self.backoff_until = Some(now + self.config.election_backoff + jitter);
         }
     }

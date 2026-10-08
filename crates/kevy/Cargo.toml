@@ -1,6 +1,6 @@
 [package]
 name = "kevy"
-description = "kevy — a pure-Rust, zero-dependency, Redis-compatible KV server."
+description = "kevy — a pure-Rust Redis-compatible KV server with no third-party dependencies."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

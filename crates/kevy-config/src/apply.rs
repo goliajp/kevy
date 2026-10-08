@@ -197,7 +197,11 @@ impl Config {
             "allow_dialects" => {
                 // `["5.1", "5.4"]` or the legacy `"5.1,5.4"`. Empty = all five
                 // dialects accepted.
-                self.lua.allow_dialects = value_as_list(item)?;
+                let list = value_as_list(item)?;
+                if let Some(bad) = list.iter().find(|d| !LUA_DIALECTS.contains(&d.as_str())) {
+                    return Err(schema_err(item, format!("unknown Lua dialect {bad:?}")));
+                }
+                self.lua.allow_dialects = list;
             }
             k => return Err(schema_err(item, format!("unknown [lua] key: {k}"))),
         }
@@ -292,7 +296,8 @@ impl Config {
 
     /// Apply one env var. Recognised names (others ignored):
     /// `KEVY_BIND`, `KEVY_PORT`, `KEVY_THREADS`, `KEVY_DIR`, `KEVY_AOF`,
-    /// `KEVY_CLUSTER`.
+    /// `KEVY_CLUSTER`, `KEVY_ACCEPT_SHARDS`, `KEVY_PACKED_ROWS`,
+    /// `KEVY_TIER_BUDGET`.
     pub(crate) fn apply_env_var(&mut self, name: &str, value: &str) -> Result<(), ConfigError> {
         match name {
             "KEVY_BIND" => {
@@ -316,9 +321,7 @@ impl Config {
                     msg: format!("must be a non-negative integer, got {value:?}"),
                 })?;
             }
-            "KEVY_PACKED_ROWS" => {
-                self.server.packed_rows = matches!(value, "1" | "true" | "yes" | "on");
-            }
+            "KEVY_PACKED_ROWS" => self.server.packed_rows = env_bool("KEVY_PACKED_ROWS", value)?,
             "KEVY_ACCEPT_SHARDS" => {
                 self.server.accept_shards =
                     Some(value.parse().map_err(|_| ConfigError::Schema {
@@ -330,9 +333,7 @@ impl Config {
             "KEVY_DIR" => self.server.data_dir = PathBuf::from(value),
             // All three budget forms (auto / percent / bytes); plain bytes stay back-compat.
             "KEVY_TIER_BUDGET" => self.apply_env_tier_budget(value)?,
-            "KEVY_AOF" => {
-                self.persistence.aof = !matches!(value, "0" | "off" | "false" | "no");
-            }
+            "KEVY_AOF" => self.persistence.aof = env_bool("KEVY_AOF", value)?,
             "KEVY_CLUSTER" => {
                 self.cluster.enabled = !matches!(value, "0" | "off" | "false" | "no");
             }
@@ -342,7 +343,7 @@ impl Config {
     }
 }
 
-// ───────────── value coercion helpers ─────────────
+// value coercion helpers
 
 /// String coercion for sibling modules ([`crate::tiering`]).
 pub(crate) fn value_as_string(item: &Item) -> Result<String, ConfigError> {
@@ -393,16 +394,13 @@ fn value_as_size(item: &Item) -> Result<u64, ConfigError> {
     }
 }
 
-/// A list field: `["a", "b"]` or the legacy `"a,b"`.
-///
-/// The array is the form TOML has, and the form the documentation told people
-/// to write — until it turned out the parser had no arrays and every such file
-/// died at startup with `expected value, got LBracket`. The comma-separated
-/// string keeps working because deployed configs use it; it is not deprecated,
-/// it is just no longer the only thing that parses.
+/// A list field: `["a", "b"]` or the comma-separated `"a,b"`. Both forms
+/// are accepted and neither is deprecated.
 ///
 /// Empty entries are dropped either way, so a trailing comma in the string form
 /// (`"a,b,"`) means the same as it does in the array form.
+const LUA_DIALECTS: [&str; 10] = ["5.1", "5.2", "5.3", "5.4", "5.5", "51", "52", "53", "54", "55"];
+
 pub(crate) fn value_as_list(item: &Item) -> Result<Vec<String>, ConfigError> {
     match &item.value {
         Value::Arr(v) => {
@@ -426,7 +424,7 @@ pub(crate) fn schema_err(item: &Item, msg: impl Into<String>) -> ConfigError {
     ConfigError::Schema { line: item.line, field, msg: msg.into() }
 }
 
-// ───────────── small value parsers ─────────────
+// small value parsers
 
 pub(crate) fn parse_ipv4(s: &str) -> Option<[u8; 4]> {
     let mut octets = [0u8; 4];
@@ -440,10 +438,24 @@ pub(crate) fn parse_ipv4(s: &str) -> Option<[u8; 4]> {
     Some(octets)
 }
 
-// Enum (string <-> variant) helpers moved to schema.rs as inherent
-// methods so `CONFIG SET` / `CONFIG REWRITE` share the same canonical
-// names as the TOML parser. These thin wrappers preserve the
-// pre-existing call sites.
+// The enums' string <-> variant helpers are inherent methods in
+// `crate::enums`, so `CONFIG SET` / `CONFIG REWRITE` share the TOML
+// parser's canonical names.
+
+/// An on/off environment variable: `1`/`true`/`yes`/`on` or
+/// `0`/`false`/`no`/`off`, any case; anything else is refused rather than
+/// read as one or the other.
+fn env_bool(name: &str, value: &str) -> Result<bool, ConfigError> {
+    match value.to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => Err(ConfigError::Schema {
+            line: 0,
+            field: format!("[env] {name}"),
+            msg: format!("must be 1/true/yes/on or 0/false/no/off, got {value:?}"),
+        }),
+    }
+}
 
 fn parse_appendfsync(s: &str) -> Option<AppendFsync> {
     AppendFsync::parse(s)
@@ -462,31 +474,5 @@ fn parse_log_output(s: &str) -> LogOutput {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ipv4_parser() {
-        assert_eq!(parse_ipv4("127.0.0.1"), Some([127, 0, 0, 1]));
-        assert_eq!(parse_ipv4("0.0.0.0"), Some([0, 0, 0, 0]));
-        assert_eq!(parse_ipv4("192.168.1.255"), Some([192, 168, 1, 255]));
-        assert_eq!(parse_ipv4("256.0.0.1"), None); // octet overflow
-        assert_eq!(parse_ipv4("1.2.3"), None); // too few
-        assert_eq!(parse_ipv4("1.2.3.4.5"), None); // too many
-    }
-
-    #[test]
-    fn enum_parsers_are_case_insensitive() {
-        assert_eq!(parse_appendfsync("EVERYSEC"), Some(AppendFsync::EverySec));
-        assert_eq!(parse_appendfsync("Always"), Some(AppendFsync::Always));
-        assert_eq!(parse_appendfsync("garbage"), None);
-
-        assert_eq!(parse_eviction("ALLKEYS-LRU"), Some(EvictionPolicy::AllKeysLru));
-        assert_eq!(parse_eviction("Volatile-Ttl"), Some(EvictionPolicy::VolatileTtl));
-        assert_eq!(parse_eviction("garbage"), None);
-
-        assert_eq!(parse_log_level("INFO"), Some(LogLevel::Info));
-        assert_eq!(parse_log_level("warning"), Some(LogLevel::Warn));
-        assert_eq!(parse_log_level("garbage"), None);
-    }
-}
+#[path = "apply_tests.rs"]
+mod tests;

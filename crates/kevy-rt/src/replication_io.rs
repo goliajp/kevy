@@ -2,9 +2,8 @@
 //! replica connections, drive their read/write handlers, reap closed
 //! conns into the slot table, and periodically expire stale slots.
 //!
-//! Split from [`crate::replication`] (which holds the state machine
-//! types + `close()` + handshake parser) so each file stays under the
-//! 500-LOC house rule. All methods here are `impl<C: Commands> Shard<C>`.
+//! [`crate::replication`] holds the state machine types + `close()` +
+//! handshake parser. All methods here are `impl<C: Commands> Shard<C>`.
 
 // Wakes and poller edits are advisory: a wake that does not land
 // delays the work to the next natural wakeup, and deleting an fd
@@ -18,7 +17,7 @@ use crate::shard::Shard;
 use std::io;
 
 /// Maximum bytes a replication conn may buffer before handshake
-/// completes. The whole `REPLICATE FROM <offset> ID <id>` fits in
+/// completes. The whole `REPLICATE FROM <gen> <offset> ID <id>` fits in
 /// ~80 bytes for any realistic id; 4 KiB is generous + catches a
 /// misbehaving / hostile peer trying to OOM the primary by holding a
 /// handshake half-open.
@@ -205,11 +204,8 @@ impl<C: Commands> Shard<C> {
     ///
     /// A replica that goes away mid-stream makes the primary's next write
     /// to it fail with `EPIPE` / `ECONNRESET`. Propagating that out of the
-    /// reactor ends the shard — and with it every client connection the
-    /// shard owns, none of which had anything to do with replication.
-    /// That is what `kevy: shard N exited with error: Broken pipe`
-    /// meant: killing a replica took down the primary's shards, and the
-    /// clients saw their connections close with no reply in flight.
+    /// reactor would end the shard — and with it every client connection
+    /// the shard owns, none of which had anything to do with replication.
     ///
     /// Closing the link is also what the streaming-output cap already
     /// does for the same situation reached a different way; a replica

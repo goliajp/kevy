@@ -216,3 +216,19 @@ fn the_hash_is_frozen_because_data_directories_depend_on_it() {
     // The floor: a table nobody walked would pass every assertion above.
     assert_eq!(BYTES.len(), 13, "the vector table shrank");
 }
+
+#[test]
+fn the_integer_impls_agree_with_fxhasher_for_every_sign() {
+    use core::hash::Hasher;
+    for v in [0i32, 1, -1, i32::MIN, i32::MAX, -123_456] {
+        let mut h = FxHasher::default();
+        h.write_i32(v);
+        assert_eq!(v.kevy_hash(), h.finish(), "i32 {v}");
+        let mut h = FxHasher::default();
+        h.write_u32(v as u32);
+        assert_eq!((v as u32).kevy_hash(), h.finish(), "u32 {}", v as u32);
+        let mut h = FxHasher::default();
+        h.write_usize(v as usize);
+        assert_eq!((v as usize).kevy_hash(), h.finish(), "usize {}", v as usize);
+    }
+}

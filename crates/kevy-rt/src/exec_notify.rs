@@ -70,10 +70,6 @@ impl<C: Commands> Shard<C> {
         }
     }
 
-    /// Single-key dispatched cmd (`Shard::run_dispatch`). Classify the verb, gate
-    /// on the per-class flag, then fire one keyspace event for the cmd's
-    /// key (`args[1]` per Redis convention — keyless cmds short-circuit
-    /// inside `Commands::notify_class` returning `None`).
     /// Whether generic-class keyspace events (`del`, `rename_*`,
     /// `copy_to`, …) are published.
     pub(crate) fn generic_events_on(&self) -> bool {
@@ -90,6 +86,10 @@ impl<C: Commands> Shard<C> {
         }
     }
 
+    /// Single-key dispatched cmd (`Shard::run_dispatch`). Classify the verb, gate
+    /// on the per-class flag, then fire one keyspace event for the cmd's
+    /// key (`args[1]` per Redis convention — keyless cmds short-circuit
+    /// inside `Commands::notify_class` returning `None`).
     pub(crate) fn maybe_notify_dispatch<A: ArgvView + ?Sized>(
         &mut self,
         args: &A,
@@ -115,13 +115,17 @@ impl<C: Commands> Shard<C> {
         match asked {
             None => self.notify_by_verb(args),
             Some(crate::propagation::Notify::Events(events)) => {
-                // an emptied key's `del` follows the first event that names
-                // it, as Redis interleaves them (`srem`, `del`, `sadd`)
-                for (class, event, key) in events {
-                    if class_enabled(class, &self.notify_flags) {
-                        self.notify_keyspace_event(event.as_bytes(), &key);
+                // an emptied key's `del` follows the last event that names
+                // it, as Redis interleaves them (`srem`, `del`, `sadd`;
+                // `hset`, `hdel`, `del`)
+                for (i, (class, event, key)) in events.iter().enumerate() {
+                    if class_enabled(*class, &self.notify_flags) {
+                        self.notify_keyspace_event(event.as_bytes(), key);
                     }
-                    if let Some(at) = emptied.iter().position(|k| *k == key) {
+                    if emptied.is_empty() || events[i + 1..].iter().any(|e| e.2 == *key) {
+                        continue;
+                    }
+                    if let Some(at) = emptied.iter().position(|k| k == key) {
                         let k = emptied.swap_remove(at);
                         self.notify_keyspace_event(b"del", &k);
                     }
@@ -163,6 +167,7 @@ fn class_enabled(class: NotifyKind, flags: &NotificationFlags) -> bool {
         NotifyKind::Hash => NotificationFlags::HASH,
         NotifyKind::Zset => NotificationFlags::ZSET,
         NotifyKind::Stream => NotificationFlags::STREAM,
+        NotifyKind::Array => NotificationFlags::ARRAY,
         // a class with no flag here has no way to be switched on, so it
         // publishes nothing
         _ => return false,
@@ -201,20 +206,39 @@ impl<C: Commands> Shard<C> {
         }
     }
 
-    /// Publish the store-origin events captured since the last drain
-    /// (`new` / `expired` / `evicted`). The capture mask mirrors the
-    /// live flags, so everything in the buffer is publishable as-is.
-    /// Called on write paths (so a `new` precedes its command's class
-    /// event) and on the shard tick (reaper batches + read-path lazy
-    /// expiry); the steady-state cost is one length check.
+    /// `MSETEX`'s events, as Redis names them: per key an `expire` then a
+    /// `set` when it gave a deadline, else a `set`; then an `expired` for
+    /// each key a deadline already past took.
+    pub(crate) fn maybe_notify_msetex(
+        &mut self,
+        pairs: &[(Vec<u8>, Vec<u8>)],
+        ttl: kevy_verbs::msetex::MsetTtl,
+    ) {
+        if !self.notify_flags.is_active() {
+            return;
+        }
+        self.drain_store_notify();
+        self.drain_expired_keys();
+        let dated = matches!(ttl, kevy_verbs::msetex::MsetTtl::At(_));
+        for (k, _) in pairs {
+            if dated {
+                self.notify_class_event(NotifyKind::Generic, b"expire", k);
+            }
+            self.notify_class_event(NotifyKind::String, b"set", k);
+        }
+        for (k, _) in pairs.iter().filter(|_| dated) {
+            if !self.store.is_live(k) {
+                self.notify_class_event(NotifyKind::Generic, b"expired", k);
+            }
+        }
+    }
+
     /// Maintain derived state for keys the store dropped on expiry.
     ///
     /// An expiring key is a write nobody issued: the store removes it
     /// on its own, inside a `reap` that the runtime never sees, so
-    /// neither the index hook nor the WATCH bump fires — and the index
-    /// keeps serving the row forever. Measured before the fix: a key
-    /// with a 50 ms TTL was gone from `EXISTS` and still returned by
-    /// `IDX.QUERY` twelve seconds later, hydrating to nil fields.
+    /// neither the index hook nor the WATCH bump fires unless this
+    /// drain announces it.
     ///
     /// Drained beside `drain_store_notify` because they are the same
     /// moment; kept separate because that one is observability and this
@@ -228,6 +252,12 @@ impl<C: Commands> Shard<C> {
         }
     }
 
+    /// Publish the store-origin events captured since the last drain
+    /// (`new` / `expired` / `evicted`). The capture mask mirrors the
+    /// live flags, so everything in the buffer is publishable as-is.
+    /// Called on write paths (so a `new` precedes its command's class
+    /// event) and on the shard tick (reaper batches + read-path lazy
+    /// expiry); the steady-state cost is one length check.
     pub(crate) fn drain_store_notify(&mut self) {
         if !self.store.has_notify_events() {
             return;

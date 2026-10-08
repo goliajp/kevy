@@ -82,8 +82,9 @@ fn eval_ok_table_is_simple_string() {
 #[test]
 fn eval_err_table_is_resp_error() {
     let mut b = Bridge::with_no_dispatch();
+    // written as is, as Redis does: no code is added
     let reply = b.eval(b"return {err = 'something broke'}", &[], &[]);
-    assert_eq!(reply, b"-ERR something broke\r\n");
+    assert_eq!(reply, b"-something broke\r\n");
 }
 
 #[test]
@@ -132,14 +133,14 @@ fn eval_nested_array() {
 fn eval_err_beats_ok_when_both_present() {
     let mut b = Bridge::with_no_dispatch();
     let reply = b.eval(b"return {ok = 'OK', err = 'oops'}", &[], &[]);
-    assert_eq!(reply, b"-ERR oops\r\n");
+    assert_eq!(reply, b"-oops\r\n");
 }
 
 #[test]
-fn eval_float_non_integral_is_bulk() {
+fn eval_float_non_integral_truncates() {
     let mut b = Bridge::with_no_dispatch();
-    let reply = b.eval(b"return 1.5", &[], &[]);
-    assert_eq!(reply, b"$3\r\n1.5\r\n");
+    assert_eq!(b.eval(b"return 1.5", &[], &[]), b":1\r\n");
+    assert_eq!(b.eval(b"return -1.5", &[], &[]), b":-1\r\n");
 }
 
 #[test]
@@ -343,7 +344,7 @@ fn make_stub_dispatch() -> (StubStore, impl Fn(&[&[u8]], bool) -> Vec<u8> + 'sta
         }
         let cmd: Vec<u8> = argv[0].iter().map(|b| b.to_ascii_uppercase()).collect();
         if read_only && is_write_command(&cmd) {
-            return b"-READONLY can't write against a read-only script\r\n".to_vec();
+            return b"-ERR Write commands are not allowed from read-only scripts.\r\n".to_vec();
         }
         let store = &mut *store_in.borrow_mut();
         match cmd.as_slice() {
@@ -695,10 +696,13 @@ fn shebang_unknown_version_returns_resp_error() {
 }
 
 #[test]
-fn shebang_with_extra_keys_doesnt_break_routing() {
+fn shebang_flags_beside_version_keep_routing() {
     let mut b = Bridge::with_no_dispatch();
-    let reply = b.eval(b"#!lua version=5.3 flags=no-writes name=mylib\nreturn 5 // 2", &[], &[]);
+    let reply = b.eval(b"#!lua version=5.3 flags=no-writes\nreturn 5 // 2", &[], &[]);
     assert_eq!(reply, b":2\r\n");
+    // `name=` belongs to FUNCTION LOAD; an EVAL script is refused it, as in Redis
+    let reply = b.eval(b"#!lua name=mylib\nreturn 1", &[], &[]);
+    assert_eq!(reply, b"-ERR Unknown lua shebang option: name=mylib\r\n");
 }
 
 #[test]
@@ -737,11 +741,10 @@ fn allow_dialects_default_5_1_always_works() {
 #[test]
 fn shebang_dialects_share_no_vm() {
     // Each dialect gets its own lazily-spawned Vm; their state
-    // doesn't bleed. A global set in 5.3 isn't visible from 5.5.
+    // doesn't bleed. A value stored in 5.3's globals isn't in 5.5's.
     let mut b = Bridge::with_no_dispatch();
-    let _ = b.eval(b"#!lua version=5.3\nmy_global = 42", &[], &[]);
-    let reply = b.eval(b"#!lua version=5.5\nreturn my_global", &[], &[]);
-    // 5.5 sees its own global table → my_global is nil → false → $-1.
+    let _ = b.eval(b"#!lua version=5.3\nrawset(_G, 'my_global', 42)", &[], &[]);
+    let reply = b.eval(b"#!lua version=5.5\nreturn rawget(_G, 'my_global')", &[], &[]);
     assert_eq!(reply, b"$-1\r\n");
 }
 
@@ -780,8 +783,8 @@ fn eval_ro_blocks_write_command() {
     let (_store, dispatch) = make_stub_dispatch();
     let mut b = Bridge::new(dispatch);
     let reply = b.eval_ro(b"return redis.call('SET', KEYS[1], 'v')", &[b"k"], &[]);
-    // SET → -READONLY ... → raised as Lua error → wrapped as -READONLY.
-    assert!(reply.starts_with(b"-READONLY "));
+    // SET → -ERR Write ... → raised as Lua error → surfaced as the same error.
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed"));
 }
 
 #[test]
@@ -790,7 +793,7 @@ fn eval_ro_blocks_del_command() {
     store.borrow_mut().insert(b"k".to_vec(), b"v".to_vec());
     let mut b = Bridge::new(dispatch);
     let reply = b.eval_ro(b"return redis.call('DEL', KEYS[1])", &[b"k"], &[]);
-    assert!(reply.starts_with(b"-READONLY "));
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed"));
     // Key still present.
     assert!(store.borrow().contains_key(&b"k".to_vec()));
 }
@@ -800,8 +803,8 @@ fn eval_ro_pcall_returns_err_table_on_write() {
     let (_store, dispatch) = make_stub_dispatch();
     let mut b = Bridge::new(dispatch);
     let reply = b.eval_ro(b"return redis.pcall('SET', KEYS[1], 'v')", &[b"k"], &[]);
-    // pcall caught the error → {err = "READONLY ..."} → -READONLY ...
-    assert!(reply.starts_with(b"-READONLY "));
+    // pcall caught the error → {err = "ERR Write ..."} → -ERR Write ...
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed"));
 }
 
 #[test]
@@ -810,7 +813,7 @@ fn eval_following_eval_ro_resumes_write_access() {
     let mut b = Bridge::new(dispatch);
     // First call read-only → blocked.
     let r1 = b.eval_ro(b"return redis.call('SET', 'k', 'v')", &[], &[]);
-    assert!(r1.starts_with(b"-READONLY "));
+    assert!(r1.starts_with(b"-ERR Write commands are not allowed"));
     // Second call without _ro → write works.
     let r2 = b.eval(b"return redis.call('SET', 'k', 'v')", &[], &[]);
     assert_eq!(r2, b"+OK\r\n");
@@ -822,7 +825,7 @@ fn evalsha_ro_blocks_write_in_cached_script() {
     let mut b = Bridge::new(dispatch);
     let sha = b.script_load(b"return redis.call('SET', KEYS[1], ARGV[1])");
     let reply = b.evalsha_ro(sha, &[b"k"], &[b"v"]);
-    assert!(reply.starts_with(b"-READONLY "));
+    assert!(reply.starts_with(b"-ERR Write commands are not allowed"));
     // Same script via regular EVALSHA writes fine.
     let reply2 = b.evalsha(sha, &[b"k"], &[b"v"]);
     assert_eq!(reply2, b"+OK\r\n");

@@ -110,8 +110,8 @@ pub struct Config {
     /// ```
     #[cfg(feature = "persist")]
     pub appendfsync: AppendFsync,
-    /// Transparent-tiering RAM budget (capacity arc). `None` (default)
-    /// = tiering off — today's paths byte-identical. `Some` requires a
+    /// Transparent-tiering RAM budget. `None` (default) = tiering off.
+    /// `Some` requires a
     /// disk `data_dir` (the cold value log lives at `<data_dir>/tier/`);
     /// a mem-only store rejects the combo at open. The budget is the
     /// WHOLE store's (split evenly across shards); auto/percent forms
@@ -128,7 +128,7 @@ pub struct Config {
     #[cfg(feature = "tier")]
     pub tier_budget: Option<TierBudgetSpec>,
     /// Largest value the tier may spill (bytes; 0 = unlimited). Default
-    /// 256 KiB (RFC §7): an embedded cold read holds the shard lock for
+    /// 256 KiB: an embedded cold read holds the shard lock for
     /// the pread, so the cap bounds that hold time. Over-cap values
     /// simply stay hot.
     ///

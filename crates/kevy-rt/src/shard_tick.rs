@@ -1,5 +1,4 @@
-//! Per-tick housekeeping for the [`Shard`] reactor — pulled out of
-//! [`crate::shard`] to keep that file under the 500-LOC house rule.
+//! Per-tick housekeeping for the [`Shard`] reactor.
 //!
 //! Called from the reactor's tick branch (once per `tick_interval_ms`,
 //! 100 ms by default). Each `Some` value from the embedder's
@@ -59,14 +58,10 @@ impl<C: Commands> Shard<C> {
     /// The persistence half of [`Self::apply_live_runtime_config`]:
     /// fsync policy + the three rewrite triggers.
     fn apply_live_persist_knobs(&mut self, live: &crate::LiveRuntimeConfig) {
-        // Only a CHANGE is pending work. The embedder reports the live
-        // policy every tick, so accepting it unconditionally marked a
-        // switch as pending 10 times a second — and the switch protocol
-        // settles the offload driver first, which on the poll reactors
-        // means busy-waiting for the AOF writer lane to drain. Measured
-        // on the box: up to 890 ms inside one tick under the firehose
-        // cell, with the reactor doing nothing else (the epoll
-        // tick-cadence finding in bench/).
+        // only a change is pending work: the embedder reports the live
+        // policy every tick, and the switch protocol settles the offload
+        // driver first, which on the poll reactors means busy-waiting
+        // for the AOF writer lane to drain
         if let Some(f) = live.appendfsync
             && self.aof.as_ref().is_some_and(|a| a.fsync_policy() != f)
         {
@@ -183,15 +178,13 @@ impl<C: Commands> Shard<C> {
         self.start_bg_rewrite();
     }
 
-    /// The auto-rewrite begin-gate: measured on the box from BOTH
-    /// sides, a rewrite ATTEMPT under saturating ingest is itself the
-    /// disturbance — an in-memory tee drives direct reclaim, a
+    /// The auto-rewrite begin-gate: a rewrite attempt under saturating
+    /// ingest is itself the disturbance — an in-memory tee drives direct reclaim, a
     /// file-backed one triples traffic on the saturated device — and
     /// every such attempt ends in the divergence defer anyway. If
     /// appends since the last due tick project past the overrun cap
-    /// within ~2s, do not begin: zero work beats deferred work. The
-    /// gated firehose cell measured 26 ms gap vs ~950 ms with attempts
-    /// running. Explicit BGREWRITEAOF is not gated.
+    /// within ~2s, do not begin: zero work beats deferred work.
+    /// Explicit BGREWRITEAOF is not gated.
     fn rewrite_predicted_diverging(&mut self) -> bool {
         let size = self.aof.as_ref().map_or(0, kevy_persist::Aof::size_bytes);
         let now = std::time::Instant::now();
@@ -208,17 +201,15 @@ impl<C: Commands> Shard<C> {
             self.rewrite_calm_ticks = 0;
             return true;
         }
-        // Hysteresis: a workload whose rate STRADDLES the threshold
-        // (measured: the mixed cell) would otherwise slip a giant
-        // postponed attempt through a momentary lull — consistently a
-        // 1.1s stall vs 47ms with the attempt suppressed. Require ~2s
-        // of sustained calm before beginning.
+        // hysteresis: a workload whose rate straddles the threshold
+        // would otherwise slip a giant postponed attempt through a
+        // momentary lull; require ~2s of sustained calm before beginning
         const CALM_TICKS: u32 = 20;
         self.rewrite_calm_ticks = self.rewrite_calm_ticks.saturating_add(1);
         // Shard-id stagger: lockstep shards otherwise begin together
         // and their finishes collide in one tick — four simultaneous
-        // fsync+rename storms serialize on the journal (the tick
-        // sub-probe's 400ms×4). ~300ms spread breaks the herd.
+        // fsync+rename storms serialize on the journal; a ~300ms spread
+        // breaks the herd
         self.rewrite_calm_ticks < CALM_TICKS + (self.id as u32) * 3
     }
 
@@ -227,6 +218,7 @@ impl<C: Commands> Shard<C> {
     /// auto-rewrite threshold.
     pub(crate) fn tick_persist(&mut self) {
         self.poll_persist_done();
+        self.start_queued_persist();
         self.check_tee_overrun();
         self.maybe_auto_rewrite_aof();
         let in_flight =
@@ -287,22 +279,13 @@ impl<C: Commands> Shard<C> {
         }
     }
 
-    /// Publish this shard's replication view (master offset + connected
-    /// replicas count) to the embedder. No-op when replication is off
-    /// (the standalone fast path: one Option-discriminant check + an
-    /// early return). Same per-tick cadence as
-    /// [`Self::tick_persist`]; the command layer that serves `ROLE` /
-    /// `INFO replication` reads from the thread-local the embedder
-    /// stashes in [`crate::Commands::on_replication_view`].
     /// Watermark: compute the per-shard backlog retention watermark
     /// — `min(live sent_offsets, slot.min_acked_offset)` — and tell
     /// the source to drop frames every consumer has moved past.
     /// No-op when no consumer position exists yet (cold startup,
     /// no replicas / no slots) so a brand-new replica still finds
-    /// the full backlog. Pure win on the steady-state: a slow
-    /// replica can pin retention via its `sent_offset`, but
-    /// fast/closed replicas no longer hold bytes the slow one is
-    /// catching up to.
+    /// the full backlog. A slow replica can pin retention via its
+    /// `sent_offset`; fast/closed replicas hold nothing back.
     pub(crate) fn tick_replication_watermark(&mut self) {
         let Some(src) = self.replicate.as_mut().map(|f| f.source_mut()) else { return };
         let mut watermark: Option<u64> = None;
@@ -325,6 +308,13 @@ impl<C: Commands> Shard<C> {
         }
     }
 
+    /// Publish this shard's replication view (master offset + connected
+    /// replicas count) to the embedder. No-op when replication is off
+    /// (the standalone fast path: one Option-discriminant check + an
+    /// early return). Same per-tick cadence as
+    /// [`Self::tick_persist`]; the command layer that serves `ROLE` /
+    /// `INFO replication` reads from the thread-local the embedder
+    /// stashes in [`crate::Commands::on_replication_view`].
     pub(crate) fn tick_replication_view(&mut self) {
         let Some(src) = self.replicate.as_ref().map(|f| f.source()) else { return };
         let offset = src.next_offset();

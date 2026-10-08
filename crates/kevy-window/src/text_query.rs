@@ -15,7 +15,8 @@ use std::collections::HashMap;
 use kevy_text::cold::{decode_fwd, posting_df, score_cold, score_cold_phrase};
 use kevy_text::{CorpusStats, SortOrder, sorted_order};
 
-use super::{ColdHit, ColdPage, TextColdDir};
+use super::{ColdHit, ColdPage, ColdStats, TextColdDir};
+use crate::ColdError;
 
 /// Everything pass 2 asks of the cold directory.
 ///
@@ -71,7 +72,7 @@ pub struct ColdPageQuery<'a> {
     /// let is_red = |v: &[u8]| v == b"red";
     /// let filter = [kevy_text::Filter::new(0, &is_red)];
     /// let q = kevy_window::ColdPageQuery::parse(b"apple", &stats, 10).with_filter(&filter);
-    /// let page = cold.cold_page(&q);
+    /// let page = cold.try_cold_page(&q)?;
     /// assert_eq!(page.hits.len(), 1);
     /// assert_eq!(page.hits[0].key, b"d:1");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -92,7 +93,7 @@ pub struct ColdPageQuery<'a> {
     /// let by_colour = |v: &[u8]| Some(v.to_vec());
     /// let sort = kevy_text::Sort::new(0, &by_colour);
     /// let q = kevy_window::ColdPageQuery::parse(b"apple", &stats, 10).with_sort(&sort);
-    /// let keys: Vec<Vec<u8>> = cold.cold_page(&q).hits.into_iter().map(|h| h.key).collect();
+    /// let keys: Vec<Vec<u8>> = cold.try_cold_page(&q)?.hits.into_iter().map(|h| h.key).collect();
     /// assert_eq!(keys, [b"d:2".to_vec(), b"d:1".to_vec()]); // "green" < "red"
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -112,9 +113,9 @@ pub struct ColdPageQuery<'a> {
     /// let colour = |v: &[u8]| Some(v.to_vec());
     /// let distinct = kevy_text::Distinct::new(0, &colour);
     /// let q = kevy_window::ColdPageQuery::parse(b"red", &stats, 10);
-    /// assert_eq!(cold.cold_page(&q).hits.len(), 1); // only d:1 of the frozen two says "red"
+    /// assert_eq!(cold.try_cold_page(&q)?.hits.len(), 1); // only d:1 of the frozen two says "red"
     /// let q = kevy_window::ColdPageQuery::parse(b"apple", &stats, 10).with_distinct(&distinct);
-    /// assert_eq!(cold.cold_page(&q).hits.len(), 2); // two colours, one hit each
+    /// assert_eq!(cold.try_cold_page(&q)?.hits.len(), 2); // two colours, one hit each
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub distinct: Option<&'a kevy_text::Distinct<'a>>,
@@ -133,7 +134,7 @@ pub struct ColdPageQuery<'a> {
     /// let colour = |v: &[u8]| Some(v.to_vec());
     /// let facets = [kevy_text::Facet::new(0, &colour)];
     /// let q = kevy_window::ColdPageQuery::parse(b"apple", &stats, 10).with_facets(&facets);
-    /// assert_eq!(cold.cold_page(&q).facets[0].len(), 2); // red and green
+    /// assert_eq!(cold.try_cold_page(&q)?.facets[0].len(), 2); // red and green
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub facets: &'a [kevy_text::Facet<'a>],
@@ -151,7 +152,7 @@ pub struct ColdPageQuery<'a> {
     /// let stats = CorpusStats::new(3.0, 2.0, Default::default());
     /// let q = kevy_window::ColdPageQuery::parse(b"apple", &stats, 1);
     /// assert_eq!(q.fetch, 1);
-    /// assert_eq!(cold.cold_page(&q).hits.len(), 1);
+    /// assert_eq!(cold.try_cold_page(&q)?.hits.len(), 1);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fetch: usize,
@@ -161,6 +162,11 @@ impl<'a> ColdPageQuery<'a> {
     /// The query for MATCH `text`: bare terms sorted and deduplicated and
     /// phrases split the hot engine's way, scored against `stats`, `fetch`
     /// hits deep, with no FILTER, SORT, DISTINCT or FACET clause.
+    ///
+    /// `word*` prefixes are dropped: a cold segment keeps no term
+    /// dictionary to expand them against, so the cold side would miss
+    /// documents the hot side finds. A caller must refuse a query with
+    /// prefixes while anything is cold.
     ///
     /// ```
     /// let stats = kevy_text::CorpusStats::default();
@@ -250,28 +256,34 @@ impl TextColdDir {
     /// }
     /// let mut cold = kevy_window::TextColdDir::new();
     /// assert!(cold.freeze_batch(&mut ts, b"t.body", &[b"d:1".to_vec(), b"d:2".to_vec()], dir.path())?);
-    /// let (n_docs, total_len, df) = cold.cold_stats(&[b"apple".to_vec(), b"fig".to_vec()]);
+    /// let (n_docs, total_len, df) = cold.try_cold_stats(&[b"apple".to_vec(), b"fig".to_vec()])?;
     /// assert_eq!((n_docs, total_len), (2, 4)); // d:3 is still hot
     /// assert_eq!(df, [(b"apple".to_vec(), 2), (b"fig".to_vec(), 0)]);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn cold_stats(&self, tokens: &[Vec<u8>]) -> (u64, u64, Vec<(Vec<u8>, u32)>) {
+    ///
+    /// # Errors
+    ///
+    /// A segment that cannot be read, or holds a record that does not
+    /// decode — never a partial count.
+    pub fn try_cold_stats(&self, tokens: &[Vec<u8>]) -> Result<ColdStats, ColdError> {
+        if self.damaged {
+            return Err(ColdError::CorruptPayload);
+        }
         let n_docs: u64 = self.segs.iter().map(|c| c.n_docs).sum();
         let total_len: u64 = self.segs.iter().map(|c| c.total_len).sum();
-        let df = tokens
-            .iter()
-            .map(|t| {
-                let frozen: u32 = self
-                    .segs
-                    .iter()
-                    .filter_map(|c| c.seg.get(t).ok().flatten())
-                    .filter_map(|p| posting_df(&p))
-                    .sum();
-                let dead = self.df_dead.get(t).copied().unwrap_or(0);
-                (t.clone(), frozen.saturating_sub(dead))
-            })
-            .collect();
-        (n_docs, total_len, df)
+        let mut df = Vec::with_capacity(tokens.len());
+        for t in tokens {
+            let mut frozen = 0u32;
+            for c in &self.segs {
+                if let Some(p) = c.seg.get(t)? {
+                    frozen += posting_df(&p).ok_or(ColdError::CorruptPayload)?;
+                }
+            }
+            let dead = self.df_dead.get(t).copied().unwrap_or(0);
+            df.push((t.clone(), frozen.saturating_sub(dead)));
+        }
+        Ok((n_docs, total_len, df))
     }
 
     /// Pass-2 contribution: the clause-faithful cold page (see the
@@ -287,13 +299,21 @@ impl TextColdDir {
     /// let mut cold = kevy_window::TextColdDir::new();
     /// assert!(cold.freeze_batch(&mut ts, b"t.body", &[b"d:1".to_vec(), b"d:2".to_vec()], dir.path())?);
     /// let stats = CorpusStats::new(3.0, 2.0, Default::default());
-    /// let page = cold.cold_page(&kevy_window::ColdPageQuery::parse(b"green apple", &stats, 10));
+    /// let page = cold.try_cold_page(&kevy_window::ColdPageQuery::parse(b"green apple", &stats, 10))?;
     /// assert_eq!(page.hits[0].key, b"d:2"); // matches both terms
     /// assert!(page.hits[0].score > page.hits[1].score);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn cold_page(&self, q: &ColdPageQuery) -> ColdPage {
-        let acc = self.accumulate(q);
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::try_cold_stats`]: a damaged segment is an error, never a
+    /// page with documents silently missing.
+    pub fn try_cold_page(&self, q: &ColdPageQuery) -> Result<ColdPage, ColdError> {
+        if self.damaged {
+            return Err(ColdError::CorruptPayload);
+        }
+        let acc = self.accumulate(q)?;
         let need_values = !q.filter.is_empty()
             || q.sort.is_some()
             || q.distinct.is_some()
@@ -302,7 +322,7 @@ impl TextColdDir {
         let mut cands: Vec<ColdHit> = Vec::new();
         for (key, score) in acc {
             let vals = if need_values {
-                let Some(v) = self.frozen_values(&key) else { continue };
+                let Some(v) = self.frozen_values(&key)? else { continue };
                 if !passes(&v, q.filter) {
                     continue;
                 }
@@ -323,47 +343,53 @@ impl TextColdDir {
         }
         cands.truncate(q.fetch);
         values.retain(|k, _| cands.iter().any(|c| &c.key == k));
-        ColdPage { hits: cands, values, facets }
+        Ok(ColdPage { hits: cands, values, facets })
     }
 
     /// Every clause's accumulated cold score, keyed by row key — the
     /// mirror of the hot `accumulate_clauses` over the frozen postings.
-    fn accumulate(&self, q: &ColdPageQuery) -> HashMap<Vec<u8>, f64> {
+    fn accumulate(&self, q: &ColdPageQuery) -> Result<HashMap<Vec<u8>, f64>, ColdError> {
         let mut acc = HashMap::new();
         for cs in &self.segs {
             let dead = |k: &[u8]| self.tombs.get(k).is_some_and(|s| s.contains(&cs.seq));
             for t in &q.bare {
-                if let Ok(Some(payload)) = cs.seg.get(t) {
-                    let _ = score_cold(&payload, t, q.stats, &dead, &mut acc);
+                if let Some(payload) = cs.seg.get(t)? {
+                    score_cold(&payload, t, q.stats, &dead, &mut acc)
+                        .ok_or(ColdError::CorruptPayload)?;
                 }
             }
             for phrase in &q.phrases {
-                let payloads: Option<Vec<Vec<u8>>> =
-                    phrase.iter().map(|t| cs.seg.get(t).ok().flatten()).collect();
+                let mut payloads = Vec::with_capacity(phrase.len());
+                for t in phrase {
+                    payloads.extend(cs.seg.get(t)?);
+                }
                 // A phrase token absent from this segment = the phrase
                 // matches nothing here (the rarest-anchor None mirror).
-                if let Some(payloads) = payloads {
-                    let _ = score_cold_phrase(&payloads, phrase, q.stats, &dead, &mut acc);
+                if payloads.len() == phrase.len() {
+                    score_cold_phrase(&payloads, phrase, q.stats, &dead, &mut acc)
+                        .ok_or(ColdError::CorruptPayload)?;
                 }
             }
         }
-        acc
+        Ok(acc)
     }
 
     /// One live cold document's frozen stored values, from whichever
     /// segment holds its un-shadowed copy.
-    fn frozen_values(&self, key: &[u8]) -> Option<Vec<Option<Vec<u8>>>> {
+    fn frozen_values(&self, key: &[u8]) -> Result<Option<Vec<Option<Vec<u8>>>>, ColdError> {
         let mut fwd_key = vec![0u8];
         fwd_key.extend_from_slice(key);
         for cs in &self.segs {
             if self.tombs.get(key).is_some_and(|s| s.contains(&cs.seq)) {
                 continue;
             }
-            if let Ok(Some(payload)) = cs.seg.get(&fwd_key) {
-                return decode_fwd(&payload).map(|r| r.values);
+            if let Some(payload) = cs.seg.get(&fwd_key)? {
+                return decode_fwd(&payload)
+                    .map(|r| Some(r.values))
+                    .ok_or(ColdError::CorruptPayload);
             }
         }
-        None
+        Ok(None)
     }
 
     /// The cold half of each facet's count — the hot `count_facet`'s

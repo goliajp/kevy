@@ -84,7 +84,7 @@ if i < tries then goto again end
 return redis.error_reply("LOCK_FAILED")
 ```
 
-`goto` / 标签和整数类型的算术是 5.3+ 的特性；这行 shebang 把这一个脚本路由到 5.4 的 VM 池，其他脚本照旧跑在 5.1 上。
+`goto` / 标签从 5.2 开始有，整数类型的算术从 5.3 开始有；这行 shebang 把这一个脚本路由到 5.4 的 VM 池，其他脚本照旧跑在 5.1 上。
 
 ## 绑定
 
@@ -115,17 +115,17 @@ Lua 返回值按标准 Redis 规则编排成 RESP：`nil` 和 `false` 变 nil-bu
 | `#!lua version=5.5`（或 `55`） | Lua 5.5——已发布的最新方言 |
 | `#!lua version=<其他>` | `-ERR unknown lua version: <X>` |
 
-shebang 行上的 Redis 7.0 Functions 元数据（`flags=`、`name=`）会被解析并忽略，所以为 Functions 接口面写的脚本可以干净地在 `EVAL` 下加载。
+shebang 行还接受 Redis 7 的 `flags=` 列表，kevy 在脚本运行前就按它处理：`no-writes` 让脚本只读（脚本里的写入会失败，返回 `-ERR Write commands are not allowed from read-only scripts.`）；`allow-oom` 允许它在超过 `maxmemory` 时写入；`allow-stale` 允许它在拒绝读的副本上运行；`no-cluster` 在开着 cluster 模式时拒绝它；`allow-cross-slot-keys` 被接受，但不改变任何行为。带 shebang 却没有 `no-writes` 的脚本被当作写脚本：在只读副本上或通过 `EVAL_RO` 调用时，它在运行前就会被拒绝。其他选项（例如 `name=`）一律报错：`Unknown lua shebang option: name=…`。
 
-想要纯 Redis 生态兼容性的部署，可以在配置里把可接受的方言钉死：`[lua] allow_dialects = ["5.1"]` 会拒绝任何 shebang 要求更新 VM 的脚本。默认（空列表）接受全部五种。
+想要纯 Redis 生态兼容性的部署，可以在配置里把可接受的方言钉死：`[lua] allow_dialects = ["5.1"]` 会拒绝任何 shebang 要求更新 VM 的脚本。没有 shebang 的脚本按 5.1 运行，所以列表里不写 5.1，这些脚本也会被拒绝。每一项必须是 `5.1`–`5.5` 之一，其他值会让服务端启动时报配置错误。默认（空列表）接受全部五种。
 
 ## 取舍与限制
 
-- **没有文件系统、网络或 OS 访问。** `io`、`os`、`package`、`debug`、`coroutine` 都不加载。脚本无法打开文件、建立 socket、派生进程，或读取环境变量。
+- **没有文件系统、网络或 OS 访问。** `io`、`package`、`debug` 不加载，`os` 里只有 `clock`，和 Redis 一样。`coroutine` 可以用，Redis 也有。脚本无法打开文件、建立 socket、派生进程，或读取环境变量。
 - **不加载字节码。** `load(bytecode)` 和 `string.dump` 被封死。只有 Lua 源码能进 VM，这堵死了历史上屡次攻破 Lua 沙箱的“字节码验证器”逃逸路线。
 - **标准库随方言。** 每个方言拿到的是该方言真正有的函数，所以在这里跑通的脚本在同版本的原版 Lua 上也跑得通。默认的 5.1 下，`table.setn` 存在（会抛「'setn' is obsolete」，与 PUC 一致），而 `table.unpack` / `table.create` 不存在——5.1 的写法是全局 `unpack`。想要它们就用 `#!lua version=5.4` 指定有它们的方言。luna-core 3.0.0 之前每个方言看到的是五个版本的并集，脚本因此能用上目标版本并没有的名字。
 - **白名单标准库。** 可用的是 `base`、`math`、`string`、`table`、`cjson`、`cmsgpack`。其他标准模块一概不在。
-- **逐脚本的时间预算。** 每次 `EVAL` 都在一份由 `[lua] time_limit_ms` 推导出的指令预算下运行（默认 5000 ms ≈ 2 亿条指令——与 Redis 默认的 `lua-time-limit` 同一条上限；设 `0` 关闭）。超出返回一个可被接住的 Lua error 并中止脚本。
+- **逐脚本的时间预算。** 每次 `EVAL` 开始时都拿到一份新的指令预算，由 `[lua] time_limit_ms` 推导（默认 5000 ms ≈ 2 亿条指令；设 `0` 关闭）。默认时长和 Redis 默认的 `lua-time-limit` 相同，但效果不同：Redis 让脚本继续跑，只是开始对其他客户端回 `BUSY`；kevy 在预算用完时以错误中止脚本。
 - **逐脚本的内存预算。** 每个脚本跑在一份从逐方言 VM 池里取出的全新解释器状态上；调用期间创建的表和字符串在返回时回收。调用之间没有共享的可变 Lua 状态——要持久化什么，用 kevy 的键。
 - **不能嵌套 `EVAL`。** 脚本里调用 `redis.call("EVAL", ...)` 返回错误，与 Redis 行为一致。
 - **一个脚本只能在一个 shard 上。** 所有 `KEYS` 必须哈希到同一个 slot。触及跨 shard 多个键的脚本在分派时拿到 `-CROSSSLOT`。
@@ -143,7 +143,7 @@ shebang 行上的 Redis 7.0 Functions 元数据（`flags=`、`name=`）会被解
 把同一份脚本体用 `EVAL` 重发一次。服务器会重新缓存它并回答这次调用。大多数客户端库会自动处理这个回退。`SCRIPT FLUSH` 和进程重启都会清空缓存。
 
 **脚本里能调 `BLPOP` 之类的阻塞命令吗？**
-不能。`EVAL` 内部的阻塞命令会击穿原子性契约——那个 shard 要么冻在原地等自己，要么就得交错去干别的活。从脚本里分派阻塞命令会返回错误。
+能调，但不会阻塞：脚本是原子的，shard 不能在脚本里面等待。有数据可取的阻塞命令照常立刻返回；没有数据的，按超时已到处理，返回 nil，和 Redis 一样。
 
 **已经有更新的版本了，为什么默认还是 Lua 5.1？**
 Redis 生态里发布的每一段脚本都假定 5.1。默认 5.1 意味着那些脚本可以复制粘贴直接跑，不会在整数子类型、位运算符或 `goto` 上冒出意外。真的想要新特性时，用 shebang 把单个脚本切到新方言，是一行的改动。

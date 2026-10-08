@@ -1,10 +1,9 @@
-//! The replay summary line — split from `replay.rs` (500-LOC house rule)
-//! and grown one behavior: the informational branches can be silenced.
+//! The replay summary line; its informational branches can be silenced.
 //!
 //! For a long-lived server the summary is a boot banner, one line per
 //! lifetime. For an embedded short-lived process it prints on every open
 //! — a CLI that opens the store per command pays it per command, into
-//! terminals, CI logs, and AI-session transcripts. A caller that has
+//! terminals and CI logs. A caller that has
 //! registered a metric sink already receives the same numbers as data,
 //! so the open paths pass `quiet_info` there. The corrupt-frame WARN is
 //! an incident signal and never silenced — it does not share the switch.
@@ -35,8 +34,7 @@ pub(crate) fn log_replay_summary(
     // Saturating like replay.rs's other two consumers of this pair
     // (`pos.min(total)` / `saturating_sub`): `total` is a snapshot of the
     // file length at open, and a writer appending during replay walks
-    // `pos` past it. 6.2.1 panicked here in debug and printed a wrapped
-    // "trailing 18446744073709551607 bytes" in release (downstream report).
+    // `pos` past it
     let dropped = total.saturating_sub(pos);
     match stop {
         ReplayStop::Clean => {
@@ -87,11 +85,9 @@ fn preview_bytes(b: &[u8]) -> String {
     format!("hex=[{hex}] ascii=[{ascii}]")
 }
 
-/// The message a length field the file could not honour deserves.
-///
-/// It used to share `TruncatedTail`'s line, which calls the drop "a partial
-/// frame (crash mid-append, recoverable)" — CI printed exactly that for
-/// 27,485,178 bytes. A torn append leaves at most one incomplete record.
+/// The message a length field the file could not honour deserves: not
+/// `TruncatedTail`'s "partial frame (crash mid-append, recoverable)",
+/// since a torn append leaves at most one incomplete record.
 #[allow(clippy::too_many_arguments)]
 fn outran_warn(
     display: &std::path::Display<'_>,
@@ -131,9 +127,8 @@ mod tests {
     /// snapshots `total = metadata().len()` and then reads through a
     /// `BufReader` — a writer appending to the same file during replay
     /// hands the walker records past the snapshot. Both other consumers
-    /// of the pair already guard (`pos.min(total)`, `saturating_sub`);
-    /// this line panicked in debug and wrapped to ~1.8e19 in release
-    /// (reported downstream against 6.2.1).
+    /// of the pair already guard (`pos.min(total)`, `saturating_sub`),
+    /// and so must the summary line.
     #[test]
     fn summary_survives_pos_past_total_on_every_stop() {
         let p = std::path::Path::new("/nonexistent/grew-during-replay.aof");

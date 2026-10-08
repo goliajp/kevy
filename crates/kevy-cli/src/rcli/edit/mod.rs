@@ -6,3 +6,4 @@ pub(crate) mod keys;
 pub(crate) mod line;
 pub(crate) mod search;
 pub(crate) mod view;
+pub(crate) mod width;

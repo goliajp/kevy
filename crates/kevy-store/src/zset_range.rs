@@ -1,7 +1,7 @@
 //! `Store` sorted-set range / pop / range-removal commands
-//! (`ZRANGE` / `ZRANGEBYSCORE` / `ZCOUNT` / `ZPOPMIN` / `ZREMRANGEBY*`).
-//! Split out of `zset.rs` to keep it under the 500-LOC house cap; the
-//! write-path core (`ZADD` / `ZREM` / `ZINCRBY`) stays there.
+//! (`ZRANGE` / `ZREVRANGE` / `ZRANGEBYSCORE` / `ZREVRANGEBYSCORE` /
+//! `ZCOUNT` / `ZPOPMIN` / `ZREMRANGEBY*`). `ZPOPMAX` is in `zset_pick.rs`;
+//! the writes (`ZADD` / `ZREM` / `ZINCRBY`) are in `zset.rs`.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -11,41 +11,68 @@ use crate::{Store, StoreError, ZSpan};
 
 impl Store {
     /// `ZRANGE key start stop` by rank.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrange(
         &mut self,
         key: &[u8],
         start: i64,
         stop: i64,
     ) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
-        Ok(owned(self.zrange_select(key, ZSpan::Rank(start, stop), false, None)?))
+        Ok(owned(self.zrange_select(
+            key,
+            ZSpan::Rank(start, stop),
+            crate::ZOrder::Ascending,
+            None,
+        )?))
     }
 
     /// `ZRANGEBYSCORE`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrange_by_score(
         &mut self,
         key: &[u8],
         min: ScoreBound,
         max: ScoreBound,
     ) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
-        Ok(owned(self.zrange_select(key, ZSpan::Score(min, max), false, None)?))
+        Ok(owned(self.zrange_select(
+            key,
+            ZSpan::Score(min, max),
+            crate::ZOrder::Ascending,
+            None,
+        )?))
     }
 
     /// `ZCOUNT`: two rank descents, nothing walked.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zcount(
         &mut self,
         key: &[u8],
         min: ScoreBound,
         max: ScoreBound,
     ) -> Result<usize, StoreError> {
-        Ok(self.zrange_select(key, ZSpan::Score(min, max), false, None)?.len())
+        Ok(self.zrange_select(key, ZSpan::Score(min, max), crate::ZOrder::Ascending, None)?.len())
     }
 
     /// `ZPOPMIN key [count]` — pop and return the `count` lowest-scored
     /// members (ascending by `(score, member)`). Returns `(member,
     /// score)` pairs in pop order; empty when the key is absent / empty.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set, even for a
+    /// `count` of 0.
     pub fn zpopmin(&mut self, key: &[u8], count: usize) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
         let mut low = Vec::new();
-        self.zpop_each(key, count, false, |m, s| low.push((m.to_vec(), s)))?;
+        self.zpop_each(key, count, crate::ZOrder::Ascending, |m, s| low.push((m.to_vec(), s)))?;
         Ok(low)
     }
 
@@ -53,12 +80,18 @@ impl Store {
     /// whose score is `< below` (strictly). The delayed-job primitive:
     /// "pop everything that is due" in one atomic call (score = due
     /// time, `below` = now). Absent key = empty; wrong type errors.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set, even for a
+    /// `count` of 0.
     pub fn zpopmin_below(
         &mut self,
         key: &[u8],
         below: f64,
         count: usize,
     ) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_ZSET)?;
         if count == 0 {
             if let Some(e) = self.live_entry(key) {
                 match &e.value {
@@ -103,6 +136,10 @@ impl Store {
     /// `ZREMRANGEBYRANK key start stop` — remove members in the rank
     /// range `[start, stop]` (inclusive, negative indices count from
     /// the tail). Returns the number of members removed.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrem_range_by_rank(
         &mut self,
         key: &[u8],
@@ -115,6 +152,10 @@ impl Store {
     /// `ZREMRANGEBYSCORE key min max` — remove every member whose score
     /// satisfies `min ≤ score ≤ max` (with `(` for exclusive bounds via
     /// `ScoreBound`). Returns the number removed.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrem_range_by_score(
         &mut self,
         key: &[u8],
@@ -128,26 +169,44 @@ impl Store {
     /// passed in the `(min, max)` order already (the caller is
     /// responsible for swapping the user-facing `max first, min second`
     /// at the dispatch layer).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrev_range_by_score(
         &mut self,
         key: &[u8],
         min: ScoreBound,
         max: ScoreBound,
     ) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
-        Ok(owned(self.zrange_select(key, ZSpan::Score(min, max), true, None)?))
+        Ok(owned(self.zrange_select(
+            key,
+            ZSpan::Score(min, max),
+            crate::ZOrder::Descending,
+            None,
+        )?))
     }
 
     /// `ZREVRANGE key start stop` — the rank window counted from the
     /// high end, which [`ZSpan::Rank`] reads the way `range_bounds`
     /// does: a negative start floors at zero, only the end is capped,
     /// and a start past the last index is an empty window.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrevrange(
         &mut self,
         key: &[u8],
         start: i64,
         stop: i64,
     ) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
-        Ok(owned(self.zrange_select(key, ZSpan::Rank(start, stop), true, None)?))
+        Ok(owned(self.zrange_select(
+            key,
+            ZSpan::Rank(start, stop),
+            crate::ZOrder::Descending,
+            None,
+        )?))
     }
 }
 
@@ -171,7 +230,12 @@ impl Store {
     /// assert_eq!(s.zcard(b"z")?, 1);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrem_span(&mut self, key: &[u8], span: ZSpan<'_>) -> Result<usize, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_ZSET)?;
         let Some(e) = self.live_entry_mut(key) else { return Ok(0) };
         let (lo, hi) = crate::zset_select::bounds_in(&e.value, span)?;
         if lo == hi {

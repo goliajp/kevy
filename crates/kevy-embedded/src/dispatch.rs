@@ -14,7 +14,7 @@
 //! dispatcher and compares the wire bytes.
 //!
 //! The read-only listener whitelist (`listener/verbs.rs`) is a
-//! separate, intentionally narrower surface and stays untouched.
+//! separate, narrower surface.
 
 mod args;
 mod bitmap;
@@ -31,6 +31,7 @@ mod idx_query;
 mod keyspace;
 mod misc;
 mod mpop;
+mod msetex;
 mod msetnx;
 mod read_across;
 mod set;
@@ -73,6 +74,7 @@ pub(crate) fn dispatch(s: &Store, argv: &[Vec<u8>], out: &mut Vec<u8>) {
         || read_across::dispatch(s, up, argv, out)
         || smove::dispatch(s, up, argv, out)
         || msetnx::dispatch(s, up, argv, out)
+        || msetex::dispatch(s, up, argv, out)
         || bitmap::dispatch(s, up, argv, out)
         || keyspace::dispatch(s, up, argv, out)
         || shared::dispatch(s, up, argv, out)
@@ -182,6 +184,7 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "EXPIRETIME",
     "GET",
     "GETDEL",
+    "DELEX",
     "DIGEST",
     "GETEX",
     "GETRANGE",
@@ -193,10 +196,12 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "INCR",
     "INCRBY",
     "INCRBYFLOAT",
+    "INCREX",
     "LCS",
     "LPUSHX",
     "MGET",
     "MSET",
+    "MSETEX",
     "MSETNX",
     "PEXPIRETIME",
     "PFADD",
@@ -207,6 +212,8 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "SETNX",
     "SETRANGE",
     "SINTERCARD",
+    "SDIFFCARD",
+    "SUNIONCARD",
     "SMISMEMBER",
     "SMOVE",
     "SORT",
@@ -218,6 +225,25 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "BITPOS",
     "GETBIT",
     "SETBIT",
+    // arrays
+    "ARCOUNT",
+    "ARDEL",
+    "ARDELRANGE",
+    "ARGET",
+    "ARGETRANGE",
+    "ARGREP",
+    "ARINFO",
+    "ARINSERT",
+    "ARLASTITEMS",
+    "ARLEN",
+    "ARMGET",
+    "ARMSET",
+    "ARNEXT",
+    "AROP",
+    "ARRING",
+    "ARSCAN",
+    "ARSEEK",
+    "ARSET",
     // hashes
     "HDEL",
     "HEXISTS",
@@ -232,6 +258,9 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "HSCAN",
     "HSET",
     "HSETNX",
+    "HGETDEL",
+    "HGETEX",
+    "HSETEX",
     "HEXPIRE",
     "HPEXPIRE",
     "HPEXPIREAT",
@@ -262,6 +291,7 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "SISMEMBER",
     "SMEMBERS",
     "SPOP",
+    "SSCAN",
     "SRANDMEMBER",
     "SREM",
     "SUBSTR",
@@ -337,6 +367,7 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     "IDX.DROP",
     "IDX.LIST",
     "IDX.QUERY",
+    "VIEW.COUNT",
     "VIEW.CREATE",
     "VIEW.DESCRIBE",
     "VIEW.DROP",
@@ -369,6 +400,8 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     #[cfg(feature = "streams-geo")]
     "XACK",
     #[cfg(feature = "streams-geo")]
+    "XACKDEL",
+    #[cfg(feature = "streams-geo")]
     "XADD",
     #[cfg(feature = "streams-geo")]
     "XAUTOCLAIM",
@@ -377,11 +410,15 @@ pub(crate) const DISPATCH_VERBS: &[&str] = &[
     #[cfg(feature = "streams-geo")]
     "XDEL",
     #[cfg(feature = "streams-geo")]
+    "XDELEX",
+    #[cfg(feature = "streams-geo")]
     "XGROUP",
     #[cfg(feature = "streams-geo")]
     "XINFO",
     #[cfg(feature = "streams-geo")]
     "XLEN",
+    #[cfg(feature = "streams-geo")]
+    "XNACK",
     #[cfg(feature = "streams-geo")]
     "XPENDING",
     #[cfg(feature = "streams-geo")]

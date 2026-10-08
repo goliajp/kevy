@@ -3,8 +3,7 @@
 //! combination, how a keyspace-collection reply is shaped, and the per-write
 //! metadata the dispatch path hands to its housekeeping.
 //!
-//! Split out of `message.rs` to keep it under the 500-LOC house cap. These are
-//! parameters of the messages, not messages themselves — `Op` and `Part` stay
+//! These are parameters of the messages, not messages themselves — `Op` and `Part` stay
 //! next to the runtime that folds them.
 
 /// What to fetch per key in a cross-shard gather.
@@ -34,6 +33,9 @@ pub(crate) enum Gathered {
     Scored(Vec<(Vec<u8>, f64)>),
     /// [`GatherKind::Value`]'s payload; `None` for an absent key.
     Value(Option<(kevy_store::Value, Option<u64>)>),
+    /// The key exists but its value could not be read back from the
+    /// cold tier.
+    Unreadable,
     WrongType,
 }
 
@@ -177,14 +179,11 @@ pub enum ZCombine {
 
 /// Write-side facts the origin's `resolve()` already computed, carried
 /// with a dispatched command so the executing shard never re-parses the
-/// verb. Before this rode along, every forwarded write re-ran THREE
-/// full verb matches (`is_write` + `route` for the WATCH bump +
-/// `wake_idx`) on the owning shard — measurable at -c50 (SET trailed
-/// GET by the cost of those walks).
+/// verb (`is_write`, the WATCH bump target, `wake_idx`).
 #[derive(Clone, Copy)]
 pub(crate) struct DispatchMeta {
     pub(crate) is_write: bool,
-    /// `Some(i)` = waking writes (LPUSH/RPUSH/XADD): argv[i] is the key
+    /// `Some(i)` = a write that can feed a blocked client: argv[i] is the key
     /// whose blocked waiters should be woken after the write.
     pub(crate) wake_idx: Option<u8>,
     /// `Some(i)` = argv[i] is the routed key (Route::Single) — the WATCH

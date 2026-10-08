@@ -614,3 +614,20 @@ fn an_overflow_run_pointing_past_the_file_is_refused() {
         "a run past the end of the file must fail the read, not be filled in"
     );
 }
+
+#[test]
+fn a_footer_that_names_no_data_page_is_refused_at_open() {
+    use std::io::Write;
+    let dir = kevy_tmpdir::TmpDir::new("seg-no-fences");
+    let p = dir.path().join("a.seg");
+    let footer = crate::layout::encode_footer(1, 0, b"k", b"k", &[]);
+    let mut trailer = [0u8; crate::layout::TRAILER];
+    trailer[0..8].copy_from_slice(&0u64.to_le_bytes());
+    trailer[8..12].copy_from_slice(&(footer.len() as u32).to_le_bytes());
+    trailer[12..16].copy_from_slice(&crate::layout::MAGIC.to_le_bytes());
+    let mut f = std::fs::File::create(&p).unwrap();
+    f.write_all(&footer).unwrap();
+    f.write_all(&trailer).unwrap();
+    drop(f);
+    assert!(matches!(Seg::open(&p), Err(SegError::Corrupt("footer names no data pages"))));
+}

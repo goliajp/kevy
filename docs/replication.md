@@ -10,15 +10,15 @@ Reach for replication when one of these is true:
 - **HA failover.** You want the surviving replicas to elect a new primary automatically when the current one goes away. Add [`kevy-elect`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-elect) for quorum-based promotion; use the `FAILOVER` verb for a planned zero-loss handover; or promote by hand with `REPLICAOF NO ONE`.
 - **Embed-as-replica.** An application uses [`kevy-embedded`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-embedded) as an in-process keyspace but wants the source of truth to live on a `kevy` server. The embed mirrors the primary in-memory and serves reads with zero network round-trip; writes are rejected locally and must be sent to the primary.
 
-If you only run one `kevy` node, you do not need this doc. If you need cross-DC active-active, gossip discovery, online resharding, Raft, AUTH, or TLS, kevy will never give them to you — pick a different system.
+If you only run one `kevy` node, you do not need this doc. If you need cross-DC active-active, gossip discovery, online resharding, Raft, AUTH, or TLS, kevy will never give them to you — pick a different system. (Replication, election and client links can be encrypted with kevy's own Noise links instead of TLS; see [encrypted-links.md](encrypted-links.md).)
 
 ## Core idea
 
 A primary `kevy` opens a dedicated replication listener per shard. Every applied mutation is encoded as a RESP envelope (`*2\r\n:<offset>\r\n<argv>`) with a monotonically increasing 64-bit offset and pushed into a per-shard bounded ring backlog. Each connected replica streams from its last-acked offset; if the requested offset has aged out of the backlog, the primary in-line-ships a snapshot of that shard's keyspace, then resumes live streaming with no gap. A replica may retarget at runtime with `REPLICAOF host port`, and demote itself with `REPLICAOF NO ONE`. Chain replication (replica-of-replica) is not supported on the wire and is rejected defensively in the apply path.
 
-Since v3.14 the connection is two-way. The replica writes `REPLCONF ACK <offset>` back on the same replication connection as frames are applied, so the primary holds a per-replica **acked** position (not just "sent") — this is what `INFO replication`'s `slave0` lines and the `WAIT` barrier read. In the other direction the primary appends an out-of-band heartbeat `+PING <generation> <next_offset>` at 1 Hz — it occupies no offset space, and gives the replica self-measured lag (`slave_lag_frames`) and link liveness (`master_link_status`). The `generation` field (v3.16) identifies one unbroken offset history; failover bumps it. The pre-v3.16 one-number `+PING <next_offset>` form still decodes.
+The connection is two-way. The replica writes `REPLCONF ACK <offset>` back on the same replication connection as frames are applied, so the primary holds a per-replica **acked** position (not just "sent") — this is what `INFO replication`'s `slave0` lines and the `WAIT` barrier read. In the other direction the primary appends an out-of-band heartbeat `+PING <generation> <next_offset>` at 1 Hz — it occupies no offset space, and gives the replica self-measured lag (`slave_lag_frames`) and link liveness (`master_link_status`). The `generation` field identifies one unbroken offset history; failover bumps it. The pre-v3.16 one-number `+PING <next_offset>` form still decodes.
 
-Since v3.15 the topology is **symmetric**: a node started with `role = "replica"` binds the full replication listener + source too, so a promoted replica serves downstream replicas immediately — no config edit, no restart.
+The topology is **symmetric**: a node started with `role = "replica"` binds the full replication listener + source too, so a promoted replica serves downstream replicas immediately — no config edit, no restart.
 
 ```
                   +-----------------+
@@ -92,7 +92,7 @@ redis-cli -p 6004 REPLICAOF NO ONE
 # +OK
 ```
 
-All runner threads stop and the effective role flips to `master`. Local data stays exactly where the last applied frame left it. A node started with `role = "replica"` already binds the full replication listener (topology symmetry, v3.15), so it serves downstream replicas the moment it is promoted — no config edit, no restart. Only a node started `standalone` and retargeted at runtime lacks the downstream listener.
+All runner threads stop and the effective role flips to `master`. Local data stays exactly where the last applied frame left it. A node started with `role = "replica"` already binds the full replication listener (topology symmetry), so it serves downstream replicas the moment it is promoted — no config edit, no restart. Only a node started `standalone` and retargeted at runtime lacks the downstream listener.
 
 For a coordinated, zero-loss handover (quiesce writes, wait for the target to drain, promote, follow), use the `FAILOVER` verb instead — see *Planned failover* below.
 
@@ -123,7 +123,7 @@ redis-cli -p 6004 INFO replication          # on the replica
 # slave_lag_frames:0
 ```
 
-Both sides report heartbeat/ACK truth (v3.14): on the primary, a `slave0` line's `state` flips `syncing → online` once every shard stream has a real `REPLCONF ACK`, `offset` is its **acked** position, and `lag` is in frames; on the replica, `master_link_status` is `up` while a heartbeat landed within 3 s, and `slave_lag_frames:0` means caught up. `ROLE` and `INFO replication` aggregate across shards: offsets are summed over the shard streams, and each replica process appears as exactly one `slaveN` entry regardless of shard count. Field-by-field semantics are in the *Observability* section of [`docs/availability.md`](https://github.com/goliajp/kevy/blob/develop/docs/availability.md).
+Both sides report heartbeat/ACK truth: on the primary, a `slave0` line's `state` flips `syncing → online` once every shard stream has a real `REPLCONF ACK`, `offset` is its **acked** position, and `lag` is in frames; on the replica, `master_link_status` is `up` while a heartbeat landed within 3 s, and `slave_lag_frames:0` means caught up. `ROLE` and `INFO replication` aggregate across shards: offsets are summed over the shard streams, and each replica process appears as exactly one `slaveN` entry regardless of shard count. Field-by-field semantics are in the *Observability* section of [`docs/availability.md`](https://github.com/goliajp/kevy/blob/develop/docs/availability.md).
 
 Live runtime state from `REPLICAOF` always wins over the static config in the reply — and with an elect quorum configured, the live election role wins over both.
 
@@ -155,7 +155,7 @@ Server-side TOML keys under `[replication]`:
 | key | default | meaning |
 |---|---|---|
 | `role` | `"standalone"` | `"standalone"` = subsystem dormant; `"primary"` opens the replication listener; `"replica"` spawns runners that pull from `upstream`. |
-| `listen_port_base` | `0` (= client port + 10000) | Shard `i` binds replication on `listen_port_base + i`. Since v3.15 **replicas bind this listener too** (promotion symmetry). |
+| `listen_port_base` | `0` (= client port + 10000) | Shard `i` binds replication on `listen_port_base + i`. **Replicas bind this listener too** (promotion symmetry). |
 | `upstream` | unset | Replica-only. `host:port` of the primary's replication port base. Each local shard targets `(host, port + shard_index)`. |
 | `replication_buffer_size` | `268435456` (256 MiB) | Per-shard ring backlog in bytes. Reconnects within this window stay on the live path; older offsets trigger snapshot ship. |
 | `reconnect_window_ms` | `60000` | How long the primary keeps a slot reserved for a disconnected replica's offset before reclaiming it. |
@@ -184,8 +184,7 @@ Use the extended three-field peer syntax: election traffic rides the elect port,
 
 Election timing is FIXED CONSTANTS, not config keys: heartbeats every
 200 ms, a peer is DOWN after 5 s of silence, a candidate waits 3 s
-for quorum ACCEPTs. (Earlier revisions of this page listed them as
-`[cluster]` keys — the config parser rejects those.)
+for quorum ACCEPTs.
 
 Quorum is `N/2 + 1`. N=2 needs both nodes alive (either down locks the survivor read-only); the linter warns and any deployment that needs failover should use N ≥ 3.
 
@@ -195,9 +194,9 @@ One consequence to plan for: in an elect quorum, `[replication] role = "primary"
 
 Two paths move the primary role, both built on the stream mechanics above; the operational detail (steps, timings, error contract) lives in [`docs/availability.md`](https://github.com/goliajp/kevy/blob/develop/docs/availability.md).
 
-**Planned: `FAILOVER host port [TIMEOUT ms] | ABORT`** (v3.15). Run on the primary with the target replica's *client* address; it answers `+OK` and hands over on a background thread: quiesce writes (`-QUIESCED`), poll the target's `INFO replication` until drained (`slave_lag_frames:0`), promote it (`REPLICAOF NO ONE`), then follow it as a replica. The handover follows the replication base the target reports as `repl_port_base` in `INFO replication`. Timeout (default 10 000 ms) rolls the quiesce back.
+**Planned: `FAILOVER host port [TIMEOUT ms] | ABORT`**. Run on the primary with the target replica's *client* address; it answers `+OK` and hands over on a background thread: quiesce writes (`-QUIESCED`), poll the target's `INFO replication` until drained (`slave_lag_frames:0`), promote it (`REPLICAOF NO ONE`), then follow it as a replica. The handover follows the replication base the target reports as `repl_port_base` in `INFO replication`. Timeout (default 10 000 ms) rolls the quiesce back.
 
-**Crash: quorum election** (v3.15). With the `[cluster]` block on every node, peers detect a dead primary and elect the replica with the highest applied replication offset (lowest `node_id` breaks ties); the winner opens writes and bumps its feed generation, losers retarget automatically. A rejoining ex-primary whose stream is *ahead* of the new primary (a forked suffix of never-replicated writes) gets a **replacing** snapshot resync — `FLUSHALL` before load — instead of a corrupt-close: the fork is discarded and the node converges on the majority's history.
+**Crash: quorum election**. With the `[cluster]` block on every node, peers detect a dead primary and elect the replica with the highest applied replication offset (lowest `node_id` breaks ties); the winner opens writes and bumps its feed generation, losers retarget automatically. A rejoining ex-primary whose stream is *ahead* of the new primary (a forked suffix of never-replicated writes) gets a **replacing** snapshot resync — `FLUSHALL` before load — instead of a corrupt-close: the fork is discarded and the node converges on the majority's history.
 
 ## Trade-offs and limits
 
@@ -210,7 +209,7 @@ Replication is **asynchronous by default**. The primary commits and replies befo
 | Replica falls behind | If the reconnect needs an offset that has aged out of the ring, the primary in-line-ships a snapshot of that shard and resumes live frames at the snapshot's end offset — no gap, no operator action. While the ship is replacing the replica's keyspace, client reads on the replica answer `-LOADING` (`PING` / `INFO` / `HELLO` stay answerable, so health checks keep passing). |
 | Sizing the backlog | `replication_buffer_size ≈ peak_writes_per_sec × avg_argv_bytes × reconnect_window_seconds`. Oversize is harmless; undersize falls back to snapshot ship. |
 | What fails over | Writes to the new primary, automatically when `kevy-elect` is configured, by hand otherwise. Existing `kevy-cluster-rw` clients re-route writes once they learn the new primary; in-flight writes during the gap fail loudly. |
-| What does not fail over | Cross-DC traffic, gossip-discovered peers, online resharding, AUTH/TLS — kevy does not ship any of these. Single-DC only. |
+| What does not fail over | Cross-DC traffic, gossip-discovered peers, online resharding, AUTH/TLS — kevy does not ship any of these (its links can be encrypted with Noise instead of TLS). Single-DC only. |
 | Indexes, views, tables | The primary's catalog replicates like its keys: a replica gets it in its full sync and every change on the stream, and restarts with it. A read-only replica refuses `IDX.CREATE` / `DROP` / `REBUILD`, `VIEW.CREATE` / `DROP` / `REBUILD` and `TABLE.DECLARE` / `ENSURE` / `REPLACE` / `DROP` with `-READONLY`; declare on the primary. |
 | Chain replication | Not on the wire. A replica's apply path will not re-emit downstream; a misconfiguration is rejected defensively. |
 | Minority writes during partition | Bounded, then lost. A quorum primary that cannot see a strict majority fences its own writes (`-NOREPLICAS primary lost quorum; writes fenced`) within one lease window, so the silent-absorption window is ~5 s, and every write inside it fails loudly. A partitioned minority cannot promote; when the partition heals it demotes, its un-replicated forked suffix is discarded, and it resyncs to the majority's history via snapshot. |
@@ -220,7 +219,7 @@ The wire format (live frame envelope, snapshot ship, handshake) is documented in
 ## FAQ
 
 **How do I promote a replica?**
-Planned and zero-loss: run `FAILOVER host port` on the current primary (see *Failover* above). By hand: connect to the replica and run `REPLICAOF NO ONE` — the effective role flips to `master` immediately, the local store is preserved, writes are accepted, and (since v3.15) the already-bound replication listener starts serving downstream replicas at once. Automatically: configure `[cluster]` with `node_id`, `elect_port_base`, and a `peers` list on every node; the alive replica with the highest applied offset wins on quorum.
+Planned and zero-loss: run `FAILOVER host port` on the current primary (see *Failover* above). By hand: connect to the replica and run `REPLICAOF NO ONE` — the effective role flips to `master` immediately, the local store is preserved, writes are accepted, and the already-bound replication listener starts serving downstream replicas at once. Automatically: configure `[cluster]` with `node_id`, `elect_port_base`, and a `peers` list on every node; the alive replica with the highest applied offset wins on quorum.
 
 **Can a replica become a primary, and then back to a replica?**
 Yes. `REPLICAOF NO ONE` demotes the upstream link without touching data; a subsequent `REPLICAOF host port` re-attaches to a new primary. The local store is kept across both transitions. Call `FLUSHALL` first if you want a clean replay from the new upstream.
@@ -232,7 +231,7 @@ The interval between "primary acks the client" and "every replica has applied th
 Yes — that is the main reason to add one. Use [`kevy-cluster-rw::ReadWriteClient`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-cluster-rw) and it will send writes to the primary and round-robin reads across the replica seeds you pass in. When a read must observe the latest write, use the consistent-read path on the same client to force that read through the primary.
 
 **A replica fell too far behind — how do I recover it?**
-Do nothing. The primary detects that the replica's requested offset is no longer in the backlog ring, returns `TooOld`, in-line-ships a snapshot of the shard's keyspace via the same RESP wire connection, then resumes live frames at the snapshot's end offset. The replica swaps in the snapshot, applies the live tail, and is caught up. During the ship window the replica refuses client reads with `-LOADING` (the visible keyspace is about to be replaced wholesale); `PING`, `INFO`, and `HELLO` are exempt, and `INFO replication` reports `loading:1` so monitoring can watch the window close. If you would rather rebuild from empty, stop the replica, delete its data directory, and restart — the runner will connect with `from_offset = 0` and snapshot-ship the whole keyspace.
+Do nothing. The primary detects that the replica's requested offset is no longer in the backlog ring, returns `TooOld`, in-line-ships a snapshot of the shard's keyspace via the same RESP wire connection, then resumes live frames at the snapshot's end offset. The replica swaps in the snapshot, applies the live tail, and is caught up. During the ship window the replica refuses client reads with `-LOADING` (the visible keyspace is about to be replaced wholesale); `PING`, `INFO`, and `HELLO` are exempt, and `INFO persistence` reports `loading:1` so monitoring can watch the window close. If you would rather rebuild from empty, stop the replica, delete its data directory, and restart — the runner will connect with `from_offset = 0` and snapshot-ship the whole keyspace.
 
 ## See also
 
@@ -243,7 +242,7 @@ Do nothing. The primary detects that the replica's requested offset is no longer
 - [`crates/kevy-elect`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-elect) — quorum failover.
 - [`crates/kevy-embedded`](https://github.com/goliajp/kevy/blob/develop/crates/kevy-embedded) — embed-as-replica `Store::open_replica`.
 
-## Embedded-as-primary (v3.2)
+## Embedded-as-primary
 
 An embedded application can be the PRIMARY, with a kevy server as its
 replica — read scaling and a full query surface (the indexes, views
@@ -273,8 +272,7 @@ snapshot ship broadcasts the whole payload with each shard loading
 only its own hash slice.
 
 A replica handshaking from offset 0 (fresh) or from past the backlog
-window receives a full snapshot ship from the embed source (the
-v1.21 anti-scope, closed in v3.2): a point-in-time freeze of every
+window receives a full snapshot ship from the embed source: a point-in-time freeze of every
 shard plus the as-of offset, then live frames.
 
 Relationship to the CDC feed (docs/cdc.md): they coexist by design.
@@ -283,7 +281,7 @@ per-source offsets); the feed serves APPLICATION CDC ((generation,
 offset) cursors, prefix filters, at-least-once). Unifying them would
 tie app-facing CDC semantics to the replica protocol.
 
-Gate: `bench/repligate.sh` — true two-process: snapshot ship to a
+Two-process tests cover: snapshot ship to a
 fresh replica, quiesced digest stability, restart re-sync, the
 primary's index answering `IDX.QUERY` on the replica, and the replica
 refusing an `IDX.CREATE` of its own.

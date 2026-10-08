@@ -45,8 +45,8 @@ fn is_clause_keyword(a: &[u8]) -> bool {
         || a.eq_ignore_ascii_case(b"FACET")
 }
 
-/// Parse a `TYPO` budget: 0, 1 or 2. `AUTO` (in the frozen surface but
-/// not built) and anything else are a syntax error rather than a silently
+/// Parse a `TYPO` budget: 0, 1 or 2. `AUTO` and anything else are a
+/// syntax error rather than a silently
 /// clamped budget.
 fn parse_typo(v: &[u8]) -> Option<u32> {
     match v {
@@ -112,10 +112,9 @@ fn collect_clause(argv: &[Vec<u8>], start: usize) -> (Vec<Vec<u8>>, usize) {
     (out, i)
 }
 
-/// Clauses of the terminal MATCH surface that parse today and execute
-/// later. Listed here rather than rejected as unknown so the syntax is
-/// frozen now: every one of these would otherwise want to change the
-/// MATCH signature when it lands, and v4 is the release that freezes it.
+/// Clauses of the terminal MATCH surface that parse but do not execute,
+/// answered with a by-name refusal rather than a syntax error. The list
+/// is empty: every clause of the surface executes.
 const NOT_YET: &[&[u8]] = &[];
 
 /// Outcome of parsing a MATCH query.
@@ -179,7 +178,7 @@ impl MatchArgs {
 
 #[path = "args_filter.rs"]
 mod filter;
-pub(crate) use filter::{FilterArg, FilterShape};
+pub(crate) use filter::{FilterArg, FilterShape, parse_filter};
 use filter::{apply_filter, apply_value_clause};
 
 #[path = "args_scalar.rs"]

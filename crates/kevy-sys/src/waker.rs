@@ -48,6 +48,11 @@ impl Waker {
     /// w.drain();
     /// # Ok::<(), std::io::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `pipe(2)`, such as `EMFILE` when the process
+    /// is out of descriptors, or from setting either end non-blocking.
     pub fn new() -> io::Result<Waker> {
         let mut fds = [0 as c_int; 2];
         // SAFETY: `fds` is a live 2-element array on this frame, which is exactly what
@@ -71,6 +76,11 @@ impl Waker {
     }
 
     /// Signal the waker. A full pipe already means "pending", so EAGAIN is fine.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error from `write(2)` other than `EINTR`, which is
+    /// retried, and `EAGAIN`, which means a wake is already pending.
     pub fn wake(&self) -> io::Result<()> {
         let byte = [1u8];
         loop {

@@ -6,8 +6,7 @@
 //! crossing N times — the cost a language binding cannot avoid per call.
 //! `kevy_set_many` applies N sets in one crossing: N store inserts, AOF
 //! appends buffered exactly as `kevy_set` does (the EverySec/Always policy
-//! still governs the fsync — durability is unchanged). Split out of `lib.rs`
-//! for the house 500-LOC rule; additive, `KEVY_ABI` unchanged.
+//! still governs the fsync — durability is unchanged).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -15,11 +14,35 @@ use crate::KevyDb;
 
 /// Apply `n` SETs in a single call. `keys[i]` points at `key_lens[i]`
 /// readable bytes and `vals[i]` at `val_lens[i]`. Returns 0 on success, -1 on
-/// a null/misuse argument, -2 on a poisoned store or a per-op store error.
+/// a null argument or a set the store refused, -2 if the engine panicked.
+/// The sets are applied in order and are not a transaction: on -1 or -2
+/// the ones before the failing one stay applied.
 ///
 /// Durability is identical to `kevy_set` (each set appends to the AOF; the
 /// EverySec/Always policy governs the fsync). The win is amortizing the
 /// per-call boundary crossing a binding otherwise pays once per key.
+///
+/// ```
+/// use kevy_ffi::{KevyBuf, kevy_buf_free, kevy_close, kevy_get, kevy_open_mem, kevy_set_many};
+///
+/// let db = kevy_open_mem();
+/// let (keys, vals): ([&[u8]; 2], [&[u8]; 2]) = ([b"a", b"b"], [b"1", b"22"]);
+/// let kp: Vec<*const u8> = keys.iter().map(|k| k.as_ptr()).collect();
+/// let kl: Vec<usize> = keys.iter().map(|k| k.len()).collect();
+/// let vp: Vec<*const u8> = vals.iter().map(|v| v.as_ptr()).collect();
+/// let vl: Vec<usize> = vals.iter().map(|v| v.len()).collect();
+/// let mut out = KevyBuf { ptr: std::ptr::null_mut(), len: 0, cap: 0 };
+/// // SAFETY: `db` is live; each array holds 2 entries pointing into `keys`
+/// // and `vals`; the buffer is read before its single free; `db` is
+/// // closed once.
+/// unsafe {
+///     assert_eq!(kevy_set_many(db, 2, kp.as_ptr(), kl.as_ptr(), vp.as_ptr(), vl.as_ptr()), 0);
+///     assert_eq!(kevy_get(db, b"b".as_ptr(), 1, &mut out), 1);
+///     assert_eq!(std::slice::from_raw_parts(out.ptr, out.len), b"22");
+///     kevy_buf_free(out.ptr, out.len, out.cap);
+///     kevy_close(db);
+/// }
+/// ```
 ///
 /// # Safety
 /// When `n > 0`, `keys`, `key_lens`, `vals`, `val_lens` must each point at `n`

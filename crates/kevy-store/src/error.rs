@@ -1,8 +1,9 @@
 //! [`KevyError`] — the single error type of the embeddable stack.
 //!
 //! Defined here because `kevy-store` sits at the bottom of every
-//! consumer's dependency graph (kevy-embedded, kevy-client, kevy-persist,
-//! kevy-rt and the server all already depend on it) and is the source of
+//! consumer's dependency graph (kevy-embedded, kevy-persist, kevy-rt and
+//! the server depend on it directly, kevy-client through kevy-embedded)
+//! and is the source of
 //! the dominant structured error, [`StoreError`]. Hosting the unified
 //! type here adds no dependency edge anywhere; the protocol crate
 //! (`kevy-resp`) hosting it would require a protocol → store edge.
@@ -166,10 +167,9 @@ impl From<io::Error> for KevyError {
     }
 }
 
-/// The interop a consumer inside an `io::Result` world needs (
-/// dogfood F2): kevy provides the conversion — the orphan rule means
-/// nobody else can — so `?` works without 280 hand-rolled
-/// `io::Error::other` wrappers. Kind-mapped, and **source-preserving**:
+/// The interop a consumer inside an `io::Result` world needs: kevy
+/// provides the conversion — the orphan rule means nobody else can — so
+/// `?` works without hand-rolled `io::Error::other` wrappers. Kind-mapped, and **source-preserving**:
 /// except for the `Io` passthrough, the original [`KevyError`] rides as
 /// the error's source, so a caller that later cares can downcast it
 /// back out instead of losing the type at the boundary.

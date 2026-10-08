@@ -14,12 +14,13 @@ kevy 有两种方式嵌进 Electron 应用。包 [`@goliapkg/kevy-electron`](htt
 
 ```js
 // main process
-import { ipcMain, BrowserWindow } from "electron";
+import { app, ipcMain, BrowserWindow } from "electron";
+import path from "node:path";
 import { createRequire } from "node:module";
 import { installKevyMain } from "@goliapkg/kevy-electron";
 const require = createRequire(import.meta.url);
 
-const kevy = await installKevyMain({ ipcMain, dir: "userData/kevy" });
+const kevy = await installKevyMain({ ipcMain, dir: path.join(app.getPath("userData"), "kevy") });
 new BrowserWindow({
   webPreferences: {
     preload: require.resolve("@goliapkg/kevy-electron/preload"),

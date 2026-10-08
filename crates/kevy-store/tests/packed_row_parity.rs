@@ -228,3 +228,19 @@ fn field_ttl_callbacks_agree_with_the_general_hash() {
     assert_eq!(answers[0], answers[1]);
     assert_eq!(answers[0], (vec![1, -2], vec![1, -1, -2]));
 }
+
+/// `HSETEX … KEEPTTL` writes a packed row as `HSET` does, keeping a
+/// declared column's deadline.
+#[test]
+fn a_write_that_keeps_ttls_agrees_with_the_general_hash() {
+    let (mut p, mut g, cols) = both();
+    let at = kevy_store::now_unix_ms() + 60_000;
+    for s in [&mut p, &mut g] {
+        s.hexpire_at(b"row:1", &[b"dept"], at, kevy_store::HExpireCond::Always).unwrap();
+        s.hset_keep_ttl(b"row:1", &[(b"dept".as_slice(), b"ops".as_slice())]).unwrap();
+    }
+    assert_eq!(p.hmget(b"row:1", &cols).unwrap(), g.hmget(b"row:1", &cols).unwrap());
+    let d = |s: &Store| s.hash_field_deadlines(b"row:1", &[b"dept"]);
+    assert_eq!(d(&p), [Some(at)]);
+    assert_eq!(d(&p), d(&g));
+}

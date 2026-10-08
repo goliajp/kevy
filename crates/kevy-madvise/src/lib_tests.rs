@@ -103,3 +103,10 @@ fn a_release_shorter_than_a_huge_page_keeps_the_bytes() {
         munmap_2mb(p, len);
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_length_whose_rounding_overflows_maps_nothing() {
+    assert!(mmap_anon_aligned_2mb(usize::MAX).is_none());
+    assert!(mmap_anon_aligned_2mb(usize::MAX - HUGE_PAGE + 2).is_none());
+}

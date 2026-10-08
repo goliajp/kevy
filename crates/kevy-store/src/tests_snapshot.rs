@@ -1,11 +1,8 @@
-//! Snapshot-view (COW serialization) tests — split from `tests.rs` to
-//! keep both under the 500-LOC house rule.
+//! Snapshot-view (COW serialization) tests.
 
 use crate::*;
 use std::borrow::Cow;
 use std::time::Duration;
-
-// ──────────────── collect_snapshot (COW-serialization E-2) ────────────────
 
 fn view_get(view: &crate::SnapshotView, key: &[u8]) -> Option<Value> {
     let mut found = None;
@@ -45,7 +42,7 @@ fn snapshot_view_is_point_in_time_for_strings() {
 /// changes, the view's stays at the collect-time contents.
 #[test]
 fn snapshot_view_collections_are_cow() {
-    // A.8: use field/value sizes that don't fit the SmallHashInline
+    // use field/value sizes that don't fit the SmallHashInline
     // budget so we exercise the Arc-COW path (the snapshot guarantee).
     // Inline-encoded hashes are Clone-on-collect (they live in the
     // Value body) — they're "trivially CoW" by being copy types,

@@ -1,6 +1,6 @@
-//! `Store` sorted-set write-path commands (`ZADD` / `ZREM` / `ZINCRBY` /
-//! `ZSCORE` / `ZCARD` / `ZRANK`). The range / pop / range-removal family
-//! lives in `zset_range.rs` (500-LOC house cap).
+//! `Store` sorted-set writes (`ZADD` / `ZREM` / `ZINCRBY`) and point
+//! reads (`ZSCORE` / `ZCARD` / `ZRANK`). The range / pop / range-removal
+//! family lives in `zset_range.rs`.
 
 #[cfg(not(feature = "std"))]
 use crate::nostd_prelude::*;
@@ -21,21 +21,19 @@ use alloc::sync::Arc;
 /// are equal and the member breaks the tie. This rank tree is a B-tree,
 /// whose key needs a total order that `f64: PartialOrd` is not, and `Score`
 /// orders by `total_cmp` — which is total precisely because it separates
-/// them. Measured against a real `redis:8` on one host,
-/// `ZADD z 0 a; ZADD z -0 b; ZRANGE z 0 -1` answered `a b` there and `b a`
-/// here. See the finding under bench/.
+/// them. Without the fold, `ZADD z 0 a; ZADD z -0 b; ZRANGE z 0 -1` would
+/// answer `b a` where Redis answers `a b`.
 #[inline]
 fn fold_zero_sign(score: f64) -> f64 {
     if score == 0.0 { 0.0 } else { score }
 }
 
 impl Store {
-    // ---- sorted sets ---------------------------------------------------
-
     /// Borrow the key's zset mutably; promotes inline → flat, and flat →
     /// segmented at the threshold (so ZINCRBY-only workloads cross the
     /// boundary too).
     fn zset_mut(&mut self, key: &[u8], create: bool) -> Result<Option<ZRefMut<'_>>, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_ZSET)?;
         if self.live_entry_mut(key).is_none() {
             if !create {
                 return Ok(None);
@@ -45,7 +43,7 @@ impl Store {
                 Entry::new(Value::ZSet(Arc::default()), None),
             );
         }
-        // A.8: see hash.rs::hash_mut — promote out-of-scope.
+        // promote out of the borrow's scope, then re-borrow
         let needs = match self.map.get(key).map(|e| &e.value) {
             Some(Value::SmallZSetInline(_)) => true,
             Some(Value::ZSet(z)) => z.len() >= Z_PROMOTE,
@@ -92,12 +90,18 @@ impl Store {
     /// `ZADD` — returns the count of newly-added members. Borrowed
     /// argv: no per-member allocation; routes through the
     /// encoding-switch path.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` holds a value that is not a sorted
+    /// set.
     pub fn zadd(&mut self, key: &[u8], pairs: &[(f64, &[u8])]) -> Result<usize, StoreError> {
         let Some(((score0, m0), rest)) = pairs.split_first() else {
             return Ok(0);
         };
         // one probe for the whole command: every member then reaches the
         // zset through its slot, which no member's insert can move
+        self.thaw(key, crate::value_cold::COLD_TAG_ZSET)?;
         let (slot, mut added, todo) = match self.live_slot(key) {
             Some(slot) => (slot, 0usize, pairs),
             None => (self.zadd_create(key, m0, fold_zero_sign(*score0)), 1, rest),
@@ -120,8 +124,12 @@ impl Store {
 
     /// One member's score. `Ok(None)` for a missing key or a missing
     /// member — ZSCORE does not distinguish them.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zscore(&mut self, key: &[u8], member: &[u8]) -> Result<Option<f64>, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_ZSET)? {
             None => Ok(None),
             Some(e) => match &e.value {
                 Value::ZSet(z) => Ok(z.by_member.get(member).copied()),
@@ -133,8 +141,12 @@ impl Store {
     }
 
     /// Member count. A missing key is 0, matching ZCARD.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zcard(&mut self, key: &[u8]) -> Result<usize, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_ZSET)? {
             None => Ok(0),
             Some(e) => match &e.value {
                 Value::ZSet(z) => Ok(z.len()),
@@ -146,7 +158,12 @@ impl Store {
     }
 
     /// `ZREM` — returns the count of members removed.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrem(&mut self, key: &[u8], members: &[&[u8]]) -> Result<usize, StoreError> {
+        self.thaw(key, crate::value_cold::COLD_TAG_ZSET)?;
         let (removed, delta) = {
             let mut r = 0usize;
             let mut d: i64 = 0;
@@ -155,7 +172,7 @@ impl Store {
                     // the member table does not shrink: a member takes its
                     // rank-tree slot and its heap
                     Value::ZSet(z) => {
-                        // G-A3: hoist Arc::make_mut OUT of loop.
+                        // Arc::make_mut once, outside the loop
                         let z = Arc::make_mut(z);
                         for m in members {
                             if z.remove(m) {
@@ -192,8 +209,12 @@ impl Store {
 
     /// `ZRANK` — 0-based position in ascending order. O(log N): a hash
     /// lookup for the score, then one order-statistic tree descent.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrank(&mut self, key: &[u8], member: &[u8]) -> Result<Option<usize>, StoreError> {
-        match self.live_entry(key) {
+        match self.read_entry(key, crate::value_cold::COLD_TAG_ZSET)? {
             None => Ok(None),
             Some(e) => match &e.value {
                 Value::ZSet(z) => {
@@ -214,6 +235,16 @@ impl Store {
 
     /// `ZINCRBY` — add `incr` to a member's score; returns the new score,
     /// or [`StoreError::ScoreIsNan`] with nothing written.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set;
+    /// [`StoreError::ScoreIsNan`] if the sum is NaN (an infinity added to its
+    /// opposite), with nothing written.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: the set it adds to has just been created when absent.
     pub fn zincrby(&mut self, key: &[u8], incr: f64, member: &[u8]) -> Result<f64, StoreError> {
         let mut z = self.zset_mut(key, true)?.expect("created");
         let cur = z.score_of(member).unwrap_or(0.0);
@@ -228,7 +259,7 @@ impl Store {
         Ok(next)
     }
 
-    /// A.8 core: set one `(member, score)` pair via encoding-switch.
+    /// Set one `(member, score)` pair, applying the encoding switch.
     fn zadd_at(
         &mut self,
         key: &[u8],

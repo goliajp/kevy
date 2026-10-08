@@ -8,7 +8,7 @@
 
 ## 核心思路
 
-通过 Cargo feature（`tokio`、`smol` 或 `async-std`）选定一个且只能选定一个运行时；整个 crate 编译出来就只有那个运行时的 `TcpStream` 适配器，再无其他。公开接口与阻塞客户端 1:1 对应——`AsyncConnection::connect(url).await?`、`conn.set(k, v).await?`、`conn.get(k).await?`——所以从阻塞版迁移过来，只需把 `Connection` 换成 `AsyncConnection`，再给每个调用加一个 `.await`。延迟敏感时还有 pipeline 构建器，可以把 N 条命令合并成一次 TCP 往返。
+通过 Cargo feature 选定一个且只能选定一个运行时（默认是 `tokio`；用 `smol` 或 `async-std` 时要关掉默认 feature）；整个 crate 编译出来就只有那个运行时的 `TcpStream` 适配器，再无其他。公开接口与阻塞客户端 1:1 对应——`AsyncConnection::connect(url).await?`、`conn.set(k, v).await?`、`conn.get(k).await?`——所以从阻塞版迁移过来，只需把 `Connection` 换成 `AsyncConnection`，再给每个调用加一个 `.await`。延迟敏感时还有 pipeline 构建器，可以把 N 条命令合并成一次 TCP 往返。
 
 ## 实例
 
@@ -16,7 +16,7 @@
 
 ```toml
 [dependencies]
-kevy-client-async = { version = "1", features = ["tokio"] }
+kevy-client-async = "7"   # 默认运行时是 tokio
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ```
 
@@ -35,11 +35,11 @@ async fn main() -> std::io::Result<()> {
 
 ### Smol
 
-代码不变，只换运行时 feature。
+代码不变，关掉默认的 `tokio` feature，打开 `smol`。
 
 ```toml
 [dependencies]
-kevy-client-async = { version = "1", features = ["smol"] }
+kevy-client-async = { version = "7", default-features = false, features = ["smol"] }
 smol = "2"
 ```
 
@@ -77,7 +77,7 @@ let replies = conn
 
 ## 运行时 feature
 
-下列 feature 必须启用且只能启用一个：一个都不开，或者同时开两个以上，都是编译错误——没有隐式默认值。
+下列 feature 必须启用且只能启用一个。默认 feature 是 `tokio`；要用 `smol` 或 `async-std`，设 `default-features = false` 再打开它。一个运行时都不开（关掉默认 feature 又没指定），或者同时开两个，都是编译错误。
 
 | feature      | 传输适配器                          | 拉入的运行时 crate |
 |--------------|-------------------------------------|--------------------|
@@ -85,7 +85,7 @@ let replies = conn
 | `smol`       | `smol::net::TcpStream`              | `smol`             |
 | `async-std`  | `async_std::net::TcpStream`         | `async-std`        |
 
-每个运行时 crate 都以 `default-features = false` 引入，只带适配器需要的最小 surface。它们是 kevy 工作区里仅有的 crates.io 依赖——“纯 Rust、零依赖”原则下特批的唯一例外，因为 Rust 异步生态没有只靠 std 就能用的底座。
+每个运行时 crate 只带适配器需要的部分：`tokio` 和 `smol` 以 `default-features = false` 引入；`async-std` 保留默认 feature，因为 1.x 只在默认 feature 下提供 `net` 类型。服务器、阻塞客户端和嵌入式库都没有第三方依赖；异步客户端需要运行时，而 Rust 异步生态里没有只靠 `std` 的运行时，所以这些运行时 crate 是例外。
 
 ## URL 后端
 
@@ -96,6 +96,7 @@ let replies = conn
 | `tcp://`     | kevy 或 Redis 兼容服务器               | 是             |
 | `kevy://`    | kevy 服务器（`tcp://` 的别名）         | 是             |
 | `redis://`   | Redis 或 Redis 兼容服务器              | 是             |
+| `kevys://`   | kevy 服务器的加密客户端端口            | 是，通过 `AsyncConnection::connect_secure_url` |
 | `mem://`     | 进程内嵌入式 store                     | 否——用阻塞客户端 |
 | `file:///`   | 磁盘上的嵌入式 store                   | 否——用阻塞客户端 |
 

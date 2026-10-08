@@ -21,8 +21,6 @@ RDS 让你先写数据、以后再定访问路径——查询计划器在查询�
 | 列表分页 p99（过滤 + 范围 + 排序 + 限量） | 200 µs | **162 µs** |
 | 每 MB CSV 的内存 | 5,821 KB | **883 KB** |
 
-**这组数字替换掉了一组并不在比同一件事的旧数字。** 5.4 之前，kevy 那侧的读形状根本没有要求返回任何列，而与之对时的 SQL 选了两到三列；而且 kevy 的表只声明了行实际携带的七列中的六列。两处都已修，两处都改变了答案：二级索引点查此前发布为 212 µs 对 PostgreSQL 的 126 µs，现在是 4% 以内的**打平**。
-
 这几行指向不同方向，要分开读。接受"丢约 1 秒"，kevy 吸收写入**快 41×**——这正是当初逼着大家在 RDS 前面加缓存的那股压力。而在**每次写都落盘**的对等档位上，**PostgreSQL 快 2.0×**：它把 WAL 组提交，kevy 是逐命令 fsync。索引点查两边**打平**；列表分页 **PostgreSQL 快 1.2×**——planner 配 B-tree 在它的本行上确实强。而 kevy 装同样的数据要花 **6.6 倍内存**：行放在进程内就要花 RAM。数据装不下时——11.5 GB CSV、PostgreSQL 限到 2 GB 内存、kevy 用 1 GB 分层预算——**只有随机访问那一种形状易手**：按随机主键点查是 **PG 184 µs 对分层 kevy 78 µs**，而 kevy 的行就在磁盘上，仍比 PG 的缓存未命中更快。上面那两种索引形状仍是 PG 赢，而且换成真正散布全表的高基数谓词重测之后，差距是**拉大**而不是缩小——索引点查 **176 µs 对 385 µs**。这不是 I/O 造成的：kevy 把全部数据放在内存里也照样输，代价在查询路径本身，不在取数。分层把同样 12 GB 数据的 **RSS 从 17.95 GB 压到 2.95 GB**，并且那条索引查询根本不碰落在磁盘上的那 98% 行。
 
 这条边界是章程，不是待办：没有查询语言、没有计划器、没有 join、没有服务端校验 DSL、没有触发器（"Law 3"，[designing-on-kevy](designing-on-kevy.md)）。下文的一切，都是把 SQL 构造映射到这个固定接口面上。
@@ -48,7 +46,7 @@ HMGET user:42 name age         # SELECT name, age WHERE id = 42
 
 ### 类型系统
 
-kevy 存的是字节；类型在**真正要紧的地方——建索引时**声明（`TYPE i64|f64|str|vector`）。某行字段没通过声明的强转，该行就排除出这个索引并计数（`IDX.VERIFY` / `IDX.LIST` 里的 `coerce_failures`）——这是一道声明式围栏，绝不是写入错误。
+kevy 存的是字节；类型在**真正要紧的地方——建索引时**声明（`TYPE i64|f64|str|vector`）。某行字段没通过声明的强转，该行就排除出这个索引并计数（`IDX.VERIFY` 里的 `coerce_failures`，即当下失败的行数）——这是一道声明式围栏，绝不是写入错误。
 
 | RDS 类型 | kevy 形态 | 备注 |
 |---|---|---|
@@ -96,9 +94,9 @@ WATCH + MULTI/EXEC check-then-write           # CAS loop (cookbook recipe 4)
 语义与限制，如实说：
 
 - **每个索引一个字段。**一个索引覆盖一个前缀的一个声明字段。多列谓词要么是恰好**两个**索引的 `COMPOSE AND|OR`（按键序——两个值域各异，键序是唯一共享的顺序），要么用一个[视图](#view)承载最多 4 个叶子的具名可复用组合。更宽的临时合取就是滑向查询计划器的坡——拒绝。剩下的谓词水合后在应用侧过滤。
-- **`RANGE`/`EQ`/`COMPOSE`**：默认 `LIMIT 100`，上限 `10000`，游标分页（`[next-cursor, rows]`，`"0"` = 起点/耗尽）。游标契约是 SCAN 级的：遍历期间保持稳定的行恰好出现一次；并发写入的行可能出现，也可能不出现。没有全局快照——与 `SCAN`/`DBSIZE` 同一信封。
+- **`RANGE`/`EQ`/`COMPOSE`**：默认 `LIMIT 100`，上限 `10000`；`OFFSET` 上限也是 `10000`；游标分页（`[next-cursor, rows]`，`"0"` = 起点/耗尽）。游标契约是 SCAN 级的：遍历期间保持稳定的行恰好出现一次；并发写入的行可能出现，也可能不出现。没有全局快照——与 `SCAN`/`DBSIZE` 同一信封。
 - **前缀 `LIKE`**：`TYPE str KIND range` 索引按字节字典序有序，所以 `LIKE 'abc%'` 就是 `RANGE 'abc' 'abc<0xff>'`——一次索引扫描，不是走一遍键空间。（用 `SCAN 0 MATCH 'user:*'` 匹配键名前缀的路子也有，但它要增量走完整个键空间——留给运维杂务，绝不能当服务路径。）
-- **`MATCH`** 对查询 token 取 OR 语义，按 BM25 排序，内置 CJK bigram；`LIMIT` 上限 1000，无游标；没有短语查询、没有布尔语法、没有高亮（[text-search](text-search.md)）。
+- **`MATCH`** 对查询 token 取 OR 语义，按 BM25 排序，内置 CJK bigram；`"带引号的短语"` 和 `word*` 前缀直接写在查询文本里，`IN`、`FILTER`、`SORT`、`DISTINCT`、`FACET`、`HIGHLIGHT`、`TYPO` 可以进一步限定。`LIMIT` 上限 1000，`OFFSET` 在这个上限内翻页；没有游标，也没有布尔语法（[text-search](text-search.md)）。
 - **`FIELDS`** 在同一次调用里、在每行所属的 shard 上水合指定的 hash 字段——用一跳替代“索引扫描 + 主键回查”的两跳。它同时也是 JOIN 形状的水合原语（见下文）。
 - **`IDX.EXPLAIN` 仅作诊断。**它报告 kind、state、`est_rows`，以及你已写定的那条查询的计划行——没有在多个计划之间挑选的优化器。
 
@@ -121,7 +119,7 @@ WATCH + MULTI/EXEC check-then-write           # CAS loop (cookbook recipe 4)
 
 这张表背后的口径纪律：
 
-- 语义**逐条转写自 PostgreSQL 自己的回归语料**，并有 CI 门禁（`funcgate`）：已覆盖函数与 PG 答案不一致即硬失败——门禁的错答数必须为零。语料覆盖率是只升不降的 ratchet（当前 ≥ 82% 的可子集折叠探针）。
+- 语义**逐条转写自 PostgreSQL 自己的回归语料**，由 `bench/funcgate.sh` 检查：已覆盖函数与 PG 答案不一致即硬失败——门禁的错答数必须为零。语料覆盖率是只升不降的 ratchet（当前 ≥ 82% 的可子集折叠探针）。
 - 表外的任何函数**按名拒绝**，绝不瞎猜。已覆盖函数内部会改变基数的形状同理——`regexp_matches` 返回零行或多行时直接拒绝，而不是压平成一个错的标量。
 
 ## ORDER BY / LIMIT / OFFSET
@@ -129,7 +127,7 @@ WATCH + MULTI/EXEC check-then-write           # CAS loop (cookbook recipe 4)
 - `range` 索引**本身就是**顺序：`IDX.QUERY … RANGE` 按索引值升序返回行。`ORDER BY col ASC LIMIT n` = 在 `col` 上声明一个范围索引，查询时带 `LIMIT n`。
 - **降序**在裸索引面上没有：`IDX.QUERY` 不提供这个选项。要么声明视图（`VIEW.CREATE … ORDER BY idx DESC`），要么写入时存一个取负/取补的排序字段。
 - **`ORDER BY a, b`**（复合）：写入时把复合排序键编码进一个索引字段——有界整数用 `a * 1_000_000 + b`，字典序复合用零填充字符串（cookbook 配方 8）。
-- **`OFFSET` 不存在。**“跳过 N 行”是有意不提供的——它在任何引擎里都是 O(N) 的浪费，深分页更是反模式。用返回的游标分页（每页常数成本，SCAN 级契约下位置稳定）。产品真需要“跳到第 47 页”，就预计算页锚点，或者重新想 UX；kevy 不会替你把这笔成本藏起来。
+- **`OFFSET` 在带子句的查询面上提供，但仍应该用游标分页。** `IDX.QUERY … OFFSET n` 跳过 `n` 行：成本随 `n` 线性增长，分片越多越慢（[实测见下](#offset提供成本随偏移量线性增长)）。用返回的游标分页（每页常数成本，SCAN 级契约下位置稳定）。产品真需要“跳到第 47 页”，就预计算页锚点，或者重新想 UX。
 
 ## GROUP BY 与聚合
 
@@ -173,7 +171,7 @@ VIEW.CREATE live_adults QUERY '( AND user_live EQ 0 user_age RANGE 18 200 )'
 VIEW.QUERY live_adults LIMIT 10 [FIELDS name] [VIA …]
 ```
 
-杀手级应用是**热列表**：把“按优先级排的前 100 个就绪任务”做成 `TOPK` 物化视图，写税约 2%，微秒级应答，永久新鲜——RDS 要靠覆盖索引 + 有纪律的查询 + 运气才能近似（[views](views.md)）。
+典型用法是**热列表**：把“按优先级排的前 100 个就绪任务”做成 `TOPK` 物化视图，写税约 2%，微秒级应答，永久新鲜——RDS 要靠覆盖索引 + 有纪律的查询 + 运气才能近似（[views](views.md)）。
 
 ## 事务
 
@@ -269,7 +267,7 @@ feed 就是 kevy 的“binlog 即 API”——Debezium 从 RDS 里抽取的那�
 
 ## kevy 不会做的事
 
-拒绝清单，集中一处。每一条都是章程决定（[designing-on-kevy](designing-on-kevy.md)，项目的 scope 日志）——不是路线图上的缺口：
+拒绝清单，集中一处。每一条都是章程决定（[designing-on-kevy](designing-on-kevy.md)）——不是路线图上的缺口：
 
 | 拒绝 | 因为 | 改用 |
 |---|---|---|
@@ -289,7 +287,9 @@ feed 就是 kevy 的“binlog 即 API”——Debezium 从 RDS 里抽取的那�
 
 **那第二行到哪里为止。** 「不替你决定」说的是*查询期*：不会有谁替你选计划，因为你的查询自己点名了它的路径。这不是「将来一个也不加」的拒绝。`TABLE.DECLARE … AUTODECLARE n` 允许引擎把一个你反复被拒的形状变成一条声明过的路径——不主动要就是关的、以你写下的 `n` 封顶、只在你声明过的列上、只增不减，并在 `IDX.LIST` 里标着 `auto`（[tables.md](tables.md#autodeclare你没写的那些路径)）。一个你预测不了的优化器，和一次你自己要求的 schema 变更，是两回事；这里拒绝的只有前者。
 
-**有一条曾经在这张表里、而它不属于这里：`OFFSET`。** 它曾被列为拒绝；而引擎在带子句的那个面上（[tables.md](tables.md)）一直提供它——所以这张表写的是意图，不是行为。真实情况是这样的，在范围内 30 000 行上返回 `LIMIT 20` 实测（30 次调用的 p50）：
+### OFFSET：提供，成本随偏移量线性增长
+
+`OFFSET` 没有被拒绝：带子句的查询面提供它（[tables.md](tables.md)），上限 10000。在范围内 30 000 行上返回 `LIMIT 20` 实测的成本（30 次调用的 p50）：
 
 | OFFSET | 1 分片 | 8 分片 |
 |---|---:|---:|
@@ -309,12 +309,12 @@ feed 就是 kevy 的“binlog 即 API”——Debezium 从 RDS 里抽取的那�
 > + Σ 各索引公式 + 视图成员数 × 条目大小——然后在加载过的样本上
 > 用 `MEMORY USAGE` / `IDX.LIST` 的 bytes 验证。
 
-各子系统公式（每条都在 CI 里对实测 RSS 设了 gate）：范围索引 ≈ `rows × (avg_key_len + string_value_len + 82…93)`；文本与 ANN 公式见 [text-search](text-search.md) / [vector-search](vector-search.md)（1M × 1024 维向量 ≈ 4.1 GiB）；agg ≈ 由分组数主导（[indexes](indexes.md)）；视图成员 ≈ `order_value_width + key_len + 48`（[views](views.md)）。设好 `maxmemory` + 一个驱逐策略，或者接受 `-OOM` 拒绝（拒绝发生在写入准入时——已有数据绝不腐蚀）。
+各子系统公式（每条都对照过实测 RSS）：范围索引 ≈ `rows × (avg_key_len + string_value_len + 82…93)`；文本与 ANN 公式见 [text-search](text-search.md) / [vector-search](vector-search.md)（1M × 1024 维向量 ≈ 4.1 GiB）；agg ≈ 由分组数主导（[indexes](indexes.md)）；视图成员 ≈ `order_value_width + key_len + 48`（[views](views.md)）。设好 `maxmemory` + 一个驱逐策略，或者接受 `-OOM` 拒绝（拒绝发生在写入准入时——已有数据绝不腐蚀）。
 
-**服务余量。**竞技场于 2026-07-19 在 v4.0.0 上重测（kevy vs valkey 9.1，公平对打协议，5 次取中位，吞吐读的是各服务端自己的命令计数器——`bench/ARENA-2026-07-19.txt`）：GET 2.46×、SET 4.00×、INCR 2.86×、SADD 2.95×、HSET 2.17×、ZADD 1.78×、LPUSH 1.76×——完整的复制/心跳 pipeline 落地后 7/7 全胜。其中一些比值低于它们替换掉的 v3.18.0 数字，原因是那次读的是 `redis-benchmark` 自报速率，而它在 `--threads` 下会被量化偏低；改成服务端计数后每个引擎的数字都升高了，竞品升得更多。对上磁盘优先的 RDS 做点查，差距还要更大；那里诚实的比较是“kevy 同时替掉缓存层和业务查询”，不是逐查询的 benchmark。
+**服务余量。**竞技场于 2026-07-19 在 v4.0.0 上重测（kevy vs valkey 9.1，公平对打协议，5 次取中位，吞吐读的是各服务端自己的命令计数器——`bench/ARENA-2026-07-19.txt`）：GET 2.46×、SET 4.00×、INCR 2.86×、SADD 2.95×、HSET 2.17×、ZADD 1.78×、LPUSH 1.76×——完整的复制/心跳 pipeline 落地后 7/7 全胜。对上磁盘优先的 RDS 做点查，差距还要更大；那里诚实的比较是“kevy 同时替掉缓存层和业务查询”，不是逐查询的 benchmark。
 
 **与 RDS 的运维差异**，简述：单一键空间（没有 schema/database——前缀就是命名空间）；TTL 是一等公民（`EXPIRE`、按字段的 `HEXPIRE`——定时删数据的 cron 任务就此消失）；`FLUSHALL` 只有一条命令之遥（用边界把它保护起来）；派生状态（索引、视图、feed）重启后靠重建而不是加载（每百万行几秒——把它算进重启时间预算）；错误面是契约的一部分——客户端应匹配错误前缀，而不是解析消息文本（[error-replies](error-replies.md)）。
 
 ## 本页 vs cookbook
 
-本页是**参考矩阵**——SQL 构造进，kevy 形态出，差异写明。[cookbook](cookbook.md) 是**配方书**——20 个可运行的模式（每个命令块都过 CI 冒烟），每个都标注它替代的 SQL 构造，并交叉链接回上面的矩阵行。真要迁移？分阶段的 playbook 在 [migration](migration.md)。
+本页是**参考矩阵**——SQL 构造进，kevy 形态出，差异写明。[cookbook](cookbook.md) 是**配方书**——22 个可运行的模式，每个都标注它替代的 SQL 构造，并交叉链接回上面的矩阵行。真要迁移？分阶段的 playbook 在 [migration](migration.md)。

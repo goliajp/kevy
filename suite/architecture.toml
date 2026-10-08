@@ -22,6 +22,7 @@ stone = [
   "kevy-map",      # hash table
   "kevy-madvise",  # page-advice shim
   "kevy-ranktree", # order-statistic tree
+  "kevy-sparse",   # sparse u64-indexed array
   "kevy-ring",     # ring buffer
   "kevy-seg",      # segment store
   "kevy-time",     # clock

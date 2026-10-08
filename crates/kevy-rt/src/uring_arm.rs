@@ -1,8 +1,6 @@
 //! io_uring per-iter arm loop — submits a read for every idle open conn
 //! and a write for every conn with pending output, reusing one fixed
-//! buffer per direction per conn. Split out of [`crate::uring_reactor`]
-//! so that file stays under the 500-LOC house rule; every method here is
-//! on the same `impl<C: Commands> Shard<C>` and is only ever called
+//! buffer per direction per conn. Every method here is on the same `impl<C: Commands> Shard<C>` and is only ever called
 //! from `run_uring`.
 
 use crate::Commands;
@@ -53,11 +51,9 @@ impl<C: Commands> Shard<C> {
     /// Submit a read for every idle open conn and a write for every conn with
     /// pending output, reusing one fixed buffer per direction per conn.
     ///
-    /// One pass over `conns` with one `io` probe per conn: this loop runs
-    /// every reactor iteration, and the previous shape (a `keys()` snapshot
-    /// Vec + 3-8 map probes per conn to appease the borrow checker) was the
-    /// hottest block of `run_uring` self time on the 8-shard profile. `conns`
-    /// and `io` are disjoint borrows (`io` lives on `run_uring`'s stack), so
+    /// One `io` probe per visited conn: this loop runs every reactor
+    /// iteration and is the hottest block of `run_uring`. `conns` and `io`
+    /// are disjoint borrows (`io` lives on `run_uring`'s stack), so
     /// `iter_mut` needs no snapshot — nothing here inserts or removes.
     // Hot per-iter arm loop — prefetch-pipelined per-conn SQE state
     // machine (write/writev chunking + big-arg cancel/read + multishot
@@ -69,25 +65,12 @@ impl<C: Commands> Shard<C> {
         io: &mut KevyMap<u64, UringConn>,
         bgid: u16,
     ) {
-        // Prefetch UringConn ahead of the loop body.
-        // A perf diagnostic showed L1D-miss stalls = 24.6% of total backend
-        // stalls at -c1; scatter from conn-map and io-map accesses are
-        // candidates. The conns map's slot for the upcoming conn is
-        // already L1-hot at the call site, but its corresponding
-        // UringConn (separately allocated via KevyMap<u64, UringConn>)
-        // typically lives in a different cache line. Prefetching it
-        // hides the L1 fill behind the prior iter's prep_write/recv
-        // SQE writes.
+        // Prefetch the next UringConn ahead of the loop body: it is
+        // allocated separately from the conns map slot and typically
+        // lives in another cache line, so the prefetch hides the L1 fill
+        // behind the prior iter's prep_write/recv SQE writes.
         //
-        // At -c1 single-conn the loop runs once → prefetch is a no-op
-        // (next conn doesn't exist). At higher conn counts the
-        // hide-fill benefit grows with iteration depth.
-        //
-        // Iterate the dirty-set queue
-        // `arm_pending` instead of the dense `active_uring_conns: Vec`.
-        // The arm-loop's prior shape walked O(N) conns per iter (e.g.
-        // 10k entries at c=10k), bailing on the ~99 % idle ones in
-        // ~5 ns each but still ~50 µs/iter raw. The dirty-set shape
+        // Iterate the dirty-set queue `arm_pending`, not every conn: it
         // visits only conns that signalled they need arm work — recv
         // re-arm after multishot termination, fresh output from
         // dispatch / fold / publish, chunked-writev continuations,
@@ -101,8 +84,7 @@ impl<C: Commands> Shard<C> {
         //     which is now drained into arm_pending each iter)
         //   - blocked / xshard reply paths (already push self.dirty)
         //   - mark_closing (conn needs visit until reap)
-        // Per-iter cost goes from O(N=10k) to O(active) — at c=10k
-        // SET -P1 active is bounded by the SQ depth (2048) and the
+        // Per-iter cost is O(active), bounded by the SQ depth and the
         // batch each conn produces.
         //
         // Per-conn `arm_queued: bool` flag dedupes pushes (same shape
@@ -138,7 +120,7 @@ impl<C: Commands> Shard<C> {
         // Swap out so we can re-push during processing without
         // disturbing the iteration. Reuses the Vec storage.
         let mut queue = std::mem::take(&mut self.arm_pending);
-        // S2 Always gate threshold, copied out so the per-conn borrows
+        // `always`-fsync gate threshold, copied out so the per-conn borrows
         // below stay disjoint. Advances only via fsync CQEs / structural
         // durability, both outside this loop.
         let durable = self.aof_offload.durable_watermark;
@@ -180,7 +162,7 @@ impl<C: Commands> Shard<C> {
             };
             prev = Some(uc as *const UringConn);
             uc.arm_queued = false;
-            // S2 Always gate: a write's reply bytes stay in
+            // `always`-fsync gate: a write's reply bytes stay in
             // `conn.output` until the fsync CQE proves its records
             // durable. The needs_more check below sees the un-swapped
             // output and re-queues the conn, so release is re-checked
@@ -383,15 +365,12 @@ impl<C: Commands> Shard<C> {
             // cancels the multishot and reads the body itself). The
             // `Frame` variant — cross-shard bare-SET, SETEX/APPEND/MSET,
             // the common path on a multi-shard instance — stitches its
-            // bytes from the ORDINARY multishot, so gating the re-arm on
-            // `pending_big_arg.is_none()` wedged it: when the multishot
-            // ended on its own (ENOBUFS on the buffer ring is routine
-            // under a deep pipeline), nothing re-armed it, the frame
-            // never completed, and with no pending SQE and no output the
-            // conn dropped out of the arm queue for good. Captured:
-            // `big_arg=Frame(3232/4132) recv_armed=false arm_queued=false`.
-            // `uring_on_recv`'s `suppress_rearm` already made exactly
-            // this distinction — the two sites were inconsistent.
+            // bytes from the ordinary multishot, so it must be re-armed
+            // when it ends on its own (ENOBUFS on the buffer ring is
+            // routine under a deep pipeline); otherwise the frame never
+            // completes and the conn drops out of the arm queue for good.
+            // `uring_on_recv`'s `suppress_rearm` makes the same
+            // distinction.
             let big_arg_owns_recv = matches!(
                 uc.pending_big_arg.as_deref(),
                 Some(
@@ -443,9 +422,7 @@ impl<C: Commands> Shard<C> {
             // stays set (correct — it retries), but nothing else re-queues
             // the conn, because the CQE that would is for the SQE we just
             // failed to submit. Under a deep pipeline of big-arg SETs the
-            // ring fills routinely, so this wedged the conn for good
-            // (captured: big_arg=true recv_armed=false arm_queued=false
-            // in_arm_pending=false, output/write empty). Both flags are
+            // ring fills routinely, so the conn is kept queued. Both flags are
             // cleared on successful submission or when their state goes
             // away, so keeping the conn queued always terminates.
             let big_arg_submit_deferred = uc.big_arg_cancel_pending || uc.big_arg_read_pending;

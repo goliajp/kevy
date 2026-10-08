@@ -145,7 +145,7 @@ pub struct ReplicaClient {
     /// In this state, only chunk + end-marker bytes are valid; a
     /// `*2\r\n` (live frame envelope) returns
     /// [`ReplicaError::UnexpectedInSnapshot`] — interleaving live
-    /// frames inside a snapshot is forbidden (`docs/snapshot.md`).
+    /// frames inside a snapshot is forbidden (`crates/kevy-replicate/docs/snapshot.md`).
     pub(crate) in_snapshot: bool,
     /// `Some` on a Noise-protected link.
     pub(crate) noise: Option<crate::replica_secure::ClientNoise>,
@@ -155,7 +155,8 @@ impl ReplicaClient {
     /// Connect to `addr` with no continuity claim (generation 0),
     /// send `REPLICATE FROM 0 <from_offset> ID <replica_id>`, read
     /// the `+ACK <gen> <offset>` reply, and return a ready-to-iterate
-    /// client. Blocks until the handshake completes or 5 s pass.
+    /// client. Blocks until the handshake completes: the connect and the
+    /// `+ACK` read each wait up to 5 s, per address `addr` resolves to.
     /// Callers resuming with data from a prior session must use
     /// [`Self::connect_with`] and present that data's generation — a
     /// gen-0 claim with a nonzero offset makes the primary ship a
@@ -173,6 +174,10 @@ impl ReplicaClient {
     /// assert!(sent.windows(9).any(|w| w == b"REPLICATE"));
     /// # Ok::<(), kevy_replicate::replica::ReplicaError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::connect_with`].
     pub fn connect<A: ToSocketAddrs>(
         addr: A,
         replica_id: &str,
@@ -273,6 +278,10 @@ impl ReplicaClient {
     /// assert!(runner.join().expect("runner thread"));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from duplicating the socket handle.
     pub fn socket_handle(&self) -> io::Result<TcpStream> {
         self.sock.try_clone()
     }
@@ -296,6 +305,11 @@ impl ReplicaClient {
     /// assert!(sent.ends_with(b"REPLCONF ACK 1\r\n"));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error from writing to the socket, including the
+    /// encryption error of an encrypted link.
     pub fn send_ack(&mut self, offset: u64) -> std::io::Result<()> {
         use std::io::Write as _;
         let ack = crate::wire::encode_replconf_ack(offset);

@@ -15,7 +15,7 @@ use crate::state::Ctx;
 /// Text MATCH pass 1 (per-shard): report this shard's corpus counters
 /// so the reduce can build one global [`kevy_text::CorpusStats`] and a
 /// hit's BM25 rank stops depending on which shard it landed on (global
-/// BM25, step 4b-server; the embedded twin is `idx_match`). Chunk:
+/// BM25; the embedded twin is `idx_match`). Chunk:
 /// `[ST_OK][n_docs u64][total_len u64][ntok u32][(tlen,token,df u32)*]`.
 ///
 /// The terminal-surface validation runs HERE (pass 1) so a NOTYET/BADARGS
@@ -57,7 +57,7 @@ pub(super) fn op_match(ctx: &Ctx<'_>, store: &mut Store, argv: &[Vec<u8>]) -> Ve
         let opts = kevy_text::QueryOpts::default().with_typo(q.typo).with_fields(&want);
         let (mut n_docs, mut total_len, mut tokdf) =
             (ts.docs(), ts.total_len_in(&want), ts.query_df_in(&q.text, opts));
-        merge_cold_stats(cold, &mut n_docs, &mut total_len, &mut tokdf);
+        merge_cold_stats(cold, &mut n_docs, &mut total_len, &mut tokdf)?;
         Ok((n_docs, total_len, tokdf))
     });
     match res {
@@ -151,9 +151,8 @@ pub(super) fn op_agg(ctx: &Ctx<'_>, argv: &[Vec<u8>]) -> Vec<u8> {
     // GROUPS phase 1 (distributed exact top-K, TPUT-style): send only
     // the local top-(4×limit) by the ranking metric plus an
     // `exhausted` flag (a shard that sent EVERYTHING has τ = nothing
-    // unsent — the reduce's uncertainty test needs to know). Full
-    // materialization measured 14-18ms at 8×10k groups; this keeps
-    // chunks at ~4·limit rows.
+    // unsent — the reduce's uncertainty test needs to know). This keeps
+    // chunks at ~4·limit rows instead of every group.
     let Some((by, limit)) = super::args::parse_groups_args(argv) else {
         return vec![ST_BADARGS];
     };

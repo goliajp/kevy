@@ -290,6 +290,10 @@ impl<T> Producer<T> {
     /// Push `val`. Returns `Err(val)` (handing the value back) if the ring is
     /// full, so the caller can retry after the consumer drains.
     ///
+    /// # Errors
+    ///
+    /// Returns `Err(val)` with the value untouched when the ring is full.
+    ///
     /// # Examples
     ///
     /// A full ring hands the value back rather than dropping it, so nothing

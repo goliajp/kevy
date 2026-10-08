@@ -40,7 +40,7 @@ pub(crate) enum Key {
 }
 
 /// Longest CSI parameter run kept before the sequence is given up on.
-const CSI_MAX: usize = 16;
+const CSI_MAX: usize = 15;
 
 #[derive(Debug, Default)]
 enum State {
@@ -87,7 +87,7 @@ impl Decoder {
             State::Intro(intro) => Some(letter(intro, b)),
             State::Csi(mut params) => {
                 params.push(b);
-                if (0x40..=0x7e).contains(&b) || params.len() == CSI_MAX - 1 {
+                if (0x40..=0x7e).contains(&b) || params.len() == CSI_MAX {
                     Some(csi(&params))
                 } else {
                     self.state = State::Csi(params);

@@ -242,36 +242,25 @@ impl FeedError {
     }
 }
 
-/// Multi-key / keyless verbs the fail-open prefix filter never drops
-/// (their key layout isn't argv[1], or they touch everything).
-const FILTER_DENYLIST: &[&[u8]] = &[
-    b"DEL",
-    b"UNLINK",
-    b"MSET",
-    b"COPY",
-    b"RENAME",
-    b"FLUSHALL",
-    b"BITOP",
-    b"SINTERSTORE",
-    b"SUNIONSTORE",
-    b"SDIFFSTORE",
-    b"ZINTERSTORE",
-    b"ZUNIONSTORE",
-    b"ZDIFFSTORE",
-];
+/// Verbs that change keys without naming them, which a prefix filter
+/// therefore never drops.
+const KEYLESS_WRITES: &[&[u8]] = &[b"FLUSHALL", b"FLUSHDB", b"SWAPDB"];
 
+/// Whether the frame `argv` may touch a key under one of `prefixes`: some
+/// argument after the verb starts with one. Every key a frame touches is
+/// one of its arguments, so no change under a prefix is dropped, whatever
+/// the verb's key layout (RENAMENX, SMOVE and the STORE verbs name their
+/// destination later on). A value or field that happens to start with a
+/// prefix lets its frame through too, which costs the reader one frame.
 fn matches_prefixes(argv: &[Vec<u8>], prefixes: &[&[u8]]) -> bool {
     if prefixes.is_empty() {
         return true;
     }
     let Some(verb) = argv.first() else { return true };
-    if FILTER_DENYLIST.iter().any(|d| verb.eq_ignore_ascii_case(d)) {
-        return true; // fail-open: over-delivery is free, drops are not
+    if KEYLESS_WRITES.iter().any(|d| verb.eq_ignore_ascii_case(d)) {
+        return true;
     }
-    match argv.get(1) {
-        Some(key) => prefixes.iter().any(|p| key.starts_with(p)),
-        None => true,
-    }
+    argv.len() < 2 || argv[1..].iter().any(|arg| prefixes.iter().any(|p| arg.starts_with(p)))
 }
 
 /// Per-prefix keyspace stats from [`Store::info_prefix`].
@@ -342,16 +331,36 @@ impl Store {
     /// assert_eq!(store.changes_tail()?.offset, 0);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `FeedError::Disabled` when the store was opened without a
+    /// change feed.
     pub fn changes_tail(&self) -> Result<FeedPosition, FeedError> {
         let feed = self.feed_handle().ok_or(FeedError::Disabled)?;
         let g = feed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Ok(g.tail())
     }
 
-    /// Deliver up to `limit` changes at cursor `from`, optionally
-    /// prefix-filtered (fail-open on multi-key verbs; the filter never
-    /// affects the returned cursor). At-least-once: after a `Resync`
-    /// rebuild, frames already applied may be seen again.
+    /// Deliver up to `limit` changes at cursor `from` (`limit` is held
+    /// to 1..=65536), optionally prefix-filtered: a change is delivered
+    /// when any of its arguments starts with one of `prefixes`, so a
+    /// change to a key under a prefix is never dropped, whatever the
+    /// command's key layout; FLUSHALL, FLUSHDB and SWAPDB always are.
+    /// The filter never affects the returned cursor. At-least-once:
+    /// after a `Resync` rebuild, frames already applied may be seen
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// [`FeedError::Disabled`] without a feed, [`FeedError::Resync`]
+    /// when `from` fell out of the retained window, [`FeedError::Future`]
+    /// when it is past the tail.
+    ///
+    /// # Panics
+    ///
+    /// On a frame the feed cannot decode: the feed holds only frames
+    /// this store encoded, so that is a defect, not data to skip.
     ///
     /// ```
     /// use kevy_embedded::{Config, Store};
@@ -381,11 +390,9 @@ impl Store {
         let next_off = frames.last().map_or(from.offset, |f| f.offset + 1);
         let mut changes = Vec::with_capacity(frames.len());
         for f in &frames {
-            let Ok((kevy_replicate::replica::DecodedFrame { offset: foff, argv, .. }, _)) =
+            let (kevy_replicate::replica::DecodedFrame { offset: foff, argv, .. }, _) =
                 kevy_replicate::wire::decode_frame(f.bytes)
-            else {
-                continue;
-            };
+                    .expect("the feed holds frames this store encoded");
             let owned: Vec<Vec<u8>> = (0..argv.len()).map(|i| argv[i].to_vec()).collect();
             if !matches_prefixes(&owned, prefixes) {
                 continue;
@@ -453,5 +460,34 @@ impl Store {
         let mut src = kevy_replicate::source::ReplicationSource::new(budget);
         src.set_next_offset(at.offset);
         Ok(Some(Arc::new(Mutex::new(FeedSource::new(at.generation, src)))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_prefixes;
+
+    fn argv(words: &str) -> Vec<Vec<u8>> {
+        words.split(' ').map(|w| w.as_bytes().to_vec()).collect()
+    }
+
+    #[test]
+    fn a_change_whose_destination_is_under_the_prefix_is_kept() {
+        let p: &[&[u8]] = &[b"user:"];
+        for frame in [
+            "RENAMENX tmp:1 user:1",
+            "SMOVE tmp:s user:s m",
+            "LMOVE tmp:l user:l LEFT RIGHT",
+            "MSETNX a 1 user:2 2",
+            "ZUNIONSTORE user:z 2 a b",
+            "SET user:3 v",
+        ] {
+            assert!(matches_prefixes(&argv(frame), p), "{frame}");
+        }
+        for frame in ["SET order:1 v", "RENAMENX tmp:1 order:1", "SMOVE a b m"] {
+            assert!(!matches_prefixes(&argv(frame), p), "{frame}");
+        }
+        assert!(matches_prefixes(&argv("FLUSHALL"), p));
+        assert!(matches_prefixes(&argv("SWAPDB 0 1"), p));
     }
 }

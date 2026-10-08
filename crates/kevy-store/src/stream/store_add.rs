@@ -12,6 +12,10 @@ impl Store {
     /// assigned ID; with [`MissingStream::Refuse`] (`NOMKSTREAM`) a
     /// missing key stays missing and the answer is `Ok(None)`. `now_ms`
     /// is the wall-clock used for `XAddIdSpec::AutoAll`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::xadd_from`].
     pub fn xadd(
         &mut self,
         key: &[u8],
@@ -35,6 +39,16 @@ impl Store {
     /// assert_eq!(id, Some(StreamId::new(1, 1)));
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a stream; the errors of
+    /// [`StreamData::resolve_xadd_id`](super::StreamData::resolve_xadd_id) for an ID that does not
+    /// advance it.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: the stream it adds to has just been created when absent.
     pub fn xadd_from<'f>(
         &mut self,
         key: &[u8],

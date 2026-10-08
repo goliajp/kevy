@@ -6,7 +6,9 @@
 //! membership probes see fresh segments). Callers gate both hooks on
 //! the `VIEW_NONEMPTY` gate bit.
 
-use kevy_index::{IndexValue, MaterializedSet, Membership, SortOrder, ViewMode, ViewSpec};
+use kevy_index::{
+    IndexValue, MaterializedSet, Membership, SortOrder, ValueTest, ViewMode, ViewSpec,
+};
 use kevy_resp::CmdError;
 
 use crate::state::{CatalogState, Ctx, ShardCtx};
@@ -120,11 +122,8 @@ pub(crate) fn on_tick(ctx: &Ctx<'_>) {
     }
 }
 
-/// Σ approximate heap bytes of this shard's materialized view sets —
-/// the view half of the tier's `reserved_bytes` floor feed.
-/// Virtual views hold no set, so they contribute nothing.
 /// FLUSHALL/FLUSHDB emptied the keyspace: every materialized set
-/// clears with it (twin of `index_runtime::on_flush`).
+/// clears with it, as `index_runtime::on_flush` resets the indexes.
 pub(crate) fn on_flush(ctx: &Ctx<'_>) {
     let mut st = ctx.shard.views.borrow_mut();
     refresh(&ctx.state.catalogs, &mut st);
@@ -138,6 +137,9 @@ pub(crate) fn on_flush(ctx: &Ctx<'_>) {
     }
 }
 
+/// Σ approximate heap bytes of this shard's materialized view sets —
+/// the view half of the tier's `reserved_bytes` floor feed.
+/// Virtual views hold no set, so they contribute nothing.
 /// Served from the generation cache.
 pub(crate) fn reserved_bytes(ctx: &Ctx<'_>) -> u64 {
     let mut st = ctx.shard.views.borrow_mut();
@@ -158,12 +160,58 @@ pub(crate) fn reserved_bytes(ctx: &Ctx<'_>) -> u64 {
 /// Query access to one view's per-shard answer. For virtual views the
 /// tree evaluates now; materialized views page their set. Returns
 /// `(order, key)` ascending (the reduce applies DESC).
+/// Only members whose ORDER BY entry passes every one of `tests` count.
 pub(crate) fn shard_page(
     ctx: &Ctx<'_>,
     name: &[u8],
+    tests: &[(usize, ValueTest)],
     after: Option<&(IndexValue, Vec<u8>)>,
     limit: usize,
 ) -> Result<Vec<(IndexValue, Vec<u8>)>, CmdError> {
+    with_ready_view(ctx, name, |vs| match &vs.mat {
+        Some(m) if tests.is_empty() => m.page(after, limit),
+        Some(m) => crate::index_runtime::with_segment_resolver(ctx, |seg| {
+            let order = seg(&vs.spec.order_by);
+            m.page_where(after, limit, |v, k| order.is_some_and(|s| s.passes(v, k, tests)))
+        }),
+        // Virtual: stream the ORDER index in order and probe membership
+        // per candidate — O(limit / selectivity) probes instead of
+        // materializing the member set
+        None => virtual_page(ctx, &vs.spec, tests, after, limit),
+    })
+}
+
+/// How many members [`shard_page`] would page through with `tests`.
+pub(crate) fn shard_count(
+    ctx: &Ctx<'_>,
+    name: &[u8],
+    tests: &[(usize, ValueTest)],
+) -> Result<u64, CmdError> {
+    with_ready_view(ctx, name, |vs| match &vs.mat {
+        Some(m) if tests.is_empty() => m.len() as u64,
+        Some(m) => crate::index_runtime::with_segment_resolver(ctx, |seg| {
+            let order = seg(&vs.spec.order_by);
+            m.count_where(|v, k| order.is_some_and(|s| s.passes(v, k, tests))) as u64
+        }),
+        None => crate::index_runtime::with_segment_resolver(ctx, |seg| {
+            let Some(order_seg) = seg(&vs.spec.order_by) else { return 0 };
+            let mut scan = order_seg.scan(None, vs.spec.order);
+            let mut n = 0u64;
+            while let Some((_, k)) = scan.next_entry_where(tests) {
+                n += u64::from(vs.spec.tree.contains(k, &seg));
+            }
+            n
+        }),
+    })
+}
+
+/// Run `f` on view `name` once every index it reads is ready and its set,
+/// if materialized, is rebuilt.
+fn with_ready_view<R>(
+    ctx: &Ctx<'_>,
+    name: &[u8],
+    f: impl FnOnce(&ViewState) -> R,
+) -> Result<R, CmdError> {
     let mut st = ctx.shard.views.borrow_mut();
     catch_up(ctx, &mut st);
     let st = &mut *st;
@@ -175,18 +223,7 @@ pub(crate) fn shard_page(
         rebuild_local(ctx, vs);
         st.stats_dirty = true;
     }
-    match &vs.mat {
-        Some(m) => Ok(m.page(after, limit)),
-        None => {
-            // Virtual: stream the ORDER index in order and probe
-            // membership per candidate — O(limit / selectivity)
-            // probes instead of materializing the member set
-            // (which measured 9.6ms p99 at 1M×2 components; the
-            // RFC clamp is 3ms).
-            let spec = vs.spec.clone();
-            Ok(virtual_page(ctx, &spec, after, limit))
-        }
-    }
+    Ok(f(vs))
 }
 
 /// Per-shard stats for LIST/VERIFY: (members, bytes, order_excluded,
@@ -266,6 +303,7 @@ fn refresh(catalogs: &CatalogState, st: &mut ShardViews) {
 fn virtual_page(
     ctx: &Ctx<'_>,
     spec: &ViewSpec,
+    tests: &[(usize, ValueTest)],
     after: Option<&(IndexValue, Vec<u8>)>,
     limit: usize,
 ) -> Vec<(IndexValue, Vec<u8>)> {
@@ -276,7 +314,7 @@ fn virtual_page(
         let cursor = after.map(|(v, k)| kevy_index::Cursor::new(v.clone(), k.clone()));
         let mut out = Vec::with_capacity(limit.min(256));
         let mut scan = order_seg.scan(cursor.as_ref(), spec.order);
-        while let Some((v, k)) = scan.next_entry() {
+        while let Some((v, k)) = scan.next_entry_where(tests) {
             if spec.tree.contains(k, &seg) {
                 out.push((v.clone(), k.to_vec()));
                 if out.len() == limit {

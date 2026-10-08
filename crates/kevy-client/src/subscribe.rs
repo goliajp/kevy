@@ -73,8 +73,8 @@ enum Inner {
     Embedded { subscription: Subscription, timeout: Option<Duration> },
 }
 
-// The pubsub frame vocabulary is canonical in `kevy_resp_client`,
-// shared with the async client — one enum, no per-crate mirrors.
+// the pubsub frame vocabulary is defined in `kevy_resp` and shared with
+// the async client
 pub use kevy_resp_client::PubsubEvent;
 
 impl Subscriber {
@@ -83,9 +83,17 @@ impl Subscriber {
     ///
     /// Accepted URLs:
     /// - `kevy://`, `redis://`, `tcp://` — TCP RESP server
+    /// - `kevys://` — TCP RESP server over the encrypted link
     /// - `mem://<name>`, `file:///path` — in-process shared bus
-    /// - `mem://` (anonymous), `rediss://`, `kevys://`, `redis://user:pass@…`
-    ///   are rejected with [`KevyError::Unsupported`]
+    /// - `mem://` (anonymous), `rediss://`, `redis://user:pass@…` are
+    ///   rejected with [`KevyError::Unsupported`]
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] for a malformed URL,
+    /// [`KevyError::Unsupported`] for anonymous `mem://`, `rediss://` or a
+    /// `user:pass@` part, the error from opening the embedded store, and for a
+    /// server the I/O error from connecting or the handshake.
     pub fn connect(url: &str) -> KevyResult<Self> {
         let target = parse_url(url)?;
         let inner = match target {
@@ -115,6 +123,11 @@ impl Subscriber {
     /// Connect and subscribe to one or more channels in one step. Returns
     /// `ErrorKind::InvalidInput` if `channels` is empty (use
     /// [`Self::connect`] for an empty start).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] when `channels` is empty, and
+    /// otherwise the errors of [`Self::connect`] and [`Self::subscribe`].
     pub fn connect_channels(url: &str, channels: &[&[u8]]) -> KevyResult<Self> {
         if channels.is_empty() {
             return Err(KevyError::InvalidInput("Subscriber::connect_channels needs ≥ 1 channel — use Subscriber::connect() for empty start".into()));
@@ -126,6 +139,12 @@ impl Subscriber {
 
     /// `SUBSCRIBE channel [channel ...]`. Per-channel `Subscribe` acks
     /// are delivered via [`Self::recv`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] when `channels` is empty; remote,
+    /// the errors listed on [`Subscriber`] while sending and waiting for the
+    /// acks.
     pub fn subscribe(&mut self, channels: &[&[u8]]) -> KevyResult<()> {
         if channels.is_empty() {
             return Err(KevyError::InvalidInput("SUBSCRIBE needs ≥ 1 channel".into()));
@@ -144,6 +163,12 @@ impl Subscriber {
 
     /// `PSUBSCRIBE pattern [pattern ...]`. Patterns use Redis glob syntax
     /// (`*`, `?`, `[…]`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::InvalidInput`] when `patterns` is empty; remote,
+    /// the errors listed on [`Subscriber`] while sending and waiting for the
+    /// acks.
     pub fn psubscribe(&mut self, patterns: &[&[u8]]) -> KevyResult<()> {
         if patterns.is_empty() {
             return Err(KevyError::InvalidInput("PSUBSCRIBE needs ≥ 1 pattern".into()));
@@ -162,6 +187,10 @@ impl Subscriber {
 
     /// `UNSUBSCRIBE [channel ...]`. Empty `channels` unsubscribes from
     /// every channel (Redis wire semantics).
+    ///
+    /// # Errors
+    ///
+    /// Remote only: [`KevyError::Io`] when the command cannot be written.
     pub fn unsubscribe(&mut self, channels: &[&[u8]]) -> KevyResult<()> {
         match &mut self.inner {
             Inner::Remote { stream, .. } => send_to(stream, b"UNSUBSCRIBE", channels),
@@ -174,6 +203,10 @@ impl Subscriber {
 
     /// `PUNSUBSCRIBE [pattern ...]`. Empty `patterns` unsubscribes from
     /// every pattern.
+    ///
+    /// # Errors
+    ///
+    /// Remote only: [`KevyError::Io`] when the command cannot be written.
     pub fn punsubscribe(&mut self, patterns: &[&[u8]]) -> KevyResult<()> {
         match &mut self.inner {
             Inner::Remote { stream, .. } => send_to(stream, b"PUNSUBSCRIBE", patterns),
@@ -186,7 +219,14 @@ impl Subscriber {
 
     /// Block until the next pubsub frame arrives. Apply
     /// [`Self::set_read_timeout`] for bounded blocking.
-    /// Connection close / bus tear-down yields `ErrorKind::UnexpectedEof`.
+    /// A remote connection that closes yields [`KevyError::Closed`].
+    ///
+    /// # Errors
+    ///
+    /// The errors listed on [`Subscriber`]: remote [`KevyError::Io`] (a read
+    /// timeout comes back as kind `WouldBlock` or `TimedOut`),
+    /// [`KevyError::Protocol`] or [`KevyError::Closed`]; embedded
+    /// [`KevyError::TimedOut`] after the read timeout or [`KevyError::Closed`].
     pub fn recv(&mut self) -> KevyResult<PubsubEvent> {
         match &mut self.inner {
             Inner::Remote { stream, buf, pending } => match pending.pop_front() {
@@ -216,6 +256,10 @@ impl Subscriber {
     ///
     /// Errors from [`Self::recv`] (connection close, timeout, etc.)
     /// propagate unchanged.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::recv`].
     pub fn recv_message(&mut self) -> KevyResult<(Vec<u8>, Vec<u8>)> {
         loop {
             match self.recv()? {
@@ -236,7 +280,8 @@ impl Subscriber {
     /// `PUBLISH` deliveries arrive as push frames (`>N\r\n…`) instead
     /// of the legacy RESP2 array shape (`*N\r\n…`); [`Self::recv`]
     /// accepts both transparently, so existing code keeps working with
-    /// no other changes.
+    /// no other changes. Returns `Subscribe { channel: b"HELLO", count: 3 }`
+    /// as a marker that the switch happened; it is not a subscription.
     ///
     /// Remote-only: the embedded backend has no proto negotiation
     /// concept (frames go through the in-process bus typed). Calling
@@ -244,8 +289,16 @@ impl Subscriber {
     /// [`KevyError::Unsupported`].
     ///
     /// Must be called BEFORE any [`Self::subscribe`] /
-    /// [`Self::psubscribe`] — Redis requires `HELLO` be the first
-    /// command on a connection that uses it.
+    /// [`Self::psubscribe`]: once subscribed, a RESP2 connection accepts
+    /// only (P)(UN)SUBSCRIBE, PING, QUIT and RESET.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KevyError::Unsupported`] on the embedded backend,
+    /// [`KevyError::Io`] when the command cannot be written or the reply read,
+    /// [`KevyError::Closed`] when the server closes the connection, and
+    /// [`KevyError::Protocol`] when it refuses `HELLO 3` or answers in a shape
+    /// that is not a map or array.
     pub fn hello3(&mut self) -> KevyResult<PubsubEvent> {
         match &mut self.inner {
             Inner::Embedded { .. } => Err(KevyError::Unsupported(
@@ -257,7 +310,7 @@ impl Subscriber {
                 encode_command(&mut frame, &[b"HELLO".to_vec(), b"3".to_vec()]);
                 stream.write_all(&frame)?;
                 // The HELLO 3 ack itself comes back as a RESP3 Map
-                // (`%7\r\n…`). parse_reply accepts it (P1); we drain
+                // (`%7\r\n…`). parse_reply accepts it; we drain
                 // and discard since the proto switch is the actual
                 // semantic — the body's just server metadata.
                 let mut chunk = [0u8; 4096];
@@ -282,6 +335,11 @@ impl Subscriber {
     /// Apply (or clear) a read timeout. After setting `Some(dur)`,
     /// [`Self::recv`] returns [`KevyError::Io`] with kind `WouldBlock` /
     /// `TimedOut` when no frame arrives within `dur`.
+    ///
+    /// # Errors
+    ///
+    /// Remote only: [`KevyError::Io`] from setting the socket timeout, such as
+    /// `InvalidInput` for `Some(Duration::ZERO)`.
     pub fn set_read_timeout(&mut self, dur: Option<Duration>) -> KevyResult<()> {
         match &mut self.inner {
             Inner::Remote { stream, .. } => Ok(stream.socket().set_read_timeout(dur)?),
@@ -368,14 +426,7 @@ fn classify_hello3_reply(reply: Reply) -> KevyResult<PubsubEvent> {
 }
 
 // `send_to` / `recv_remote` / `classify` and the
-// per-field reply unwrap helpers live in [`crate::subscribe_io`] —
-// split out so this file stays under the 500-LOC house rule.
-
-// ─────────────────────────────────────────────────────────────────────────
-// Remote host:port extraction. Reuses the same authority parsing logic
-// kevy-resp-client::from_url applies, but only needs host+port (pub/sub
-// is global, not db-scoped — any /N path segment is ignored).
-// ─────────────────────────────────────────────────────────────────────────
+// per-field reply unwrap helpers live in [`crate::subscribe_io`]
 
 /// kevy has no AUTH: a `user:pass@` in the host part is refused before
 /// connecting. Only the host part is looked at, since a `kevys://` key

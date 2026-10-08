@@ -69,8 +69,8 @@ impl StreamId {
     }
 }
 
-/// XADD's ID argument: either an explicit `<ms>-<seq>` (both parts may
-/// be `*` to auto-fill `seq` only) or fully auto-generate via `*`.
+/// XADD's ID argument: an explicit `<ms>-<seq>`, `<ms>-*` to auto-fill
+/// only `seq`, or `*` to auto-generate both parts.
 ///
 /// ```
 /// use kevy_store::{StreamId, XAddIdSpec, parse_xadd_id};
@@ -123,6 +123,11 @@ pub enum XAddIdSpec {
 /// assert!(parse_xadd_id(b"9-x").is_err());
 /// # Ok::<(), kevy_store::StreamIdError>(())
 /// ```
+///
+/// # Errors
+///
+/// [`StreamIdError::Invalid`] if `s` is not `*`, `<ms>`, `<ms>-<seq>` or
+/// `<ms>-*` with each part a decimal `u64`.
 pub fn parse_xadd_id(s: &[u8]) -> Result<XAddIdSpec, StreamIdError> {
     if s == b"*" {
         return Ok(XAddIdSpec::AutoAll);
@@ -155,8 +160,9 @@ fn id_part(s: &[u8]) -> Result<u64, StreamIdError> {
         .ok_or(StreamIdError::Invalid)
 }
 
-/// Parse an XRANGE `start` ID. Accepts `-` (= [`StreamId::MIN`]), bare
-/// `ms` (seq=0), and full `ms-seq`.
+/// Parse an XRANGE `start` ID. Accepts `-` (= [`StreamId::MIN`]), `+`
+/// (= [`StreamId::MAX`], an empty range), bare `ms` (seq=0), and full
+/// `ms-seq`.
 ///
 /// ```
 /// use kevy_store::{StreamId, parse_range_start};
@@ -164,6 +170,11 @@ fn id_part(s: &[u8]) -> Result<u64, StreamIdError> {
 /// assert_eq!(parse_range_start(b"5")?, StreamId::new(5, 0));
 /// # Ok::<(), kevy_store::StreamIdError>(())
 /// ```
+///
+/// # Errors
+///
+/// [`StreamIdError::Invalid`] if `s` is not `-`, `+`, `<ms>` or
+/// `<ms>-<seq>` with each part a decimal `u64`.
 pub fn parse_range_start(s: &[u8]) -> Result<StreamId, StreamIdError> {
     match s {
         b"-" => Ok(StreamId::MIN),
@@ -172,8 +183,9 @@ pub fn parse_range_start(s: &[u8]) -> Result<StreamId, StreamIdError> {
     }
 }
 
-/// Parse an XRANGE `end` ID. Accepts `+` (= [`StreamId::MAX`]), bare `ms`
-/// (seq=u64::MAX so the entire ms is included), and full `ms-seq`.
+/// Parse an XRANGE `end` ID. Accepts `+` (= [`StreamId::MAX`]), `-`
+/// (= [`StreamId::MIN`]), bare `ms` (seq=u64::MAX so the entire ms is
+/// included), and full `ms-seq`.
 ///
 /// ```
 /// use kevy_store::{StreamId, parse_range_end};
@@ -182,6 +194,11 @@ pub fn parse_range_start(s: &[u8]) -> Result<StreamId, StreamIdError> {
 /// assert_eq!(parse_range_end(b"5")?, StreamId::new(5, u64::MAX));
 /// # Ok::<(), kevy_store::StreamIdError>(())
 /// ```
+///
+/// # Errors
+///
+/// [`StreamIdError::Invalid`] if `s` is not `-`, `+`, `<ms>` or
+/// `<ms>-<seq>` with each part a decimal `u64`.
 pub fn parse_range_end(s: &[u8]) -> Result<StreamId, StreamIdError> {
     match s {
         b"+" => Ok(StreamId::MAX),
@@ -202,6 +219,11 @@ pub fn parse_range_end(s: &[u8]) -> Result<StreamId, StreamIdError> {
 /// assert_eq!(parse_explicit_id(b"5-2"), Ok(StreamId::new(5, 2)));
 /// assert!(parse_explicit_id(b"$").is_err());
 /// ```
+///
+/// # Errors
+///
+/// [`StreamIdError::Invalid`] if `s` is not `<ms>` or `<ms>-<seq>` with
+/// each part a decimal `u64`.
 pub fn parse_explicit_id(s: &[u8]) -> Result<StreamId, StreamIdError> {
     parse_id(s, 0)
 }

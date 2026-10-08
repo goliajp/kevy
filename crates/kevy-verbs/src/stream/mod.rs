@@ -1,6 +1,7 @@
 //! The stream commands: `XADD`, `XLEN`, `XRANGE`, `XREVRANGE`, `XDEL`,
 //! `XTRIM`, `XSETID`, `XREAD` and the consumer-group family (`XGROUP`,
-//! `XREADGROUP`, `XACK`, `XPENDING`, `XCLAIM`, `XAUTOCLAIM`, `XINFO`),
+//! `XREADGROUP`, `XACK`, `XPENDING`, `XCLAIM`, `XAUTOCLAIM`, `XINFO`,
+//! `XNACK`), and `XDELEX` / `XACKDEL`,
 //! over `kevy_store::StreamData`. A read with `BLOCK` that finds nothing
 //! new writes no reply at all, so a caller that can park a connection
 //! does so and runs the command again when the stream grows.
@@ -12,11 +13,13 @@
     reason = "the discarded value is a count, not an error report"
 )]
 
-mod add;
+pub(crate) mod add;
 mod claim;
 mod claim_record;
+mod delex;
 mod group;
 mod info;
+mod nack;
 pub use info::xinfo;
 mod opts;
 mod read;
@@ -49,6 +52,9 @@ pub(crate) fn exec<A: ArgvView + ?Sized>(
         b"XRANGE" => cmd_range(store, args, out, /*rev=*/ false),
         b"XREVRANGE" => cmd_range(store, args, out, /*rev=*/ true),
         b"XDEL" => cmd_xdel(store, args, out),
+        b"XDELEX" => return Some(delex::cmd_xdelex(store, args, out)),
+        b"XACKDEL" => return Some(delex::cmd_xackdel(store, args, out)),
+        b"XNACK" => return Some(nack::cmd_xnack(store, args, out)),
         b"XTRIM" => return Some(add::cmd_xtrim(store, args, out)),
         b"XSETID" => setid::cmd_xsetid(store, args, out),
         b"XREAD" => cmd_xread(store, args, out),
@@ -105,7 +111,7 @@ fn cmd_range<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8
         if !args[i].eq_ignore_ascii_case(b"COUNT") || i + 1 == args.len() {
             return encode_error(out, "ERR syntax error");
         }
-        match opts::strict_i64(&args[i + 1]) {
+        match crate::args::arg_i64(&args[i + 1]) {
             Some(n) => count = Some(n),
             None => return encode_error(out, crate::reply::ERR_NOT_INT),
         }
@@ -176,5 +182,7 @@ pub(super) fn emit_entries(out: &mut Vec<u8>, entries: &EntryBatch) {
 mod tests;
 #[cfg(test)]
 mod tests_info;
+#[cfg(test)]
+mod tests_nack;
 #[cfg(test)]
 mod tests_trim_record;

@@ -92,11 +92,10 @@ data:
 > **snapshot S + the feed frames from S's cursor = the exact state at
 > any later cursor.**
 
-`kevy_persist::read_snapshot_cursor(path)` reads it back (`None` for
-pre-v2.3 snapshots). A restore drill: load the snapshot into a fresh
+`kevy_persist::read_snapshot_cursor(path)` reads it back (`None` for a
+snapshot that carries no cursor). A restore drill: load the snapshot into a fresh
 data dir, then replay `FEED.READ` frames from the recorded cursor —
-byte-exact state, verifiable with `PREFIX.STATS` / key dumps. The
-drill script lives at `bench/diskgate.sh`'s restore line.
+byte-exact state, verifiable with `PREFIX.STATS` / key dumps.
 
 ## Per-prefix stats
 
@@ -109,5 +108,5 @@ walk, meant for ops dashboards, not hot paths.
 No global cross-shard order, no server-side consumer positions, no
 consumer groups, no query predicates (a prefix is a byte filter). If
 you need those, you are describing a message broker or an RDS — kevy's
-feed stops at the event-horizon deliberately (see the three-laws
-design note in the repository docs).
+feed deliberately stops short of them (see
+[the rules kevy keeps](designing-on-kevy.md#the-rules-kevy-keeps)).

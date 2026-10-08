@@ -470,7 +470,7 @@ public sealed unsafe class KevyDb : IDisposable
         var rc = KevyNative.kevy_shutdown(Live());
         if (rc == 0) return;
         throw new KevyException(rc == -2
-            ? "kevy: shutdown flush failed (fsync/marker I/O error; store still usable — retry or exit)"
+            ? "kevy: shutdown flush failed (fsync/marker I/O error); writes are refused, reads remain"
             : "kevy: kevy_shutdown misuse");
     }
 

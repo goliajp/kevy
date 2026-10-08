@@ -46,3 +46,38 @@ fn reads_adds_and_prints_as_glibc_does() {
         wrong[..wrong.len().min(20)].join("\n")
     );
 }
+
+/// Ordering and negation against f64's own on doubles, which a long
+/// double holds exactly: zeros, subnormals, infinities and the rest.
+#[test]
+fn compare_and_neg_agree_with_f64() {
+    use kevy_num::LongDouble;
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let mut vals = vec![
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::MIN_POSITIVE,
+        5e-324,
+        -5e-324,
+    ];
+    for _ in 0..4000 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let v = f64::from_bits(x);
+        if !v.is_nan() {
+            vals.push(v);
+        }
+    }
+    for &a in &vals {
+        let la = LongDouble::from(a);
+        assert_eq!(-la, LongDouble::from(-a), "neg {a:e}");
+        for &b in vals.iter().step_by(37) {
+            assert_eq!(la.compare(&LongDouble::from(b)), a.partial_cmp(&b), "{a:e} vs {b:e}");
+        }
+    }
+}

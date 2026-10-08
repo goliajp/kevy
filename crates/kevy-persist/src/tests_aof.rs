@@ -1,6 +1,6 @@
 //! AOF tests: append/replay, group commit, magic header, and corruption
 //! tolerance. Split from `tests.rs` (snapshot tests); the rewrite family
-//! lives in `tests_rewrite.rs`. All three honor the 500-LOC house rule.
+//! lives in `tests_rewrite.rs`.
 
 use super::*;
 use crate::tests::temp_file;
@@ -97,7 +97,7 @@ fn replay_missing_file_is_ok() {
     assert_eq!(n, 0);
 }
 
-/// A production incident shape: SSH stderr ("Warning: Permanently
+/// SSH stderr ("Warning: Permanently
 /// added …") got redirected into the AOF by a deploy
 /// pipeline. RESP has an *inline* form (space-tokenized for raw-typed
 /// PING / DEBUG), so the junk does parse into commands — but kevy
@@ -283,8 +283,8 @@ fn snapshot_cursor_roundtrip_and_legacy_none() {
 }
 
 // The dropped tail must be PRESERVED, not destroyed: after a corrupt frame
-// mid-file the region behind it is mostly well-formed frames (a production
-// incident dropped 231 MB over one bad frame), and the quarantine copy is
+// mid-file the region behind it is mostly well-formed frames, and the
+// quarantine copy is
 // the only path back to those bytes. Exact-content check.
 #[test]
 fn aof_open_quarantines_the_dropped_tail_bytes_exactly() {
@@ -360,8 +360,7 @@ fn rewrite_due_three_triggers() {
 // The v2 upgrade contract: a v1 (3.x) file keeps appending v1 so the file
 // stays single-format, replays fine, and its FIRST rewrite flips it to the
 // checksummed v2 envelope — after which a payload bit-flip is DETECTED
-// instead of silently replayed (the exact hole crashgate's payload-flip
-// cell caught in the v1 format).
+// instead of silently replayed, as it would be in the v1 format.
 #[test]
 fn v1_file_upgrades_on_rewrite_and_v2_detects_bit_rot() {
     use std::io::{Read, Seek, SeekFrom, Write};
@@ -417,7 +416,7 @@ fn v1_file_upgrades_on_rewrite_and_v2_detects_bit_rot() {
     let _ = std::fs::remove_file(&path);
 }
 
-// The 231MB-incident shape in miniature: one bad record mid-file, a pile
+// A corrupt record mid-file, in miniature: one bad record mid-file, a pile
 // of well-formed records behind it. Strict replay drops the good tail
 // (prefix-only); replay_aof_resync hops the bad record and gets every
 // good record back, reporting the skipped range — recovery goes from
@@ -548,7 +547,7 @@ fn a_committed_txn_survives_a_torn_one_after_it() {
     assert_eq!(seen, vec![b"kept".to_vec()]);
 }
 
-/// Queued-append mode (RFC v3-aof-offload S1's persist half): the
+/// Queued-append mode (the persist half): the
 /// SAME bytes a synchronous append writes, handed to the driver as
 /// (offset, chunk) pairs instead. Byte-for-byte equivalence is the
 /// whole contract — a driver writing every taken chunk at its stated
@@ -616,7 +615,7 @@ fn sync_now_flushes_queued_leftovers() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// The queued+Always trap (S2 groundwork): with appends queued for the
+/// The queued+Always trap: with appends queued for the
 /// ring driver, a synchronous fsync in `append`/`end_group` syncs a
 /// file that does NOT contain the bytes — silently claiming a
 /// durability the log does not have. Both paths must instead leave the
@@ -648,7 +647,7 @@ fn queued_always_marks_dirty_instead_of_syncing_an_empty_file() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// The writer-thread lane's handle contract (S3): a clone taken in
+/// The writer-thread lane's handle contract: a clone taken in
 /// queued mode shares the O_APPEND file description, so bytes written
 /// through it land after everything the owner wrote — byte-identical
 /// to the synchronous path's file.
@@ -673,7 +672,7 @@ fn queued_file_clone_appends_through_shared_description() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// Dead-writer reclaim (S3): a chunk taken but never written goes
+/// Dead-writer reclaim: a chunk taken but never written goes
 /// back to the queue FRONT, offset accounting rewinds, and the honest
 /// synchronous fallback then lands every record exactly once, in
 /// order — nothing lost, nothing doubled.
@@ -702,11 +701,8 @@ fn requeue_front_preserves_order_and_offsets() {
 // than the bytes that remain — so `read_fully` comes up short and the walk
 // calls it a torn tail. EOF really was hit; the cause is corruption.
 //
-// Before resync learned to run on any non-clean stop, this lost every good
-// record behind the bad one AND reported `corrupt == false`, so nothing
-// warned. crashgate's T6 cell hit it about one CI run in five, depending on
-// whether its splice happened to produce a lying length or an out-of-range
-// one.
+// Resync must run on any non-clean stop: otherwise every good record
+// behind the bad one is lost and `corrupt` stays false, so nothing warns.
 #[test]
 fn resync_recovers_the_good_tail_behind_a_lying_length() {
     let path = lying_length_aof("lenlies");

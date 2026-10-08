@@ -1,18 +1,16 @@
-//! kevy `Config` schema, defaults, and error type. Apply-from-parser and
+//! kevy `Config` schema and defaults. Apply-from-parser and
 //! value-coercion logic lives in `apply.rs` so this file stays focused on
 //! "what the settings ARE".
 
 use std::path::PathBuf;
 
-// ───────────── enums ─────────────
-// The four Redis-compatible enums live in `crate::enums` (500-LOC house
-// cap); re-exported here so `crate::schema::{AppendFsync, …}` paths keep
-// working unchanged.
+// The four Redis-compatible enums live in `crate::enums`, re-exported
+// here so `crate::schema::{AppendFsync, …}` paths work.
 pub use crate::enums::{AppendFsync, EvictionPolicy, LogLevel, LogOutput};
 pub use crate::notify::NotificationFlags;
 
 // The sections live in `crate::sections` (server, persistence, memory)
-// and `crate::tuning` (the rest) to stay under the 500-LOC house cap.
+// and `crate::tuning` (the rest).
 pub use crate::sections::{MemorySection, PersistenceSection, ServerSection};
 pub use crate::tuning::{
     AdvancedSection, AuditSection, ExpirySection, LogSection, LuaSection, MetricsSection,
@@ -147,8 +145,8 @@ pub struct Config {
     /// # Ok::<(), kevy_config::ConfigError>(())
     /// ```
     pub feed: FeedSection,
-    /// `[tiering]` settings — the transparent-tiering RAM budget
-    /// (capacity arc). No budget = tiering off.
+    /// `[tiering]` settings — the transparent-tiering RAM budget. No
+    /// budget = tiering off.
     ///
     /// ```
     /// let cfg = kevy_config::Config::from_toml_str("[tiering]\nbudget = \"70%\"\n", None)?;
@@ -225,7 +223,6 @@ impl Default for FeedSection {
     }
 }
 
-// `ConfigError` lives in [`crate::error`] — split out so this file
-// stays under the 500-LOC house rule. Re-exported below for any caller
-// that still does `kevy_config::schema::ConfigError`.
+// `ConfigError` lives in [`crate::error`], re-exported for any caller
+// that does `kevy_config::schema::ConfigError`.
 pub use crate::error::ConfigError;

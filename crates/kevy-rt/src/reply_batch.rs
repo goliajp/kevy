@@ -20,6 +20,7 @@ impl<C: Commands> Shard<C> {
     #[inline]
     fn run_dispatch_into<A: ArgvView + ?Sized>(
         &mut self,
+        conn: u64,
         args: &A,
         proto: RespVersion,
         meta: DispatchMeta,
@@ -34,7 +35,7 @@ impl<C: Commands> Shard<C> {
             meta,
             out,
         );
-        self.slowlog_maybe(t0, args);
+        self.slowlog_maybe(t0, args, conn);
         if meta.is_write {
             self.post_write_housekeeping(args, meta);
         }
@@ -54,7 +55,7 @@ impl<C: Commands> Shard<C> {
     ) {
         let mut out = std::mem::take(&mut self.reply_scratch);
         out.clear();
-        self.run_dispatch_into(args, proto, meta, &mut out);
+        self.run_dispatch_into(conn_id, args, proto, meta, &mut out);
         if let Some(t) = self.send_ext(true) {
             self.push_pending_single(conn_id, false);
             let part = Part::Reply(SmallReply::from_slice(&out));
@@ -105,7 +106,7 @@ impl<C: Commands> Shard<C> {
             let (conn, seq, ref mut argv, proto, meta) = reqs[i];
             let argv = std::mem::take(argv);
             let start = resps.bytes.len();
-            self.run_dispatch_into(&argv, proto, meta, &mut resps.bytes);
+            self.run_dispatch_into(conn, &argv, proto, meta, &mut resps.bytes);
             if let Some(t) = self.send_ext(true) {
                 // held for acknowledgements: the reply leaves the buffer
                 let part = Part::Reply(SmallReply::from_slice(&resps.bytes[start..]));

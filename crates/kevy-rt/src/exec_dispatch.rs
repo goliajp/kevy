@@ -1,5 +1,4 @@
-//! Single-target dispatch hot path — extracted from [`crate::exec`] to
-//! keep that file under the 500-LOC house rule.
+//! Single-target dispatch hot path.
 //!
 //! [`Shard::start_single`] is the entry point for the vast majority of
 //! commands (any `Route::Local` or `Route::Single` — GET/SET/INCR/PING/
@@ -75,7 +74,7 @@ impl<C: Commands> Shard<C> {
         // read the role refuses. They were two blocks with identical
         // bodies; the only thing that differed was which question to ask.
         let denied = if meta.is_write {
-            self.commands.write_denied()
+            self.commands.write_denied_for(args)
         } else {
             self.commands.read_denied(args)
         };
@@ -152,7 +151,7 @@ impl<C: Commands> Shard<C> {
             && self.parks_before_running(args, *kind, keys)
         {
             let (kind, keys, timeout_ms) = (*kind, keys.clone(), *timeout_ms);
-            self.slowlog_maybe(t0, args);
+            self.slowlog_maybe(t0, args, conn_id);
             self.park_dispatch(conn_id, args, kind, keys, timeout_ms, proto);
             return true;
         }
@@ -207,7 +206,7 @@ impl<C: Commands> Shard<C> {
                 // instead of an O(N=conns) scan. Duplicates harmless.
                 self.closing_uring_conns.push(conn_id);
             }
-            self.slowlog_maybe(t0, args);
+            self.slowlog_maybe(t0, args, conn_id);
             if meta.is_write {
                 self.post_write_housekeeping(args, meta);
             }
@@ -226,7 +225,7 @@ impl<C: Commands> Shard<C> {
         // Park-on-miss for BLPOP / BRPOP / XREAD BLOCK that wrote nothing:
         // the reply is deferred to the wake / timeout path.
         if !wrote_reply && let crate::BlockHint::Block { kind, keys, timeout_ms } = block_hint {
-            self.slowlog_maybe(t0, args);
+            self.slowlog_maybe(t0, args, conn_id);
             self.record_armed(args);
             self.park_dispatch(conn_id, args, kind, keys, timeout_ms, proto);
             return true;
@@ -237,7 +236,7 @@ impl<C: Commands> Shard<C> {
             // See the closing ready-set comment above.
             self.closing_uring_conns.push(conn_id);
         }
-        self.slowlog_maybe(t0, args);
+        self.slowlog_maybe(t0, args, conn_id);
         if meta.is_write {
             self.post_write_housekeeping(args, meta);
             if let Some(t) = self.send_ext(true) {
@@ -270,7 +269,12 @@ impl<C: Commands> Shard<C> {
 
     /// Record `args` in the SLOWLOG if a start instant was captured
     /// (`None` = SLOWLOG OFF, the default — a no-op).
-    pub(crate) fn slowlog_maybe<A: ArgvView + ?Sized>(&mut self, t0: Option<Instant>, args: &A) {
+    pub(crate) fn slowlog_maybe<A: ArgvView + ?Sized>(
+        &mut self,
+        t0: Option<Instant>,
+        args: &A,
+        conn_id: u64,
+    ) {
         // A9: invert + cold-tag — None is the steady-state hot path.
         let Some(t0) = t0 else { return };
         #[cold]
@@ -278,7 +282,7 @@ impl<C: Commands> Shard<C> {
         fn cold() {}
         cold();
         let elapsed = t0.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
-        self.slowlog_record(args, elapsed);
+        self.slowlog_record(args, elapsed, conn_id);
     }
 
     /// Park a blocking command whose `dispatch_into` produced no reply.
@@ -413,11 +417,7 @@ impl<C: Commands> Shard<C> {
             // window during `REPLICAOF NO ONE` promotion when both an
             // upstream link and a downstream source can coexist. The
             // thread-local read is a cheap branch on the cold path here.
-            if let Some(src) = self.replicate.as_mut().map(|f| f.source_mut())
-                && !crate::replication_gate::is_applying_replicated()
-            {
-                src.push_mutation(args);
-            }
+            self.push_replicated(args);
         } else {
             self.record_propagation_override(prop, args);
         }
@@ -426,7 +426,7 @@ impl<C: Commands> Shard<C> {
         // wake it. Gated on `wake_idx` (None for non-wake writes), so a
         // None-only workload pays one Option discriminant check per write.
         if let Some(idx) = meta.wake_idx
-            && let Some(key) = args.get(idx as usize)
+            && let Some(key) = kevy_resp::ops_table::wake_key(args, idx)
         {
             self.wake_key(key);
         }
@@ -439,6 +439,7 @@ impl<C: Commands> Shard<C> {
             for key in crate::lua_wake_bridge::drain_lua_wake_buffer() {
                 self.wake_key(&key);
             }
+            self.deliver_script_publishes();
         }
     }
 
@@ -448,6 +449,16 @@ impl<C: Commands> Shard<C> {
     /// `is_empty()` short-circuit when unused, so the steady state pays two
     /// predicted branches. Called from the local write path here and from
     /// the cross-shard forwarded write path in [`crate::exec_op`].
+    /// Note that an op gave `key` data a blocked client may be waiting
+    /// for. The wake runs when the op is done ([`Self::exec_op`]), after
+    /// its own records: a served pop logged before the push it pops would
+    /// replay against an empty list.
+    pub(crate) fn wake_after_op(&mut self, key: &[u8]) {
+        if !self.blocked.is_empty() || !self.xwaiters.is_empty() {
+            self.op_wakes.push(key.to_vec());
+        }
+    }
+
     pub(crate) fn wake_key(&mut self, key: &[u8]) {
         if !self.blocked.is_empty() {
             self.wake_blocked_on_key(key);

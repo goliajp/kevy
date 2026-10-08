@@ -48,6 +48,33 @@ rounds with the two builds rotated. Change against glibc:
 | `GET`, `SET` | level |
 | `INCR` | −2.2 % |
 
+Pub/sub with small messages is the one workload still measured slower.
+lx64 (x86-64 Linux), the same commit built both ways, a one-shard server,
+`kevy-pubsub-bench` with 50 subscribers on one channel and 200,000
+published messages, six rounds per size with the builds rotated:
+
+| Message size | glibc | kevy-alloc | Change |
+|---|---:|---:|---:|
+| 64 B | 24.6 M msg/s | 23.3 M msg/s | −5.3 % |
+| 16 B | 25.6 M msg/s | 24.8 M msg/s | −3.1 % |
+
+Under 7.0 the gap was 9.2 % and 7.6 %. Hardware counters located it:
+the same instructions, the same cache misses, about 10 % more cycles,
+and 40–50 % more loads blocked by 4K aliasing. Every subscriber's output
+buffer is past the size classes, so each was its own mapping starting on
+a page boundary, and one publish wrote the same frame at the same page
+offset into all fifty. Mapped blocks now start on rotating cache lines of
+their first page (as jemalloc's cache-oblivious large allocations do),
+which took the aliasing most of the way back to glibc's. Delivery also
+stopped allocating per publish, which made both builds faster: kevy-alloc
+now delivers more than the glibc build of 7.0 did (22.9 M msg/s at 64 B).
+
+What remains is in buffers between 4 and 32 KiB, served from size
+classes whose slots sit at page offsets that are multiples of a
+kilobyte. Spreading those would add a subtraction to every free of every
+size and give up space in the classes that fill a span exactly, so it is
+not done.
+
 The `INCR` figure is noise: an exact instruction count (callgrind, lx64,
 x86-64 Linux) puts it at 2015 instructions per command on kevy-alloc and
 2016 on glibc. On the same count, every write command costs as many

@@ -1,6 +1,5 @@
 //! Bridge between `kevy-config`'s `[replication]` section and
-//! `kevy-rt`'s `Runtime` builder. Split out of `lib.rs` to keep that
-//! file under the 500-LOC house rule.
+//! `kevy-rt`'s `Runtime` builder.
 
 use kevy_resp::CmdError;
 use std::net::{IpAddr, Ipv4Addr};
@@ -19,7 +18,7 @@ fn link_security(repl: &ReplicationState) -> Option<kevy_rt::ReplicationSecurity
 
 /// Resolved replication listener base port: `[replication].listen_port_base`,
 /// or `server.port + 10000` when left at the `0` default. Shard `i`
-/// listens at this + `i` (per Issue Ledger I2 — per-shard listener).
+/// listens at this + `i`.
 /// `saturating_add` matches the cluster-port helper; `Runtime::run`
 /// rejects the (base, nshards) range loudly when it would wrap u16.
 pub(crate) fn replication_port_base(cfg: &Config) -> u16 {
@@ -35,10 +34,8 @@ pub(crate) fn replication_port_base(cfg: &Config) -> u16 {
 /// `state.replication`) — even when `role = standalone` or `primary`
 /// — so that a runtime-issued `REPLICAOF host port` can
 /// spawn runners that push into the inboxes without changing the
-/// already-running shards. Standalone shards do one extra
-/// `Option::is_some` check per tick (empty channel, immediate
-/// return) — measurable at 0 ns vs. the existing `tick_persist`
-/// cost.
+/// already-running shards. Standalone shards pay one empty-channel
+/// check per loop iteration.
 ///
 /// `role = primary` additionally wires the downstream backlog +
 /// listener. `role = replica` with a valid `upstream` additionally
@@ -208,7 +205,7 @@ mod tests {
 
     #[test]
     fn a_secure_primary_serves_with_its_own_key_and_the_configured_replicas() {
-        let repl = ReplicationState::new(1, false, 6004);
+        let repl = ReplicationState::new(1, None, 6004);
         assert!(link_security(&repl).is_none(), "no secure link configured");
         let local = kevy_noise::Keypair::from_secret([3; 32]);
         let mut cfg = Config::default();

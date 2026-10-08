@@ -31,6 +31,13 @@ pub(crate) struct RouteHint {
     pub(crate) hash: Option<u64>,
 }
 
+impl BatchOutcome {
+    /// Stopped after `consumed` bytes, the connection still there.
+    fn at(consumed: usize) -> BatchOutcome {
+        BatchOutcome { consumed, protocol_error: false, conn_gone: false }
+    }
+}
+
 impl RouteHint {
     /// Whether this is the route of exactly `key`: the same bytes of the
     /// same batch buffer, which nothing changes while the batch runs.
@@ -38,6 +45,21 @@ impl RouteHint {
     pub(crate) fn is(&self, key: &[u8]) -> bool {
         self.at == key.as_ptr() as usize && self.len == key.len()
     }
+}
+
+/// The next command at the front of `buf`, borrowed in place. An inline
+/// command can carry quoted words that are not slices of the input, so it
+/// is parsed into `inline` and lent from there.
+#[inline]
+fn parse_next<'a>(
+    buf: &'a [u8],
+    inline: &'a mut kevy_resp::Argv,
+) -> Result<Option<(kevy_resp::ArgvBorrowed<'a>, usize)>, kevy_resp::ProtocolError> {
+    if buf.first().is_some_and(|&b| b != b'*') {
+        let parsed = kevy_resp::parse_command_into(buf, inline)?;
+        return Ok(parsed.map(|used| (inline.as_borrowed(), used)));
+    }
+    parse_command_borrowed(buf)
 }
 
 impl<C: Commands> Shard<C> {
@@ -49,10 +71,11 @@ impl<C: Commands> Shard<C> {
         let mut off = 0usize;
         // a held conn's input waits whole (see `crate::exec_hold`)
         if self.is_held(conn_id) {
-            return BatchOutcome { consumed: 0, protocol_error: false, conn_gone: false };
+            return BatchOutcome::at(0);
         }
+        let mut inline = kevy_resp::Argv::default();
         loop {
-            match parse_command_borrowed(&buf[off..]) {
+            match parse_next(&buf[off..], &mut inline) {
                 Ok(Some((argv, consumed))) => {
                     if let Some(key) = argv.get(1) {
                         // slot routing hashes for the slot, not the bucket,
@@ -62,6 +85,10 @@ impl<C: Commands> Shard<C> {
                         } else {
                             self.route_hint = Some(self.prefetch_local(key));
                         }
+                    }
+                    if self.cold_first(conn_id, &argv) {
+                        let outcome = BatchOutcome::at(off);
+                        return outcome;
                     }
                     self.handle_command(conn_id, &argv);
                     self.route_hint = None;
@@ -76,23 +103,30 @@ impl<C: Commands> Shard<C> {
                             };
                         }
                         Some(c) if c.hold.is_some() => {
-                            return BatchOutcome {
-                                consumed: off,
-                                protocol_error: false,
-                                conn_gone: false,
-                            };
+                            return BatchOutcome::at(off);
                         }
                         Some(_) => {}
                     }
                 }
                 Ok(None) => {
-                    return BatchOutcome { consumed: off, protocol_error: false, conn_gone: false };
+                    return BatchOutcome::at(off);
                 }
                 Err(_) => {
                     return BatchOutcome { consumed: off, protocol_error: true, conn_gone: false };
                 }
             }
         }
+    }
+
+    /// Whether the command `argv` waits for its key's cold value to be read
+    /// first; it then stays in the input (see `crate::cold_wait`).
+    #[inline]
+    fn cold_first(&mut self, conn_id: u64, argv: &kevy_resp::ArgvBorrowed<'_>) -> bool {
+        let waits = self.cold.on && argv.get(1).is_some_and(|key| self.cold_wait(conn_id, key));
+        if waits {
+            self.route_hint = None;
+        }
+        waits
     }
 
     /// Route `key` (a command's argv[1], where nearly every keyed command

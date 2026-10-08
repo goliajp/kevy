@@ -18,13 +18,18 @@ impl Store {
     /// assert_eq!(s.zcard(b"z")?, 1);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set, even for a
+    /// `count` of 0.
     pub fn zpopmax(&mut self, key: &[u8], count: usize) -> Result<Vec<(Vec<u8>, f64)>, StoreError> {
         let mut top = Vec::new();
-        self.zpop_each(key, count, true, |m, s| top.push((m.to_vec(), s)))?;
+        self.zpop_each(key, count, crate::ZOrder::Descending, |m, s| top.push((m.to_vec(), s)))?;
         Ok(top)
     }
 
-    /// `ZPOPMIN` / `ZPOPMAX` (`max`) of up to `count` members, each handed
+    /// `ZPOPMIN` (`Ascending`) / `ZPOPMAX` (`Descending`) of up to `count` members, each handed
     /// to `f` just before it goes; how many went. A wrong-typed key is an
     /// error even for a count of 0.
     ///
@@ -32,22 +37,27 @@ impl Store {
     /// let mut s = kevy_store::Store::new();
     /// s.zadd(b"z", &[(1.0, b"a".as_slice()), (2.0, b"b"), (3.0, b"c")])?;
     /// let mut got = Vec::new();
-    /// assert_eq!(s.zpop_each(b"z", 2, true, |m, sc| got.push((m.to_vec(), sc)))?, 2);
+    /// assert_eq!(s.zpop_each(b"z", 2, kevy_store::ZOrder::Descending, |m, sc| got.push((m.to_vec(), sc)))?, 2);
     /// assert_eq!(got, [(b"c".to_vec(), 3.0), (b"b".to_vec(), 2.0)]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set, even for a
+    /// `count` of 0.
     pub fn zpop_each(
         &mut self,
         key: &[u8],
         count: usize,
-        max: bool,
+        order: crate::ZOrder,
         mut f: impl FnMut(&[u8], f64),
     ) -> Result<usize, StoreError> {
         let take = count.min(self.zcard(key)?);
         for _ in 0..take {
             // a short member is held inline while the set lets it go
             let gone = {
-                let mut end = self.zrange_select(key, ZSpan::Rank(0, 0), max, None)?;
+                let mut end = self.zrange_select(key, ZSpan::Rank(0, 0), order, None)?;
                 let Some((m, sc)) = end.next() else { break };
                 f(m, sc);
                 SmallBytes::from_slice(m)
@@ -66,6 +76,10 @@ impl Store {
     /// assert_eq!(s.zrevrank(b"z", b"x")?, None);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrevrank(&mut self, key: &[u8], member: &[u8]) -> Result<Option<usize>, StoreError> {
         let Some(rank) = self.zrank(key, member)? else {
             return Ok(None);
@@ -85,6 +99,10 @@ impl Store {
     /// assert!(s.zrandmember(b"none", 3)?.is_empty());
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::zrandmember_ranks`].
     pub fn zrandmember(
         &mut self,
         key: &[u8],
@@ -94,8 +112,13 @@ impl Store {
         let mut out = Vec::with_capacity(ranks.len());
         for r in ranks {
             out.extend(
-                self.zrange_select(key, ZSpan::Rank(r as i64, r as i64), false, None)?
-                    .map(|(m, s)| (m.to_vec(), s)),
+                self.zrange_select(
+                    key,
+                    ZSpan::Rank(r as i64, r as i64),
+                    crate::ZOrder::Ascending,
+                    None,
+                )?
+                .map(|(m, s)| (m.to_vec(), s)),
             );
         }
         Ok(out)
@@ -103,6 +126,12 @@ impl Store {
 
     /// The ranks [`Self::zrandmember`] picks, in the order it returns
     /// them, for a caller that reads the members in place.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set;
+    /// [`StoreError::TooManyPicks`] if `count` is below
+    /// `-RANDOM_REPEATS_MAX` and the set has members.
     ///
     /// ```
     /// let mut s = kevy_store::Store::new();
@@ -116,6 +145,9 @@ impl Store {
         let n = self.zcard(key)?;
         if n == 0 || count == 0 {
             return Ok(Vec::new());
+        }
+        if count < 0 && count.unsigned_abs() > crate::RANDOM_REPEATS_MAX as u64 {
+            return Err(StoreError::TooManyPicks);
         }
         let mut ranks: Vec<usize> = if count < 0 {
             (0..count.unsigned_abs()).map(|_| (self.rng.next_u64() % n as u64) as usize).collect()
@@ -144,6 +176,10 @@ impl Store {
     /// assert_eq!(s.zrandmember_rank(b"none")?, None);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::WrongType`] if `key` is not a sorted set.
     pub fn zrandmember_rank(&mut self, key: &[u8]) -> Result<Option<usize>, StoreError> {
         Ok(match self.zcard(key)? {
             0 => None,

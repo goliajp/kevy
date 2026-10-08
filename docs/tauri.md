@@ -2,7 +2,7 @@
 
 A [Tauri](https://tauri.app) app's backend is Rust — so kevy embeds directly,
 no server and no separate process. [`tauri-plugin-kevy`](https://github.com/goliajp/kevy/tree/develop/bindings/tauri)
-holds one [`kevy-embedded`](./embedded-listener.md) `Store` in Tauri's managed
+holds one [`kevy-embedded`](https://crates.io/crates/kevy-embedded) `Store` in Tauri's managed
 state and exposes it to the webview over `invoke`. One shared store, reachable
 from every window and from your Rust code alike.
 
@@ -46,10 +46,10 @@ the data lives:
 The [binding README](https://github.com/goliajp/kevy/tree/develop/bindings/tauri#shared-store-this-plugin-vs-wasm-in-webview)
 has the full decision table.
 
-## The 0-dep boundary
+## The dependency boundary
 
-kevy's workspace is strictly 0-dependency. A Tauri plugin must depend on the
-`tauri` crate, so `tauri-plugin-kevy` sits **outside** the workspace (root
-`Cargo.toml` `exclude`), depending on `tauri` + the 0-dep `kevy-embedded` and
-`kevy-resp`. `cargo build` at the repo root never sees `tauri`; the engine stays
+kevy's engine crates have no third-party dependencies. A Tauri plugin must
+depend on the `tauri` crate, so `tauri-plugin-kevy` sits **outside** the
+workspace (root `Cargo.toml` `exclude`), depending on `tauri` plus
+`kevy-embedded` and `kevy-resp`, which have none. `cargo build` at the repo root never sees `tauri`; the engine stays
 pure.

@@ -4,13 +4,13 @@
 //! 24-byte [`ColdRef`] stub *in the map* (`Value::Cold`), so every raw
 //! probe (SET fast path, DEL, RENAME, FLUSHALL, SCAN's single-table
 //! sweep, the reaper) works unchanged by construction. The two-stage
-//! funnel keeps the ~196 downstream `Value` matches Cold-free:
+//! funnel keeps the downstream `Value` matches Cold-free:
 //!
-//! - **Stage 1 (zero IO)**: existence / NX / XX / EXPIRE-family answer
+//! - Stage 1 (zero IO): existence / NX / XX / EXPIRE-family answer
 //!   from the `Entry`; `TYPE` from the stub's tag; a WRONGTYPE refusal
 //!   never pays a pread ([`Store::tier_resolve`] / [`Store::tier_serve`]
 //!   check the tag before touching disk).
-//! - **Stage 2 (materialize)**: write paths promote in place; read
+//! - Stage 2 (materialize): write paths promote in place; read
 //!   paths run the promotion gate — the FIRST materializing access
 //!   serves decoded bytes without installing (probation `touched`
 //!   mark), the SECOND promotes. Bulk/`&self` shared-lane reads never
@@ -19,8 +19,9 @@
 //! Demotion/promotion are dedicated in-place primitives — NOT
 //! `insert_entry`/`remove_entry`, which would clear hash field-TTLs,
 //! capture `new` events and drift the `expires` counter. They emit
-//! zero keyspace notifications, never bump WATCH versions, and
-//! preserve `lru_clock` (LFU history survives a round trip).
+//! zero keyspace notifications, never bump WATCH versions, and keep the
+//! access clock in the entry's side word (LFU history survives a round
+//! trip).
 //!
 //! This module is compiled only with `std` off-wasm (the vlog needs a
 //! real filesystem); a sibling `cfg(not(...))` block provides funnel
@@ -51,6 +52,11 @@ mod enabled {
         /// Turn tiering on: open (wiping) the vlog under `dir` and set
         /// the RAM `budget` the demotion watermark works against.
         /// Callers own the dir choice (`<data>/tier/` by convention).
+        ///
+        /// # Errors
+        ///
+        /// The I/O error from creating `dir` or the first log file in it; tiering
+        /// stays off then.
         pub fn enable_tiering(&mut self, dir: &Path, budget: u64) -> io::Result<()> {
             let dir: PathBuf = dir.to_path_buf();
             let vlog = Vlog::open(&dir, kevy_vlog::DEFAULT_ROTATE_BYTES)?;
@@ -66,7 +72,10 @@ mod enabled {
                 promotions_total: 0,
                 preads_total: 0,
                 peek_preads_total: 0,
+                staged_reads_total: 0,
                 batch_submissions_total: 0,
+                cold_read_errors: core::sync::atomic::AtomicU64::new(0),
+                compact_errors_total: 0,
                 cold_keys: 0,
                 cold_bytes: 0,
                 max_spill: 0,
@@ -92,9 +101,10 @@ mod enabled {
         }
 
         /// Cap the largest spillable value (0 = unlimited). Embedded
-        /// sets 256 KiB by default (RFC §7) to bound cold-read
-        /// lock-hold time; the server leaves it unlimited. No-op when
-        /// tiering is off.
+        /// sets 256 KiB by default to bound how long a cold read holds
+        /// the shard lock; the server leaves it unlimited. A list, set,
+        /// sorted set, stream or array has its own 256 KiB cap either
+        /// way. No-op when tiering is off.
         #[inline]
         pub fn set_tier_max_spill(&mut self, bytes: u64) {
             if let Some(t) = &mut self.tier {
@@ -214,7 +224,12 @@ mod enabled {
                         promotions_total: t.promotions_total,
                         preads_total: t.preads_total,
                         peek_preads_total: t.peek_preads_total,
+                        staged_reads_total: t.staged_reads_total,
                         batch_submissions_total: t.batch_submissions_total,
+                        cold_read_errors_total: t
+                            .cold_read_errors
+                            .load(core::sync::atomic::Ordering::Relaxed),
+                        compact_errors_total: t.compact_errors_total,
                         cold_keys: t.cold_keys,
                         cold_bytes: t.cold_bytes,
                         vlog_files: v.files as u64,
@@ -270,7 +285,26 @@ mod enabled {
         /// record into a fresh owned hot value WITHOUT installing,
         /// promoting, or setting the probation mark — persistence is a
         /// bulk path and never promotes. `None` when `v` is hot.
+        ///
+        /// # Panics
+        ///
+        /// If the value cannot be read back from the tier;
+        /// [`Self::try_materialize_cold`] reports that as an error instead.
         pub fn materialize_cold(&self, key: &[u8], v: &Value) -> Option<Value> {
+            self.try_materialize_cold(key, v).expect("a cold value could not be read back")
+        }
+
+        /// [`Self::materialize_cold`], reporting a value it cannot read back.
+        ///
+        /// # Errors
+        ///
+        /// [`crate::StoreError::ColdUnreadable`] when `v` is cold and its
+        /// record cannot be read back or decoded.
+        pub fn try_materialize_cold(
+            &self,
+            key: &[u8],
+            v: &Value,
+        ) -> Result<Option<Value>, crate::StoreError> {
             self.tier_peek_value(key, v)
         }
 
@@ -356,6 +390,20 @@ mod disabled {
             None
         }
 
+        /// No tier backend on this target — `Value::Cold` cannot exist.
+        ///
+        /// # Errors
+        ///
+        /// Never.
+        #[inline]
+        pub fn try_materialize_cold(
+            &self,
+            _key: &[u8],
+            _v: &Value,
+        ) -> Result<Option<Value>, crate::StoreError> {
+            Ok(None)
+        }
+
         /// No tier backend on this target — always 0.
         #[inline]
         pub fn demote_to_watermark(&mut self) -> usize {
@@ -374,6 +422,11 @@ mod disabled {
         /// No tier backend on this target — no-op.
         #[inline]
         pub fn set_tier_budget(&mut self, _bytes: u64) {}
+
+        /// No tier backend on this target — nothing spills, so nothing
+        /// to cap.
+        #[inline]
+        pub fn set_tier_max_spill(&mut self, _bytes: u64) {}
 
         /// No tier backend on this target — no-op.
         #[inline]
@@ -394,8 +447,8 @@ mod disabled {
         }
 
         #[inline]
-        pub(crate) fn promote_in_place(&mut self, _key: &[u8]) -> bool {
-            false
+        pub(crate) fn promote_in_place(&mut self, _key: &[u8]) -> Result<bool, crate::StoreError> {
+            Ok(false)
         }
 
         /// No tier backend on this target — always 0.

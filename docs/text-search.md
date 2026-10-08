@@ -48,8 +48,8 @@ Supporting verbs work on text indexes like on every other kind:
 - `IDX.DROP posts` — drop the declaration (catalog mutation,
   recorded in the log and replicated).
 
-`MATCH` accepts `LIMIT` (≤ 1000) and `FIELDS`; there is no `CURSOR`
-form (see "Matching and ranking" for why).
+`MATCH` takes the clauses listed under "Matching and ranking"; `LIMIT`
+is at most 1000, and there is no `CURSOR` form (that section says why).
 
 ## Quick start (embedded)
 
@@ -129,7 +129,7 @@ One declared approximation remains:
   requires re-scoring everything above it); `LIMIT` caps at 1000, and
   `OFFSET` pages within that cap.
 
-Every clause of that surface now executes:
+Every clause executes:
 
 | clause | what it does |
 |---|---|
@@ -149,13 +149,8 @@ that names the fields it did.
 
 An accepted-but-ignored clause would be worse than an error: a dropped
 `FILTER` returns unfiltered rows, which is a wrong answer wearing a
-successful reply. That is why the keywords were frozen — and rejected by
-name — before any of them worked.
-
-(This reverses an earlier boundary. Previous versions of this page said
-phrase and boolean queries were deliberately out of scope — "if you need
-those, you are describing a search engine". That was right for a text
-kind that stops at ranked lookup, and the goal changed.)
+successful reply, so a clause kevy cannot run is an error, never
+skipped.
 
 ## Hybrid retrieval (BM25 + KNN)
 
@@ -171,8 +166,9 @@ Each hit's fused score is `Σ 1/(k + rank_i)` over the two result
 lists (`RRFK` default 60 — the standard fusion constant; rank
 positions, not raw scores, so BM25 and distance need no calibration
 against each other). See [vector-search.md](vector-search.md) for
-the KNN half. Hybrid is a server verb; embedded callers run
-`idx_match` + `idx_knn` and fuse in-process.
+the KNN half. Embedded callers send the same `IDX.QUERY HYBRID` through
+`Store::dispatch_argv`, or run `idx_match` + `idx_knn` and fuse
+in-process.
 
 ## Lifecycle and consistency
 
@@ -229,11 +225,17 @@ costs one untaken branch per write.
 
 ## Sizing
 
-`bytes ≈ Σ_token (token_len + 48) + postings × 64 + Σ_doc (key_len +
+`bytes ≈ Σ_token (2 × token_len + 60) + postings × 64 + Σ_doc (key_len +
 Σ_field(field_len + 4) + 72)` — docs keep each declared field's text
 (and the weight it was indexed with) so an update removes exactly the
 tokens it inserted, at the weight it inserted them. A single-field index
-is the one-element case and its sizing is unchanged. Reported live by
+is the one-element case and its sizing is unchanged. Each distinct token
+is held twice: as its postings key and in the ordered dictionary that
+prefix and typo queries read. An index of two or more fields adds, for
+`IN <field…>`, a posting list per field: `Σ_token (token_len + 48) +
+Σ_(token, field) 24 + field_postings × 30`, where a list holding one
+document stores it inline and `field_postings` counts the (token,
+document, field) postings of lists holding two or more. Reported live by
 `IDX.VERIFY` /
 `IDX.LIST` (entries/bytes/postings/tokens for text kinds).
 `bench/textgate.sh` gates the formula against real RSS growth.

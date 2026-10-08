@@ -1,6 +1,5 @@
 //! IDX.* read surface: the extension fan-out halves
-//! (per-shard op + origin reduce) and the query grammar. Split from
-//! [`crate::cmd_index`] under the 500-LOC house rule into submodules
+//! (per-shard op + origin reduce) and the query grammar, in submodules
 //! ([`args`] grammar, [`ops`] ranked/agg/compose ops,
 //! [`query`] scalar query + admin, [`wire`] chunk/cursor encoding).
 
@@ -14,12 +13,13 @@ mod query_claused;
 mod wire;
 
 pub(crate) use args::{
-    ComposeQuery, FilterArg, FilterShape, HybridArgs, KnnArgs, MatchArgs, Query, parse_groups_args,
-    parse_match_score,
+    ComposeQuery, FilterArg, FilterShape, HybridArgs, KnnArgs, MatchArgs, Query, parse_filter,
+    parse_groups_args, parse_match_score,
 };
 pub(crate) use global::{
     PART_ORIG, PART_VERB, REBUILD_TAG, targets as global_targets, walk as global_walk,
 };
+pub(crate) use ops_clauses::filter_tests;
 pub(crate) use wire::{decode_value, decode_view_cursor, encode_value, hex, peek_hydration};
 
 use kevy_store::Store;
@@ -115,7 +115,7 @@ pub(crate) fn extension_op(ctx: &Ctx<'_>, store: &mut Store, argv: &[Vec<u8>]) -
         return query::op_explain(ctx, store, argv);
     }
     // Pass 2 of MATCH (internal): MATCH.SCORE — score against the injected
-    // global CorpusStats (global BM25, step 4b-server).
+    // global CorpusStats (global BM25).
     if verb.eq_ignore_ascii_case(b"MATCH.SCORE") {
         return ops::op_match_score(ctx, store, argv);
     }

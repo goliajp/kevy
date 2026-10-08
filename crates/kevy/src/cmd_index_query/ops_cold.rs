@@ -14,8 +14,8 @@ use super::super::args::MatchArgs;
 use super::match_page::ColdVals;
 
 /// The clauses whose cold path has not landed refuse by name —
-/// silence would drop cold documents. After the b-train the refusals
-/// are down to the dictionary-shaped clauses: a `word*` prefix and
+/// silence would drop cold documents. The refusals are the
+/// dictionary-shaped clauses: a `word*` prefix and
 /// TYPO expand against the hot term dictionary, and `IN` scopes by
 /// the per-field channel — all three collapse at freeze time.
 pub(super) fn cold_refusal(q: &MatchArgs, cold: Option<&TextColdDir>) -> Option<Vec<u8>> {
@@ -42,10 +42,10 @@ pub(super) fn merge_cold_stats(
     n_docs: &mut u64,
     total_len: &mut u64,
     tokdf: &mut [(Vec<u8>, u32)],
-) {
-    let Some(c) = cold.filter(|c| c.has_cold()) else { return };
+) -> Result<(), Vec<u8>> {
+    let Some(c) = cold.filter(|c| c.has_cold()) else { return Ok(()) };
     let tokens: Vec<Vec<u8>> = tokdf.iter().map(|(t, _)| t.clone()).collect();
-    let (cn, cl, cdf) = c.cold_stats(&tokens);
+    let (cn, cl, cdf) = c.try_cold_stats(&tokens).map_err(cold_damaged)?;
     *n_docs += cn;
     *total_len += cl;
     for (t, d) in cdf {
@@ -53,12 +53,24 @@ pub(super) fn merge_cold_stats(
             e.1 += d;
         }
     }
+    Ok(())
+}
+
+/// The refusal for a cold bucket that cannot be read: an error, not a
+/// page or a count with its documents silently missing.
+fn cold_damaged(e: kevy_window::ColdError) -> Vec<u8> {
+    let mut chunk = vec![crate::cmd_index_query::ST_CLAUSE];
+    chunk.extend_from_slice(
+        format!("a cold bucket of this index cannot be read ({e}); rebuild the index").as_bytes(),
+    );
+    chunk
 }
 
 /// The whole cold seam of one pass-2 answer: build the cold page,
 /// sum its facets into the hot counts, merge its hits into the hot
 /// page, and hand back the frozen values the okeys/dkeys lookups
-/// will need. A no-op returning empty values when nothing is frozen.
+/// will need. A no-op returning empty values when nothing is frozen;
+/// `Err` is the refusal chunk for a cold bucket that cannot be read.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn merge_cold_page(
     cold: Option<&TextColdDir>,
@@ -72,14 +84,16 @@ pub(super) fn merge_cold_page(
     fetch: usize,
     hits: &mut Vec<kevy_text::TextMatch>,
     counts: &mut [Vec<kevy_text::Bucket>],
-) -> ColdVals {
+) -> Result<ColdVals, Vec<u8>> {
     let Some(c) = cold.filter(|c| c.has_cold()) else {
-        return ColdVals::new();
+        return Ok(ColdVals::new());
     };
-    let page = c.cold_page(&cold_page_query(text, stats, filter, sort, distinct, facets, fetch));
+    let page = c
+        .try_cold_page(&cold_page_query(text, stats, filter, sort, distinct, facets, fetch))
+        .map_err(cold_damaged)?;
     merge_facets(counts, page.facets);
     merge_hits(hits, page.hits, ts, sort, distinct, &page.values, fetch);
-    page.values
+    Ok(page.values)
 }
 
 /// What pass 2 asks of the cold directory, parsed the way the hot

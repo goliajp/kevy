@@ -22,19 +22,31 @@ pub struct BitType {
 impl BitType {
     /// A two's complement field of `bits` width, 1 to 64.
     ///
+    /// # Panics
+    ///
+    /// When `bits` is outside 1 to 64; [`Self::parse`] answers `None`
+    /// for the same widths instead.
+    ///
     /// ```
     /// assert_eq!(kevy_store::BitType::parse(b"i64"), Some(kevy_store::BitType::signed(64)));
     /// ```
     pub const fn signed(bits: u8) -> Self {
+        assert!(bits >= 1 && bits <= 64, "a signed bitfield is 1 to 64 bits wide");
         Self { signed: true, bits }
     }
 
     /// An unsigned field of `bits` width, 1 to 63.
     ///
+    /// # Panics
+    ///
+    /// When `bits` is outside 1 to 63; [`Self::parse`] answers `None`
+    /// for the same widths instead.
+    ///
     /// ```
     /// assert_eq!(kevy_store::BitType::parse(b"u8"), Some(kevy_store::BitType::unsigned(8)));
     /// ```
     pub const fn unsigned(bits: u8) -> Self {
+        assert!(bits >= 1 && bits <= 63, "an unsigned bitfield is 1 to 63 bits wide");
         Self { signed: false, bits }
     }
 
@@ -81,7 +93,7 @@ impl BitType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Overflow {
-    /// Keep the low bits (the default).
+    /// Keep the low bits. BITFIELD uses this when no `OVERFLOW` is given.
     ///
     /// ```
     /// let (s, u8_) = (&mut kevy_store::Store::new(), kevy_store::BitType::unsigned(8));
@@ -228,6 +240,11 @@ impl Store {
     /// assert!(wrote);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a string.
     pub fn bitfield(
         &mut self,
         key: &[u8],
@@ -252,6 +269,11 @@ impl Store {
     /// assert_eq!(got, [Some(5), Some(5)]);
     /// # Ok::<(), kevy_store::StoreError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WrongType`] when `key` holds a value that is not
+    /// a string; `f` is not called.
     pub fn bitfield_each(
         &mut self,
         key: &[u8],

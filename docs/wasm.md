@@ -71,11 +71,13 @@ The returned `Kevy` handle (full signatures in `kevy.d.ts`):
 |---|---|
 | `set(key, value, { ttlMs? })` | SET, optionally with an expiry |
 | `get(key)` / `getText(key)` | GET as `Uint8Array` / as UTF-8 text; `undefined` when absent or expired |
+| `mget(keys)` / `mgetText(keys)` | many GETs in one call into wasm; `undefined` per miss |
 | `del(key)` / `exists(key)` | DEL / EXISTS |
 | `expire(key, ttlMs)` / `persist(key)` / `pttl(key)` | PEXPIRE / PERSIST / PTTL (`-1` no TTL, `-2` no key) |
 | `incrby(key, delta?)` | INCRBY, returns the new value |
 | `dbsize()` / `flushall()` | DBSIZE / FLUSHALL |
 | `keys(pattern?, limit?)` | KEYS with a Redis glob, optionally capped |
+| `cmd(...args)` | any verb the module compiled in (strings, hashes, lists, sets, sorted sets, bitmaps, `IDX.*`, `VIEW.*`, `TABLE.*`, streams, geo), with the decoded RESP2 reply; transactions, scripting and blocking reads are refused |
 | `tick()` | One manual TTL sweep + event poll; returns the expired-key count |
 | `subscribe(channel, cb)` / `psubscribe(pattern, cb)` | SUBSCRIBE / PSUBSCRIBE; both return an unsubscribe function |
 | `publish(channel, payload)` | PUBLISH to local subscribers and (bridge on) other same-origin tabs; returns the local receiver count |
@@ -91,7 +93,7 @@ values are genuinely binary, not strings.
 
 kevy's zero-dependency law extends to the toolchain: there is no
 binding generator on either side. The [`kevy-wasm`](https://docs.rs/kevy-wasm)
-crate exports a flat, hand-written C ABI — 30 `extern "C"` symbols —
+crate exports a flat, hand-written C ABI of `extern "C"` symbols,
 and `pkg/kevy.js` is a hand-written loader that owns the TypedArray
 boundary, the UTF-8 codecs, the persistence pump, and the cross-tab
 bridge. The conventions:
@@ -136,16 +138,13 @@ frames a native AOF would hold for the command, not its argv: an
 `XADD *` is recorded with the id it chose, a group read with the
 deliveries it made, a relative expiry with its absolute deadline. A
 stream and its consumer groups come back after a reload with the same
-entries, pending lists and last-delivered ids. Up to 6.x, writes
-through `cmd` never reached the log and were lost at the next open
-unless a compaction had run.
+entries, pending lists and last-delivered ids.
 
 Declared indexes, views and tables come back too. Each `IDX.CREATE`,
 `VIEW.CREATE`, `TABLE.DECLARE` or drop records the whole catalog as one
 frame, and a compacted image carries the latest one; on the next open
 the catalog is installed and the indexes rebuild from the replayed
-keys, so a query after a reload answers as it did before. Until 7.0
-they were lost on every reload.
+keys, so a query after a reload answers as it did before.
 
 **The log a browser tab writes replays in a native kevy unchanged** —
 same magic header, same frames. Copy the `.aof` out of OPFS and point
@@ -266,9 +265,8 @@ Headlines and the honest caveats:
 
 ## The Rust face: WASI, edge runtimes, direct embedding
 
-The engine itself — `kevy-embedded` and its dependency closure
-(`kevy-store`, `kevy-persist`, `kevy-hash`, `kevy-bytes`, `kevy-map`,
-`kevy-resp`) — builds for both wasm targets; CI gates the whole list
+The engine itself — `kevy-embedded` and every kevy crate it depends
+on — builds for both wasm targets; CI gates the whole list
 plus `kevy-wasm` on every push. The network reactor crates
 (`kevy-rt`, `kevy-sys`, `kevy-uring`) are deliberately outside the
 closure, so the wasm build stays clean.
@@ -315,9 +313,7 @@ The module is built with every feature a browser can host — `core`,
 `persist`, `index`, `text`, `vector`, `streams-geo` — so `cmd` reaches
 the KV, TTL, counter, scan and pub/sub surfaces, `IDX.*` (secondary
 indexes, full-text, vector search), `VIEW.*` and `TABLE.*`, and the
-stream and geo commands (7.0 and later). It was the smaller
-cut until 2026-08, which is how the project's own landing page came to
-demonstrate secondary indexes against a build compiled without them.
+stream and geo commands (7.0 and later).
 
 **Which published version has it:** the npm package at 5.1.0 and earlier
 carries the smaller cut — `IDX.*`, `VIEW.*` and `TABLE.*` answer

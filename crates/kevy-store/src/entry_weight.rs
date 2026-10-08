@@ -32,6 +32,7 @@ pub(crate) fn kept(v: &Value) -> bool {
             | Value::ZSet(_)
             | Value::SegZSet(_)
             | Value::Stream(_)
+            | Value::Array(_)
     )
 }
 

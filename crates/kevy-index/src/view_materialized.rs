@@ -40,7 +40,9 @@ pub struct MaterializedSet {
     /// DESC view: the bound keeps the LARGEST members (evict the
     /// smallest past the cap); ASC keeps the smallest.
     order: SortOrder,
-    order_excluded: u64,
+    /// Members left out for lacking an order value, until they gain one
+    /// or leave.
+    excluded: std::collections::HashSet<Vec<u8>>,
 }
 
 /// One key's standing against a materialized view, as
@@ -94,16 +96,20 @@ impl MaterializedSet {
         Self { top_k, order, ..Default::default() }
     }
 
-    /// Members excluded because they are absent from the order index.
+    /// Members excluded because they are absent from the order index,
+    /// counted once each while they stay so.
     ///
     /// ```
-    /// use kevy_index::{MaterializedSet, Membership, SortOrder};
+    /// use kevy_index::{IndexValue, MaterializedSet, Membership, SortOrder};
     /// let mut m = MaterializedSet::new(0, SortOrder::Asc);
     /// m.apply(b"k", Membership::Member(None));
+    /// m.apply(b"k", Membership::Member(None));
     /// assert_eq!(m.order_excluded(), 1);
+    /// m.apply(b"k", Membership::Member(Some(IndexValue::I64(1))));
+    /// assert_eq!(m.order_excluded(), 0);
     /// ```
     pub fn order_excluded(&self) -> u64 {
-        self.order_excluded
+        self.excluded.len() as u64
     }
 
     fn cap(&self) -> usize {
@@ -138,8 +144,12 @@ impl MaterializedSet {
                 return false;
             }
         }
-        if let Some(old) = self.back.remove(key) {
-            self.set.remove(&(old, key.to_vec()));
+        let removed = match self.back.remove(key) {
+            Some(old) => self.set.remove(&(old, key.to_vec())),
+            None => false,
+        };
+        if !self.excluded.is_empty() && !matches!((member, &order), (true, None)) {
+            self.excluded.remove(key);
         }
         match (member, order) {
             (true, Some(v)) => {
@@ -149,11 +159,16 @@ impl MaterializedSet {
                 false
             }
             (true, None) => {
-                self.order_excluded += 1;
-                false
+                self.excluded.insert(key.to_vec());
+                self.underflowed(removed)
             }
-            _ => self.top_k != 0 && self.set.len() < self.top_k as usize,
+            (false, _) => self.underflowed(removed),
         }
+    }
+
+    /// Whether taking a member out left a bounded set below K.
+    fn underflowed(&self, removed: bool) -> bool {
+        removed && self.top_k != 0 && self.set.len() < self.top_k as usize
     }
 
     /// Bound: evict the view's WORST member past K+Δ — the largest
@@ -190,24 +205,50 @@ impl MaterializedSet {
         after: Option<&(IndexValue, Vec<u8>)>,
         limit: usize,
     ) -> Vec<(IndexValue, Vec<u8>)> {
-        if self.order == SortOrder::Desc {
-            let iter: Box<dyn Iterator<Item = &(IndexValue, Vec<u8>)>> = match after {
-                Some(c) => Box::new(
-                    self.set
-                        .range((std::ops::Bound::Unbounded, std::ops::Bound::Excluded(c.clone())))
-                        .rev(),
-                ),
-                None => Box::new(self.set.iter().rev()),
-            };
-            return iter.take(limit).cloned().collect();
+        self.page_where(after, limit, |_, _| true)
+    }
+
+    /// [`Self::page`] over the members `keep` accepts: the page fills
+    /// with `limit` of those, walking past the rest.
+    ///
+    /// ```
+    /// use kevy_index::{IndexValue, MaterializedSet, Membership, SortOrder};
+    /// let mut m = MaterializedSet::new(0, SortOrder::Asc);
+    /// for (k, v) in [(b"a", 1), (b"b", 2), (b"c", 3)] {
+    ///     m.apply(k, Membership::Member(Some(IndexValue::I64(v))));
+    /// }
+    /// let odd = |v: &IndexValue, _: &[u8]| matches!(v, IndexValue::I64(n) if n % 2 == 1);
+    /// assert_eq!(m.page_where(None, 2, odd).len(), 2);
+    /// assert_eq!(m.count_where(odd), 2);
+    /// ```
+    pub fn page_where(
+        &self,
+        after: Option<&(IndexValue, Vec<u8>)>,
+        limit: usize,
+        mut keep: impl FnMut(&IndexValue, &[u8]) -> bool,
+    ) -> Vec<(IndexValue, Vec<u8>)> {
+        self.walk(after).filter(|(v, k)| keep(v, k)).take(limit).cloned().collect()
+    }
+
+    /// How many members `keep` accepts.
+    pub fn count_where(&self, mut keep: impl FnMut(&IndexValue, &[u8]) -> bool) -> usize {
+        self.set.iter().filter(|(v, k)| keep(v, k)).count()
+    }
+
+    /// The members in the set's own direction from just past `after`.
+    fn walk<'a>(
+        &'a self,
+        after: Option<&(IndexValue, Vec<u8>)>,
+    ) -> Box<dyn Iterator<Item = &'a (IndexValue, Vec<u8>)> + 'a> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        match (self.order, after) {
+            (SortOrder::Desc, Some(c)) => {
+                Box::new(self.set.range((Unbounded, Excluded(c.clone()))).rev())
+            }
+            (SortOrder::Desc, None) => Box::new(self.set.iter().rev()),
+            (_, Some(c)) => Box::new(self.set.range((Excluded(c.clone()), Unbounded))),
+            (_, None) => Box::new(self.set.iter()),
         }
-        let iter: Box<dyn Iterator<Item = &(IndexValue, Vec<u8>)>> = match after {
-            Some(c) => Box::new(
-                self.set.range((std::ops::Bound::Excluded(c.clone()), std::ops::Bound::Unbounded)),
-            ),
-            None => Box::new(self.set.iter()),
-        };
-        iter.take(limit).cloned().collect()
     }
 
     /// Member count.
@@ -224,10 +265,13 @@ impl MaterializedSet {
     pub fn clear(&mut self) {
         self.set.clear();
         self.back.clear();
+        self.excluded.clear();
     }
 
     /// Approximate heap bytes (RFC §5 formula's measured side).
     pub fn approx_bytes(&self) -> u64 {
-        self.set.iter().map(|(v, k)| (v.approx_bytes() + k.len() + 48) as u64).sum()
+        let members: u64 =
+            self.set.iter().map(|(v, k)| (v.approx_bytes() + k.len() + 48) as u64).sum();
+        members + self.excluded.iter().map(|k| (k.len() + 32) as u64).sum::<u64>()
     }
 }
