@@ -25,12 +25,12 @@ workspace = true
 # behind its own feature.
 [dependencies]
 # `version` is required for crates.io publish even when `path` is set
-kevy-resp = { path = "../kevy-resp", version = "7.0.0" }
-kevy-hash = { path = "../kevy-hash", version = "7.0.0" }
+kevy-resp = { path = "../kevy-resp", version = "7.6.0" }
+kevy-hash = { path = "../kevy-hash", version = "7.6.0" }
 # URL parsing and the secure transport come from kevy-resp-client
-kevy-resp-client = { path = "../kevy-resp-client", version = "7.0.0" }
-kevy-noise = { path = "../kevy-noise", version = "7.0.0" }
-kevy-sys = { path = "../kevy-sys", version = "7.0.0" }
+kevy-resp-client = { path = "../kevy-resp-client", version = "7.6.0" }
+kevy-noise = { path = "../kevy-noise", version = "7.6.0" }
+kevy-sys = { path = "../kevy-sys", version = "7.6.0" }
 
 # net (TcpStream), io-util (AsyncRead/Write helpers), rt (runtime APIs
 # used by examples and tests)
@@ -48,7 +48,7 @@ tokio = { version = "1", features = ["net", "io-util", "macros", "rt", "rt-multi
 smol = { version = "2" }
 async-std = { version = "1", features = ["attributes"] }
 # for the benchmark against the blocking client
-kevy-client = { path = "../kevy-client", version = "7.0.0" }
+kevy-client = { path = "../kevy-client", version = "7.6.0" }
 
 [features]
 # tokio is on by default so a workspace build needs no flags; a library

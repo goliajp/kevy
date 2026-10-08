@@ -1,3 +1,22 @@
+## 7.6.0
+
+Tracks the kevy 7.6.0 engine; the vendored `libkevy_ffi` self-reports
+7.6.0. The generated bindings regain `kevy_set_many` (one crossing for a
+batch of sets), and `kevy_get`'s return codes are documented: -2 when the
+store refused the read (another type) or the engine panicked, -1 for a
+misused call. No change to the Dart API. What changes underneath is in the repository changelog and the
+[7.0 → 7.6 upgrade guide](https://github.com/goliajp/kevy/blob/develop/docs/upgrading-7.0-to-7.6.md). The ones an app can see:
+
+- **A value on disk that cannot be read back is an error, not a crash.**
+  With tiering on, a damaged or missing spill file made a read of that
+  value abort the process; it now fails with `ERR the value could not be
+  read back from the cold tier` and the key stays (it can be deleted).
+- **`ZINTERSTORE` / `ZUNIONSTORE` refuse a `WEIGHTS` list without one
+  weight per key**, as Redis does; missing weights used to count as 1.
+- **The commands added since 7.0** (the array type, `VIEW.COUNT`,
+  `FILTER` on `VIEW.QUERY`, and the Redis 8.x additions) are listed in the
+  guide; the engine answers 287.
+
 ## 7.0.0
 
 Tracks the kevy 7.0.0 engine. No API change in this door; the vendored

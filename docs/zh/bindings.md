@@ -15,22 +15,22 @@
 
 | 语言 | 安装 | 版本 |
 |---|---|---|
-| Rust | `cargo add kevy-embedded` | 7.0.0 |
-| Python | `pip install kevy` | 7.0.0 |
-| Go | `go get github.com/goliajp/kevy-go/v7` | 7.0.0 |
-| Java | Maven Central 上的 `jp.golia:kevy` | 7.0.0 |
-| Node / TypeScript | `npm i @goliapkg/kevy-ts` | 7.0.0 |
-| 浏览器（wasm） | `npm i @goliapkg/kevy` | 7.0.0 |
-| Flutter | `flutter pub add flutter_kevy` | 7.0.0 |
-| C# / .NET | `dotnet add package kevy` | 7.0.0 |
-| React Native（Expo） | `npx expo install expo-kevy` | 7.0.0 |
-| React Native（Nitro） | `npm i react-native-kevy-nitro` | 7.0.0 |
-| Electron | `npm i @goliapkg/kevy-electron` | 7.0.0 |
+| Rust | `cargo add kevy-embedded` | 7.6.0 |
+| Python | `pip install kevy` | 7.6.0 |
+| Go | `go get github.com/goliajp/kevy-go/v7` | 7.6.0 |
+| Java | Maven Central 上的 `jp.golia:kevy` | 7.6.0 |
+| Node / TypeScript | `npm i @goliapkg/kevy-ts` | 7.6.0 |
+| 浏览器（wasm） | `npm i @goliapkg/kevy` | 7.6.0 |
+| Flutter | `flutter pub add flutter_kevy` | 7.6.0 |
+| C# / .NET | `dotnet add package kevy` | 7.6.0 |
+| React Native（Expo） | `npx expo install expo-kevy` | 7.6.0 |
+| React Native（Nitro） | `npm i react-native-kevy-nitro` | 7.6.0 |
+| Electron | `npm i @goliapkg/kevy-electron` | 7.6.0 |
 
 ```xml
 <!-- Java，写在 pom.xml 里 -->
 <dependency>
-  <groupId>jp.golia</groupId><artifactId>kevy</artifactId><version>7.0.0</version>
+  <groupId>jp.golia</groupId><artifactId>kevy</artifactId><version>7.6.0</version>
 </dependency>
 ```
 

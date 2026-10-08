@@ -19,4 +19,4 @@ workspace = true
 # luna-core comes in through kevy-lua (see suite/dependencies.toml) and
 # is the only crate outside the kevy-* family.
 [dependencies]
-kevy-lua = { path = "../kevy-lua", version = "=7.0.0" }
+kevy-lua = { path = "../kevy-lua", version = "=7.6.0" }

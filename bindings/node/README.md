@@ -9,7 +9,7 @@ structures, pub/sub, and persistence you can read (AOF + snapshots).
 - Both come from the platform package `optionalDependencies` resolve;
   nothing compiles on install.
 
-This document tracks kevy **7.0.0**. Changes are listed in
+This document tracks kevy **7.6.0**. Changes are listed in
 [CHANGELOG.md](https://github.com/goliajp/kevy/blob/develop/bindings/node/CHANGELOG.md).
 
 ```bash

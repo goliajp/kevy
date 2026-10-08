@@ -25,4 +25,4 @@ alloc = []
 workspace = true
 
 [dependencies]
-kevy-sys = { path = "../kevy-sys", version = "7.0.0", default-features = false }
+kevy-sys = { path = "../kevy-sys", version = "7.6.0", default-features = false }

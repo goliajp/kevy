@@ -3,6 +3,19 @@
 Earlier releases are described in the repository's
 [CHANGELOG.md](https://github.com/goliajp/kevy/blob/develop/CHANGELOG.md).
 
+## 7.6.0
+
+Tracks the kevy 7.6.0 engine; `kevy.wasm` is built from 7.6.0. The loader API
+is unchanged. What changes:
+
+- **A TTL below one millisecond and a fractional `INCRBY` delta are
+  refused**, as Redis refuses them; they used to be rounded.
+- **`ZINTERSTORE` / `ZUNIONSTORE` refuse a `WEIGHTS` list without one
+  weight per key**, as Redis does.
+- **The commands added since 7.0** (the array type, `VIEW.COUNT`, `FILTER`
+  on `VIEW.QUERY`, and the Redis 8.x additions) reach `cmd`. The rest is in
+  the repository changelog and the [7.0 → 7.6 upgrade guide](https://github.com/goliajp/kevy/blob/develop/docs/upgrading-7.0-to-7.6.md).
+
 ## 7.0.0
 
 Tracks the kevy 7.0.0 engine; `kevy.wasm` is built from 7.0.0. The loader API

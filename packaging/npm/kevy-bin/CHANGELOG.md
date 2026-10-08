@@ -3,6 +3,14 @@
 Earlier releases are described in the repository's
 [CHANGELOG.md](https://github.com/goliajp/kevy/blob/develop/CHANGELOG.md).
 
+## 7.6.0
+
+Installs the kevy 7.6.0 server and `kevy-cli`. No change to the launcher;
+the platform packages carry the 7.6.0 binaries. The full list of changes is
+in the repository changelog; read [the upgrade guide](https://github.com/goliajp/kevy/blob/develop/docs/upgrading-7.0-to-7.6.md)
+before upgrading a server you may need to go back from, or that
+replicates to or from 7.0.
+
 ## 7.0.0
 
 Installs the kevy 7.0.0 server and `kevy-cli`. No change to the launcher;

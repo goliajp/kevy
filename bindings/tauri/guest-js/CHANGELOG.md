@@ -3,6 +3,12 @@
 Earlier releases are described in the repository's
 [CHANGELOG.md](https://github.com/goliajp/kevy/blob/develop/CHANGELOG.md).
 
+## 7.6.0
+
+For `tauri-plugin-kevy` 7.6.0. No API change in this package. What the
+webview sees differently comes from the engine the plugin embeds; see the
+plugin's changelog and the [7.0 → 7.6 upgrade guide](https://github.com/goliajp/kevy/blob/develop/docs/upgrading-7.0-to-7.6.md).
+
 ## 7.0.0
 
 For `tauri-plugin-kevy` 7.0.0. No API change in this package. What the

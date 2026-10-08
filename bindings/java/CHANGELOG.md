@@ -3,6 +3,16 @@
 Earlier releases are described in the repository's
 [CHANGELOG.md](https://github.com/goliajp/kevy/blob/develop/CHANGELOG.md).
 
+## 7.6.0
+
+Tracks the kevy 7.6.0 engine. No API change in this artifact. Against a
+server, what you observe is the server's version; its changes are in the
+repository changelog and the [7.0 → 7.6 upgrade guide](https://github.com/goliajp/kevy/blob/develop/docs/upgrading-7.0-to-7.6.md).
+
+The embedded backend (`mem://`, `file://`, `EmbeddedDb`) runs whichever
+`libkevy_jni` you built; one built from 7.6.0 carries the engine changes
+listed there.
+
 ## 7.0.0
 
 Tracks the kevy 7.0.0 engine. No API change in this artifact.

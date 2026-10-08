@@ -23,6 +23,6 @@ workspace = true
 tidy-trace = []
 
 [dependencies]
-kevy-hash = { path = "../kevy-hash", version = "7.0.0" }
-kevy-time = { path = "../kevy-time", version = "7.0.0" }
-kevy-text = { path = "../kevy-text", version = "7.0.0" }
+kevy-hash = { path = "../kevy-hash", version = "7.6.0" }
+kevy-time = { path = "../kevy-time", version = "7.6.0" }
+kevy-text = { path = "../kevy-text", version = "7.6.0" }

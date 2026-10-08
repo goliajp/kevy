@@ -21,7 +21,7 @@ workspace = true
 # itself dependency-free, so it adds no third-party crate to the tree.
 # Use `luna-core`, not the `luna-jit` crate, which pulls in cranelift.
 [dependencies]
-kevy-num = { path = "../kevy-num", version = "7.0.0" }
+kevy-num = { path = "../kevy-num", version = "7.6.0" }
 luna-core = "=4.0.2"  # pinned exact: luna v4.0. Bridge surface
                        # (Vm/Value/Table/Gc/LuaError/LuaVersion)
                        # audited on each bump — build + the full

@@ -46,7 +46,7 @@ The embedded store is also usable directly (`EmbeddedDb`, §5.2):
 ## Build / test
 
 Maven is the canonical build (`pom.xml`, group `jp.golia`, artifact `kevy`). The
-coordinates are `jp.golia:kevy:7.0.0`, matching the engine version, and
+coordinates are `jp.golia:kevy:7.6.0`, matching the engine version, and
 the artifact is on Maven Central. The jar does not carry `libkevy_jni`, so
 the embedded backend needs one built from the kevy tree (below); a remote
 URL needs nothing else.

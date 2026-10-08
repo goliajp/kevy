@@ -82,7 +82,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "7.0.0"
+version = "7.6.0"
 edition = "2024"
 rust-version = "1.97.0"
 authors = ["GOLIA K.K."]

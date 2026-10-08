@@ -3,6 +3,22 @@
 Earlier releases are described in the repository's
 [CHANGELOG.md](https://github.com/goliajp/kevy/blob/develop/CHANGELOG.md).
 
+## 7.6.0
+
+Tracks the kevy 7.6.0 engine. No API change in this package;
+`Kevy.xcframework` built from the v7.6.0 tag carries the 7.6.0 engine. What changes underneath is in the repository changelog and the
+[7.0 → 7.6 upgrade guide](https://github.com/goliajp/kevy/blob/develop/docs/upgrading-7.0-to-7.6.md). The ones an app can see:
+
+- **A value on disk that cannot be read back is an error, not a crash.**
+  With tiering on, a damaged or missing spill file made a read of that
+  value abort the process; it now fails with `ERR the value could not be
+  read back from the cold tier` and the key stays (it can be deleted).
+- **`ZINTERSTORE` / `ZUNIONSTORE` refuse a `WEIGHTS` list without one
+  weight per key**, as Redis does; missing weights used to count as 1.
+- **The commands added since 7.0** (the array type, `VIEW.COUNT`,
+  `FILTER` on `VIEW.QUERY`, and the Redis 8.x additions) are listed in the
+  guide; the engine answers 287.
+
 ## 7.0.0
 
 Tracks the kevy 7.0.0 engine. No API change in this package;
