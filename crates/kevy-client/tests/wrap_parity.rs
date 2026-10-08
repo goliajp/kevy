@@ -172,6 +172,22 @@ fn zset_algebra_store_and_card() {
     assert_eq!(n, 3);
     assert_eq!(c.zscore(b"zw", b"y").unwrap(), Some(10.0)); // max(2*2, 10*1)
 
+    // a WEIGHTS list without one weight per key is refused the same way
+    // here as embedded, and writes nothing
+    let mut e = Connection::connect("mem://").unwrap();
+    e.zadd(b"za", &[(1.0, b"x".as_ref())]).unwrap();
+    e.zadd(b"zb", &[(1.0, b"x".as_ref())]).unwrap();
+    for conn in [&mut c, &mut e] {
+        let keys = [&b"za"[..], &b"zb"[..]];
+        for w in [&[2.0][..], &[1.0, 2.0, 3.0][..]] {
+            let r = conn.zinterstore_with(b"zbad", &keys, Some(w), ZAggregate::Sum);
+            assert!(matches!(r, Err(kevy_client::KevyError::InvalidInput(_))), "{r:?}");
+            let r = conn.zunionstore_with(b"zbad", &keys, Some(w), ZAggregate::Sum);
+            assert!(matches!(r, Err(kevy_client::KevyError::InvalidInput(_))), "{r:?}");
+        }
+        assert_eq!(conn.exists(&[&b"zbad"[..]]).unwrap(), 0);
+    }
+
     assert_eq!(c.zintercard(&[&b"za"[..], &b"zb"[..]], None).unwrap(), 1);
     assert_eq!(c.zintercard(&[&b"za"[..], &b"zb"[..]], Some(1)).unwrap(), 1);
 }

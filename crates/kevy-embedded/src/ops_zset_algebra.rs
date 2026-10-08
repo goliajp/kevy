@@ -49,11 +49,23 @@ impl Store {
     }
 
     /// `ZINTERSTORE dst keys… [WEIGHTS …] [AGGREGATE SUM|MIN|MAX]` —
-    /// returns the stored cardinality.
+    /// returns the stored cardinality. `weights`, when given, has one
+    /// entry per key, as Redis requires.
+    ///
+    /// ```
+    /// use kevy_embedded::{KevyError, Store, ZAggregate};
+    /// let s = Store::open(kevy_embedded::Config::default())?;
+    /// s.zadd(b"a", &[(1.0, b"m")])?;
+    /// let r = s.zinterstore(b"d", &[b"a"], Some(&[2.0, 3.0]), ZAggregate::Sum);
+    /// assert!(matches!(r, Err(KevyError::InvalidInput(_))));
+    /// assert_eq!(s.zinterstore(b"d", &[b"a"], Some(&[2.0]), ZAggregate::Sum)?, 1);
+    /// # Ok::<(), KevyError>(())
+    /// ```
     ///
     /// # Errors
     ///
-    /// Returns `KevyError::Store(WrongType)` when one of `keys` holds neither
+    /// Returns `KevyError::InvalidInput` when `weights` does not have one
+    /// entry per key, `KevyError::Store(WrongType)` when one of `keys` holds neither
     /// a sorted set nor a set, `KevyError::Closed` after shutdown,
     /// `KevyError::ReadOnly` on a replica, and `KevyError::Io` when the AOF
     /// append fails.
@@ -64,15 +76,18 @@ impl Store {
         weights: Option<&[f64]>,
         aggregate: ZAggregate,
     ) -> KevyResult<usize> {
+        check_weights(keys, weights)?;
         let inputs = self.gather_scored(keys)?;
         self.store_zset_result(dst, &zinter(&inputs, weights, aggregate))
     }
 
-    /// `ZUNIONSTORE dst keys… [WEIGHTS …] [AGGREGATE …]`.
+    /// `ZUNIONSTORE dst keys… [WEIGHTS …] [AGGREGATE …]`, weights as in
+    /// [`Self::zinterstore`].
     ///
     /// # Errors
     ///
-    /// Returns `KevyError::Store(WrongType)` when one of `keys` holds neither
+    /// Returns `KevyError::InvalidInput` when `weights` does not have one
+    /// entry per key, `KevyError::Store(WrongType)` when one of `keys` holds neither
     /// a sorted set nor a set, `KevyError::Closed` after shutdown,
     /// `KevyError::ReadOnly` on a replica, and `KevyError::Io` when the AOF
     /// append fails.
@@ -83,6 +98,7 @@ impl Store {
         weights: Option<&[f64]>,
         aggregate: ZAggregate,
     ) -> KevyResult<usize> {
+        check_weights(keys, weights)?;
         let inputs = self.gather_scored(keys)?;
         self.store_zset_result(dst, &zunion(&inputs, weights, aggregate))
     }
@@ -166,5 +182,17 @@ impl Store {
         argv.extend(members.iter().map(Vec::as_slice));
         commit_write(&mut g, &argv)?;
         Ok(n)
+    }
+}
+
+/// Redis refuses a `WEIGHTS` list that does not name one weight per key.
+fn check_weights(keys: &[&[u8]], weights: Option<&[f64]>) -> KevyResult<()> {
+    match weights {
+        Some(w) if w.len() != keys.len() => Err(crate::KevyError::InvalidInput(format!(
+            "{} weights for {} keys: WEIGHTS needs one per key",
+            w.len(),
+            keys.len()
+        ))),
+        _ => Ok(()),
     }
 }
