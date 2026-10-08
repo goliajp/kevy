@@ -20,8 +20,10 @@ cargo +nightly miri test -p kevy-ring --lib
 # The zset subset only — encoding roundtrip, skiplist/listpack switch, score
 # ordering. The full kevy-store lib suite is not miri-runnable: its large-N
 # tests (snapshot, memory pause and accounting sweeps) run for hours under
-# miri's ~1000x interpretation overhead.
-cargo +nightly miri test -p kevy-store --lib zset
+# miri's ~1000x interpretation overhead. The tiering tests match the
+# filter by name (they spill zsets to disk) and are skipped: they exercise
+# file IO, not the encoding, and take hours under miri.
+cargo +nightly miri test -p kevy-store --lib zset -- --skip tests_tier
 # An index row is one hand-laid allocation (count, key length, value, key
 # bytes) shared by two handles; the segment tests build, share, move and
 # free rows through every path the index takes.
