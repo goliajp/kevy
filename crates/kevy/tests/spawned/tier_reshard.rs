@@ -9,6 +9,12 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const KEYS: usize = 60;
+/// String and hash values large enough that the data is twice the budget
+/// and more, over a budget that clears each shard's working memory (the
+/// vlog keeps up to 256 KiB of samples per shard for its next dictionary,
+/// the AOF its buffers): a budget below that refuses writes for good.
+const STR_LEN: usize = 48_000;
+const HASH_LEN: usize = 24_000;
 const PREFIXES: [&str; 6] = ["s:", "h:", "l:", "st:", "z:", "a:"];
 
 struct Server {
@@ -22,7 +28,7 @@ impl Server {
         let child = Command::new(env!("CARGO_BIN_EXE_kevy"))
             .args(["--port", &port.to_string(), "--threads", &shards.to_string(), "--dir"])
             .arg(dir)
-            .env("KEVY_TIER_BUDGET", "256kb")
+            .env("KEVY_TIER_BUDGET", "3mb")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -123,7 +129,7 @@ fn bulk(v: &str) -> String {
 /// Values written down, checked key by key.
 fn check(s: &Server) {
     for i in [0, 17, 59] {
-        assert_eq!(s.line(&format!("STRLEN s:{i}")), ":4000\r\n");
+        assert_eq!(s.line(&format!("STRLEN s:{i}")), format!(":{STR_LEN}\r\n"));
         assert_eq!(s.line(&format!("HGET h:{i} f2")), bulk(&i.to_string()));
         assert_eq!(s.line(&format!("LINDEX l:{i} 49")), bulk(&item(i, 49)));
         assert_eq!(s.line(&format!("SISMEMBER st:{i} {}", item(i, 30))), ":1\r\n");
@@ -137,8 +143,8 @@ fn a_tiered_server_restarts_whole_on_another_shard_count() {
     let dir = kevy_tmpdir::TmpDir::new("tier-reshard");
     let s = Server::start(dir.path(), 4);
     for i in 0..KEYS {
-        assert_eq!(s.line(&format!("SET s:{i} {}", "v".repeat(4000))), "+OK\r\n");
-        s.line(&format!("HSET h:{i} f1 {} f2 {i}", "v".repeat(2000)));
+        assert_eq!(s.line(&format!("SET s:{i} {}", "v".repeat(STR_LEN))), "+OK\r\n");
+        s.line(&format!("HSET h:{i} f1 {} f2 {i}", "v".repeat(HASH_LEN)));
         let items: Vec<String> = (0..50).map(|j| item(i, j)).collect();
         s.line(&format!("RPUSH l:{i} {}", items.join(" ")));
         s.line(&format!("SADD st:{i} {}", items.join(" ")));

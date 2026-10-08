@@ -132,6 +132,15 @@ demote target = budget·19/20 − index_reserved_bytes − overhead − growth r
   macOS's zone statistics) once a second while RSS is past half the
   budget, and whatever `used_memory` and the index floor do not cover
   is taken off the target (`tier_overhead_bytes`).
+- **Each shard keeps working memory that never spills.** The value log
+  holds up to 256 KiB of raw values per shard, samples for the next
+  file's compression dictionary, and the AOF holds its write buffers.
+  Both are live, so they reach the target through
+  `tier_overhead_bytes`. A budget that does not clear them across all
+  shards drives `tier_effective_target` to 0 with every value already
+  cold, and growing writes stay refused (`tier_refusing_writes:1`).
+  A two-shard server with the AOF on measured about 1 MB of it once the
+  samples were full; size the budget well above that.
 - **The keyspace table's next growth is set aside before it lands.**
   The table doubles; within the last eighth before a doubling, the
   bytes it will add are reserved, so demotion makes room first. A

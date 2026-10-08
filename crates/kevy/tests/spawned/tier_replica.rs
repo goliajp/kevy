@@ -11,6 +11,12 @@ use std::time::{Duration, Instant};
 
 const SHARDS: usize = 2;
 const KEYS: usize = 60;
+/// String and hash values large enough that the data is twice the budget
+/// and more, over a budget that clears each shard's working memory (the
+/// vlog keeps up to 256 KiB of samples per shard for its next dictionary,
+/// the AOF its buffers): a budget below that refuses writes for good.
+const STR_LEN: usize = 48_000;
+const HASH_LEN: usize = 24_000;
 const PREFIXES: [&str; 7] = ["s:", "h:", "l:", "st:", "z:", "x:", "a:"];
 
 struct Node {
@@ -24,7 +30,7 @@ impl Node {
         let config = dir.join("kevy.toml");
         std::fs::write(
             &config,
-            format!("[tiering]\nbudget = \"256kb\"\n\n[replication]\n{replication}"),
+            format!("[tiering]\nbudget = \"2mb\"\n\n[replication]\n{replication}"),
         )
         .unwrap();
         let child = Command::new(env!("CARGO_BIN_EXE_kevy"))
@@ -131,8 +137,8 @@ fn until(what: &str, mut ok: impl FnMut() -> bool) {
 fn fill(p: &Node) {
     let pad = |n: usize| "v".repeat(n);
     for i in 0..KEYS {
-        assert_eq!(p.line(&format!("SET s:{i} {}", pad(4000))), "+OK\r\n");
-        p.line(&format!("HSET h:{i} f1 {} f2 {i}", pad(2000)));
+        assert_eq!(p.line(&format!("SET s:{i} {}", pad(STR_LEN))), "+OK\r\n");
+        p.line(&format!("HSET h:{i} f1 {} f2 {i}", pad(HASH_LEN)));
         let items: Vec<String> = (0..50).map(|j| format!("item-{i}-{j}-{}", pad(40))).collect();
         p.line(&format!("RPUSH l:{i} {}", items.join(" ")));
         p.line(&format!("SADD st:{i} {}", items.join(" ")));
@@ -190,7 +196,7 @@ fn a_replica_of_a_tiered_primary_holds_what_the_primary_holds() {
     // expected values, not only agreement: a defect both nodes share
     // would agree with itself
     let v40 = "v".repeat(40);
-    assert_eq!(replica.line("STRLEN s:7"), ":4004\r\n");
+    assert_eq!(replica.line("STRLEN s:7"), format!(":{}\r\n", STR_LEN + 4));
     assert_eq!(replica.line("HGET h:7 f2"), "$1\r\n7\r\n");
     assert_eq!(replica.line("HLEN h:7"), ":3\r\n");
     assert_eq!(replica.line("LLEN l:7"), ":51\r\n");
