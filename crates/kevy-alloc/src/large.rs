@@ -22,9 +22,9 @@
 //! ```
 //! use kevy_alloc::{Heap, class::MAX_SMALL, large_stats};
 //! let mut heap = Heap::new(0);
-//! // past the largest class: a mapping of its own, page-rounded
+//! // past the largest class: a mapping of its own, starting on a line
 //! let p = heap.alloc(MAX_SMALL + 1, 8).ok_or("no mapping")?;
-//! assert_eq!(p.as_ptr() as usize % kevy_alloc::os::PAGE, 0);
+//! assert_eq!(p.as_ptr() as usize % 64, 0);
 //! assert!(large_stats().large_count >= 1);
 //! // SAFETY: `p` came from this heap with this size and alignment.
 //! unsafe { heap.dealloc(p, MAX_SMALL + 1, 8) };
@@ -277,32 +277,68 @@ pub(crate) fn alloc_zeroed(size: usize, align: usize) -> Option<NonNull<u8>> {
     Some(p)
 }
 
+/// A cache line: the step a block's start moves by within its page.
+const LINE: usize = 64;
+
+/// The next block's start, in lines past its mapping's first byte.
+static NEXT_COLOR: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// A mapping holds its block and one page more, so the block can start on
+/// any line of the first page.
+///
+/// Mapped blocks all starting on a page boundary share their low twelve
+/// address bits, and buffers of one kind are written at the same offsets:
+/// fifty pub/sub subscribers' output buffers then take the same frame at
+/// the same page offset. Those stores crowd the same L1 sets, and each
+/// load in the copies that follow waits on them as if it depended on them
+/// (4K aliasing). Starting blocks on rotating lines spreads them, as
+/// jemalloc's cache-oblivious large allocations do. The extra page is
+/// address space; at most the part of it the block reaches is resident.
+fn mapped_len(size: usize) -> usize {
+    os::round_up(size, os::PAGE) + os::PAGE
+}
+
+/// `base` moved to the next color, when `align` allows a line offset.
+fn colored(base: NonNull<u8>, align: usize) -> NonNull<u8> {
+    if align > LINE {
+        return base;
+    }
+    let color = NEXT_COLOR.fetch_add(1, Relaxed) % (os::PAGE / LINE);
+    // SAFETY: the mapping is a page longer than the block, so the block
+    // still ends inside it.
+    unsafe { NonNull::new_unchecked(base.as_ptr().add(color * LINE)) }
+}
+
 /// The block and whether it is a fresh mapping (rather than a parked one).
 fn alloc_tracked(size: usize, align: usize) -> Option<(NonNull<u8>, bool)> {
     if align > os::PAGE {
         return None;
     }
-    let mapped = os::round_up(size, os::PAGE);
+    let mapped = mapped_len(size);
     if let Some(p) = pool_take(mapped) {
         counters::add_live_only(mapped as u64, size as u64);
-        return Some((p, false));
+        return Some((colored(p, align), false));
     }
     let p = os::map_aligned(mapped, os::PAGE)?;
     counters::add(mapped as u64, size as u64);
-    Some((p, true))
+    Some((colored(p, align), true))
 }
 
 /// # Safety
 /// `ptr`/`size` must come from [`alloc`] and not be used afterwards.
 pub(crate) unsafe fn dealloc(ptr: NonNull<u8>, size: usize) {
-    let mapped = os::round_up(size, os::PAGE);
+    let mapped = mapped_len(size);
+    // the block starts within its mapping's first page
+    let base = (ptr.as_ptr() as usize) & !(os::PAGE - 1);
+    // SAFETY: a mapping's first byte is not null.
+    let base = unsafe { NonNull::new_unchecked(base as *mut u8) };
     counters::sub_live_only(mapped as u64, size as u64);
-    if pool_park(ptr, mapped) {
+    if pool_park(base, mapped) {
         return;
     }
     counters::sub_mapped_only(mapped as u64);
     // SAFETY: delegated to the caller's contract.
-    unsafe { os::unmap(ptr, mapped) };
+    unsafe { os::unmap(base, mapped) };
 }
 
 /// How many pool slots hold exactly `mapped` bytes right now. Tests
@@ -326,7 +362,7 @@ mod pool_tests {
     #[test]
     fn the_pool_holds_a_teardown_burst_and_refuses_any_giant() {
         let size = crate::class::MAX_SMALL + 98_765;
-        let mapped = os::round_up(size, os::PAGE);
+        let mapped = mapped_len(size);
         let blocks: Vec<NonNull<u8>> =
             (0..8).map(|_| alloc(size, 8).expect("direct mapping")).collect();
         for p in blocks {
@@ -346,11 +382,35 @@ mod pool_tests {
         let p = alloc(giant, 8).expect("map 1 MiB + a byte");
         // SAFETY: allocated just above with exactly this size.
         unsafe { dealloc(p, giant) };
-        assert_eq!(
-            parked_count(os::round_up(giant, os::PAGE)),
-            0,
-            "an oversized mapping must never park"
-        );
+        assert_eq!(parked_count(mapped_len(giant)), 0, "an oversized mapping must never park");
+    }
+
+    /// Blocks start on rotating lines of their first page, so buffers
+    /// of one size do not share their low twelve address bits; a block
+    /// over-aligned past a line starts on its page.
+    #[test]
+    fn mapped_blocks_start_on_different_lines() {
+        let size = crate::class::MAX_SMALL + 54_321;
+        let blocks: Vec<NonNull<u8>> = (0..8).map(|_| alloc(size, 8).expect("map")).collect();
+        let mut offsets: Vec<usize> =
+            blocks.iter().map(|p| p.as_ptr() as usize % os::PAGE).collect();
+        assert!(offsets.iter().all(|o| o % LINE == 0), "{offsets:?}");
+        offsets.sort_unstable();
+        offsets.dedup();
+        assert!(offsets.len() > 1, "every block on the same line: {offsets:?}");
+        for p in &blocks {
+            // the whole block is writable inside its mapping
+            // SAFETY: `p` is a live block of `size` bytes.
+            unsafe { p.as_ptr().add(size - 1).write(1) };
+        }
+        for p in blocks {
+            // SAFETY: allocated just above with exactly this size.
+            unsafe { dealloc(p, size) };
+        }
+        let wide = alloc(size, 128).expect("map");
+        assert_eq!(wide.as_ptr() as usize % os::PAGE, 0);
+        // SAFETY: allocated just above with exactly this size.
+        unsafe { dealloc(wide, size) };
     }
 
     #[test]
