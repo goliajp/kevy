@@ -96,7 +96,7 @@ pub(crate) fn with_run<R>(run: Run, f: impl FnOnce() -> R) -> (R, bool) {
     (out, ran.is_some_and(|run| run.resp3.get()))
 }
 
-/// Whether the run's instruction budget has run out. luna clears a spent
+/// Whether the run's instruction budget has run out. luna-core clears a spent
 /// budget, so a script that caught the error with `pcall` would run on
 /// unbounded; this re-arms a budget of one instruction, so the next one
 /// raises the error again. Called by the `pcall` and `xpcall` wrappers

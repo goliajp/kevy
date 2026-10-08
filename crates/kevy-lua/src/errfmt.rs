@@ -75,7 +75,7 @@ pub(crate) fn err_line(text: &[u8]) -> Vec<u8> {
 /// The error reply for a script that raised `e`. Text: a table's `err`
 /// field (a string or a number), `ERR unknown error` for a table without
 /// one, `ERR <tostring>` for anything else. Tail: the innermost Lua frame
-/// at the raise, read from the traceback luna snapshots before unwinding.
+/// at the raise, read from the traceback luna-core snapshots before unwinding.
 pub(crate) fn raised(vm: &mut Vm, e: &LuaError, sha_hex: &[u8; 40], fmt: FloatFmt) -> Vec<u8> {
     let text = match e.0 {
         Value::Table(t) => {
@@ -120,7 +120,7 @@ fn tostring(vm: &Vm, v: Value, fmt: FloatFmt) -> Vec<u8> {
     }
 }
 
-/// `(short_src, line)` of the innermost script frame in a luna traceback,
+/// `(short_src, line)` of the innermost script frame in a luna-core traceback,
 /// whose lines read `\t<short_src>:<line>: in …` and list Lua frames
 /// only. Frames of kevy's own Lua (the `pcall` wrapper) are skipped, as
 /// Redis skips the C function that raised.
