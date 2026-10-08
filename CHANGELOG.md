@@ -1,5 +1,798 @@
 # Changelog
 
+## 7.6.0 — Redis 8's commands and array type, collections in the cold tier, and fixes to data kept since 1.x
+
+The release after 7.0.0. There were no 7.1 to 7.5 releases, so everything
+below is new to anyone coming from 7.0. A wire client needs no code
+change, a 7.0 (or 6.x) data directory opens as it is, and nothing that
+compiled against the 7.0 Rust API stops compiling, except code that
+matches exhaustively on `kevy_verbs::Effect`.
+
+kevy now answers 287 commands. The 78 new ones include Redis 8.8's array
+type (the 18 `AR*` commands), the hash, string, list, set and stream
+commands Redis added from 8.0 to 8.10, `SORT`, the HyperLogLog commands
+and the rest of the sorted-set family. Lists, sets, sorted sets, streams and arrays now
+move to disk under tiering, and a read of a cold value no longer holds the
+shard thread.
+
+Read [docs/upgrading-7.0-to-7.6.md](docs/upgrading-7.0-to-7.6.md) before
+upgrading if you send integer arguments with a leading `+`, a leading zero
+or `-0` (now refused, as Redis refuses them), match on reply or error
+texts, rely on `SAVE` returning before the disk write or on `BGSAVE`
+answering `+OK`, compare `PREFIX.DIGEST` values across versions, set
+`KEVY_AOF`, `KEVY_PACKED_ROWS` or `[lua] allow_dialects`, script kevy-cli
+or kevy-mcp, or may go back to 7.0: a directory that holds arrays, or
+entries released with `XNACK`, needs a step first.
+
+Many of the entries below are fixes, and several had been losing or
+changing data for a long time — sorted-set scores in a rewritten AOF
+(since 1.0.0), clients blocked on a key that a move or copy filled
+(since 2.1.0), field TTLs left behind by `HDEL` (since 3.0.0). Each fix
+names the first release that had the defect.
+
+### Fixes: data that was lost or changed
+
+- **Sorted-set scores in a rewritten AOF read back exactly.** Since
+  1.0.0 an AOF rewrite wrote a non-integer score with 17 digits after the
+  point, so a score like `1e-20` replayed as `0` and a very large one was
+  written out in hundreds of digits. A rewrite now writes the shortest
+  digits that read back to the same double.
+
+- **A disk that refuses the AOF is reported, and nothing is written
+  twice.** When the AOF could not be written or synced (a full disk, a
+  file-size limit, a read-only remount, an I/O error), writes went on
+  answering `+OK` with the data only in memory, and `appendfsync
+  everysec` quietly became never (since 1.0.0). On the epoll and kqueue
+  reactors a write that failed part way was retried whole, writing its
+  first part twice so a replay stopped there, and `BGREWRITEAOF` and
+  shutdown waited on it for ever (since 5.1.0); a failed flush dropped its
+  whole chunk (since 5.0.0); and on the direct-write path (an embedded
+  store under `appendfsync always`, or a server whose writer thread could
+  not start) a record cut short was followed by the next ones (since
+  1.0.0). Writes and `PING` now answer `-MISCONF Errors writing to the AOF
+  file: <reason>` and reads go on, as in Redis; `INFO persistence` reports
+  `aof_last_write_status`. The refused bytes stay queued in order and
+  land once the file takes them again, and `BGREWRITEAOF` still
+  completes, so moving the log onto a fresh file lets writes back in.
+  Unlike Redis, a failed fsync under `appendfsync always` does not stop
+  the process: replies wait for the fsync, new writes get `-MISCONF`,
+  reads are served.
+
+- **On io_uring, AOF chunks land in order.** With several AOF writes in
+  flight, a write that came back short or refused could have later
+  chunks land before its remainder, out of order in the middle of the
+  file (since 5.0.0). Chunks now retire in order, and after an error the
+  log is cut back to its last in-order byte before the later chunks are
+  written again.
+
+- **On io_uring, a large `SET` goes through the command layer.** A plain
+  `SET key value` of 4 KiB or more, received in several reads, was
+  written straight into the store: `maxmemory`, read-only replicas, the
+  write gates, `MULTI`, indexes, views, tables and tiering did not see it,
+  and its `+OK` could overtake an earlier reply on the same connection
+  (since 1.29.0). The direct path is now taken only when the command layer
+  says the `SET` does nothing but write the value and the connection owes
+  no earlier reply and is not in a transaction or subscription.
+
+- **A blocked client is served by every write that gives its key data.**
+  The destination of `LMOVE`, `RPOPLPUSH`, `BLMOVE`, the `*STORE` forms of
+  the set and sorted-set commands, `SORT … STORE`, `GEORADIUS … STORE`,
+  `RENAME` and `COPY`, and `GEOADD`, did not wake a client blocked on that
+  key, nor did those writes from another shard or from a script, and a
+  served `BLMOVE` did not go on to wake its destination's waiters (since
+  2.1.0). A write that served nothing — `LPUSHX` or `ZADD XX` on a missing
+  key, an `LPUSH` refused with `WRONGTYPE` — could leave a client blocked
+  in `BLPOP`, `BZPOPMIN` or `XREAD` without a reply for ever, and a write
+  that added several elements woke only the oldest waiter (since 1.4.0).
+
+- **A pipeline keeps its order across shards.** On a server with more
+  than one shard, commands sent in one write by one connection could run
+  out of order: a write followed by `RENAME`, `COPY`, `MSETNX`, `SMOVE` or
+  a multi-key pop or read was missed by it (`RENAME` answered `no such
+  key` about three times in four), a `RENAME`, `COPY`, `LMOVE`, `SMOVE` or
+  `*STORE` followed by a read of its destination read the old value, and a
+  `WATCH` followed by its transaction checked nothing — since 1.4.0
+  (`WATCH` since 1.3.0). A cross-shard `LMOVE` behind a command still
+  waiting on another shard answered into that command's place and stopped
+  the connection. Commands after a blocked one (`BLPOP`, `BRPOPLPUSH`, …)
+  now wait for it, as in Redis, instead of running and answering first.
+
+- **A watched `EXEC` runs every command, and a transaction waits for its
+  own multi-step commands.** Under `WATCH`, `PUBLISH`, `COPY`, `RENAME`,
+  `LMOVE`, `SMOVE`, `MSETNX`, `PUBSUB`, `SLOWLOG` and others answered an
+  error or nil instead of running (since 1.3.0). In any transaction, a
+  command queued after one that completes in several steps across shards
+  (`COPY`, `RENAME`, …) could run before it and miss its result.
+
+- **`HDEL` removes the deleted fields' TTLs.** A field made again later by
+  `HINCRBY` or `HINCRBYFLOAT` took the old TTL and was deleted when it ran
+  out (since 3.0.0). `HINCRBY` and `HINCRBYFLOAT` also kept no TTL at all
+  on a field that had one (since 3.0.0); they now keep it, as Redis does.
+
+- **A positive field TTL never deletes the field it sets.** `HEXPIRE` /
+  `HPEXPIRE` and the embedded `hexpire` read the clock once to compute the
+  deadline and again to judge it; a pause of a millisecond between the
+  two, on a loaded machine, made `HPEXPIRE h 1 …` delete the field and
+  answer 2 (since 3.0.0). The deadline is now judged at the instant it was
+  computed from.
+
+- **`ZINCRBY` and `ZADD INCR` refuse a NaN score and write nothing.** An
+  infinite score incremented by the opposite infinity was stored as NaN
+  (since the first release), and `ZSCORE` then answered `nan`. Redis
+  answers `resulting score is not a number (NaN)`, and now kevy does.
+  `ZADD INCR` with an infinite increment, which kevy refused, is accepted.
+
+- **A deadline keeps its millisecond through `COPY`, `RENAME` and
+  persistence, and a deadline past 2554 is kept.** `COPY`, a cross-shard
+  `RENAME`, a replay after an AOF rewrite, a snapshot saved and loaded, and
+  an embedded `COPY` or transaction rollback passed a key's remaining
+  milliseconds rounded down and added them back at another moment, so
+  about half the time the deadline moved by 1 ms (144 of 300 runs). They
+  now pass the absolute Unix millisecond. And a deadline past about the
+  year 2554 was silently cut short (`SET k v PXAT 99999999999999` then
+  `EXPIRETIME` answered `18446744074` where Redis answers
+  `100000000000`); it is now kept exactly, up to `i64::MAX` milliseconds,
+  without changing the expiry check on the hot path.
+
+- **A script is recorded by what its writes did, as in Redis.** The AOF
+  and the replication stream carried the `EVAL` itself, so a replay or a
+  replica ran the script again, and a value a script built from `TIME`
+  came out different there. Each write is now recorded as it would be on
+  its own (`SPOP` by the members it removed), bracketed when there is
+  more than one so a replay applies them all or none. A script that
+  writes nothing is not recorded; one that fails keeps the writes it made
+  before failing. `redis.set_repl` chooses where writes go.
+
+- **A script's writes fail the watches on their keys and reach the
+  indexes at once.** A script that wrote a key it was not handed left a
+  `WATCH` on that key standing, so the transaction it guarded committed
+  over the write; a script handed no key also left indexes, tables and
+  views behind its writes until the next tick. With neither in use it
+  costs nothing.
+
+- **A single-source replica with several shards puts each key where a
+  client reaches it.** It placed keys on a shard that a client command
+  for that key does not reach, so `GET` found nothing (since 3.8.0).
+
+- **A repaired replay keeps transactions whole.** With `replay_resync =
+  true`, a replay that skipped past damage passed the transaction markers
+  that followed to the engine as commands, so a transaction was no longer
+  all-or-nothing (since 4.0.0). It now stays whole or is dropped whole,
+  `ReplayReport::commands` counts only what was applied, and the new
+  `ReplayReport::txn_discarded` counts the transactions dropped. A replay
+  that meets a record it cannot apply — a command it does not know, or
+  one it refuses — counts it and names it on stderr instead of reporting a
+  clean replay.
+
+- **`CONFIG REWRITE` keeps what it was given.** It dropped
+  `packed_rows = false`, so packed rows came back on at the next start
+  (since 5.4.0); it wrote strings without escaping control characters, so
+  a path holding a newline made the file unreadable (since 1.3.0); and it
+  lost a file's comments around array values.
+
+- **`PREFIX.DIGEST` tells apart data split at different boundaries.** It
+  folded byte strings end to end, so a field `ab` with value `c` and a
+  field `a` with value `bc` gave the same digest (since 3.0.0), and a
+  stream counted only by its key and type. Each byte string is now framed
+  by its length, and a stream's entries and consumer groups are part of
+  the digest. Every value differs from every earlier release: compute
+  both sides of a migration check with 7.6.
+
+- **The embedded `atomic()` and a cross-shard `RENAME` put each key on
+  its own shard.** On a store with several shards, an atomic block now
+  writes each key to the shard that owns it and holds every shard's lock
+  for the closure, a rolled-back block takes back a flagged `ZADD`, and an
+  embedded `RENAME` between two shards puts the key on its destination's
+  shard. A prefix-filtered change feed keeps every change to a key under
+  the prefix, whatever the command's key layout.
+
+- **`cjson.encode` keeps a string's bytes.** Since cjson was added to
+  the script environment, it turned a non-ASCII string into other bytes
+  (`"é"` became `"Ã©"`). cjson and cmsgpack now behave as in Redis
+  8.10.2 and decode deep nesting without recursion.
+
+### Fixes: crashes, hangs and other defects
+
+- **A cold value that cannot be read back is an error, not a crash.** A
+  damaged or missing spill file made every read of that value panic and
+  took the shard thread down (since 4.0.0 for the value log, 5.0.0 for row
+  segments). Reads, `COPY`, `RENAME`, cross-shard reads, transactions,
+  rewrites, snapshots and reshards now answer or fail with `ERR the value
+  could not be read back from the cold tier` and leave the key in place
+  (it can still be deleted); `INFO` counts `cold_read_errors_total`, and
+  failed value-log compactions `compact_errors_total`. A rewrite, snapshot
+  or reshard that meets such a value fails instead of writing a file
+  without it.
+
+- **`SPOP` and `SRANDMEMBER` with a count far past the set's size return
+  the whole set** instead of allocating for the count and panicking
+  (since 4.0.0). `SRANDMEMBER`, `HRANDFIELD` and `ZRANDMEMBER` with a
+  count below -1048576 answer `ERR count is out of range, at most 1048576
+  picks with repeats`; Redis has no bound and builds the whole reply.
+  `SRANDMEMBER` with a positive count always answers that many distinct
+  members.
+
+- **A string stops at 512 MiB, as in Redis.** `SETRANGE`, `APPEND` and
+  `SETBIT` allocated whatever the offset asked, and exited when the
+  allocation failed (`SETRANGE` since 2.0.17, `SETBIT` since 2.0.7).
+  `SETRANGE` past the limit answers `ERR string exceeds maximum allowed
+  size (proto-max-bulk-len)`, a bit offset of 2^32 or more answers `ERR
+  bit offset is not an integer or out of range`, and an empty `SETRANGE`
+  writes nothing.
+
+- **A script returning a table that holds itself no longer crashes the
+  server.** Converting the reply recursed until the shard thread's stack
+  overflowed and the process exited; any client could trigger it with one
+  `EVAL`. As in Redis, the reply now stops at `reached lua stack limit`.
+
+- **Scripts cannot stop the server or block a shard.** `redis.call`
+  refuses the commands Redis refuses in a script (`SHUTDOWN`, `MULTI`,
+  `SUBSCRIBE`, `SAVE`, `CONFIG`, `SCRIPT` and the rest), and a blocking
+  command in a script answers at once.
+
+- **luna-core 4.0.2.** The trace JIT could run a native function held in
+  an upvalue, or a table with `__call`, as if it were a Lua closure, and
+  crash the process. 7.0 shipped 4.0.1, which has the defect.
+
+- **The Lua instruction budget is per script.** Since 1.27.0 the budget
+  was set once when a VM was built and counted across every script that
+  VM ran: after about 200 million instructions in total, an ordinary
+  script was reported as timed out, and after that no script was limited.
+  Each script now starts with the whole `time_limit_ms` budget, and
+  `pcall` / `xpcall` can no longer catch a spent budget.
+
+- **The cluster clients refuse a `CLUSTER SLOTS` reply naming a slot past
+  16383 or a backward range** instead of panicking (`kevy-client` and
+  `kevy-client-async`, since 1.18.0).
+
+- **The reply parser refuses aggregates nested past 128 levels** instead
+  of overflowing the stack on a reply of repeated `*1\r\n`.
+
+- **A thread can no longer take a dead thread's allocator identity
+  (kevy-alloc).** Each thread's heap was identified by its address, and a
+  new thread whose thread-local block landed at the same address took the
+  dead thread's identity and freed its slots as its own: its live-byte
+  counter went below zero (a debug build aborts; a release build wraps,
+  so `INFO memory` and the tiering guard read nonsense). Seen as a
+  primary aborting during `FAILOVER`, 4 in 200 runs on macOS. Identities
+  now come from a counter and are never reused. Affected since 5.0.0; the
+  server runs on kevy-alloc by default since 7.0.0.
+
+- **A process that stops and restarts the runtime stops listening** on
+  io_uring before it returns; its old sockets kept accepting connections
+  (since 1.0.1).
+
+- **`maxclients` counts client connections across all shards.** Each
+  shard had its own share, so one busy shard refused connections while the
+  process was below the limit, and the refused connection was closed
+  without a word (since 1.37.0). The connection past the limit now gets
+  `-ERR max number of clients reached` before the close.
+
+- **Election.** A node outside the peer list could make up a quorum with
+  its heartbeats and have its vote counted (since 1.19.0), and the
+  system-wide election back-off drew the same delay on every retry, so
+  two candidates could keep retrying in step (since 3.18.0).
+
+- **`MEMORY USAGE` answers nil for a key that has expired** but is not
+  yet reaped.
+
+### Fixes: indexes, views, tables and SQL
+
+- **Index engine.** A cursor below a `RANGE`'s lower bound returned rows
+  under the bound; `-0` and `0` were two values in an `f64` index, leaving
+  a stale entry after a rewrite; a purely numeric key outside an index's
+  prefix hid keys inside it; a reversed `RANGE` on a composite index
+  still returned rows, and a composite row short of columns was treated
+  as indexed; an `agg` sum stayed `NaN` for ever after one infinity was
+  taken out again, `top_groups` compared large integers as doubles, and
+  `excluded` counted writes rather than rows (since 3.8.0); a view whose
+  member lost its order value did not ask for a rebuild; a damaged view
+  side file made the server panic at startup. Each is fixed from the
+  release that introduced the feature.
+
+- **`IDX.VERIFY`'s `coerce_failures` counts the rows that fail to parse
+  now.** It was the number of excluded writes since the index was built,
+  which only grew (since 3.0.0). `IDX.LIST` keeps reporting that tally.
+
+- **A cold index bucket that cannot be read fails the query.** A `MATCH`
+  or a scalar `RANGE` over a damaged cold bucket returned its page with
+  that bucket's rows silently missing. It now answers `ERR a cold bucket
+  of this index cannot be read (…); rebuild the index`.
+
+- **Tables and global indexes.** A table whose name holds a dot did not
+  find its window and auto paths; an `ORDERPATH` named like the window
+  column was taken for a plain path; a global index accepted split points
+  that are not values of its type (`SPLIT 1.5` on an `i64` index), now
+  refused.
+
+- **The SQL functions answer as PostgreSQL 18.6 and MySQL 9.7 do** (since
+  5.0.0): `||` binds more loosely than `+` and `-` (`SELECT 1 || 2 + 3` is
+  `'15'`); `regexp_replace` and `regexp_split_to_array` keep every
+  character around an empty match; integer, date, timestamp and interval
+  arithmetic that overflows is an error instead of wrapping (a debug build
+  panicked), and so is the smallest `bigint` divided by `-1`; `NaN` sorts
+  above every other number and equals only itself; a signed time of day
+  after a date is refused; `repeat`, `lpad` and `rpad` refuse a result past
+  their length limit; `from_unixtime` returns `NULL` for a negative number
+  and for seconds past 3001-01-18, and `unix_timestamp` returns `0` for a
+  time before 1970. `kevy-sql` reads `GLOBAL` paths in a declaration, a
+  plan reports a view it cannot parse as refused instead of failing whole,
+  and a literal such as `'orders.x'` is no longer taken for a path.
+
+### Replies and behaviour
+
+- **Integer arguments are read as Redis reads them.** An optional `-`,
+  then digits, no leading zero, no `+`, and `-0` refused. Most commands
+  (`EXPIRE`, `LRANGE`, `INCRBY`, `SET … EX`, `ZRANGE`, `LPOS` and others)
+  accepted `01`, `+1` and `-0`; they now answer `ERR value is not an
+  integer or out of range`. `INCR`, `INCRBY`, `DECR` and `HINCRBY` read a
+  stored value only in its canonical form. A collection `SCAN` cursor
+  keeps Redis's `strtoull` reading.
+
+- **`SAVE`, `BGSAVE` and `BGREWRITEAOF` answer as Redis does.** `SAVE`
+  replied `+OK` before the snapshot reached the disk, and all three did
+  nothing while a save or rewrite was running yet replied `+OK` (since
+  1.16.0; `BGSAVE` and `BGREWRITEAOF` always answered `+OK` since 1.0.1).
+  `SAVE` now replies once every shard's snapshot is on disk; `BGSAVE`
+  answers `Background saving started`, refuses while a snapshot or a
+  rewrite runs, and takes `SCHEDULE`; `BGREWRITEAOF` answers `Background
+  append only file rewriting started`, or `… scheduled` behind a running
+  snapshot. A command that runs on every shard (`FLUSHALL`, a cross-shard
+  `MSET`, `SAVE` …) returns the first error a shard reports instead of
+  `+OK`.
+
+- **`MULTI` checks the role and disk gates when a command is queued.** A
+  write on a read-only replica, a write while the AOF is refused (and
+  `PING`), a write fenced by quorum loss or a migration, and a growing
+  write over `maxmemory` on the connection's own shard are answered with
+  their error instead of `+QUEUED`, and `EXEC` answers `-EXECABORT`
+  (since 4.0.0 they were queued and failed inside the `EXEC` reply).
+
+- **A write that changed nothing is no longer recorded**, in the AOF or
+  the replication stream, as in Redis. The newer `SET` options, `GETEX`,
+  `INCREX`, `MSETEX` and the other commands added in this release reach
+  the log as `SET`, `PEXPIREAT`, `PERSIST`, `DEL`, `MSET`, `HSET`, `HDEL`,
+  `HPEXPIREAT`, `XDEL`, `XACK` and list moves, which 7.0 and 6.4 replay.
+  An `XADD` that trimmed is recorded as the exact trim it made.
+
+- **RESP3 connections get RESP3's null `_`** wherever a value is absent —
+  `GET` of a missing key, a missing field in `HMGET` or `MGET`, an aborted
+  `EXEC` — where they got `$-1` / `*-1`.
+
+- **Scores and coordinates print as Redis prints them.** A double reply —
+  every score, `GEOPOS` and `WITHCOORD` coordinates — was printed in plain
+  decimal however small or large: `1e-300` came back as 302 bytes, `1e20`
+  as 21 digits, coordinates with 17 fixed decimals. They now carry Redis's
+  digits and its choice of form (`1.2345e-4`, `1e+20`,
+  `13.361389338970184`), checked against 41,944 doubles read back from
+  Redis. Under RESP3, `GEOSEARCH` and the `GEORADIUS` family send
+  coordinates as doubles.
+
+- **Float arguments are read as Redis reads them.** Scores, increments,
+  coordinates and radii take hexadecimal (`0x10`, `0x1p3`) and refuse
+  white space around the number, NaN, and a value outside the double's
+  range; score range bounds keep `strtod`'s reading. `INCRBYFLOAT` and
+  `HINCRBYFLOAT` compute as Redis does on x86-64, in 80-bit extended
+  precision, and store `%.17Lf` without trailing zeros, with Redis's
+  errors for an infinite sum or increment.
+
+- **Keyspace events reach subscribers on every shard, under Redis's
+  names.** On a server with more than one shard, an event raised for a key
+  on another shard than the subscriber's was never delivered (since
+  1.23.0). String, key, pop, move, field-TTL and stream commands now
+  publish the events Redis publishes, in its order: for instance `SETEX`
+  publishes `set` then `expire`, `GETDEL` and `UNLINK` publish `del`,
+  `XGROUP` publishes `xgroup-<subcommand>`, `XACK` publishes nothing, an
+  `XADD` that trimmed publishes `xtrim` after `xadd`, and a write that
+  changed nothing, or was refused, publishes nothing. When a command
+  empties a key, `del` follows the last event that names it. `CONFIG GET
+  notify-keyspace-events` answers the letters in Redis's order.
+
+- **Error texts read as Redis's**, in Redis's order of checks: `SETEX`,
+  `SPOP`, `LPOS`, `ZINTERCARD`, `EVAL`, the `SLOWLOG` subcommands, `ZADD`,
+  `GEOADD`, `GEODIST`, `HELLO`, `SELECT` with a database other than 0, the
+  `*STORE` key counts, the geo searches and the field-TTL commands. A NaN
+  in `WEIGHTS` is refused. A negative time given to the field-TTL
+  commands is refused instead of deleting the fields.
+
+- **Connections.** `HELLO … SETNAME` names the connection and `HELLO`
+  reports its real id, mode and role; `SLOWLOG GET` entries carry the
+  client's address and name; `CLIENT GETNAME` answers null for a
+  connection without a name; a client name may only hold `!` to `~`.
+
+- **Cluster ports and replicas.** On a shard's cluster port, `DEL`,
+  `UNLINK`, `EXISTS` and `TOUCH` with keys in different slots answer
+  `-CROSSSLOT`. A replica loading a snapshot, or past
+  `replica_max_staleness_ms`, serves exactly the commands Redis flags for
+  that state, and `PING` answers `-LOADING` during the load.
+
+- **Inline commands are read as Redis reads them**: quotes and escapes
+  are parsed, a line may end at a bare LF, and an unterminated line longer
+  than 64 KiB is refused. A command whose declared size passes 4 GiB is
+  refused.
+
+- **Lua scripts run in Redis 8.10's environment.** Errors end with
+  `script: <sha>, on @user_script:<line>.`; `redis.call` checks the
+  command, its argument count and its arguments' types; the `#!lua` line
+  and its flags behave as in Redis, including `no-writes` and
+  `allow-oom`; reading an undefined global or creating one is refused, so
+  a script cannot leave state for the next; `print`, `getfenv`, `setfenv`
+  and `newproxy` are gone, and `bit`, `struct`, `coroutine`, `os.clock`,
+  `redis.setresp` and the full `redis` table are there. A read-only
+  replica runs `EVAL` and `EVALSHA` and refuses only their writes, and
+  applies the scripts its primary ran. The script cache keeps the 500 most
+  recently used `EVAL` scripts, `SCRIPT LOAD` compiles first, and `INFO`
+  reports `number_of_cached_scripts` and `evicted_scripts`. Checked
+  against x86-64 Redis 8.10.2 table by table.
+
+- **Configuration.** `KEVY_AOF` and `KEVY_PACKED_ROWS` accept only on or
+  off values, and `[lua] allow_dialects` refuses a name it does not know;
+  any other value stops the server at startup (an unknown `KEVY_AOF` meant
+  on, an unknown `KEVY_PACKED_ROWS` off, and unknown dialect names were
+  dropped, so a list of only unknown names allowed every dialect). The
+  config reader takes TOML's `\b`, `\f`, `\uXXXX` and `\UXXXXXXXX`
+  escapes. `CONFIG GET` lists `logfile`, `auto-aof-rewrite-bytes` and
+  `auto-aof-rewrite-interval-secs`; `MEMORY MALLOC-STATS` reports
+  kevy-alloc's accounting. On io_uring, `[advanced] spin_limit` is read
+  (it was fixed at 256 since 1.4.0).
+
+- **Connections to the shared port go to the shard holding the fewest.**
+  `SO_REUSEPORT` hashed each connection to a shard by its ports, so a pool
+  of 48 connections on four shards split anywhere from even to two to
+  one, and on macOS every connection went to one shard. Each new
+  connection now goes to the shard with the fewest live client
+  connections. Cluster ports are unchanged.
+
+- **Shard threads are named `kevy-shard-N`**, so `top -H`, `ps -T` and
+  affinity tools can tell them from the helper threads.
+
+### New commands and options
+
+- **The array type** — `ARSET`, `ARGET`, `ARMSET`, `ARMGET`,
+  `ARGETRANGE`, `ARSCAN`, `ARDEL`, `ARDELRANGE`, `ARLEN`, `ARCOUNT`,
+  `ARINSERT`, `ARNEXT`, `ARSEEK`, `ARRING`, `ARLASTITEMS`, `AROP`,
+  `ARGREP`, `ARINFO`, answered as Redis 8.10 answers them: values at
+  sparse u64 indices, an insert cursor, rings, `AROP` aggregates in 80-bit
+  precision, and `ARGREP` with `EXACT`, `MATCH`, `GLOB` and a POSIX
+  extended regex engine that matches Redis's own byte for byte. Replies,
+  errors, RESP3 shapes and keyspace events (class `a`, included in `A`)
+  are checked against Redis 8.10.2. Arrays persist in snapshots and the
+  AOF, replicate, move with a scope, fold into `PREFIX.DIGEST` and export
+  through `kevy-cli` migrate. `ARINFO`'s structure fields differ from
+  Redis's. See [docs/arrays.md](docs/arrays.md).
+
+- **The commands Redis added from 8.0 to 8.10**: `INCREX`, `DELEX`, `MSETEX`,
+  `HGETDEL`, `HGETEX`, `HSETEX`, `LMOVEM`, `BLMOVEM`, `SUNIONCARD`,
+  `SDIFFCARD`, `XDELEX`, `XACKDEL` and `XNACK`, each checked against Redis
+  8.10.2. `XNACK` releases a pending entry to no consumer; `XINFO STREAM
+  FULL` gains `nacked-count`, and `XPENDING`'s summary answers an empty
+  consumer list when every pending entry is released. `MSETEX` across
+  shards, and `LMOVEM` / `BLMOVEM` with their keys on different shards,
+  are not atomic; a `{hashtag}` keeps the keys together.
+
+- **Sorted sets**: `ZPOPMAX`, `ZREVRANK`, `ZMSCORE`, `ZRANDMEMBER`, the
+  `WITHSCORE` form of `ZRANK` / `ZREVRANK`, `ZMPOP`, `BZPOPMAX`, `BZMPOP`,
+  `ZINTER`, `ZUNION`, `ZDIFF`, `ZRANGESTORE`, `ZRANGEBYLEX`,
+  `ZREVRANGEBYLEX`, `ZLEXCOUNT`, `ZREMRANGEBYLEX`, and `ZRANGE`'s
+  `BYSCORE`, `BYLEX`, `REV` and `LIMIT`.
+
+- **Lists, sets, strings and keys**: `LMPOP`, `BLMPOP`, `BLMOVE`,
+  `LPUSHX`, `RPUSHX`, `SMOVE`, `SMISMEMBER`, `SINTERCARD`, `MSETNX`,
+  `LCS`, `SUBSTR`, `BITFIELD`, `BITFIELD_RO`, `EXPIRETIME`,
+  `PEXPIRETIME`, `SORT` and `SORT_RO` (over a key's own elements; a `BY`
+  or `GET` pattern naming other keys is refused as in Redis's cluster
+  mode). Commands whose keys live on different shards answer exactly as
+  on one, from copies gathered to one shard; the moves and `MSETNX` are
+  atomic only when their keys share a shard.
+
+- **HyperLogLog**: `PFADD`, `PFCOUNT`, `PFMERGE`, in Redis's own bytes, so
+  a HyperLogLog moved between kevy and Redis by `GET` and `SET` keeps
+  working.
+
+- **Hashes**: `HSTRLEN`, `HEXPIREAT`, `HEXPIRETIME`, `HPEXPIRETIME`, and
+  the field-TTL grammar Redis has.
+
+- **`SET` takes Redis's whole option set** — `GET`, `KEEPTTL`, `EXAT`,
+  `PXAT`, and `IFEQ` / `IFNE` / `IFDEQ` / `IFDNE` — and `DIGEST key` gives
+  the XXH3 digest the `IFD*` conditions compare against. `GETEX` takes
+  `EXAT`, `PXAT` and `PERSIST`; the `EXPIRE` family takes `NX` / `XX` /
+  `GT` / `LT`; `BITCOUNT` / `BITPOS` take `BYTE` | `BIT`; `BITOP` takes
+  `DIFF`, `DIFF1`, `ANDOR` and `ONE`; `XADD` / `XTRIM` take `KEEPREF`,
+  `DELREF` and `ACKED`; `HSCAN` takes `NOVALUES`, and `HSCAN` / `SSCAN` /
+  `ZSCAN` page with real cursors instead of answering a whole collection
+  at once.
+
+- **Server commands**: `PUBSUB` (counted across every shard), `RESET`,
+  `COMMAND GETKEYS` and `GETKEYSANDFLAGS`, `CLIENT LIST TYPE` and `ID`,
+  `SHUTDOWN NOW` / `FORCE` / `ABORT`, `FLUSHALL` / `FLUSHDB ASYNC` (frees
+  the old keyspace off the reactors: 100,000 hashes flushed in 0.2 ms
+  where the synchronous form held the shard for 226 ms), and `EVAL_RO`,
+  `EVALSHA_RO`, `GEORADIUS_RO` and `GEORADIUSBYMEMBER_RO`. `COMMAND INFO`
+  rows of commands Redis also has carry Redis's flags, key positions, ACL
+  categories, tips, key specs and subcommands; they said first/last/step
+  1/1/1 for every command.
+
+- **`GEOSEARCH BYBOX` finds the members Redis finds.** It measured the
+  box's width at the centre's latitude, where Redis measures it at the
+  member's, so away from the equator about one random query in eight
+  differed (since 1.4.0). The geo searches also read their options in
+  Redis's order.
+
+- **Views: `VIEW.QUERY … FILTER` and `VIEW.COUNT`.** `FILTER field RANGE
+  min max` and `FILTER field EQ value` keep the members whose entry in
+  the view's `ORDER BY` index passes every clause; `field` must be a
+  `VALUES` field of that index, no row is read, and the view definition
+  still has no predicate. `VIEW.COUNT name [FILTER …]` returns the exact
+  count. The embedded `Store::view_count` no longer stops counting at
+  100,000 (since 3.0.0).
+
+- **Row write times.** Every row of a declared table carries the second
+  it was last written, through the AOF, rewrites, snapshots and replicas.
+  `TABLE.VERIFY name SINCE <unix-ms>` adds a freshness row — rows not
+  written since that moment, rows with no write time, and the oldest
+  write — and the embedded store has `Store::table_freshness`. 7.0 and 6.4
+  skip the new internal records (`XINTERNAL.CLOCK`, `XINTERNAL.STAMPS`,
+  the snapshot trailer) and lose only the write times.
+
+### Tiering
+
+- **Collections move to disk too.** Lists, sets, sorted sets, streams and
+  arrays whose `MEMORY USAGE` weight is at most 256 KiB are demoted like
+  strings and hashes, which bounds how long one cold read takes. A larger
+  collection stays in memory.
+
+- **Cold reads leave the shard thread.** On io_uring, a command on a cold
+  key submits the read and parks its connection while the shard serves
+  everyone else; a request forwarded from another shard waits off the
+  thread too, keeping each shard's requests in order. On epoll the read
+  goes to a reader thread when the machine has more cores than the server
+  has shards, and stays on the shard thread otherwise. The embedded store
+  reads a cold record with its shard unlocked. `INFO` counts these reads
+  as `staged_reads_total`. On lx64, with 32 connections reading cold keys,
+  a hot-key `GET`'s p99 went from 0.87 to 0.17 ms on io_uring and from
+  0.95 to 0.14 ms on epoll with 8 cores.
+
+- **The kevy-compress compaction level decodes long literal blocks from
+  four interleaved streams.** From 256 literals on, a high-level frame
+  codes its literals as four streams decoded together, with a table stored
+  in canonical order. Held-out 4 KiB prose decodes at about 1.05 GB/s on
+  an Apple M-series core (was 0.62) and 0.64 GB/s on an i7-10700K (was
+  0.45); frames grow by about 0.8%. kevy itself is unaffected, since the
+  value log is rebuilt on every start. If you use `kevy-compress` on its
+  own, frames with the new literal blocks cannot be read by earlier
+  releases of the crate; every earlier frame still decodes.
+
+- **The compaction level turns away a block that cannot shrink** before
+  building its code: on a Mac, random 400-byte input encodes at the high
+  level at about 210 MB/s (was 8.9). Decoding reads literals a word and
+  two symbols at a time: held-out 4 KiB text decodes at the fast level at
+  about 1.4 GB/s (was 0.5).
+
+### Performance and memory
+
+- **A keyspace slot is one cache line.** An entry's weight and its LRU /
+  LFU clock moved out of the slot into words kept beside the table, only
+  once the keyspace holds a collection or an eviction policy runs. A slot
+  is now 64 bytes (was 72, which always spanned two cache lines). On four
+  shards: throughput up 0.2–4.4% and cycles per command down 0.5–4.1%
+  across GET / SET in plain, cluster-pinned and cluster-shared shapes;
+  resident memory down 5–10%.
+
+- **Collections are charged exactly what they hold.** Growth of a list's
+  buffer or a set's table was never charged, and a small set or sorted set
+  growing into its full form charged its new member twice. Every
+  collection is now charged what the allocator holds for it.
+
+- **The request path pays only for what a command uses.** The parser
+  reads a one- or two-digit count or length directly (GET −8.5% and SET
+  −6.6% instructions per command); a keyed command no longer pays drop
+  glue for its route and reply slot (80–160 fewer instructions, 4–7%);
+  argument access inlines across crates and a keyspace without a cold tier
+  serves reads without a call into the tier code (single-shard GET −4.2%);
+  a bulk reply's header is built on the stack and appended once; a verb is
+  looked up with one `match`. Where throughput was measured, each of
+  these steps raised it by 1.0–4.7% across the shapes tried.
+
+- **Forwarding between shards allocates nothing per reply.** A pipelined
+  command's pending slot is 48 bytes (was 168); a shard answers a
+  forwarded batch into one buffer, and a reply that waits behind an
+  earlier command waits in its connection's own buffer; an in-order
+  single-target reply is written straight to the output; a local command
+  behind a forwarded one is answered in one step. With 40-byte values, a
+  pipeline of GETs allocated once per command and now allocates nothing.
+  Each step removed 39–74 instructions per two-shard GET or SET; on four
+  shards without `--cluster`, the slot change alone raised GET throughput
+  4–8% and SET 4.4%.
+
+- **The owning shard prefetches a forwarded batch a few requests ahead.**
+  On the shared port of a four-shard cluster-mode server, GET throughput
+  rose 3.9% and SET 7.8%. Without `--cluster`, a key is routed once by
+  the hash its shard files it under: two-shard GET and SET count 53 and
+  56 fewer instructions per command. The `{hashtag}` scan reads eight
+  bytes a step and is skipped when the tag leads the key.
+
+- **An idle shard no longer burns its core.** An idle io_uring loop enters
+  the kernel only when the kernel flags completion work
+  (`IORING_SETUP_TASKRUN_FLAG`, Linux 6.0+): on a single hot key with four
+  shards, LPUSH went from 1.82 system calls per command to 0.027 and
+  throughput rose 4%. A shard waiting on another shard's replies spins
+  only while they are expected soon, then naps for about as long as they
+  usually take, and a parked shard is woken by a message to its io_uring
+  (Linux 6.0+) instead of an eventfd: on one hot key the server went from
+  4.0 cores to 2.25 with four shards, and from 8.0 to 5.0 with eight, at
+  the same throughput.
+
+- **Collection writes look their key up once.** SADD, HSET, ZADD, LPUSH
+  and RPUSH found the key two to four times per command. Instructions per
+  command: SADD −5.9%, HSET −5.4%, ZADD −4.0%, LPUSH −13.9%; throughput
+  SADD +5.0%, HSET +3.4%, ZADD +1.8%, LPUSH +14.1%. A score that is a
+  short integer is read without the float parser (ZADD: 210 fewer
+  instructions per command).
+
+- **Big sorted sets keep their score order in one tree.** Past 16K
+  members the order was a row of 512-entry segments, and `ZRANK`,
+  `ZCOUNT`, `ZRANGE` by index and the start of `ZRANGEBYSCORE` walked
+  every segment before the one they needed. It is now one B+tree that
+  counts entries per child: `ZRANK` on a 1M-member set takes 80% fewer
+  cycles (16.5K → 3.2K), and score updates on a 1M-member set −18% cycles
+  and −35% last-level cache misses.
+
+- **Range reads, pops and in-place writes copy nothing.** `ZRANGE` in all
+  its forms, the `SCAN` family, `ZMSCORE`, `SMISMEMBER`, the field-TTL
+  commands, `GETRANGE`, `SET … GET` and `GETEX` write their replies
+  straight from the stored data, and a range with `LIMIT` walks only the
+  entries it returns. `LPOP` / `RPOP` on a small list, `SETBIT`,
+  `SETRANGE` and `BITFIELD` inside an existing value, `PFADD` on a dense
+  HyperLogLog, the `ZREMRANGEBY*` commands, `ZPOPMIN`, `SORT`,
+  `GEOSEARCH`, `LCS` and `XADD` work in place.
+
+- **Arrays.** Against Redis 8.10.2: `ARSET` 1.12×,
+  `ARGET` 1.85×, `ARINSERT` 1.20×, `ARSCAN` 1.39×, `ARGREP MATCH` 1.45×,
+  `ARGREP RE` 4.9–6.4×, `AROP` 1.10× Redis's throughput; memory per value
+  1.0–1.6 times Redis's. Long double addition takes 14 ns instead of 118.
+
+- **Full-text search.** Prefix and typo queries seek an ordered
+  dictionary instead of scanning every term: on 200,000 English terms on
+  lx64, prefix 1855 → 131 µs, one typo 7193 → 145 µs, two typos 15948 →
+  918 µs, with indexing time unchanged. A query scoped to fields walks
+  per-field lists and stops early: the commonest term `IN` title 8426 →
+  7.8 µs and `IN` body 10946 → 15.2 µs over 100,000 two-field documents.
+
+- **An index page merges without copying.** Page p50 on 2 million rows
+  over eight shards: 118 → 112 µs. An index written in bursts packs fully
+  once the writes stop.
+
+- **Small-message pub/sub on kevy-alloc: 21.1 → 23.3 M msg/s** (64 B, 50
+  subscribers, lx64). Delivery allocates nothing per publish, and blocks
+  mapped past the size classes start on rotating cache lines of their
+  first page, which removed most of the 4K aliasing behind the gap to
+  glibc (9.2% → 5.3%).
+
+### Embedded engine and Rust API
+
+- **Every fallible public function documents its errors and panics**,
+  in every crate of the workspace. The methods that cannot return a
+  cold-read error keep their signatures, document the panic, and gain a
+  `try_` form: `Store::try_rename`, `try_rename_nx`,
+  `try_take_with_deadline`, `try_clone_with_deadline`,
+  `try_take_with_ttl`, `try_clone_with_ttl`, `try_materialize_cold`,
+  `SnapshotView::try_materialize_cold`, `Snapshot::try_each_prefix`;
+  `kevy-window`'s `cold_page` / `cold_stats` are deprecated for
+  `try_cold_page` / `try_cold_stats`.
+
+- **`kevy_verbs::Effect` gains `Records`**, for a command that writes
+  several records (`HSETEX` with a deadline, `XACKDEL`). Code that matches
+  on `Effect` exhaustively needs an arm for it; this is the one exception
+  to semver in this release.
+
+- **kevy-embedded**: `zpopmax`, `bzpopmax` and `sscan` (also through
+  `dispatch_argv`), `view_query_filtered`, `view_count_filtered`,
+  `table_freshness`, `ReconcileReport::unreadable_count` / `unreadable`,
+  and `KevyTierInfo::cold_read_errors_total` / `compact_errors_total`;
+  the enums `ZaddFlags` is built from and `IndexSpec` are exported.
+  `Pipeline::commit` under `appendfsync always` fsyncs each shard it wrote
+  once, at the end, as documented; it fsynced every op. `zinterstore` /
+  `zunionstore` refuse a `WEIGHTS` list without one weight per key with
+  `InvalidInput`. `decrby(i64::MIN)` and an empty `BITOP` are refused,
+  `ttl_secs` rounds as Redis does, and the RESP listener answers malformed
+  input with a protocol error instead of waiting for 1 MiB.
+
+- **kevy-client**: `bzpopmax`; `zinterstore_with` / `zunionstore_with`
+  refuse mismatched weights on both backends (the embedded one counted
+  missing weights as 1 and ignored extras, the remote one answered a
+  syntax error). On the embedded backend, `scan` treated `count` as a
+  total and lost keys, `randomkey` was not random, and `mget` failed on a
+  key holding another type (since 1.1.0). kevy-client-async's `ping`
+  reports an unexpected reply as `ErrorKind::Other`, as its error table
+  says. kevy-cluster-rw keeps a watch or transaction on the primary.
+
+- **kevy-store**: `ArrayData`, `ArrayValue`, `array_text` and the array
+  methods; `RowFreshness` and the write-stamp methods;
+  `StoreError::ColdUnreadable`, `StoreError::TooLarge` and
+  `STRING_MAX_BYTES`; `TierStats::cold_read_errors_total` /
+  `compact_errors_total`; the absolute-deadline calls
+  (`clone_with_deadline`, `take_with_deadline`, `put_with_deadline`,
+  `snapshot_each_at`, `SnapshotView::each_at`); `VlogFile` and `VlogRef`
+  re-exported from the crate root. `deadline_unix_ms` rounds to the
+  nearest millisecond.
+
+- **kevy-persist**: `ReplayReport::txn_discarded`,
+  `Aof::cut_queued_tail`, `Aof::close_fsync_window`, `Aof::unsynced`;
+  `try_dump_store_to_buf` refuses an unreadable value, and an in-memory
+  rewrite image refuses a value it cannot render instead of leaving it out.
+  **kevy-rt**: `Commands::on_aof_fault`, `queue_refusal`, `plain_set`,
+  `hello_reply_for`, `write_denied_for` (all with defaults) and
+  `client_name_ok`. **kevy-index**: `Scan::next_entry_where`,
+  `Segment::passes`, `MaterializedSet::page_where` / `count_where`,
+  `CatalogError::SplitNotOfType`. **kevy-map**: an optional word per slot
+  beside the table, and `enable_stamps`, `stamp`, `stamp_mut`, `stamped`.
+
+- **New crates and functions below the store.** `kevy-sparse` (a
+  u64-indexed sparse array with bitmap chunks and copy-on-write chunks)
+  and `kevy-num` (numbers read, added and printed as the C library does,
+  x87 extended precision included, with `LongDouble::sum` and
+  `LongDoubleSum`). `kevy-bytes` gains `Scalar` / `ScalarRef`; `kevy-hash`
+  gains XXH3 64-bit and `hashtag`, and a negative `i32` now hashes as
+  `FxHasher::write_i32` does; `kevy-uring` can message another ring.
+  `kevy_sys::os` declares the C library's memory and process calls for the
+  whole workspace and needs no `std`: `kevy-sys` gains a default `std`
+  feature, and `no_std` users take `default-features = false`.
+
+- **Smaller fixes in the lower crates.** kevy-seg reports misuse as
+  `Invalid`, refuses footers without data pages and oversized payloads,
+  and syncs the directory after renames; kevy-uring batched reads wait
+  for their own completions; kevy-sys declares `off_t`, `clock_gettime`
+  and `sysconf` with each target's C types; `find_crlf` and kevy-madvise's
+  length rounding no longer overflow near `usize::MAX`; kevy-ffi checks
+  argv offsets for overflow on 32-bit targets; kevy-map's raw entry
+  removal leaves no tombstone where the probe chain allows.
+
+### Language doors and the browser
+
+- **kevy-ffi exports `kevy_set_many` again**, and the Flutter bindings
+  regain it; handles implement `Debug`, and the C ABI docs give each
+  return code and what shutdown and a waiting subscription do.
+
+- **The wasm ABI refuses a TTL below one millisecond and a fractional
+  `INCRBY` delta**, as Redis does.
+
+- Every binding tracks the 7.6.0 engine; none changes its API. The Go
+  module path stays `github.com/goliajp/kevy-go/v7`.
+
+### kevy-cli and kevy-mcp
+
+- **kevy-cli.** `delete-prefix` and `copy-prefix` match the prefix
+  literally, so a `*`, `?` or `[` in it no longer reaches other keys, and
+  a copy into its own source is refused. `--cluster fix` exits 1 when an
+  open slot cannot be closed; `--cluster reshard` stops when the target is
+  among `--cluster-from`; a node listing refuses slots past 16383 instead
+  of panicking; rebalance with `--cluster-threshold 0` settles instead of
+  looping; a valkey slot migration stops at the cluster timeout.
+  `import-csv` counts only rows written without an error and `export-csv`
+  says how many keys were not hashes; `run --atomic` sends `DISCARD` when
+  it stops and exits 3 on an error inside `EXEC`; `wait-ready --table`
+  waits while the table has no index; `import` reads inline commands; a
+  sync refuses an end-of-payload mark shorter than 40 bytes instead of
+  panicking. The line editor moves by whole UTF-8 characters,
+  `format_reply` renders as redis-cli does on a terminal (which changes
+  `--embed` and `--kevy sql` output), and `--help` lists the special
+  modes, the cluster manager and `--embed`.
+
+- **kevy-mcp** refuses commands that change the connection's own state
+  (`QUIT`, `MULTI`, `SELECT`, `HELLO` …) in every mode, puts admin
+  commands (`CLIENT`, `DEBUG`, `SCRIPT FLUSH` …) behind `--allow-writes`,
+  and refuses JSON nested deeper than 128 levels or holding a non-finite
+  number.
+
+### Documentation
+
+- **[docs/upgrading-7.0-to-7.6.md](docs/upgrading-7.0-to-7.6.md)** covers
+  every behaviour change, the defects fixed with their first release, and
+  going back to 7.0 or 6.4, measured with the 7.0.0 and 6.4.0 release
+  binaries. [docs/arrays.md](docs/arrays.md) describes the array type.
+  The guides, READMEs and command reference were read against the code
+  and state current behaviour, in three languages.
+
 ## 7.0.0 — the Rust API brought to the guidelines, embedded writes that survive a kill, global indexes, encrypted links
 
 A major release, for four reasons that reach past a running server. The

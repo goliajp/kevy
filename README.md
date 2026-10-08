@@ -121,7 +121,7 @@ npm i @goliapkg/kevy-electron                    # Electron
 ```
 ```xml
 <dependency>                                     <!-- Java / Kotlin -->
-  <groupId>jp.golia</groupId><artifactId>kevy</artifactId><version>7.0.0</version>
+  <groupId>jp.golia</groupId><artifactId>kevy</artifactId><version>7.6.0</version>
 </dependency>
 ```
 
@@ -330,18 +330,16 @@ corpora, recall-aligned ([`PERFORMANCE.md`](PERFORMANCE.md)):
 A complete server is a 768 KB stripped binary that boots into under
 5 MB of RSS.
 
-**Upgrading?** [docs/upgrading-6.4-to-7.0.md](docs/upgrading-6.4-to-7.0.md)
+**Upgrading?** [docs/upgrading-7.0-to-7.6.md](docs/upgrading-7.0-to-7.6.md)
 is the current hop: nothing to change for a wire client and the data
-directory opens as it is. Before swapping the binary, check a `maxmemory`
-setting (`used_memory` reads about 1.5 times higher for the same data) and,
-with replicas, upgrade the primary first. A Rust caller follows
-[docs/rust-api-7.0.md](docs/rust-api-7.0.md), a Go caller imports
-`kevy-go/v7`, and a script that runs `kevy-cli doctor` or another tool as
-a bare word puts it after `--kevy`. The guide also says what to do before
-going back to 6.4, and which data-losing defects were fixed; every
-statement in it about mixing versions was measured against the 6.4.0
-binary.
+directory opens as it is. Before swapping the binary, check integer
+arguments with a leading `+`, a leading zero or `-0` (now refused, as Redis
+refuses them), code that matches reply texts or relies on `SAVE` returning
+before the disk write, and Lua scripts that read or create undefined
+globals. The guide also says what to do before going back to 7.0 and which
+data-losing defects were fixed.
 The hops before it are
+[docs/upgrading-6.4-to-7.0.md](docs/upgrading-6.4-to-7.0.md),
 [docs/upgrading-6.3-to-6.4.md](docs/upgrading-6.3-to-6.4.md) and
 [docs/upgrading-6.2-to-6.3.md](docs/upgrading-6.2-to-6.3.md).
 [docs/UPGRADING.md](docs/UPGRADING.md) covers the
@@ -367,11 +365,11 @@ library's raw-command call:
 
 | Language | Library | Version |
 |---|---|---|
-| Node.js | [node-redis](https://github.com/redis/node-redis) | 6.3.0 |
+| Node.js | [node-redis](https://github.com/redis/node-redis) | 7.6.0 |
 | Node.js | [ioredis](https://github.com/redis/ioredis) | latest at test time |
-| Go | [go-redis](https://github.com/redis/go-redis) | 9.22.0 |
+| Go | [go-redis](https://github.com/redis/go-redis) | 7.6.0 |
 | .NET | [StackExchange.Redis](https://stackexchange.github.io/StackExchange.Redis/) | 3.x (3.2.1 or later) |
-| Python | [redis-py](https://github.com/redis/redis-py) | 8.1.0 |
+| Python | [redis-py](https://github.com/redis/redis-py) | 7.6.0 |
 | C | [hiredis](https://github.com/redis/hiredis) | the system package |
 
 ## Crates

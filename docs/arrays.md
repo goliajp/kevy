@@ -2,7 +2,7 @@
 
 An array is a value type indexed by a 64-bit unsigned number: any index
 from 0 to 2^64−2 can hold a value, and the indices between the values
-cost nothing. kevy answers the 18 `AR*` commands Redis 8.10 added, with
+cost nothing. kevy answers the 18 `AR*` commands Redis 8.8 added, with
 the same replies, errors and keyspace events, so a client library that
 speaks Redis arrays speaks to kevy unchanged.
 

@@ -2,7 +2,7 @@
 
 章は2つ、新しいものから。**3.x → 4.0**（APIの定義に関するメジャー。クライアントワイヤはそのまま、ディスクは無変更で開いて最初のリライトでフォーマットが昇格し、Rustの顔は一度だけ変わって、以後は凍結されます）と、**2.x → 3.x**（能力のメジャー。すべてが引き継がれました）です。各章は、何が自動でアップグレードされ、何にコード変更が要り、そしてどう戻すのかを明示します。
 
-**4.x 以降から来た方へ。** それぞれのホップには専用のガイドがあり、このページではありません：[upgrading-6.4-to-7.0.md](upgrading-6.4-to-7.0.md)、[upgrading-6.3-to-6.4.md](upgrading-6.3-to-6.4.md)、[upgrading-6.2-to-6.3.md](upgrading-6.2-to-6.3.md)、[upgrading-6.2.0-to-6.2.1.md](upgrading-6.2.0-to-6.2.1.md)、[upgrading-5.1-to-5.2.md](upgrading-5.1-to-5.2.md)、[upgrading-5.0-to-5.1.md](upgrading-5.0-to-5.1.md)、[upgrading-4-to-5.md](upgrading-4-to-5.md)。5.2 → 6.0 にガイドは不要です：6.0.0 は互換性を何も壊していません（追加された内容は CHANGELOG の該当項目にあります）。
+**4.x 以降から来た方へ。** それぞれのホップには専用のガイドがあり、このページではありません：[upgrading-7.0-to-7.6.md](upgrading-7.0-to-7.6.md)、[upgrading-6.4-to-7.0.md](upgrading-6.4-to-7.0.md)、[upgrading-6.3-to-6.4.md](upgrading-6.3-to-6.4.md)、[upgrading-6.2-to-6.3.md](upgrading-6.2-to-6.3.md)、[upgrading-6.2.0-to-6.2.1.md](upgrading-6.2.0-to-6.2.1.md)、[upgrading-5.1-to-5.2.md](upgrading-5.1-to-5.2.md)、[upgrading-5.0-to-5.1.md](upgrading-5.0-to-5.1.md)、[upgrading-4-to-5.md](upgrading-4-to-5.md)。5.2 → 6.0 にガイドは不要です：6.0.0 は互換性を何も壊していません（追加された内容は CHANGELOG の該当項目にあります）。
 
 このページで挙げる `kevy-cli` のツールは、kevy-cli 7.0 以降の書き方 `kevy-cli [接続オプション] --kevy <ツール>` で書いています。それより古い kevy-cli はツール名を最初の語として受け取っていました。
 

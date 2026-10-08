@@ -9,6 +9,7 @@ what needs a code change, and how to go back.
 
 **Coming from 4.x or later?** Those hops have their own guides, not
 this page:
+[upgrading-7.0-to-7.6.md](upgrading-7.0-to-7.6.md),
 [upgrading-6.4-to-7.0.md](upgrading-6.4-to-7.0.md),
 [upgrading-6.3-to-6.4.md](upgrading-6.3-to-6.4.md),
 [upgrading-6.2-to-6.3.md](upgrading-6.2-to-6.3.md),

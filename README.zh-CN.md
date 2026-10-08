@@ -302,14 +302,13 @@ recall 对齐（[`PERFORMANCE.md`](PERFORMANCE.md)）：
 一个完整的服务器是一个 768 KB 的 stripped 二进制，启动后驻留内存
 不到 5 MB。
 
-**要升级？** 当前这一跳是 [docs/zh/upgrading-6.4-to-7.0.md](docs/zh/upgrading-6.4-to-7.0.md)：
-协议客户端不用改代码，数据目录原样打开。换二进制之前，先检查
-`maxmemory`（同样的数据，`used_memory` 读数约高 1.5 倍）；有副本的话，
-先升级主节点。Rust 调用方照 [docs/rust-api-7.0.md](docs/rust-api-7.0.md)
-改，Go 调用方改用 `kevy-go/v7`，把 `kevy-cli doctor` 等工具当裸词调用的
-脚本要把工具挪到 `--kevy` 后面。指南还写了退回 6.4 之前要做什么、修掉了
-哪些丢数据的缺陷；里面每一条关于新旧版本混用的说法，都对 6.4.0 的二进制
-实测过。更早的几跳见 [docs/zh/upgrading-6.3-to-6.4.md](docs/zh/upgrading-6.3-to-6.4.md)
+**要升级？** 当前这一跳是 [docs/zh/upgrading-7.0-to-7.6.md](docs/zh/upgrading-7.0-to-7.6.md)：
+协议客户端不用改代码，数据目录原样打开。换二进制之前，先检查这几处：
+整数参数带前导 `+`、前导零或 `-0` 的（现在和 Redis 一样会被拒绝）、
+按回复文本做判断或依赖 `SAVE` 在写盘前返回的代码、读取或新建未定义全局
+变量的 Lua 脚本。指南还写了退回 7.0 之前要做什么、修掉了哪些丢数据的缺陷。
+更早的几跳见 [docs/zh/upgrading-6.4-to-7.0.md](docs/zh/upgrading-6.4-to-7.0.md)、
+[docs/zh/upgrading-6.3-to-6.4.md](docs/zh/upgrading-6.3-to-6.4.md)
 和 [docs/zh/upgrading-6.2-to-6.3.md](docs/zh/upgrading-6.2-to-6.3.md)。
 [docs/UPGRADING.md](docs/UPGRADING.md) 讲更老的 major——3.x → 4.0（wire
 与磁盘原样延续；Rust API 做了一次性变更，每个改名都有对照表和一条规则）

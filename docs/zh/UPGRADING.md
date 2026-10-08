@@ -2,7 +2,7 @@
 
 两章，新的在前：**3.x → 4.0**（一次 API 定义型的 major：客户端线协议照旧，磁盘目录原样打开、格式在首次重写时升级，Rust 接口面改了这一次，此后冻结）和 **2.x → 3.x**（一次能力型的 major：一切照旧带过去）。每一章都明确写清：什么自动升级、什么需要改代码、以及怎么退回去。
 
-**从 4.x 或更新的版本上来？** 那几跳各有自己的指南，不在这一页：[upgrading-6.4-to-7.0.md](upgrading-6.4-to-7.0.md)、[upgrading-6.3-to-6.4.md](upgrading-6.3-to-6.4.md)、[upgrading-6.2-to-6.3.md](upgrading-6.2-to-6.3.md)、[upgrading-6.2.0-to-6.2.1.md](upgrading-6.2.0-to-6.2.1.md)、[upgrading-5.1-to-5.2.md](upgrading-5.1-to-5.2.md)、[upgrading-5.0-to-5.1.md](upgrading-5.0-to-5.1.md)、[upgrading-4-to-5.md](upgrading-4-to-5.md)。5.2 → 6.0 不需要指南：6.0.0 没有任何不兼容的改动（新增的内容见 CHANGELOG 里它的条目）。
+**从 4.x 或更新的版本上来？** 那几跳各有自己的指南，不在这一页：[upgrading-7.0-to-7.6.md](upgrading-7.0-to-7.6.md)、[upgrading-6.4-to-7.0.md](upgrading-6.4-to-7.0.md)、[upgrading-6.3-to-6.4.md](upgrading-6.3-to-6.4.md)、[upgrading-6.2-to-6.3.md](upgrading-6.2-to-6.3.md)、[upgrading-6.2.0-to-6.2.1.md](upgrading-6.2.0-to-6.2.1.md)、[upgrading-5.1-to-5.2.md](upgrading-5.1-to-5.2.md)、[upgrading-5.0-to-5.1.md](upgrading-5.0-to-5.1.md)、[upgrading-4-to-5.md](upgrading-4-to-5.md)。5.2 → 6.0 不需要指南：6.0.0 没有任何不兼容的改动（新增的内容见 CHANGELOG 里它的条目）。
 
 本页提到的 `kevy-cli` 工具按 kevy-cli 7.0 及以后的写法给出，即 `kevy-cli [连接选项] --kevy <工具>`；更早的 kevy-cli 把工具名作为第一个词。
 
