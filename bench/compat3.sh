@@ -90,6 +90,43 @@ check_impl() {
   fi
 }
 check() { check_impl x "$@"; }
+# a remaining TTL: each engine runs its SET and its TTL a few docker execs
+# apart, so a loaded box rounds one of them across a second; integers may
+# differ by one, every other line must match
+near() {
+  awk 'NR == FNR { a[FNR] = $0; n = FNR; next }
+       { if ($0 != a[FNR]) {
+           if (match($0, /\(integer\) -?[0-9]+$/) && match(a[FNR], /\(integer\) -?[0-9]+$/)) {
+             x = $NF; y = a[FNR]; sub(/.* /, "", y); d = x - y
+             if (d > 1 || d < -1) bad = 1
+           } else bad = 1 } }
+       END { exit (bad || FNR != n) }' <(printf '%s\n' "$1") <(printf '%s\n' "$2")
+}
+checkt() {
+  local v r k
+  v=$(run valkey "$@"); r=$(run redis "$@"); k=$(run kevy "$@")
+  if near "$v" "$k"; then kv_p=$((kv_p + 1)); else
+    kv_f=$((kv_f + 1)); echo "  kevy≠valkey  [$*]  valkey=[$(fmt "$v")]  kevy=[$(fmt "$k")]"
+  fi
+  if near "$v" "$r"; then rv_p=$((rv_p + 1)); else
+    rv_f=$((rv_f + 1)); echo "  redis≠valkey [$*]  valkey=[$(fmt "$v")]  redis=[$(fmt "$r")]"
+  fi
+}
+# XINFO STREAM … FULL: kevy answers as valkey does, plus the nacked-count of
+# each group that Redis 8.10 shows for XNACK (a command valkey does not
+# have). Redis's reply cannot decide it: it also carries six fields of an
+# XADD option kevy does not have. kevy must equal valkey's reply once its
+# nacked-count pairs are taken out; indices shift, so both drop them.
+unnumber() { sed -E 's/[0-9]+\) //g; s/^ +//'; }
+checkx_nacked() {
+  local v k
+  v=$(run valkey "$@"); k=$(run kevy "$@")
+  if printf '%s\n' "$k" | grep -q '"nacked-count"$' && [ "$(printf '%s\n' "$k" | awk 'skip { skip = 0; next } /"nacked-count"$/ { skip = 1; next } { print }' | unnumber)" = "$(printf '%s\n' "$v" | unnumber)" ]; then
+    kv_p=$((kv_p + 1))
+  else
+    kv_f=$((kv_f + 1)); echo "  kevy≠valkey  [$*] (beyond nacked-count)  valkey=[$(fmt "$v")]  kevy=[$(fmt "$k")]"
+  fi
+}
 # Redis only: valkey has no such command, so redis is the one reference.
 checkr() {
   local r k
@@ -126,7 +163,7 @@ check GET a
 check EXISTS b c missing
 check TYPE s
 check EXPIRE s 100
-check TTL s
+checkt TTL s
 check PERSIST s
 check TTL s
 check DEL b c
@@ -479,7 +516,7 @@ check HSET ldt f 1 g 1
 check HEXPIRE ldt 100 FIELDS 2 f g
 check HINCRBYFLOAT ldt f 1.5
 check HINCRBY ldt g 2
-check HTTL ldt FIELDS 2 f g
+checkt HTTL ldt FIELDS 2 f g
 check RPUSH ldl a
 check INCRBYFLOAT ldl x
 check RPUSH srt 3 1 2 10 1.5 -2
@@ -579,11 +616,11 @@ check RESET
 check RESET x
 
 # --- expanded coverage (2026-05-26): gap commands ---
-# string / expiry variants (TTL checked immediately so it's still deterministic;
-# PTTL/exact-ms skipped — timing-dependent across servers)
+# string / expiry variants (PTTL / exact ms skipped: timing-dependent
+# across servers)
 check DECRBY ctr 5
 check SETEX se2 100 v2
-check TTL se2
+checkt TTL se2
 check GET se2
 check PSETEX pse 100000 v3
 check GET pse
@@ -654,7 +691,7 @@ check TOUCH nosuchkey
 check SET gx gv
 check GETEX gx
 check GETEX gx EX 1000
-check TTL gx
+checkt TTL gx
 check GETEX nosuchkey
 check ZADD zr 1 one 2 two 3 three
 check ZREVRANGE zr 0 -1
@@ -751,7 +788,7 @@ check XINFO GROUPS xe
 check XGROUP SETID xe g1 2-0 ENTRIESREAD 2
 check XGROUP SETID xe nog 0
 check XINFO GROUPS xe
-check XINFO STREAM xe FULL COUNT 2
+checkx_nacked XINFO STREAM xe FULL COUNT 2
 check XINFO CONSUMERS xe g0
 check XINFO CONSUMERS xe nog
 check XINFO STREAM missingstream
