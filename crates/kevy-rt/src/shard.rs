@@ -305,6 +305,10 @@ pub(crate) struct Shard<C: Commands> {
     /// scan in `deliver_publish` with O(1) `HashMap::get`. Maintained
     /// on SUBSCRIBE/UNSUBSCRIBE + close_conn; entry removed at zero.
     pub(crate) subs_by_channel: HashMap<Vec<u8>, Vec<u64>>,
+    /// A small published message's frame, built once per publish and
+    /// copied to each subscriber; RESP2 then RESP3. Kept between
+    /// publishes so the delivery path allocates nothing.
+    pub(crate) pubsub_frames: [Vec<u8>; 2],
     /// Per-target-shard accumulated pub/sub deliveries, flushed once per loop
     /// (`flush_publish`) so a PUBLISH flood batches into one send per shard.
     pub(crate) publish_batch: Vec<Vec<PubMsg>>,

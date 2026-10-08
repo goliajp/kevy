@@ -283,17 +283,23 @@ impl<C: Commands> Shard<C> {
     /// the frame is L1-hot; avoids the per-conn iovec/splice bookkeeping
     /// for tiny frames.
     fn deliver_publish_copy(&mut self, channel: &[u8], msg: &[u8]) {
-        // Snapshot ids to avoid borrow conflict with self.conns mutation.
-        let ids: Vec<u64> = self.subs_by_channel.get(channel).cloned().unwrap_or_default();
-        let v2 = pubsub_message(channel, msg, kevy_resp::RespVersion::V2);
-        let mut v3_cache: Option<Vec<u8>> = None;
-        for id in &ids {
+        // the index, the conns and the dirty list are separate fields, so
+        // the ids are walked in place rather than copied out
+        let Some(ids) = self.subs_by_channel.get(channel) else { return };
+        let [v2, v3] = &mut self.pubsub_frames;
+        pubsub_message(v2, channel, msg, kevy_resp::RespVersion::V2);
+        let mut v3_built = false;
+        for id in ids {
             if let Some(c) = self.conns.get_mut(id) {
                 let frame = match c.proto {
-                    kevy_resp::RespVersion::V2 => &v2,
-                    kevy_resp::RespVersion::V3 => v3_cache.get_or_insert_with(|| {
-                        pubsub_message(channel, msg, kevy_resp::RespVersion::V3)
-                    }),
+                    kevy_resp::RespVersion::V2 => &*v2,
+                    kevy_resp::RespVersion::V3 => {
+                        if !v3_built {
+                            pubsub_message(v3, channel, msg, kevy_resp::RespVersion::V3);
+                            v3_built = true;
+                        }
+                        &*v3
+                    }
                 };
                 c.output.extend_from_slice(frame);
                 // dedup: only push the conn id onto `dirty` if not
@@ -313,7 +319,7 @@ impl<C: Commands> Shard<C> {
     /// path splices the body bytes in via iovec — zero memcpy of the
     /// body per subscriber. Mirrors valkey's `bulkStrRef` (`networking.c:618-697`).
     fn deliver_publish_arc(&mut self, channel: &[u8], msg: &[u8]) {
-        let ids: Vec<u64> = self.subs_by_channel.get(channel).cloned().unwrap_or_default();
+        let Some(ids) = self.subs_by_channel.get(channel) else { return };
         // One alloc + one memcpy of `msg` (4 KB at the 50/4K endpoint)
         // into a refcounted boxed slice that all subscribers share.
         // `Arc<Box<[u8]>>` instead of `Arc<[u8]>` so
@@ -321,7 +327,7 @@ impl<C: Commands> Shard<C> {
         // `kevy_store::Value::ArcBulk` doc for rationale). One memcpy
         // per publish vs one per subscriber on the fallback path.
         let arc: Arc<Box<[u8]>> = Arc::new(Box::<[u8]>::from(msg));
-        for id in &ids {
+        for id in ids {
             if let Some(c) = self.conns.get_mut(id) {
                 // Cap arcs per conn to stay under Linux IOV_MAX. Once
                 // hit, fall back to memcpy for *this* publish on this

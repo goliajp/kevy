@@ -8,16 +8,15 @@ use kevy_resp::{RespVersion, encode_array_len, encode_bulk, encode_push_header};
 /// bytes, prefix flips so the V3 client demuxes pub/sub from regular
 /// replies. Per-conn proto, since one channel can have V2 + V3
 /// subscribers mixed.
-pub(crate) fn pubsub_message(channel: &[u8], msg: &[u8], proto: RespVersion) -> Vec<u8> {
-    let mut out = Vec::new();
+pub(crate) fn pubsub_message(out: &mut Vec<u8>, channel: &[u8], msg: &[u8], proto: RespVersion) {
+    out.clear();
     match proto {
-        RespVersion::V2 => encode_array_len(&mut out, 3),
-        RespVersion::V3 => encode_push_header(&mut out, 3),
+        RespVersion::V2 => encode_array_len(out, 3),
+        RespVersion::V3 => encode_push_header(out, 3),
     }
-    encode_bulk(&mut out, b"message");
-    encode_bulk(&mut out, channel);
-    encode_bulk(&mut out, msg);
-    out
+    encode_bulk(out, b"message");
+    encode_bulk(out, channel);
+    encode_bulk(out, msg);
 }
 
 /// Pubsub `message` frame WITHOUT the body payload —

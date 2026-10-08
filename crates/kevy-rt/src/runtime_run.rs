@@ -416,6 +416,7 @@ impl<C: Commands> Runtime<C> {
                 pubsub_patterns: shared.pubsub_patterns.clone(),
                 psub_local: HashMap::new(),
                 subs_by_channel: HashMap::new(),
+                pubsub_frames: Default::default(),
                 publish_batch: (0..n).map(|_| Vec::new()).collect(),
                 request_batch: (0..n).map(|_| Default::default()).collect(),
                 // Seed from the live config at construction, not default():
