@@ -55,29 +55,29 @@ dependencies = [
 
 [[package]]
 name = "kevy-bytes"
-version = "7.0.0"
+version = "7.6.0"
 dependencies = [
  "kevy-hash",
 ]
 
 [[package]]
 name = "kevy-compress"
-version = "7.0.0"
+version = "7.6.0"
 
 [[package]]
 name = "kevy-hash"
-version = "7.0.0"
+version = "7.6.0"
 
 [[package]]
 name = "kevy-madvise"
-version = "7.0.0"
+version = "7.6.0"
 dependencies = [
  "kevy-sys",
 ]
 
 [[package]]
 name = "kevy-map"
-version = "7.0.0"
+version = "7.6.0"
 dependencies = [
  "kevy-hash",
  "kevy-madvise",
@@ -85,11 +85,11 @@ dependencies = [
 
 [[package]]
 name = "kevy-num"
-version = "7.0.0"
+version = "7.6.0"
 
 [[package]]
 name = "kevy-persist"
-version = "7.0.0"
+version = "7.6.0"
 dependencies = [
  "kevy-replicate",
  "kevy-resp",
@@ -108,18 +108,18 @@ dependencies = [
 
 [[package]]
 name = "kevy-ranktree"
-version = "7.0.0"
+version = "7.6.0"
 
 [[package]]
 name = "kevy-replicate"
-version = "7.0.0"
+version = "7.6.0"
 dependencies = [
  "kevy-resp",
 ]
 
 [[package]]
 name = "kevy-resp"
-version = "7.0.0"
+version = "7.6.0"
 dependencies = [
  "kevy-bytes",
  "kevy-num",
@@ -127,14 +127,18 @@ dependencies = [
 
 [[package]]
 name = "kevy-seg"
-version = "7.0.0"
+version = "7.6.0"
 dependencies = [
  "kevy-sys",
 ]
 
 [[package]]
+name = "kevy-sparse"
+version = "7.6.0"
+
+[[package]]
 name = "kevy-store"
-version = "7.0.0"
+version = "7.6.0"
 dependencies = [
  "kevy-bytes",
  "kevy-hash",
@@ -142,16 +146,17 @@ dependencies = [
  "kevy-num",
  "kevy-ranktree",
  "kevy-seg",
+ "kevy-sparse",
  "kevy-vlog",
 ]
 
 [[package]]
 name = "kevy-sys"
-version = "7.0.0"
+version = "7.6.0"
 
 [[package]]
 name = "kevy-vlog"
-version = "7.0.0"
+version = "7.6.0"
 dependencies = [
  "kevy-compress",
  "kevy-sys",

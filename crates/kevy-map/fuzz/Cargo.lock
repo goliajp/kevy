@@ -55,18 +55,18 @@ dependencies = [
 
 [[package]]
 name = "kevy-hash"
-version = "7.0.0"
+version = "7.6.0"
 
 [[package]]
 name = "kevy-madvise"
-version = "7.0.0"
+version = "7.6.0"
 dependencies = [
  "kevy-sys",
 ]
 
 [[package]]
 name = "kevy-map"
-version = "7.0.0"
+version = "7.6.0"
 dependencies = [
  "kevy-hash",
  "kevy-madvise",
@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "kevy-sys"
-version = "7.0.0"
+version = "7.6.0"
 
 [[package]]
 name = "libc"
