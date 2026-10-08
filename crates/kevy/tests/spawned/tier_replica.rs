@@ -77,6 +77,17 @@ impl Node {
     fn digests(&self) -> Vec<String> {
         PREFIXES.iter().map(|p| self.line(&format!("PREFIX.DIGEST {p}"))).collect()
     }
+
+    /// SIGTERM, so the log is fsynced before the process exits.
+    fn stop(mut self) {
+        // SAFETY: kill(2) on the child this test started and still owns.
+        assert_eq!(unsafe { kevy_sys::os::kill(self.child.id() as i32, 15) }, 0);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "the node did not stop on SIGTERM");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 impl Drop for Node {
@@ -142,9 +153,13 @@ fn a_replica_of_a_tiered_primary_holds_what_the_primary_holds() {
     let pdir = kevy_tmpdir::TmpDir::new("tier-replica-primary");
     let rdir = kevy_tmpdir::TmpDir::new("tier-replica-replica");
     let base = kevy_testnet::free_port_block(SHARDS);
-    let primary =
-        Node::start(pdir.path(), &format!("role = \"primary\"\nlisten_port_base = {base}\n"));
+    let role = format!("role = \"primary\"\nlisten_port_base = {base}\n");
+    let primary = Node::start(pdir.path(), &role);
     fill(&primary);
+    // a restart empties the replication backlog, so the replica can only
+    // catch up through a snapshot of the cold values
+    primary.stop();
+    let primary = Node::start(pdir.path(), &role);
     until("most of the primary to go cold", || primary.info("cold_keys") > (KEYS * 4) as u64);
 
     let rbase = kevy_testnet::free_port_block(SHARDS);

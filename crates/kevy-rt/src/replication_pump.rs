@@ -411,7 +411,7 @@ impl<C: Commands> Shard<C> {
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     eprintln!(
-                        "kevy: snapshot serializer thread died for replica fd {} — closing",
+                        "kevy: no snapshot was produced for replica fd {} — closing",
                         self.replicas[idx].fd,
                     );
                     self.replicas[idx].close();

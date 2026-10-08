@@ -141,13 +141,18 @@ pub(crate) fn spawn_serializer(
     replica_id: &str,
 ) -> std::sync::mpsc::Receiver<Vec<u8>> {
     let (tx, rx) = std::sync::mpsc::channel();
+    let name = format!("kevy-snapshot-{replica_id}");
+    let replica_id = replica_id.to_owned();
     std::thread::Builder::new()
-        .name(format!("kevy-snapshot-{replica_id}"))
+        .name(name)
         .spawn(move || {
             let mut buf = Vec::new();
             let src = kevy_persist::WithAux::new(&view, aux.as_ref());
-            if kevy_persist::write_snapshot_to(&src, &mut buf).is_ok() {
-                let _ = tx.send(buf);
+            match kevy_persist::write_snapshot_to(&src, &mut buf) {
+                Ok(()) => {
+                    let _ = tx.send(buf);
+                }
+                Err(e) => eprintln!("kevy: the snapshot for replica {replica_id} failed: {e}"),
             }
         })
         .expect("spawn snapshot serializer thread");
