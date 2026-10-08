@@ -78,6 +78,22 @@ impl Store {
         Ok(())
     }
 
+    /// Fsync each shard whose `appendfsync always` log holds appends a
+    /// [`crate::store_glue::DeferFsync`] scope left unsynced; other shards
+    /// and other policies are left alone.
+    pub(crate) fn sync_deferred_aof(&self) -> KevyResult<()> {
+        for shard in self.shards.iter() {
+            let mut g = lock_write(shard);
+            if let Some(aof) = &mut g.aof
+                && aof.fsync_policy() == kevy_persist::Fsync::Always
+                && aof.unsynced()
+            {
+                aof.sync_now()?;
+            }
+        }
+        Ok(())
+    }
+
     /// `BGREWRITEAOF`: rebuild every shard's AOF from current state.
     /// Synchronous (despite the RESP name). Returns the summed stats
     /// (`None` if persistence is off / no shard rewrote). Shards mid

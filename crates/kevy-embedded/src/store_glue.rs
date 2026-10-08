@@ -46,9 +46,43 @@ impl kevy_resp::ArgvView for Parts<'_, '_> {
 #[cfg(feature = "persist")]
 fn log_argv(aof: &mut Option<Aof>, parts: &[&[u8]]) -> KevyResult<()> {
     if let Some(aof) = aof {
-        aof.append(&Parts(parts))?;
+        if DEFER_FSYNC.get() {
+            // the window closes before the shard lock is released, so a
+            // writer that takes the lock next still fsyncs its own append
+            aof.begin_fsync_window();
+            let r = aof.append(&Parts(parts));
+            aof.close_fsync_window();
+            r?;
+        } else {
+            aof.append(&Parts(parts))?;
+        }
     }
     Ok(())
+}
+
+#[cfg(feature = "persist")]
+std::thread_local! {
+    static DEFER_FSYNC: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// While alive, this thread's writes under `appendfsync always` leave
+/// their fsync to whoever ends the scope, which then calls
+/// `Store::sync_deferred_aof`.
+#[cfg(feature = "persist")]
+pub(crate) struct DeferFsync(bool);
+
+#[cfg(feature = "persist")]
+impl DeferFsync {
+    pub(crate) fn enter() -> Self {
+        Self(DEFER_FSYNC.replace(true))
+    }
+}
+
+#[cfg(feature = "persist")]
+impl Drop for DeferFsync {
+    fn drop(&mut self) {
+        DEFER_FSYNC.set(self.0);
+    }
 }
 
 /// Whether a write on this shard is recorded anywhere a frame of it

@@ -410,6 +410,7 @@ impl Aof {
             Fsync::Always => {
                 self.file.flush()?;
                 self.file.get_ref().sync_data()?;
+                self.dirty = false;
             }
             Fsync::EverySec | Fsync::No => self.dirty = true,
         }

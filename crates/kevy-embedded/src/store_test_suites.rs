@@ -38,6 +38,9 @@ mod tests_op_table;
 mod tests_p2;
 #[path = "store_tests_p3.rs"]
 mod tests_p3;
+#[cfg(feature = "persist")]
+#[path = "store_tests_pipeline_fsync.rs"]
+mod tests_pipeline_fsync;
 #[path = "store_tests_reconcile.rs"]
 mod tests_reconcile;
 #[path = "store_tests_replay_all.rs"]

@@ -143,6 +143,45 @@ impl Aof {
         Ok(())
     }
 
+    /// Close a window opened by [`Self::begin_fsync_window`] without the
+    /// fsync: what was appended in it stays unsynced until
+    /// [`Self::sync_now`] or the next fsync of the file. For a caller that
+    /// spreads one batch over several lock holds and fsyncs once at the
+    /// end; appends after this fsync per command again.
+    ///
+    /// ```
+    /// use kevy_persist::{Aof, Argv, Fsync};
+    ///
+    /// let dir = kevy_tmpdir::TmpDir::new("aof-window-doc");
+    /// let mut aof = Aof::open(&dir.path().join("a.aof"), Fsync::Always)?;
+    /// let set = Argv::from(vec![b"SET".to_vec(), b"k".to_vec(), b"v".to_vec()]);
+    /// aof.begin_fsync_window();
+    /// aof.append(&set)?;
+    /// aof.close_fsync_window();
+    /// assert!(aof.unsynced());
+    /// aof.sync_now()?;
+    /// assert!(!aof.unsynced());
+    /// aof.begin_fsync_window();
+    /// aof.append(&set)?;
+    /// aof.close_fsync_window();
+    /// aof.append(&set)?; // outside a window: its fsync covers both
+    /// assert!(!aof.unsynced());
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    #[inline]
+    pub fn close_fsync_window(&mut self) {
+        self.deferred = false;
+    }
+
+    /// Whether this log holds appends it has not fsynced yet: under
+    /// `Fsync::Always`, those made inside a window; under the other
+    /// policies, any made since the last sync. See
+    /// [`Self::close_fsync_window`].
+    #[inline]
+    pub fn unsynced(&self) -> bool {
+        self.dirty
+    }
+
     /// Stage an enveloped marker frame; `false` when it goes to the file.
     fn stage_marker(&mut self, frame: &[u8]) -> io::Result<bool> {
         let crc = crate::crc32c::crc32c(frame);

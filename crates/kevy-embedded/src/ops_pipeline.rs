@@ -196,7 +196,9 @@ impl<'a> Pipeline<'a> {
     /// Apply every queued op in order. Each op acquires its own
     /// per-shard write lock — other writers see intermediate states
     /// between ops; for transactional semantics use [`Store::atomic`]
-    /// instead. AOF appends batch into one fsync per shard.
+    /// instead. Under `appendfsync always` the ops do not fsync one by one:
+    /// each shard they wrote is fsynced once, after the last op, before
+    /// this returns.
     ///
     /// # Errors
     ///
@@ -205,10 +207,16 @@ impl<'a> Pipeline<'a> {
     /// stay applied; the ops after it are not run.
     pub fn commit(mut self) -> KevyResult<()> {
         let ops = std::mem::take(&mut self.ops);
-        for op in ops {
-            self.apply_one(op)?;
+        #[cfg(feature = "persist")]
+        let scope = crate::store_glue::DeferFsync::enter();
+        let applied = ops.into_iter().try_for_each(|op| self.apply_one(op));
+        #[cfg(feature = "persist")]
+        {
+            drop(scope);
+            // the ops that ran are made durable even when a later one failed
+            self.store.sync_deferred_aof()?;
         }
-        Ok(())
+        applied
     }
 
     // fn-length exemption: pure data-driven op match table — one flat
