@@ -523,3 +523,106 @@ fn every_short_period_and_length_roundtrips() {
         }
     }
 }
+
+/// A frame of `lits` alone, its literal block built by `block`, as the
+/// high level lays it out.
+fn literal_only_frame(tag: u8, lits: &[u8], block: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    let mut frame = alloc::vec![tag];
+    push_varint(&mut frame, lits.len());
+    push_varint(&mut frame, lits.len());
+    block(&mut frame);
+    frame.push((lits.len().min(15) as u8) << 4);
+    let mut rest = lits.len().saturating_sub(15);
+    while lits.len() >= 15 && rest >= 255 {
+        frame.push(255);
+        rest -= 255;
+    }
+    if lits.len() >= 15 {
+        frame.push(rest as u8);
+    }
+    frame
+}
+
+fn text(n: usize) -> Vec<u8> {
+    let words = ["the ", "value ", "of ", "record ", "kevy ", "stores ", "cold ", "rows ", "\n"];
+    let mut x = 7u64;
+    let mut out = Vec::new();
+    while out.len() < n {
+        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        out.extend_from_slice(words[(x >> 59) as usize % words.len()].as_bytes());
+    }
+    out.truncate(n);
+    out
+}
+
+/// Long literal blocks were one stream before 7.6 (flags 1 and 2); a
+/// 7.6 reader still decodes them, with and without a held `Dict`.
+#[test]
+fn single_stream_long_literal_blocks_still_decode() {
+    let lits = text(3000);
+    let mut hist = [0u64; 256];
+    lits.iter().for_each(|&b| hist[usize::from(b)] += 1);
+    let inline = literal_only_frame(TAG_LZH, &lits, |f| {
+        f.push(1);
+        f.extend_from_slice(&huff::encode(&lits).expect("text compresses"));
+    });
+    assert_eq!(decode(b"", &inline).as_deref(), Ok(lits.as_slice()));
+    assert_eq!(Dict::new(b"").decode(&inline).as_deref(), Ok(lits.as_slice()));
+    let samples: Vec<Vec<u8>> = (0..20).map(|i| text(400 + i)).collect();
+    let refs: Vec<&[u8]> = samples.iter().map(Vec::as_slice).collect();
+    let dict = train(&refs, MAX_OFFSET);
+    let (lens, _) = parse_dict(&dict);
+    let lens = lens.expect("a trained dictionary carries a table");
+    let shared = literal_only_frame(TAG_LZH_DICT, &lits, |f| {
+        f.push(2);
+        huff::write_bits(&lits, &lens, f);
+    });
+    assert_eq!(decode(&dict, &shared).as_deref(), Ok(lits.as_slice()));
+    assert_eq!(Dict::new(&dict).decode(&shared).as_deref(), Ok(lits.as_slice()));
+}
+
+/// From 256 literals on, the high level writes four streams — behind its
+/// own table (flag 3) or the dictionary's (flag 4) — and both decoders
+/// read them; below that it keeps one stream.
+#[test]
+fn long_literal_blocks_are_written_as_four_streams() {
+    let flag = |frame: &[u8]| {
+        let (_, p) = read_varint(&frame[1..]).unwrap();
+        let (lits, p) = read_varint(p).unwrap();
+        (p[0], lits)
+    };
+    let random = |n: usize, seed: u64| -> Vec<u8> {
+        let mut x = seed;
+        (0..n)
+            .map(|_| {
+                x = x
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                b"etaoinshrdlu"[(x >> 33) as usize % 12]
+            })
+            .collect()
+    };
+    let samples: Vec<Vec<u8>> = (0..20).map(|i| random(400, i)).collect();
+    let refs: Vec<&[u8]> = samples.iter().map(Vec::as_slice).collect();
+    let dict = train(&refs, MAX_OFFSET);
+    let d = Dict::new(&dict);
+    let mut seen = [false; 5];
+    for n in [100, 255, 256, 257, 1000, 4096, 20_000] {
+        for (k, v) in [random(n, 99 + n as u64), text(n)].into_iter().enumerate() {
+            for (dict, frame) in
+                [(&[][..], encode_high(b"", &v)), (&dict[..], encode_high(&dict, &v))]
+            {
+                if frame[0] == TAG_LZH || frame[0] == TAG_LZH_DICT {
+                    let (f, lits) = flag(&frame);
+                    seen[usize::from(f)] = true;
+                    let four = f >= 3;
+                    assert!(f == 0 || four == (lits >= 256), "{lits} literals, flag {f}");
+                }
+                assert_eq!(decode(dict, &frame).as_deref(), Ok(v.as_slice()), "n {n} corpus {k}");
+            }
+            assert_eq!(d.decode(&d.encode_high(&v)).as_deref(), Ok(v.as_slice()));
+            assert_eq!(d.encode_high(&v), encode_high(&dict, &v), "one encoder");
+        }
+    }
+    assert!(seen[3] && seen[4], "both four-stream flags were written: {seen:?}");
+}

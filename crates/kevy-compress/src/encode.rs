@@ -279,6 +279,9 @@ pub(crate) fn try_high(
 /// Returns whether the block chose flag 2 — the dict-carried shared
 /// table — which makes the enclosing frame dict-dependent.
 fn emit_literal_block(lits: &[u8], lens: Option<&[u8; 256]>, out: &mut Vec<u8>) -> bool {
+    if lits.len() >= QUAD_MIN_LITERALS {
+        return emit_quad_block(lits, lens, out);
+    }
     let shared_bytes = lens.and_then(|l| {
         let mut hist = [0u64; 256];
         for &b in lits {
@@ -297,6 +300,41 @@ fn emit_literal_block(lits: &[u8], lens: Option<&[u8; 256]>, out: &mut Vec<u8>) 
     if let Some(coded) = inline.filter(|c| c.len() < lits.len()) {
         out.push(1);
         out.extend_from_slice(&coded);
+    } else {
+        out.push(0);
+        out.extend_from_slice(lits);
+    }
+    false
+}
+
+/// From this many literals on, the block is four interleaved streams
+/// (flags 3 and 4), which decode about twice as fast for a few bytes of
+/// lengths and padding. Below it those bytes are a larger share and one
+/// stream is fast enough.
+const QUAD_MIN_LITERALS: usize = 256;
+
+/// [`emit_literal_block`] for a long block: the dictionary's table as
+/// four streams (4), its own canonical table and four streams (3), or
+/// raw (0), smallest wins.
+fn emit_quad_block(lits: &[u8], lens: Option<&[u8; 256]>, out: &mut Vec<u8>) -> bool {
+    let mut hist = [0u64; 256];
+    for &b in lits {
+        hist[b as usize] += 1;
+    }
+    let shared = lens.and_then(|l| crate::huff::quad_streams_len(&hist, lits, l));
+    let own = crate::huff::code_lengths(&hist);
+    let header = crate::huff::quad_header(&own);
+    let inline = crate::huff::quad_streams_len(&hist, lits, &own).map(|n| n + header.len());
+    let (shared_len, inline_len) = (shared.unwrap_or(usize::MAX), inline.unwrap_or(usize::MAX));
+    if shared_len <= inline_len && shared_len < lits.len() {
+        out.push(4);
+        crate::huff::quad_write_streams(lits, lens.expect("shared_len set"), out);
+        return true;
+    }
+    if inline_len < lits.len() {
+        out.push(3);
+        out.extend_from_slice(&header);
+        crate::huff::quad_write_streams(lits, &own, out);
     } else {
         out.push(0);
         out.extend_from_slice(lits);

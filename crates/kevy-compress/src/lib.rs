@@ -34,17 +34,14 @@
 //!   right column. `decode` stays for callers with nothing to hold it in,
 //!   and is honest about what it costs.
 //!
-//!   Held-out 4 KiB chunks of prose, which match little of a trained
-//!   dictionary, sit below the floor at the compaction level: about
-//!   0.65 GB/s through [`Dict`] (1.4 GB/s at the fast level). A chunk
-//!   averages 1,300 Huffman-coded literals and 460 matches of about 6
-//!   bytes. The literals are one bitstream, and each code's position
-//!   depends on the length of the one before it, so they decode one table
-//!   lookup at a time (about a third of the time, two symbols per lookup
-//!   where both fit); the matches take another third, the sequence loop
-//!   an eighth, and building the record's own table the rest. Crossing
-//!   1 GB/s there takes several interleaved literal streams, which is a
-//!   frame format older readers would refuse.
+//!   Held-out 4 KiB chunks of prose (1,300 Huffman-coded literals and
+//!   460 short matches each) are the hard case at the compaction level.
+//!   One literal stream decodes a lookup at a time and each record's own
+//!   table took nearly as long to build: about 0.65 GB/s on an Apple
+//!   M-series core. Four interleaved streams with the table stored in
+//!   canonical order reach about 1.05 GB/s there (fast level 1.4). On an
+//!   i7-10700K it went from 0.45 to 0.64 GB/s, where the sequence and
+//!   match loop shared with the fast level (about 1.0 GB/s) costs most.
 //!
 //!   The earlier "order of magnitude above" reading came from
 //!   `examples/k1_sanity`, which trains the dictionary on the same value
@@ -88,6 +85,9 @@
 //!   little-endian offsets, minimum match 4). With `TAG_LZ_DICT`
 //!   offsets may reach back past the start of output into the
 //!   caller-supplied dictionary, which is virtually prepended history.
+//! - `TAG_LZH` / `TAG_LZH_DICT`: the same tokens, literals pulled into
+//!   one block in front: raw, one Huffman stream, or from 256 literals
+//!   on four interleaved ones, which releases before 7.6 refuse.
 //!
 //! The dictionary is **a parameter, never a dependency**: this crate
 //! knows only bytes. Lifecycle (one dictionary per vlog file, seeded

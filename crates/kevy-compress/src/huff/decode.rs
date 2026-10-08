@@ -130,11 +130,19 @@ pub(crate) fn read_bits(
 /// does not change between records. Measured at 400 B values it was
 /// ~3.3 us of the 4.18 us a high-level decode took. Built once, it can
 /// also afford the pairs.
-pub(crate) struct DecodeTable(Vec<u32>);
+pub(crate) struct DecodeTable(Vec<u32>, alloc::boxed::Box<super::QuadTable>);
 
 impl DecodeTable {
     pub(crate) fn new(lens: &[u8; 256]) -> Self {
-        Self(build_decode_table(lens, true))
+        Self(
+            build_decode_table(lens, true),
+            alloc::boxed::Box::new(super::QuadTable::from_lens(lens)),
+        )
+    }
+
+    /// The same code as a four-stream table.
+    pub(crate) fn quad(&self) -> &super::QuadTable {
+        &self.1
     }
 }
 

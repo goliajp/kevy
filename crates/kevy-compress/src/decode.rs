@@ -103,6 +103,7 @@ impl Out {
     }
 
     /// The match `dist` back in `dict ++ output`, `len` long.
+    #[inline]
     fn copy_match(&mut self, dict: &[u8], dist: usize, len: usize) -> Result<(), DecodeError> {
         if dist == 0 || dist > self.o + dict.len() || self.o + len > self.limit {
             return Err(DecodeError);
@@ -191,8 +192,9 @@ pub(crate) fn lz(dict: &[u8], payload: &[u8], orig_len: usize) -> Result<Vec<u8>
 
 /// The literal section by flag: raw slice (0), inline-table Huffman
 /// (1), or the dictionary's file-scoped table (2 — a frame that needs
-/// it cannot decode without its dictionary). Returns the literals and
-/// the section's byte length.
+/// it cannot decode without its dictionary); 3 and 4 are 1 and 2 as
+/// four interleaved streams. Returns the literals and the section's
+/// byte length.
 fn read_literal_block<'a>(
     flag: u8,
     rest: &'a [u8],
@@ -218,6 +220,20 @@ fn read_literal_block<'a>(
                 None => crate::huff::read_bits(rest, lens.ok_or(DecodeError)?, lit_total)?,
             };
             Ok((alloc::borrow::Cow::Owned(out), bits.div_ceil(8) as usize))
+        }
+        3 => {
+            let (l, used) = crate::huff::quad_decode_inline(rest, lit_total)?;
+            Ok((alloc::borrow::Cow::Owned(l), used))
+        }
+        4 => {
+            let (l, used) = match table {
+                Some(t) => crate::huff::quad_read(rest, t.quad(), lit_total)?,
+                None => {
+                    let t = crate::huff::QuadTable::from_lens(lens.ok_or(DecodeError)?);
+                    crate::huff::quad_read(rest, &t, lit_total)?
+                }
+            };
+            Ok((alloc::borrow::Cow::Owned(l), used))
         }
         _ => Err(DecodeError),
     }

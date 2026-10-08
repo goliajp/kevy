@@ -49,7 +49,8 @@ pub const TAG_LZ: u8 = 1;
 /// ```
 pub const TAG_LZ_DICT: u8 = 2;
 /// Frame tag: high (compaction) level — literals Huffman-coded as one
-/// block, byte-aligned sequence stream after it.
+/// block (one stream, or four interleaved ones from 256 literals on),
+/// byte-aligned sequence stream after it.
 ///
 /// # Examples
 ///

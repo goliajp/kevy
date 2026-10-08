@@ -18,9 +18,15 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 mod decode;
+mod quad;
 #[cfg(test)]
 pub(crate) use decode::symbols_fit;
 pub(crate) use decode::{DecodeTable, decode, read_bits, read_bits_with, validate_lens};
+pub(crate) use quad::QuadTable;
+pub(crate) use quad::{
+    decode_inline as quad_decode_inline, header as quad_header, read as quad_read,
+};
+pub(crate) use quad::{streams_len as quad_streams_len, write_streams as quad_write_streams};
 
 /// Longest code we emit or accept. 12 bits keeps the decode table at
 /// 4096 entries (8 KiB) — L1-resident.
