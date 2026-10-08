@@ -16,6 +16,7 @@ mod global_index_restart;
 mod goredis_redispy_battle;
 mod jedis_stackex_battle;
 mod key_beyond_first_arg;
+mod older_forms;
 mod port_claim;
 mod replay_refusals;
 mod scope_misdirected_client_port;

@@ -268,6 +268,8 @@ fn tier1_set<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8
     if kevy_rt::propagation::notify_wanted() {
         crate::notify_policy::note(b"SET", args, &effect, &out[start..], store, None);
     }
+    // the newer options are recorded as the writes they amount to
+    record(effect);
     // Tiering's demotion twin: internally gated on `tier.is_some()`.
     store.try_demote_after_write();
 }
@@ -301,31 +303,30 @@ fn exec_shared<A: ArgvView + ?Sized>(
     {
         crate::notify_policy::note(cmd, args, e, &out[start..], store, deadline_before);
     }
+    let Some(effect) = effect else { return false };
+    record(effect);
+    true
+}
+
+/// Tell the post-write step what `effect` is recorded as: its own frames,
+/// nothing (a write that changed nothing, as Redis propagates none), or
+/// the command as sent.
+fn record(effect: Effect) {
     match effect {
-        None => false,
-        Some(Effect::Record(frame)) => {
-            record_instead(kevy_rt::propagation::Propagate::Replace(frame));
-            true
-        }
-        Some(
-            e @ (Effect::RecordId(..)
-            | Effect::RecordClaim(_)
-            | Effect::RecordRead(..)
-            | Effect::RecordReads(_)
-            | Effect::RecordHistory(_)
-            | Effect::RecordAdd(..)
-            | Effect::RecordSeen
-            | Effect::RecordGroup
-            | Effect::Records(_)),
-        ) => {
-            record_deferred(e);
-            true
-        }
-        Some(Effect::Skip) => {
+        Effect::Record(frame) => record_instead(kevy_rt::propagation::Propagate::Replace(frame)),
+        e @ (Effect::RecordId(..)
+        | Effect::RecordClaim(_)
+        | Effect::RecordRead(..)
+        | Effect::RecordReads(_)
+        | Effect::RecordHistory(_)
+        | Effect::RecordAdd(..)
+        | Effect::RecordSeen
+        | Effect::RecordGroup
+        | Effect::Records(_)) => record_deferred(e),
+        Effect::Skip | Effect::Unchanged => {
             record_instead(kevy_rt::propagation::Propagate::Suppress);
-            true
         }
-        Some(Effect::Read | Effect::Write | Effect::Unchanged) => true,
+        Effect::Read | Effect::Write => {}
     }
 }
 
