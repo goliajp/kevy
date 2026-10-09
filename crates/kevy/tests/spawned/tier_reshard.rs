@@ -37,7 +37,22 @@ impl Server {
         Server { child, port }
     }
 
+    /// One command's reply. A growing write refused while demotion catches
+    /// up with a burst (the tiering guide's `-OOM` past budget × 1.05) is
+    /// sent again, as a client of a tiered server does; nothing here
+    /// expects that refusal as an answer.
     fn line(&self, cmd: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let reply = self.line_once(cmd);
+            if !reply.starts_with("-OOM") || Instant::now() > deadline {
+                return reply;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn line_once(&self, cmd: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let words: Vec<&str> = cmd.split(' ').collect();

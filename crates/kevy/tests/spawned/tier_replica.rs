@@ -67,9 +67,20 @@ impl Node {
         buf
     }
 
+    /// One command's reply. A growing write refused while demotion catches
+    /// up with a burst (the tiering guide's `-OOM` past budget × 1.05) is
+    /// sent again, as a client of a tiered server does; nothing here
+    /// expects that refusal as an answer.
     fn line(&self, cmd: &str) -> String {
         let words: Vec<&[u8]> = cmd.split(' ').map(str::as_bytes).collect();
-        String::from_utf8_lossy(&self.call(&words)).into_owned()
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let reply = String::from_utf8_lossy(&self.call(&words)).into_owned();
+            if !reply.starts_with("-OOM") || Instant::now() > deadline {
+                return reply;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     fn info(&self, field: &str) -> u64 {
