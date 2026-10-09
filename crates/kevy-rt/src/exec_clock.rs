@@ -46,10 +46,11 @@ impl<C: Commands> Shard<C> {
     /// its own upstream (a replica re-emitting what it applied is how a
     /// chain loops).
     pub(crate) fn push_replicated<A: ArgvView + ?Sized>(&mut self, args: &A) {
+        // no replica (the default) answers before the thread-local read
+        let Some(feed) = self.replicate.as_mut() else { return };
         if crate::replication_gate::is_applying_replicated() {
             return;
         }
-        let Some(feed) = self.replicate.as_mut() else { return };
         if let (Some(secs), Some((prefixes, epoch))) =
             (self.store.stamp_clock(), self.store.stamped_prefixes())
             && (secs != self.repl_clock || epoch != self.repl_epoch)

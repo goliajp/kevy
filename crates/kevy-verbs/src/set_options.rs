@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use kevy_resp::{ArgvView, encode_bulk, encode_error, encode_null_bulk, encode_simple_string};
+use kevy_resp::{ArgvView, encode_bulk, encode_error, encode_null_bulk};
 use kevy_store::{SetCondition, Store};
 
 use crate::args::{arg_i64, upper_verb};
@@ -175,6 +175,12 @@ pub fn set<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>)
         wrong_args(out, "set");
         return Effect::Unchanged;
     }
+    if args.len() == 3 {
+        // no options: what the parse below would conclude, without it
+        let done = store.set_slice(&args[1], &args[2], None, SetCondition::Always);
+        out.extend_from_slice(b"+OK\r\n");
+        return changed(done);
+    }
     let Some(o) = parse(args, 3, true) else {
         encode_error(out, ERR_SYNTAX);
         return Effect::Unchanged;
@@ -202,7 +208,7 @@ pub fn set<A: ArgvView + ?Sized>(store: &mut Store, args: &A, out: &mut Vec<u8>)
     }
     let done = store.set_slice(&args[1], &args[2], expire, cond);
     if done {
-        encode_simple_string(out, "OK");
+        out.extend_from_slice(b"+OK\r\n");
     } else {
         encode_null_bulk(out); // the condition was not met
     }
@@ -240,7 +246,7 @@ fn set_reading<A: ArgvView + ?Sized>(
     }
     let wrote = write(store, key, &args[2], o.ttl, dl, present);
     if !o.get {
-        encode_simple_string(out, "OK");
+        out.extend_from_slice(b"+OK\r\n");
     }
     if !wrote {
         return Effect::Unchanged;

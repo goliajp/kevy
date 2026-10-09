@@ -387,41 +387,15 @@ impl<C: Commands> Shard<C> {
         // writes (the overwhelming default) pay one thread-local flag
         // read: the override and the Lua wake buffer are only taken when
         // something armed them since the last write.
-        let armed = crate::propagation::take_armed();
-        let (prop, notify) = if armed {
-            (crate::propagation::take_override(), crate::propagation::take_notify())
-        } else {
-            (crate::propagation::Propagate::AsIs, None)
-        };
-        if matches!(prop, crate::propagation::Propagate::AsIs) {
-            // A9: AOF off is the default (--no-aof). cold-tag the AOF-enabled
-            // branch so the predictor learns the off case + LLVM keeps the
-            // log_write call site off the predicted fall-through.
-            if self.aof.is_some() {
-                #[cold]
-                #[inline(never)]
-                fn cold() {}
-                cold();
-                self.log_write(args);
-            }
-            // Replication: when `[replication] role = "primary"`, push the
-            // applied mutation to this shard's backlog so connected replicas
-            // can stream it. Generic over ArgvView so no `Argv` is
-            // materialised on the borrowed fast path. `None` (the default)
-            // short-circuits to one Option-discriminant check.
-            //
-            // The `is_applying_replicated` check suppresses the push when
-            // this dispatch is itself applying a frame pulled from an
-            // upstream primary (server-as-replica path). Defends
-            // against chain replication / infinite re-emit in the brief
-            // window during `REPLICAOF NO ONE` promotion when both an
-            // upstream link and a downstream source can coexist. The
-            // thread-local read is a cheap branch on the cold path here.
-            self.push_replicated(args);
-        } else {
-            self.record_propagation_override(prop, args);
+        // something armed the thread-locals since the last write (an
+        // override, a notification, a Lua wake): take them all, off the
+        // hot path. A deterministic write builds no Propagate at all.
+        if crate::propagation::take_armed() {
+            self.post_write_armed(args, meta.wake_idx);
+            return;
         }
-        self.maybe_notify_dispatch(args, notify);
+        self.record_as_is(args);
+        self.maybe_notify_dispatch(args, None);
         // BLOCK wake: if this write targets a key a waiter is parked on,
         // wake it. Gated on `wake_idx` (None for non-wake writes), so a
         // None-only workload pays one Option discriminant check per write.
@@ -430,17 +404,30 @@ impl<C: Commands> Shard<C> {
         {
             self.wake_key(key);
         }
-        // Drain the Lua wake bridge. `redis.call` inside an
-        // EVAL script pushes affected write keys to a thread-local
-        // buffer (see `crate::lua_wake_bridge`); this is the runtime's
-        // catch-point. A push arms the flag read above, so a non-Lua
-        // write never touches the buffer.
-        if armed {
-            for key in crate::lua_wake_bridge::drain_lua_wake_buffer() {
-                self.wake_key(&key);
-            }
-            self.deliver_script_publishes();
+    }
+
+    /// The write recorded as the client sent it: the AOF append and the
+    /// replication push of the same frame.
+    #[inline]
+    pub(crate) fn record_as_is<A: ArgvView + ?Sized>(&mut self, args: &A) {
+        // A9: AOF off is the default (--no-aof). cold-tag the AOF-enabled
+        // branch so the predictor learns the off case + LLVM keeps the
+        // log_write call site off the predicted fall-through.
+        if self.aof.is_some() {
+            #[cold]
+            #[inline(never)]
+            fn cold() {}
+            cold();
+            self.log_write(args);
         }
+        // Replication: when `[replication] role = "primary"`, push the
+        // applied mutation to this shard's backlog so connected replicas
+        // can stream it. Generic over ArgvView so no `Argv` is
+        // materialised on the borrowed fast path; with no replica it is
+        // one Option-discriminant check. The push is suppressed while
+        // this dispatch applies a frame pulled from an upstream primary
+        // (chain replication during a `REPLICAOF NO ONE` promotion).
+        self.push_replicated(args);
     }
 
     /// Wake both block registries for a write that landed on `key`: the

@@ -94,6 +94,34 @@ impl<C: Commands> Shard<C> {
         self.post_write_housekeeping(argv, meta);
     }
 
+    /// The rest of a write's housekeeping when something armed the
+    /// propagation thread-locals: the override or the argv recorded, the
+    /// notification it asked for, the key wake, then the Lua wakes and
+    /// the script's publishes, in that order.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn post_write_armed<A: ArgvView + ?Sized>(
+        &mut self,
+        args: &A,
+        wake_idx: Option<u8>,
+    ) {
+        let notify = crate::propagation::take_notify();
+        match crate::propagation::take_override() {
+            crate::propagation::Propagate::AsIs => self.record_as_is(args),
+            prop => self.record_propagation_override(prop, args),
+        }
+        self.maybe_notify_dispatch(args, notify);
+        if let Some(idx) = wake_idx
+            && let Some(key) = kevy_resp::ops_table::wake_key(args, idx)
+        {
+            self.wake_key(key);
+        }
+        for key in crate::lua_wake_bridge::drain_lua_wake_buffer() {
+            self.wake_key(&key);
+        }
+        self.deliver_script_publishes();
+    }
+
     /// Record what a command asked to be recorded, for a command that is
     /// not recorded by its argv: a blocking command that parked (a group
     /// read creates its consumer before it waits), or a fan-out whose

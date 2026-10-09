@@ -35,8 +35,18 @@ impl Deref for Keyspace {
 }
 
 impl Keyspace {
-    #[inline]
+    // every write passes here; with no row journal and no stamps (the
+    // common case) it must stay two loads and a branch, inlined
+    #[inline(always)]
     fn note(&mut self, key: &[u8]) {
+        if self.rows.is_some() || self.stamps.is_some() {
+            self.note_slow(key);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn note_slow(&mut self, key: &[u8]) {
         if let Some(j) = self.rows.as_deref_mut() {
             j.note(key, self.map.get(key));
         }
