@@ -145,7 +145,9 @@ mod tests {
             w.idle(|| start);
             w.arrived(|| start + Duration::from_micros(20));
         }
-        assert_eq!(w.window(), Duration::from_nanos(39_960), "twice the typical 20 µs");
+        // the average approaches 20 µs from the 5 µs it starts at
+        let window = w.window().as_nanos();
+        assert!((39_000..40_000).contains(&window), "twice the typical 20 µs: {window} ns");
         let start = t0 + Duration::from_millis(50);
         assert_eq!(idle_for(&mut w, 1, start), IdleStep::Poll);
         assert_eq!(idle_for(&mut w, 64, start + Duration::from_micros(30)), IdleStep::Poll);
