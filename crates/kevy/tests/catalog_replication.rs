@@ -88,6 +88,18 @@ fn settled(node: &Node, want: &[String]) -> Vec<String> {
     got
 }
 
+/// Wait until `node` has finished loading its full sync: the catalog can
+/// arrive before the data does, and a replica still loading answers
+/// queries with -LOADING, as Redis does.
+fn loaded(node: &Node) {
+    let started = std::time::Instant::now();
+    let mut w = node.wire();
+    while !String::from_utf8_lossy(&call(&mut w, "INFO persistence")).contains("loading:0") {
+        assert!(started.elapsed() < common::BUDGET, "the replica never finished loading");
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
 /// The catalog `node` holds once two reads in a row agree and no index
 /// is still building.
 fn steady(node: &Node) -> Vec<String> {
@@ -310,8 +322,10 @@ fn a_replica_declares_nothing_for_the_queries_it_refuses() {
     assert_eq!(call(&mut p, "HSET a:1 id 1 age 30"), b":2\r\n");
     let want = steady(&primary);
     assert_eq!(settled(&replica, &want), want);
+    loaded(&replica);
     for _ in 0..kevy_index::AUTODECLARE_AFTER {
-        assert!(call(&mut r, "IDX.QUERY auto.age RANGE 0 100").starts_with(b"-ERR"));
+        let reply = call(&mut r, "IDX.QUERY auto.age RANGE 0 100");
+        assert!(reply.starts_with(b"-ERR"), "{}", String::from_utf8_lossy(&reply));
     }
     assert_eq!(catalog(&replica), want);
     ok(&mut p, "IDX.CREATE later ON PREFIX a: FIELD age TYPE i64 KIND range");
