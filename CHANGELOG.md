@@ -570,6 +570,17 @@ names the first release that had the defect.
 
 ### Performance and memory
 
+- **Every measured shape is faster than 7.0.0.** Measured beside 7.0.0 on
+  one Linux box (perfgate, 16 shapes, 5 rounds each): GET 1.08×, SET
+  1.05×, INCR 1.03×, a single hot key's SET 1.09×, plain pipelined SET
+  1.23×; instructions per command on one shard GET −12.5%, SET −8.0%,
+  INCR −7.2%. A `SET` with no options skips the option parser; an integer
+  reply and the lengths in an AOF record are written two digits per
+  division, and a one- or two-digit length with none; a write with no
+  propagation override, no keyspace events and no replica makes no call
+  for them. The embedded store's `set` on a persisted store is 10–12%
+  faster for 16-byte values and 5–6% for 256-byte ones.
+
 - **A keyspace slot is one cache line.** An entry's weight and its LRU /
   LFU clock moved out of the slot into words kept beside the table, only
   once the keyspace holds a collection or an eviction policy runs. A slot
@@ -785,6 +796,11 @@ names the first release that had the defect.
   number.
 
 ### Documentation
+
+- **The tiering guide states what never spills per shard:** up to 256 KiB
+  of samples for the value log's next dictionary, and the AOF's buffers.
+  A budget that does not clear them across all shards leaves the demote
+  target at 0 and growing writes refused.
 
 - **[docs/upgrading-7.0-to-7.6.md](docs/upgrading-7.0-to-7.6.md)** covers
   every behaviour change, the defects fixed with their first release, and
