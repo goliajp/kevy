@@ -299,8 +299,9 @@ recall 对齐（[`PERFORMANCE.md`](PERFORMANCE.md)）：
 | GROUP BY top-100 | 1.9 ms | 202.9 ms | **110×**（写时聚合）|
 | 数值范围 + hydrate | 0.19 ms | 0.43 ms | **2.3×** |
 
-一个完整的服务器是一个 768 KB 的 stripped 二进制，启动后驻留内存
-不到 5 MB。
+一个完整的服务器是一个 8.6 MB 的二进制（8,628,888 字节，Linux x86_64
+release 构建），刚启动、空闲时驻留内存约 46 MB（关闭 AOF，默认线程数，
+16 核机器）。
 
 **要升级？** 当前这一跳是 [docs/zh/upgrading-7.0-to-7.6.md](docs/zh/upgrading-7.0-to-7.6.md)：
 协议客户端不用改代码，数据目录原样打开。换二进制之前，先检查这几处：

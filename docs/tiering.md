@@ -377,15 +377,13 @@ and the two cannot be told apart from inside the log. The rest of
 
 ## Performance expectations
 
-Stated honestly, with the measured/pending status of each number:
+Stated honestly, with whether each number is measured:
 
 - **Hot path: structurally unchanged.** The hot-value read/write path
-  gains exactly one never-taken match arm; with tiering compiled in
-  but off, perfgate's 12 metrics gate at the existing tolerance, and
-  with tiering on and the working set fully hot, the new
-  `tiered_hotset_*` lines gate the same way. **Baselines pending on
-  the bench box** — the gate lines exist and skip with a notice
-  until then.
+  gains exactly one never-taken match arm. That is a statement about
+  the code, not a measurement: **no gate measures the hot path of a
+  tiered server today**, with tiering on or off — perfgate's angles do
+  not include a tiered configuration.
 - **Cold point read = one positional read** plus a CRC check and a
   decode. The `kevy-vlog` microbench measures `read_at` at 0.64–14 µs
   across record sizes (dev-box NVMe). The end-to-end SLAs the
@@ -441,9 +439,9 @@ Stated honestly, with the measured/pending status of each number:
   declare `VALUES` columns on a tiered table: see
   [tables.md](tables.md).
 - **Spill never stalls the reactor unboundedly**: demotion is
-  budgeted per call with tick continuation; the stall clamp
-  (spill-induced p99 ≤ 1 ms) is its own gate line, also pending its
-  bench-box measurement.
+  budgeted per call with tick continuation. The stall target
+  (spill-induced p99 ≤ 1 ms) is a target only: no gate measures it
+  today.
 - **Idle costs converge to nearly nothing.** Two mechanisms, both
   required — an idempotent tick that repeats its work is not one that
   converges:
@@ -478,11 +476,13 @@ Stated honestly, with the measured/pending status of each number:
   replays clean, all 300 000 rows present, `used_memory` settling at
   35 MB, comfortably inside the bound.
 
-  Peak RSS during that replay was **137 MB — 2.15× the budget**. That
-  measurement predates kevy-alloc and the process bound above, and
-  replay runs before the server accepts writes, so the bound's write
-  refusal does not apply during boot: what holds through boot is the
-  **logical** bound. `tiergate`'s L11 line measures boot RSS when run
+  Boot RSS, measured 2026-10-09 on kevy 7.6.0 with kevy-alloc, the
+  server's default allocator (`tiergate` L11: 64 MiB budget, 189,597
+  keys replayed, 2 threads): peak `used_memory` 61,390,976 bytes
+  against the 70,464,307-byte cap, peak RSS **111,394,816 bytes —
+  1.66× the budget**. Replay runs before the server accepts writes, so
+  the process bound's write refusal does not apply during boot: what
+  holds through boot is the **logical** bound. `tiergate`'s L11 line measures boot RSS when run
   with `TIERGATE_RUN_L11=1` on a dedicated machine.
 - Snapshot / `BGREWRITEAOF` / replication full-sync on a mostly-cold
   store stream cold values from the pinned log **without promoting
@@ -496,9 +496,10 @@ Stated honestly, with the measured/pending status of each number:
   (`tiergate` L8), including the auto-probe answering correctly in a
   cgroup container and on bare metal. It is the *logical* bound — the
   gate reports RSS beside it rather than clamping it. Measured
-  2026-08-05: `used_memory` 253 MB against a 281 MB cap, with RSS
-  488 MB (1.93× the budget) reported — measured before kevy-alloc and
-  the process bound above existed.
+  2026-10-09 on kevy 7.6.0 (256 MiB budget, about 1 GB of data,
+  `--threads 1`): `used_memory` 251,433,024 bytes against the
+  281,857,228-byte cap, RSS 299,806,720 bytes — 1.12× the budget (the
+  gate reports this as fragmentation 1.19×, RSS over `used_memory`).
 
 ## How the numbers are measured
 

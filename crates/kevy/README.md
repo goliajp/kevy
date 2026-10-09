@@ -22,7 +22,9 @@ redis-cli -p 6379 GET hello
   macOS/BSD the reactor uses kqueue.
 - AOF + RDB snapshot persistence. Eight Redis eviction policies.
 - 150 commands reply-checked byte-for-byte against valkey 9.1.
-- A 768 KB stripped binary that boots into under 5 MB of RSS.
+- An 8.6 MB binary (Linux x86_64 release build) that idles at about
+  46 MB of RSS right after start (AOF off, default thread count,
+  16 cores).
 
 ## Install
 

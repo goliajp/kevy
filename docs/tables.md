@@ -430,14 +430,24 @@ pinned in CI by the dispatch oracle.
 
 The gate clamps, and their measurement status stated plainly: the
 conformance/parity/refusal/index-only assertions run green in this
-tree (`bench/tablegate.sh`). The **throughput clamps** — indexed
-point lookup p99 ≤ 1 ms @ 10 M rows, FILTER+SORT+LIMIT-20 page
-p95 ≤ 5 ms @ 10 M rows, write tax with 3 indexes + declared
-VALUES ≤ 15 % vs bare `HSET` — are perfgate metric lines whose
-baselines are **pending the dedicated bench box**
-(`bench/capacity-envelope.sh` records them). Until
-recorded there, they are targets, not measurements — this page will
-not quote them as results.
+tree (`bench/tablegate.sh`). The **latency and memory clamps** are
+measured by `bench/capacity-envelope.sh` at full scale (10 M rows of
+about 1 KiB on a 3 GiB budget, 2 indexes, 8 shards). Measured
+2026-10-09 on kevy 7.6.0, Linux:
+
+- indexed point lookup p99 **145 µs** (target ≤ 1 ms)
+- FILTER+SORT+LIMIT-20 page p95 **188 µs** (target ≤ 5 ms)
+- hydration page p95 **344 µs** (target ≤ 10 ms), one positional read
+  per row (80,000 reads for 80,000 rows), batched (4,000 submissions
+  for 500 pages × 8 shards)
+- cold hash-row read p99 **149 µs** (target ≤ 500 µs)
+- hot-key p99 75 µs alone, 219 µs while a cold sweep and an index
+  backfill run
+- peak RSS 3,347,111,936 bytes, inside budget × 1.05 =
+  3,382,286,745 bytes throughout
+
+No gate measures the write cost of indexes against bare `HSET`, so
+this page quotes no number for it.
 
 Write cost is the standard index tax: one field read plus one segment
 update per compiled index per matching write; an empty catalog costs

@@ -279,8 +279,8 @@ sleep 2; P1=$(tinfo peek_preads_total)
 assert_always "D2: index-only WHERE pages paid 0 cold reads (preads delta=$((P1 - P0)))" \
   "$([ $((P1 - P0)) -eq 0 ] && echo 1 || echo 0)"
 
-# C4 / C5 shapes (perfgate's table_* baselines are ALSO recorded on this
-# box — these are the envelope's own latency records).
+# C4 / C5 shapes: the latency records the tables guide quotes (no other
+# gate measures them).
 C4OUT=$(python3 "$PY" lat --port "$PORT" --n "$SAMPLES" --rows "$D1_ROWS" --seed 12 --mode c4) || fail "c4 lat"
 echo "  $C4OUT"; C4_P99=$(p_of "$C4OUT" p99)
 sla "C4-shape point lookup p99 = ${C4_P99}us (target <= 1000us)" \

@@ -327,8 +327,9 @@ corpora, recall-aligned ([`PERFORMANCE.md`](PERFORMANCE.md)):
 | GROUP BY top-100 | 1.9 ms | 202.9 ms | **110×** (write-time aggregates) |
 | Numeric range + hydrate | 0.19 ms | 0.43 ms | **2.3×** |
 
-A complete server is a 768 KB stripped binary that boots into under
-5 MB of RSS.
+A complete server is an 8.6 MB binary (8,628,888 bytes, Linux x86_64
+release build) that idles at about 46 MB of RSS right after start
+(AOF off, default thread count, 16 cores).
 
 **Upgrading?** [docs/upgrading-7.0-to-7.6.md](docs/upgrading-7.0-to-7.6.md)
 is the current hop: nothing to change for a wire client and the data
