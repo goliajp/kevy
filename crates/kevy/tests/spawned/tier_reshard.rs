@@ -118,8 +118,11 @@ fn until(what: &str, mut ok: impl FnMut() -> bool) {
     }
 }
 
+/// A member about as large, per collection, as the string and hash
+/// values: demotion then takes keys of every type, not only the largest,
+/// so "most values cold" holds on any shard count.
 fn item(i: usize, j: usize) -> String {
-    format!("item-{i}-{j}-{}", "v".repeat(40))
+    format!("item-{i}-{j}-{}", "v".repeat(400))
 }
 
 fn bulk(v: &str) -> String {
