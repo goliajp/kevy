@@ -16,6 +16,26 @@ pub(crate) fn lock_write(shard: &RwLock<Inner>) -> RwLockWriteGuard<'_, Inner> {
 }
 
 /// Read-lock an `Inner`, recovering from poison.
+/// Read `ticket`'s record with `shard` unlocked, then lock it again and
+/// stage the bytes for the command. A failed read stages nothing: the
+/// command reads under the lock, and reports, as it did before.
+#[cfg(all(feature = "tier", not(target_arch = "wasm32")))]
+#[cold]
+#[inline(never)]
+pub(crate) fn read_unlocked<'a>(
+    shard: &'a RwLock<Inner>,
+    g: RwLockWriteGuard<'a, Inner>,
+    ticket: kevy_store::ColdTicket,
+) -> RwLockWriteGuard<'a, Inner> {
+    drop(g);
+    let read = ticket.read();
+    let mut g = lock_write(shard);
+    if let Ok(bytes) = read {
+        g.store.stage_cold(bytes);
+    }
+    g
+}
+
 pub(crate) fn lock_read(shard: &RwLock<Inner>) -> RwLockReadGuard<'_, Inner> {
     shard.read().unwrap_or_else(std::sync::PoisonError::into_inner)
 }

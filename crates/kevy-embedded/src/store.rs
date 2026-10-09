@@ -435,20 +435,13 @@ impl Store {
     /// Write-lock the shard owning `key`. When `key` holds a cold value,
     /// its record is read with the shard unlocked and staged for the
     /// command, so other keys on the shard are served during the disk read.
+    #[inline]
     pub(crate) fn wshard(&self, key: &[u8]) -> RwLockWriteGuard<'_, Inner> {
         let shard = self.shard_for(key);
-        #[cfg_attr(not(all(feature = "tier", not(target_arch = "wasm32"))), allow(unused_mut))]
-        let mut g = lock_write(shard);
+        let g = lock_write(shard);
         #[cfg(all(feature = "tier", not(target_arch = "wasm32")))]
         if let Some(ticket) = g.store.cold_ticket(key) {
-            drop(g);
-            let read = ticket.read();
-            g = lock_write(shard);
-            // a failed read stages nothing: the command reads under the
-            // lock, and reports, as it did before
-            if let Ok(bytes) = read {
-                g.store.stage_cold(bytes);
-            }
+            return crate::store_glue::read_unlocked(shard, g, ticket);
         }
         g
     }
