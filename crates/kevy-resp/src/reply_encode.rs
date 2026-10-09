@@ -185,26 +185,34 @@ pub fn encode_command_borrowed<A: AsRef<[u8]>>(out: &mut Vec<u8>, args: &[A]) {
     }
 }
 
-/// Append the base-10 representation of `n` without allocating an intermediate
-/// String. Handles `i64::MIN` correctly.
-fn push_int(out: &mut Vec<u8>, n: i64) {
-    if n == 0 {
-        out.push(b'0');
-        return;
-    }
+/// Every two-digit decimal, `00` to `99`, back to back.
+const DIGIT_PAIRS: &[u8; 200] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+
+/// Append the base-10 representation of `n` without allocating: two digits
+/// per unsigned division by 100, the sign in the same buffer, one append.
+/// Every integer reply and every length header goes through here.
+pub(crate) fn push_int(out: &mut Vec<u8>, n: i64) {
+    // 19 digits for |i64::MIN| plus the sign
     let mut tmp = [0u8; 20];
     let mut i = tmp.len();
-    // Work in the negative domain so i64::MIN doesn't overflow.
-    let neg = n < 0;
-    let mut v = n;
-    while v != 0 {
-        let digit = (v % 10).unsigned_abs() as u8;
-        i -= 1;
-        tmp[i] = b'0' + digit;
-        v /= 10;
+    let mut v = n.unsigned_abs();
+    while v >= 100 {
+        let pair = (v % 100) as usize * 2;
+        v /= 100;
+        i -= 2;
+        tmp[i..i + 2].copy_from_slice(&DIGIT_PAIRS[pair..pair + 2]);
     }
-    if neg {
-        out.push(b'-');
+    if v >= 10 {
+        let pair = v as usize * 2;
+        i -= 2;
+        tmp[i..i + 2].copy_from_slice(&DIGIT_PAIRS[pair..pair + 2]);
+    } else {
+        i -= 1;
+        tmp[i] = b'0' + v as u8;
+    }
+    if n < 0 {
+        i -= 1;
+        tmp[i] = b'-';
     }
     out.extend_from_slice(&tmp[i..]);
 }
@@ -212,6 +220,22 @@ fn push_int(out: &mut Vec<u8>, n: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn push_int_writes_what_format_writes() {
+        let mut edges = vec![0i64, i64::MIN, i64::MAX, i64::MIN + 1];
+        let mut p = 1i64;
+        for _ in 0..18 {
+            p *= 10;
+            edges.extend([p - 1, p, p + 1, -(p - 1), -p, -(p + 1)]);
+        }
+        edges.extend(-1000..1000);
+        for n in edges {
+            let mut out = b"x".to_vec();
+            push_int(&mut out, n);
+            assert_eq!(out, format!("x{n}").into_bytes(), "{n}");
+        }
+    }
 
     #[test]
     fn encoders_match_resp2() {

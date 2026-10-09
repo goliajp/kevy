@@ -13,6 +13,8 @@
 //! N for sets / push). This keeps the encoders alloc-free and matches how
 //! dispatch already streams replies into the conn's output buffer.
 
+use crate::reply_encode::push_int;
+
 /// `%<count>\r\n` — a map header. Follow with `count` × 2 sub-replies
 /// (key₁ value₁ key₂ value₂ …). The count is the **pair** count, not
 /// the element count.
@@ -192,30 +194,6 @@ pub fn encode_blob_error(out: &mut Vec<u8>, msg: &[u8]) {
     out.extend_from_slice(b"\r\n");
     out.extend_from_slice(msg);
     out.extend_from_slice(b"\r\n");
-}
-
-/// Local copy of [`crate::reply_encode::push_int`] — keeps this file
-/// independent of the RESP2 encoder module's private helpers (so they
-/// can evolve separately) without taking a dep on a public re-export.
-fn push_int(out: &mut Vec<u8>, n: i64) {
-    if n == 0 {
-        out.push(b'0');
-        return;
-    }
-    let mut tmp = [0u8; 20];
-    let mut i = tmp.len();
-    let neg = n < 0;
-    let mut v = n;
-    while v != 0 {
-        let digit = (v % 10).unsigned_abs() as u8;
-        i -= 1;
-        tmp[i] = b'0' + digit;
-        v /= 10;
-    }
-    if neg {
-        out.push(b'-');
-    }
-    out.extend_from_slice(&tmp[i..]);
 }
 
 #[cfg(test)]
