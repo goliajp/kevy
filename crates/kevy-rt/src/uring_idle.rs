@@ -42,14 +42,12 @@ pub(crate) fn idle_step(
 pub(crate) const REPLY_SPIN_MIN: Duration = Duration::from_micros(2);
 /// The longest.
 pub(crate) const REPLY_SPIN_MAX: Duration = Duration::from_micros(50);
-/// Replies that take longer than this on average are cheaper to wait for
-/// asleep: a nap costs this shard one system call, a spin costs its core
-/// for the whole wait.
-pub(crate) const REPLY_PARK_BREAK_EVEN: Duration = Duration::from_micros(10);
-
-/// A shard with forwarded commands out and nothing else to do: spin while
-/// the replies are expected soon, then nap for about as long as they
-/// usually take. The nap does not announce the shard parked, so the owner
+/// A shard with forwarded commands out and nothing else to do: spin for
+/// twice as long as replies usually take (up to the longest spin), then
+/// nap for about as long as they take. A reply the owner needs some work
+/// for (an indexed table row, about 20 µs) lands inside the spin; only
+/// replies slower than the longest spin, a deep pipeline on one owner,
+/// are napped through. The nap does not announce the shard parked, so the owner
 /// never pays to wake it; socket input still ends it early. The
 /// expectation is a moving average of how long replies took, naps
 /// included.
@@ -101,11 +99,9 @@ impl ReplyWait {
 
     /// How long to spin before napping.
     pub(crate) fn window(&self) -> Duration {
-        if self.typical > REPLY_PARK_BREAK_EVEN {
-            REPLY_SPIN_MIN
-        } else {
-            (self.typical * 2).clamp(REPLY_SPIN_MIN, REPLY_SPIN_MAX)
-        }
+        // a nap is deaf to the reply: napping on a reply due within the
+        // longest spin added the nap to every such command's latency
+        (self.typical * 2).clamp(REPLY_SPIN_MIN, REPLY_SPIN_MAX)
     }
 }
 
@@ -141,19 +137,35 @@ mod tests {
     }
 
     #[test]
-    fn slow_replies_park_after_the_shortest_spin() {
+    fn replies_due_within_the_longest_spin_are_spun_for() {
         let mut w = ReplyWait::default();
         let t0 = Instant::now();
         for i in 0..20u32 {
             let start = t0 + Duration::from_millis(u64::from(i));
             w.idle(|| start);
-            w.arrived(|| start + Duration::from_micros(40));
+            w.arrived(|| start + Duration::from_micros(20));
         }
-        assert_eq!(w.window(), REPLY_SPIN_MIN);
+        assert_eq!(w.window(), Duration::from_nanos(39_960), "twice the typical 20 µs");
         let start = t0 + Duration::from_millis(50);
         assert_eq!(idle_for(&mut w, 1, start), IdleStep::Poll);
-        assert_eq!(idle_for(&mut w, 64, start + REPLY_SPIN_MIN), IdleStep::Park);
-        assert_eq!(w.nap().as_micros(), 39, "about the typical 40 µs, which it approaches");
+        assert_eq!(idle_for(&mut w, 64, start + Duration::from_micros(30)), IdleStep::Poll);
+    }
+
+    #[test]
+    fn slow_replies_nap_after_the_longest_spin() {
+        let mut w = ReplyWait::default();
+        let t0 = Instant::now();
+        for i in 0..20u32 {
+            let start = t0 + Duration::from_millis(u64::from(i));
+            w.idle(|| start);
+            w.arrived(|| start + Duration::from_micros(400));
+        }
+        assert_eq!(w.window(), REPLY_SPIN_MAX);
+        let start = t0 + Duration::from_millis(50);
+        assert_eq!(idle_for(&mut w, 1, start), IdleStep::Poll);
+        assert_eq!(idle_for(&mut w, 64, start + Duration::from_micros(40)), IdleStep::Poll);
+        assert_eq!(idle_for(&mut w, 64, start + REPLY_SPIN_MAX), IdleStep::Park);
+        assert_eq!(w.nap(), REPLY_SPIN_MAX, "the nap is capped too");
     }
 
     #[test]
