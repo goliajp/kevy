@@ -47,7 +47,35 @@ impl LogWriter {
 impl Write for LogWriter {
     /// Always takes all of `bytes`; a refusal is kept for
     /// [`LogWriter::take_error`] and the unwritten bytes stay buffered.
+    #[inline]
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        // a record is written in a handful of short pieces: one that fits
+        // under the capacity is the whole answer
+        if self.buf.len() + bytes.len() < self.cap {
+            self.buf.extend_from_slice(bytes);
+            return Ok(bytes.len());
+        }
+        self.write_past_cap(bytes)
+    }
+
+    #[inline]
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.write(bytes).map(drop)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.flush_buf()?;
+        self.error = None;
+        self.file.flush()
+    }
+}
+
+impl LogWriter {
+    /// A piece that reaches the capacity: flush first, or write a large
+    /// piece straight to the file.
+    #[cold]
+    #[inline(never)]
+    fn write_past_cap(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self.buf.len() + bytes.len() > self.cap && self.error.is_none() {
             self.error = self.flush_buf().err();
         }
@@ -59,12 +87,6 @@ impl Write for LogWriter {
         }
         self.buf.extend_from_slice(rest);
         Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.flush_buf()?;
-        self.error = None;
-        self.file.flush()
     }
 }
 
