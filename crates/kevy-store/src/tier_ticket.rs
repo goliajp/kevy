@@ -238,10 +238,17 @@ impl Store {
     /// let s = kevy_store::Store::new();
     /// assert!(s.cold_ticket(b"k").is_none(), "nothing is cold without tiering");
     /// ```
+    #[inline]
     pub fn cold_ticket(&self, key: &[u8]) -> Option<ColdTicket> {
+        // every embedded write asks; without a cold tier the answer is here
         if !self.cold_backing {
             return None;
         }
+        self.cold_ticket_backed(key)
+    }
+
+    #[inline(never)]
+    fn cold_ticket_backed(&self, key: &[u8]) -> Option<ColdTicket> {
         let (uc, cn) = (self.cached_clock, self.cached_ns);
         let live = self.map.get(key).filter(|e| e.expire_at_ns.is_none() || !e.is_expired(uc, cn));
         let Some(Value::Cold(c)) = live.map(|e| &e.value) else {

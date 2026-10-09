@@ -177,12 +177,26 @@ pub(crate) fn store_err(e: StoreError) -> kevy_store::KevyError {
 /// ms`, with the prefixes too when the stream has not had these. None
 /// without stamps, or when `parts` is itself a clock record.
 #[cfg(any(feature = "persist", all(feature = "replicate", not(target_arch = "wasm32"))))]
+#[inline]
 pub(crate) fn clock_due(
     store: &kevy_store::Store,
     mark: &mut (u32, u32),
     parts: &[&[u8]],
 ) -> Option<Vec<Vec<u8>>> {
+    // every logged write asks; without stamps the answer is here
     let secs = store.stamp_clock()?;
+    clock_due_stamped(store, mark, parts, secs)
+}
+
+#[cfg(any(feature = "persist", all(feature = "replicate", not(target_arch = "wasm32"))))]
+#[cold]
+#[inline(never)]
+fn clock_due_stamped(
+    store: &kevy_store::Store,
+    mark: &mut (u32, u32),
+    parts: &[&[u8]],
+    secs: u32,
+) -> Option<Vec<Vec<u8>>> {
     let (prefixes, epoch) = store.stamped_prefixes()?;
     if (secs, epoch) == *mark {
         return None;

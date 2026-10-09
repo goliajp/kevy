@@ -151,10 +151,18 @@ impl Aof {
     /// Map the file's tail before the first append that goes into it. The
     /// mapping is made here rather than when asked for, so a log opened,
     /// read and closed without a write never extends, maps or cuts its file.
+    #[inline]
     pub(crate) fn ensure_mapped(&mut self) -> io::Result<()> {
+        // every append asks; once mapped (or never mapping) it is answered here
         if !self.maps || self.mapped.is_some() {
             return Ok(());
         }
+        self.map_now()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn map_now(&mut self) -> io::Result<()> {
         self.file.flush()?;
         let end = self.file.get_ref().metadata()?.len();
         // a shared writable mapping needs a descriptor open for reading

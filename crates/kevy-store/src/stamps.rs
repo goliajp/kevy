@@ -234,6 +234,7 @@ impl Store {
     /// s.set_stamp_clock(5);
     /// assert_eq!(s.stamp_clock(), Some(5));
     /// ```
+    #[inline]
     pub fn stamp_clock(&self) -> Option<u32> {
         self.map.stamps.as_deref().map(Stamps::now)
     }

@@ -398,6 +398,7 @@ impl Aof {
         self.file.take_error()
     }
 
+    #[inline]
     fn sync_after_append(&mut self) -> io::Result<()> {
         match self.fsync {
             // Inside a group-commit window, defer the fsync to `end_group`
@@ -407,13 +408,18 @@ impl Aof {
             // sync here would durabilize nothing. The ring fsync owns
             // durability there; mark dirty so the driver can see it.
             Fsync::Always if self.deferred || self.queue.is_some() => self.dirty = true,
-            Fsync::Always => {
-                self.file.flush()?;
-                self.file.get_ref().sync_data()?;
-                self.dirty = false;
-            }
+            Fsync::Always => self.sync_this_append()?,
             Fsync::EverySec | Fsync::No => self.dirty = true,
         }
+        Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn sync_this_append(&mut self) -> io::Result<()> {
+        self.file.flush()?;
+        self.file.get_ref().sync_data()?;
+        self.dirty = false;
         Ok(())
     }
 
