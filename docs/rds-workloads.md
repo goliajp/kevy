@@ -31,26 +31,30 @@ explicit:
 
 ### Measured against PostgreSQL 18
 
-Not asserted — [run](../bench/pgcompare.sh). 2M rows / 854 MB of CSV, one
-harness driving both, PG stock, median of three interleaved passes on
-kevy 5.4:
+Not asserted — [run](../bench/pgcompare.sh). Measured 2026-10-09 on
+kevy 7.6.0 (release build) on a Linux box with
+`bash bench/pgcompare.sh 2000000 400`: 2M rows / 854 MB of CSV, one
+harness driving both, PostgreSQL 18.6 stock, median of three passes:
 
-| | kevy (`everysec`) | PG 18 stock |
+| | kevy (`everysec`) | PG 18.6 stock |
 |---|---|---|
-| single-row update p99 | **41 µs** | 1,676 µs |
-| single-row update p99, *matched* durability (fsync per write) | 3,339 µs | **1,676 µs** |
-| secondary-index lookup p99 | 160 µs | 154 µs |
-| list page p99 (filter + range + order + limit) | 200 µs | **162 µs** |
-| memory per MB of CSV | 5,821 KB | **883 KB** |
+| single-row update p99 | **43 µs** | 1,759 µs |
+| single-row update p99, *matched* durability (`appendfsync always`, fsync per write) | 3,166 µs | **1,759 µs** |
+| secondary-index lookup p99 | 182 µs | 167 µs |
+| list page p99 (filter + range + order + limit) | 207 µs | **152 µs** |
+| memory per MB of CSV | 1,892 KB | **819 KB** |
 
 Read the rows as separate findings, because they point different ways. kevy
 absorbs writes **41× faster** if about one second of loss is acceptable — that is
 the pressure that puts a cache in front of an RDS in the first place. At
-matched per-write durability **PostgreSQL is 2.0× faster**: it group-commits
+matched per-write durability **PostgreSQL is 1.8× faster**: it group-commits
 its WAL, kevy fsyncs per command. On the indexed lookup the two engines are
-**level**; on the list page **PostgreSQL is 1.2× faster** — a planner over a
-B-tree is good at its job. And kevy holds the same data in **6.6× the
-memory**: rows held in-process cost RAM.
+**level** (PostgreSQL ahead by 1.09×); on the list page **PostgreSQL is 1.4×
+faster** — a planner over a B-tree is good at its job. And kevy holds the
+same data in **2.3× the memory**: rows held in-process cost RAM.
+
+The runs past memory below were measured on an earlier release and were not
+re-run for 7.6.0.
 When the dataset stops fitting — 11.5 GB of CSV, PostgreSQL capped at
 2 GB of memory, kevy at a 1 GB tiering budget — only the *random-access*
 shape changes hands: a lookup by random primary key is **184 µs on PG
@@ -525,12 +529,11 @@ agg ≈ groups-dominated ([indexes](indexes.md)); view members ≈
 `maxmemory` + an eviction policy or accept `-OOM` refusals (writes are
 rejected at admission — existing data is never corrupted).
 
-**Serving headroom.** The arena, re-measured 2026-07-19 on v4.0.0
-(kevy vs valkey 9.1, fair-fight protocol, median-of-5, throughput read
-from each server's own command counter — `bench/ARENA-2026-07-19.txt`):
-GET 2.46×, SET 4.00×, INCR 2.86×, SADD 2.95×, HSET 2.17×, ZADD 1.78×,
-LPUSH 1.76× — 7/7 wins with the full replication/heartbeat pipeline
-landed. Against
+**Serving headroom.** On the hot read and write path kevy out-serves the
+key-value servers usually put in front of an RDS: the key-value throughput
+table in [PERFORMANCE.md](https://github.com/goliajp/kevy/blob/develop/PERFORMANCE.md) names the release
+it measured, the Redis, valkey and Dragonfly versions it ran against, and
+the per-verb ratios. Against
 a disk-first RDS on point reads the gap is larger still; the honest
 comparison there is "kevy replaces the cache tier AND the operational
 queries", not a per-query benchmark.
