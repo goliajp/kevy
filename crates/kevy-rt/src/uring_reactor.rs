@@ -400,11 +400,13 @@ impl<C: Commands> Shard<C> {
             let reap_pending = !self.closing_uring_conns.is_empty();
             if !io_work && did_inbound == 0 && !has_backlog && !reap_pending {
                 // Forwarded requests outstanding: spin while replies are
-                // expected soon, then nap without announcing a park, so the
-                // owner never pays to wake this shard (see `ReplyWait`).
+                // expected soon, then park announced, so the owner's reply
+                // wakes this shard the moment it lands. An unannounced nap
+                // slept past the reply, and since the wait it measured
+                // included the nap, the nap grew to its cap.
                 if self.xshard_inflight > 0 {
                     if reply_wait.idle(std::time::Instant::now) == IdleStep::Park {
-                        ring.wait_timeout(reply_wait.nap())?;
+                        self.uring_park(&mut ring, &mut park)?;
                         woke_from_park = true;
                     } else {
                         std::hint::spin_loop();
