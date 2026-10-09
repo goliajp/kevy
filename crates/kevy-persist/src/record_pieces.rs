@@ -38,25 +38,50 @@ where
     f(&run[..n])
 }
 
+/// Every two-digit decimal, `00` to `99`, back to back.
+const DIGIT_PAIRS: &[u8; 200] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+
 /// Write `<tag><decimal count>\r\n` at `run[at..]`, returning the new end.
+/// A record's counts are nearly all one or two digits (the argument
+/// count, a verb's length, a key's), so those take no division.
+#[inline]
 fn put_count(run: &mut [u8; RUN], at: usize, tag: u8, count: usize) -> usize {
+    run[at] = tag;
+    let mut end = at + 1;
+    if count < 10 {
+        run[end] = b'0' + count as u8;
+        end += 1;
+    } else if count < 100 {
+        run[end..end + 2].copy_from_slice(&DIGIT_PAIRS[count * 2..count * 2 + 2]);
+        end += 2;
+    } else {
+        end = put_long_count(run, end, count);
+    }
+    run[end..end + 2].copy_from_slice(b"\r\n");
+    end + 2
+}
+
+/// `count`'s digits at `run[at..]`, two per division by 100.
+fn put_long_count(run: &mut [u8; RUN], at: usize, count: usize) -> usize {
     let mut digits = [0u8; 20];
     let mut i = digits.len();
     let mut x = count;
-    loop {
+    while x >= 100 {
+        let pair = (x % 100) * 2;
+        x /= 100;
+        i -= 2;
+        digits[i..i + 2].copy_from_slice(&DIGIT_PAIRS[pair..pair + 2]);
+    }
+    if x >= 10 {
+        i -= 2;
+        digits[i..i + 2].copy_from_slice(&DIGIT_PAIRS[x * 2..x * 2 + 2]);
+    } else {
         i -= 1;
-        digits[i] = b'0' + (x % 10) as u8;
-        x /= 10;
-        if x == 0 {
-            break;
-        }
+        digits[i] = b'0' + x as u8;
     }
     let d = &digits[i..];
-    run[at] = tag;
-    run[at + 1..at + 1 + d.len()].copy_from_slice(d);
-    let end = at + 1 + d.len();
-    run[end..end + 2].copy_from_slice(b"\r\n");
-    end + 2
+    run[at..at + d.len()].copy_from_slice(d);
+    at + d.len()
 }
 
 /// The v2 envelope header (`u32-LE len`, `u32-LE crc32c`) for the record
@@ -93,6 +118,22 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn put_count_writes_what_format_writes() {
+        let mut counts: Vec<usize> = (0..1000).collect();
+        let mut p = 1usize;
+        for _ in 0..19 {
+            p = p.saturating_mul(10);
+            counts.extend([p - 1, p, p + 1]);
+        }
+        counts.push(usize::MAX);
+        for c in counts {
+            let mut run = [0u8; RUN];
+            let end = put_count(&mut run, 3, b'$', c);
+            assert_eq!(&run[3..end], format!("${c}\r\n").as_bytes(), "{c}");
+        }
+    }
     use kevy_resp::Argv;
 
     fn argv(parts: &[&[u8]]) -> Argv {
