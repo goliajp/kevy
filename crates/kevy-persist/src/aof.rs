@@ -357,6 +357,7 @@ impl Aof {
     ///
     /// Panics if a record does not fit the staging slot reserved at its exact
     /// size, which cannot happen.
+    #[inline]
     pub fn append<A: ArgvView + ?Sized>(&mut self, args: &A) -> io::Result<()> {
         // the frame goes from the caller's slices into each sink directly;
         // the tee is always V2 because the rewrite output it lands in is
