@@ -395,7 +395,11 @@ impl<C: Commands> Shard<C> {
             return;
         }
         self.record_as_is(args);
-        self.maybe_notify_dispatch(args, None);
+        // the flags check inlined: with notifications off (the default)
+        // this write makes no call for them
+        if self.notify_flags.is_active() {
+            self.maybe_notify_dispatch(args, None);
+        }
         // BLOCK wake: if this write targets a key a waiter is parked on,
         // wake it. Gated on `wake_idx` (None for non-wake writes), so a
         // None-only workload pays one Option discriminant check per write.

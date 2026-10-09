@@ -292,15 +292,15 @@ fn exec_shared<A: ArgvView + ?Sized>(
     out: &mut Vec<u8>,
 ) -> bool {
     let start = out.len();
+    // set per shard, not by the verb: one read serves the whole command
+    let notify = kevy_rt::propagation::notify_wanted();
     // INCREX's events turn on the deadline the key had before it
-    let deadline_before = match (kevy_rt::propagation::notify_wanted(), cmd) {
+    let deadline_before = match (notify, cmd) {
         (true, b"INCREX") => args.get(1).and_then(|k| store.deadline_unix_ms(k)),
         _ => None,
     };
     let effect = kevy_verbs::exec(store, cmd, args, out);
-    if kevy_rt::propagation::notify_wanted()
-        && let Some(e) = &effect
-    {
+    if notify && let Some(e) = &effect {
         crate::notify_policy::note(cmd, args, e, &out[start..], store, deadline_before);
     }
     let Some(effect) = effect else { return false };
