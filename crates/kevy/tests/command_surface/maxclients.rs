@@ -9,11 +9,14 @@ use super::common;
 
 const MAX: usize = 6;
 
+/// The reply to a PING, or nothing when the server already closed the
+/// connection (a refused one is closed right after its error).
 fn ping(c: &mut std::net::TcpStream) -> Vec<u8> {
-    c.write_all(b"*1\r\n$4\r\nPING\r\n").unwrap();
     let mut got = vec![0u8; 7];
-    let n = c.read(&mut got).unwrap();
-    got.truncate(n);
+    match c.write_all(b"*1\r\n$4\r\nPING\r\n").and_then(|()| c.read(&mut got)) {
+        Ok(n) => got.truncate(n),
+        Err(_) => got.clear(),
+    }
     got
 }
 
