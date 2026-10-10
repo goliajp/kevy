@@ -64,6 +64,9 @@ COVLOG=$(mktemp)
 # node_api symbols do not even link outside one), and ffigate runs its
 # real suite via `node --test`. llvm-cov instrumenting a crate whose
 # tests it can never execute only dilutes the workspace ratio.
+# --no-report keeps the profiles of earlier runs, which the report would
+# then merge in: start from none
+cargo llvm-cov clean --profraw-only --workspace >/dev/null 2>&1
 cargo llvm-cov --workspace --exclude kevy-napi --lib --tests --no-report >"$COVLOG" 2>&1 || {
     echo "covgate: cargo llvm-cov run failed — last 200 lines (a flaky replication test's panic prints well before the summary; 40 lines once truncated the crash away):" >&2
     tail -200 "$COVLOG" >&2
