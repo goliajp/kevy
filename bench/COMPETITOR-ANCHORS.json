@@ -1,7 +1,7 @@
 {
   "_doc": "The competitors kevy measures itself against, and the version each one is pinned to. A benchmark that says 'vs redis' without a version is not a measurement, it is a mood: redis 7.4 and redis 8.10 differ by ~2x on GET, so the same table can read as a 1.4x win or a 2.6x win depending on which one the box happened to have cached. Every anchor here is pinned to an exact upstream release, and tools/check_competitor_anchors.py fails when a pin drifts from this file, when a pin cannot be found at all, or when this file has fallen behind the upstream's latest stable.",
   "_pinning": "Floating tags — an image named by bare major, or with no tag at all — are the specific thing this file exists to remove. The redis anchor resolved to 8.10.0 on the bench box in Sept 2026 because that is what docker had cached in August; the registry served 8.10.1. Nothing in the tree recorded either number.",
-  "_updated": "2026-10-09",
+  "_updated": "2026-10-10",
   "anchors": {
     "redis": {
       "pinned": "8.10.2",
@@ -171,7 +171,7 @@
       ]
     },
     "stackexchange-redis": {
-      "pinned": "3.3.1",
+      "pinned": "3.4.0",
       "role": "clientgate's .NET client; its first-class API is the evidence for several MUST verbs",
       "upstream": {
         "kind": "nuget",
