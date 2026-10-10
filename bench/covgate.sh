@@ -64,10 +64,26 @@ COVLOG=$(mktemp)
 # node_api symbols do not even link outside one), and ffigate runs its
 # real suite via `node --test`. llvm-cov instrumenting a crate whose
 # tests it can never execute only dilutes the workspace ratio.
-cargo llvm-cov --workspace --exclude kevy-napi --lib --tests --summary-only --json \
-    --output-path "$COVJSON" >"$COVLOG" 2>&1 || {
+cargo llvm-cov --workspace --exclude kevy-napi --lib --tests --no-report >"$COVLOG" 2>&1 || {
     echo "covgate: cargo llvm-cov run failed — last 200 lines (a flaky replication test's panic prints well before the summary; 40 lines once truncated the crash away):" >&2
     tail -200 "$COVLOG" >&2
+    exit 2
+}
+rm -f "$COVLOG"
+# A server a test stopped while it was writing its profile at exit leaves
+# a truncated file, and one unreadable file fails the whole merge. Leave
+# such files out, by name: the measurement loses that one process.
+PROFDATA=$(find "$(rustc --print sysroot)/lib/rustlib" -name llvm-profdata -type f | head -1)
+for f in "$HERE"/../target/llvm-cov-target/*.profraw; do
+    [ -e "$f" ] || continue
+    if ! "$PROFDATA" show "$f" >/dev/null 2>&1; then
+        echo "covgate: left out an unreadable profile: $(basename "$f")"
+        rm -f "$f"
+    fi
+done
+cargo llvm-cov report --ignore-filename-regex "crates/kevy-napi/" --summary-only --json --output-path "$COVJSON" >/dev/null 2>"$COVLOG" || {
+    echo "covgate: cargo llvm-cov report failed:" >&2
+    tail -40 "$COVLOG" >&2
     exit 2
 }
 rm -f "$COVLOG"
