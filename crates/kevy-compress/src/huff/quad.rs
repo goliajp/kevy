@@ -26,13 +26,16 @@ const TABLE_MAX: usize = 1 << MAX_LEN;
 pub(crate) struct QuadTable {
     entries: [u16; TABLE_MAX],
     width: u32,
+    /// Every entry starts a code (the code is complete), so no lookup can
+    /// land on a hole and the bulk loop need not check for one.
+    complete: bool,
 }
 
 impl QuadTable {
     /// The table for `lens`, which the caller has validated.
     pub(crate) fn from_lens(lens: &[u8; 256]) -> QuadTable {
         let header = header(lens);
-        let mut t = QuadTable { entries: [0; TABLE_MAX], width: 0 };
+        let mut t = QuadTable { entries: [0; TABLE_MAX], width: 0, complete: false };
         t.fill(&header).expect("a header built from valid lengths parses");
         t
     }
@@ -71,6 +74,7 @@ impl QuadTable {
         }
         self.entries[at..1 << w].fill(0);
         self.width = w;
+        self.complete = at == 1 << w;
         Ok(h.len() - rest.len() + total)
     }
 }
@@ -145,7 +149,7 @@ fn varint_len(v: usize) -> usize {
 /// Decode a flag-3 block: its table, then its streams. The literals
 /// and the bytes the block took.
 pub(crate) fn decode_inline(buf: &[u8], n: usize) -> Result<(Vec<u8>, usize), DecodeError> {
-    let mut t = QuadTable { entries: [0; TABLE_MAX], width: 0 };
+    let mut t = QuadTable { entries: [0; TABLE_MAX], width: 0, complete: false };
     let used = t.fill(buf)?;
     let (lits, rest) = read(&buf[used..], &t, n)?;
     Ok((lits, used + rest))
@@ -171,7 +175,7 @@ fn peek(buf: &[u8], pos: usize) -> u64 {
 /// the shortest segment has `PER` left and the loads stay in `buf`.
 /// How far each segment got, and whether a code was missing.
 #[inline(always)]
-fn fast<const PER: usize>(
+fn fast<const PER: usize, const HOLES: bool>(
     buf: &[u8],
     e: &[u16; TABLE_MAX],
     shift: u32,
@@ -184,12 +188,20 @@ fn fast<const PER: usize>(
     while k + PER <= last && p[3] + 64 <= fast_end {
         let mut a = [peek(buf, p[0]), peek(buf, p[1]), peek(buf, p[2]), peek(buf, p[3])];
         let mut used = [0u32; 4];
+        // the segments are at least as long as the last one
+        let [o0, o1, o2, o3] = outs;
+        let dst: [&mut [u8; PER]; 4] =
+            [o0, o1, o2, o3].map(|o| (&mut o[k..k + PER]).try_into().expect("PER bytes"));
         for j in 0..PER {
             for s in 0..4 {
-                let x = e[(a[s] >> shift) as usize];
-                outs[s][k + j] = x as u8;
+                // the mask changes nothing (`shift` leaves at most
+                // `MAX_LEN` bits) and lets the lookup go unchecked
+                let x = e[(a[s] >> shift) as usize & (TABLE_MAX - 1)];
+                dst[s][j] = x as u8;
                 let l = u32::from(x >> 8);
-                hole |= l == 0;
+                if HOLES {
+                    hole |= l == 0;
+                }
                 a[s] <<= l;
                 used[s] += l;
             }
@@ -226,10 +238,11 @@ pub(crate) fn read(buf: &[u8], t: &QuadTable, n: usize) -> Result<(Vec<u8>, usiz
     let mut outs = [o0, o1, o2, o3];
     // one 64-bit load per stream feeds as many codes as fit in the 57
     // bits it surely holds: five when no code is longer than 11 bits
-    let (k, mut hole) = if t.width <= 11 {
-        fast::<5>(buf, e, shift, &mut p, &mut outs)
-    } else {
-        fast::<4>(buf, e, shift, &mut p, &mut outs)
+    let (k, mut hole) = match (t.width <= 11, t.complete) {
+        (true, true) => fast::<5, false>(buf, e, shift, &mut p, &mut outs),
+        (true, false) => fast::<5, true>(buf, e, shift, &mut p, &mut outs),
+        (false, true) => fast::<4, false>(buf, e, shift, &mut p, &mut outs),
+        (false, false) => fast::<4, true>(buf, e, shift, &mut p, &mut outs),
     };
     for (s, seg) in outs.into_iter().enumerate() {
         let from = k.min(seg.len());
