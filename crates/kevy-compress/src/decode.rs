@@ -73,6 +73,19 @@ pub(crate) fn reserve_for(orig_len: usize, payload_len: usize) -> usize {
 /// steps of 16, without a call into `memcpy` per token.
 const WILD: usize = 32;
 
+/// For a match distance under 16 (a pattern of that period), the smallest
+/// multiple of it that is at least 16: the distance 16-byte steps can read
+/// behind once that much of the pattern is written. A table, because a
+/// division per short match is a measured cost on x86.
+const PERIOD16: [usize; 16] = [16, 16, 16, 18, 16, 20, 18, 21, 16, 18, 20, 22, 24, 26, 28, 30];
+const _: () = {
+    let mut d = 1;
+    while d < 16 {
+        assert!(PERIOD16[d] == 16usize.div_ceil(d) * d);
+        d += 1;
+    }
+};
+
 /// The output of one frame: a zeroed buffer of the frame's ceiling (see
 /// [`reserve_for`]) plus [`WILD`], filled from the front.
 struct Out {
@@ -88,6 +101,7 @@ impl Out {
     }
 
     /// `src[at..at + len]`, read 16 at a time when that stays in `src`.
+    #[inline(always)]
     fn literals(&mut self, src: &[u8], at: usize, len: usize) -> Result<(), DecodeError> {
         let end = at.checked_add(len).ok_or(DecodeError)?;
         if end > src.len() || self.o + len > self.limit {
@@ -103,7 +117,7 @@ impl Out {
     }
 
     /// The match `dist` back in `dict ++ output`, `len` long.
-    #[inline]
+    #[inline(always)]
     fn copy_match(&mut self, dict: &[u8], dist: usize, len: usize) -> Result<(), DecodeError> {
         if dist == 0 || dist > self.o + dict.len() || self.o + len > self.limit {
             return Err(DecodeError);
@@ -136,12 +150,13 @@ impl Out {
     /// `len` bytes from `dist` back in the output, written 16 at a time
     /// and up to 30 past `len`. A distance under 16 is a pattern of that
     /// period, so a multiple of it of at least 16 is read behind instead.
+    #[inline(always)]
     fn repeat(&mut self, dist: usize, len: usize) {
         let (o, mut d, mut i) = (self.o, dist, 0);
         if d < 16 {
             // whole periods one byte at a time up to at least 16, which is
             // then a period 16-byte steps can read behind
-            let p = 16usize.div_ceil(d) * d;
+            let p = PERIOD16[d];
             for k in 0..p {
                 self.buf[o + k] = self.buf[o + k - d];
             }
@@ -240,6 +255,7 @@ fn read_literal_block<'a>(
 }
 
 /// Nibble plus 255-continuation extension.
+#[inline(always)]
 fn read_len(payload: &[u8], p: &mut usize, nibble: usize) -> Result<usize, DecodeError> {
     if nibble < 15 {
         return Ok(nibble);
