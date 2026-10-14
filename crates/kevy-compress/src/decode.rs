@@ -173,6 +173,39 @@ impl Out {
         self.o += len;
     }
 
+    /// The common sequence in one step: up to 14 literals from `lits`
+    /// (16 readable bytes), then a match of up to 18 bytes either at
+    /// least 16 back in the output or wholly in the dictionary with 16
+    /// bytes behind it — most sequences of text are this shape, and each
+    /// takes its bounds once instead of per copy. `false`, having written
+    /// nothing, for any other shape; the caller then takes the general
+    /// path. The caller guarantees `o + 32 <= limit`.
+    #[inline(always)]
+    fn short(&mut self, dict: &[u8], lits: &[u8; 16], ln: usize, dist: usize, ml: usize) -> bool {
+        let m = self.o + ln;
+        if dist >= 16 && dist <= m {
+            self.buf[self.o..self.o + 16].copy_from_slice(lits);
+            // through a register: the source ends at or before the
+            // destination starts, and a second step reads what the
+            // first wrote, as a repeat does
+            let s = m - dist;
+            let step: [u8; 16] = self.buf[s..s + 16].try_into().expect("16 bytes");
+            self.buf[m..m + 16].copy_from_slice(&step);
+            if ml > 16 {
+                let step: [u8; 16] = self.buf[s + 16..s + 32].try_into().expect("16 bytes");
+                self.buf[m + 16..m + 32].copy_from_slice(&step);
+            }
+        } else if dist > m && dist - m <= dict.len() && dist - m >= 32 {
+            self.buf[self.o..self.o + 16].copy_from_slice(lits);
+            let s = dict.len() - (dist - m);
+            self.buf[m..m + 32].copy_from_slice(&dict[s..s + 32]);
+        } else {
+            return false;
+        }
+        self.o = m + ml;
+        true
+    }
+
     fn finish(mut self, orig_len: usize) -> Result<Vec<u8>, DecodeError> {
         if self.o != orig_len {
             return Err(DecodeError);
@@ -188,6 +221,17 @@ pub(crate) fn lz(dict: &[u8], payload: &[u8], orig_len: usize) -> Result<Vec<u8>
     let mut p = 0;
     loop {
         let token = *payload.get(p).ok_or(DecodeError)?;
+        let (ln, mn) = ((token >> 4) as usize, (token & 0x0f) as usize);
+        // a token, up to 14 inline literals (16 read) and an offset
+        if ln < 15 && mn < 15 && p + 19 <= payload.len() && out.o + 32 <= out.limit {
+            let q = p + 1 + ln;
+            let dist = usize::from(u16::from_le_bytes([payload[q], payload[q + 1]]));
+            let lits: &[u8; 16] = payload[p + 1..p + 17].try_into().expect("16 bytes");
+            if out.short(dict, lits, ln, dist, mn + 4) {
+                p = q + 2;
+                continue;
+            }
+        }
         p += 1;
         let lit_len = read_len(payload, &mut p, (token >> 4) as usize)?;
         out.literals(payload, p, lit_len)?;
@@ -291,6 +335,22 @@ pub(crate) fn lz_high(
     let (mut p, mut lp) = (0usize, 0usize);
     loop {
         let token = *seqs.get(p).ok_or(DecodeError)?;
+        let (ln, mn) = ((token >> 4) as usize, (token & 0x0f) as usize);
+        // a token and an offset, and 16 literals readable
+        if ln < 15
+            && mn < 15
+            && p + 3 <= seqs.len()
+            && lp + 16 <= lits.len()
+            && out.o + 32 <= out.limit
+        {
+            let dist = usize::from(u16::from_le_bytes([seqs[p + 1], seqs[p + 2]]));
+            let l: &[u8; 16] = lits[lp..lp + 16].try_into().expect("16 bytes");
+            if out.short(dict, l, ln, dist, mn + 4) {
+                p += 3;
+                lp += ln;
+                continue;
+            }
+        }
         p += 1;
         let lit_len = read_len(seqs, &mut p, (token >> 4) as usize)?;
         out.literals(&lits, lp, lit_len)?;
