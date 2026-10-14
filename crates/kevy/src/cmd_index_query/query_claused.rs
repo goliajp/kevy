@@ -15,7 +15,7 @@ use kevy_store::Store;
 
 use super::args::Query;
 use super::ops_clauses::{distinct_field, facet_fields, filter_tests, sort_field};
-use super::wire::{encode_hydration_row, encode_value, peek_hydration};
+use super::wire::{encode_value, peek_hydration};
 use super::{ST_BUILDING, ST_CLAUSE, ST_NOINDEX, ST_OK, ST_OVERBUDGET};
 use crate::index_runtime;
 use crate::state::Ctx;
@@ -146,7 +146,7 @@ fn merge_cold_claused(
 fn encode_claused_chunk(
     q: &Query,
     page: &kevy_index::ClausedPage,
-    rows: &[super::wire::HydrationRow],
+    rows: &super::wire::HydrationRows,
 ) -> Vec<u8> {
     let mut chunk = vec![ST_OK];
     chunk.extend_from_slice(&(page.hits.len() as u32).to_le_bytes());
@@ -154,7 +154,7 @@ fn encode_claused_chunk(
         chunk.extend_from_slice(&(h.key.len() as u32).to_le_bytes());
         chunk.extend_from_slice(&h.key);
         encode_value(&mut chunk, &h.value);
-        encode_hydration_row(&mut chunk, q.fields.len(), &rows[i]);
+        rows.encode(i, &mut chunk);
         if q.sort.is_some() {
             encode_okey(&mut chunk, h.okey.as_deref());
         }

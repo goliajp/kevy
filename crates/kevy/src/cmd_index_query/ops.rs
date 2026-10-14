@@ -5,9 +5,7 @@ use kevy_index::{IndexValue, ValType};
 use kevy_store::Store;
 
 use super::args::{ComposeQuery, HybridArgs, KnnArgs, MatchArgs, Shape};
-use super::wire::{
-    decode_gstats_arg, encode_agg_chunk, encode_hydration_row, encode_stats_chunk, peek_hydration,
-};
+use super::wire::{decode_gstats_arg, encode_agg_chunk, encode_stats_chunk, peek_hydration};
 use super::{ST_BADARGS, ST_BUILDING, ST_CLAUSE, ST_NOINDEX, ST_OK, ST_OVERBUDGET};
 use crate::index_runtime;
 use crate::state::Ctx;
@@ -243,7 +241,7 @@ pub(super) fn op_knn(ctx: &Ctx<'_>, store: &mut Store, argv: &[Vec<u8>]) -> Vec<
                 chunk.extend_from_slice(&(key.len() as u32).to_le_bytes());
                 chunk.extend_from_slice(key);
                 chunk.extend_from_slice(&f64::from(*dist).to_le_bytes());
-                encode_hydration_row(&mut chunk, q.fields.len(), &rows[i]);
+                rows.encode(i, &mut chunk);
             }
             chunk
         }
@@ -289,14 +287,14 @@ pub(super) fn op_hybrid(ctx: &Ctx<'_>, store: &mut Store, argv: &[Vec<u8>]) -> V
         chunk.extend_from_slice(&(h.key.len() as u32).to_le_bytes());
         chunk.extend_from_slice(&h.key);
         chunk.extend_from_slice(&h.score.to_le_bytes());
-        encode_hydration_row(&mut chunk, q.fields.len(), &rows[i]);
+        rows.encode(i, &mut chunk);
     }
     chunk.extend_from_slice(&(k.len() as u32).to_le_bytes());
     for (i, (key, dist)) in k.iter().enumerate() {
         chunk.extend_from_slice(&(key.len() as u32).to_le_bytes());
         chunk.extend_from_slice(key);
         chunk.extend_from_slice(&f64::from(*dist).to_le_bytes());
-        encode_hydration_row(&mut chunk, q.fields.len(), &rows[m.len() + i]);
+        rows.encode(m.len() + i, &mut chunk);
     }
     chunk
 }
@@ -318,7 +316,7 @@ pub(super) fn op_compose(ctx: &Ctx<'_>, store: &mut Store, argv: &[Vec<u8>]) -> 
             for (i, k) in keys.iter().enumerate() {
                 chunk.extend_from_slice(&(k.len() as u32).to_le_bytes());
                 chunk.extend_from_slice(k);
-                encode_hydration_row(&mut chunk, cq.fields.len(), &rows[i]);
+                rows.encode(i, &mut chunk);
             }
             chunk
         }

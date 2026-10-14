@@ -3,7 +3,7 @@
 
 use kevy_store::Store;
 
-use super::super::wire::{encode_highlight, encode_hydration_row, peek_hydration};
+use super::super::wire::{encode_highlight, peek_hydration};
 use crate::cmd_index_query::ST_OK;
 
 /// One hit's sort key on the wire: a present flag, then the bytes.
@@ -42,7 +42,7 @@ pub(super) fn encode_hits(
         chunk.extend_from_slice(&(h.key.len() as u32).to_le_bytes());
         chunk.extend_from_slice(&h.key);
         chunk.extend_from_slice(&h.score.to_le_bytes());
-        encode_hydration_row(&mut chunk, fields.len(), &rows[i]);
+        rows.encode(i, &mut chunk);
         if let Some(spans) = &spans {
             encode_highlight(&mut chunk, &spans[i]);
         }

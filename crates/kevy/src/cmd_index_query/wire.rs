@@ -55,49 +55,78 @@ pub(crate) fn hex(b: &[u8]) -> Vec<u8> {
     out
 }
 
-/// One prefetched hydration row: per-field values (`Ok(Some)`), a
-/// missing target (`Ok(None)`) or a non-hash target (`Err`) — the
-/// latter two both encode as all-nil.
-pub(crate) type HydrationRow = kevy_store::PeekRow;
+/// A page's hydration rows, each already in its chunk form
+/// `[fcount u8][(flen u32|MAX=nil, bytes)*]`, kept in one buffer: a
+/// missing target or a non-hash one encodes all-nil.
+pub(crate) struct HydrationRows {
+    bytes: Vec<u8>,
+    spans: Vec<(u32, u32)>,
+    nfields: usize,
+}
 
-/// Batched FIELDS hydration prefetch: ONE [`Store::peek_hash_rows`]
-/// page over the hits' keys — cold rows coalesce, sorted by
-/// `(file_id, offset)`, into one batched read (io_uring secondary ring
-/// on Linux, ordered preads elsewhere); one decode per cold ROW covers
-/// every requested field; nothing promotes and the 2nd-touch gate
-/// never advances (a hydrated page is not an access signal). Returns
-/// one row per key, in hit order — encode with
-/// [`encode_hydration_row`]. Empty `fields` = no store reads at all.
+impl HydrationRows {
+    pub(crate) fn new(rows: usize, nfields: usize) -> HydrationRows {
+        HydrationRows { bytes: Vec::new(), spans: vec![(0, 0); rows], nfields }
+    }
+
+    /// Row `i` from its field values, `get(j)` the `j`-th field's.
+    pub(crate) fn put<'a>(&mut self, i: usize, get: impl Fn(usize) -> Option<&'a [u8]>) {
+        let start = self.bytes.len() as u32;
+        self.bytes.push(self.nfields as u8);
+        for j in 0..self.nfields {
+            match get(j) {
+                Some(v) => {
+                    self.bytes.extend_from_slice(&(v.len() as u32).to_le_bytes());
+                    self.bytes.extend_from_slice(v);
+                }
+                None => self.bytes.extend_from_slice(&u32::MAX.to_le_bytes()),
+            }
+        }
+        self.spans[i] = (start, self.bytes.len() as u32);
+    }
+
+    /// Append row `i` to a chunk.
+    pub(crate) fn encode(&self, i: usize, chunk: &mut Vec<u8>) {
+        chunk.extend_from_slice(self.row(i));
+    }
+
+    /// Row `i` without its leading field count.
+    pub(crate) fn fields(&self, i: usize) -> &[u8] {
+        &self.row(i)[1..]
+    }
+
+    fn row(&self, i: usize) -> &[u8] {
+        let (s, e) = self.spans[i];
+        &self.bytes[s as usize..e as usize]
+    }
+}
+
+/// Batched FIELDS hydration prefetch: ONE peek over the hits' keys — hot
+/// rows lend their field bytes straight into the page buffer, cold rows
+/// coalesce, sorted by `(file_id, offset)`, into one batched read
+/// (io_uring secondary ring on Linux, ordered preads elsewhere); one
+/// decode per cold ROW covers every requested field; nothing promotes and
+/// the 2nd-touch gate never advances (a hydrated page is not an access
+/// signal). One row per key, in hit order. Empty `fields` = no store
+/// reads at all.
 pub(crate) fn peek_hydration(
     store: &mut Store,
     keys: &[&[u8]],
     fields: &[Vec<u8>],
-) -> Vec<HydrationRow> {
+) -> HydrationRows {
+    let mut rows = HydrationRows::new(keys.len(), fields.len());
     if fields.is_empty() {
-        return keys.iter().map(|_| Ok(None)).collect();
+        (0..keys.len()).for_each(|i| rows.put(i, |_| None));
+        return rows;
     }
     let frefs: Vec<&[u8]> = fields.iter().map(Vec::as_slice).collect();
-    crate::tier_read::with_cold_reader(|r| store.peek_hash_rows(keys, &frefs, r))
-}
-
-/// Append `[fcount u8][(flen u32|MAX=nil, bytes)*]` for one hit from
-/// its prefetched [`HydrationRow`] (missing key / wrong type / missing
-/// field all encode nil).
-pub(crate) fn encode_hydration_row(chunk: &mut Vec<u8>, nfields: usize, row: &HydrationRow) {
-    chunk.push(nfields as u8);
-    let vals = match row {
-        Ok(Some(vals)) => vals.as_slice(),
-        _ => &[],
-    };
-    for i in 0..nfields {
-        match vals.get(i).and_then(Option::as_deref) {
-            Some(v) => {
-                chunk.extend_from_slice(&(v.len() as u32).to_le_bytes());
-                chunk.extend_from_slice(v);
-            }
-            None => chunk.extend_from_slice(&u32::MAX.to_le_bytes()),
-        }
-    }
+    crate::tier_read::with_cold_reader(|r| {
+        store.peek_hash_rows_each(keys, &frefs, r, |i, row| match row {
+            Ok(Some(f)) => rows.put(i, |j| f.get(j)),
+            _ => rows.put(i, |_| None),
+        })
+    });
+    rows
 }
 
 /// Append one hit's highlight block:
