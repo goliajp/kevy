@@ -65,7 +65,7 @@ fn both_load_widths_are_exercised() {
 #[test]
 fn a_header_table_is_the_table_of_its_lengths() {
     let lens = lens_for(&skewed(3000, 20, 5));
-    let mut t = QuadTable { entries: [0; TABLE_MAX], width: 0 };
+    let mut t = QuadTable { entries: [0; TABLE_MAX], width: 0, complete: false };
     let h = header(&lens);
     assert_eq!(t.fill(&h), Ok(h.len()));
     let codes = canonical_codes(&lens);
@@ -100,7 +100,7 @@ fn a_damaged_block_is_refused_without_a_panic() {
 
 #[test]
 fn a_damaged_header_is_refused() {
-    let mut t = QuadTable { entries: [0; TABLE_MAX], width: 0 };
+    let mut t = QuadTable { entries: [0; TABLE_MAX], width: 0, complete: false };
     assert!(t.fill(&[]).is_err());
     assert!(t.fill(&[0]).is_err(), "width 0");
     assert!(t.fill(&[13, 0]).is_err(), "width past the limit");
