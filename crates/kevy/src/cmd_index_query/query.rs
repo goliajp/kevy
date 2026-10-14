@@ -12,6 +12,8 @@ use crate::state::Ctx;
 
 enum HitsOrChunk {
     Hits(Vec<(Vec<u8>, IndexValue)>),
+    /// A hot local page, encoded as it was walked.
+    Page(super::page::HitPage),
     Chunk(Vec<u8>),
     /// A VERIFY snapshot: the segment's held entries plus its stats. The drift
     /// recheck needs the store, which the segment borrow holds, so it runs
@@ -131,6 +133,13 @@ fn run_scalar_query(ctx: &Ctx<'_>, store: &mut Store, q: &Query, verb: &[u8]) ->
                 Err(chunk) => return HitsOrChunk::Chunk(chunk),
             };
             super::probe_window(ctx, &q.name, win, &min);
+            let hot_only = !win.is_some_and(index_runtime::WindowRt::has_cold);
+            if hot_only && !global && !verb.eq_ignore_ascii_case(b"IDX.COUNT") {
+                let mut page = super::page::HitPage::default();
+                let cursor = q.cursor(spec.ty());
+                seg.range_each(&min, &max, cursor.as_ref(), q.limit, |v, k| page.push(v, k));
+                return HitsOrChunk::Page(page);
+            }
             match scalar_range_or_count(q, verb, spec, seg, win, &min, &max) {
                 HitsOrChunk::Hits(hits) if global => stored_hits_chunk(spec, seg, &hits, q),
                 other => other,
@@ -154,6 +163,7 @@ fn run_scalar_query(ctx: &Ctx<'_>, store: &mut Store, q: &Query, verb: &[u8]) ->
     match res {
         Ok(HitsOrChunk::Chunk(chunk)) => chunk,
         Ok(HitsOrChunk::Hits(hits)) => local_hits_chunk(store, &hits, &q.fields),
+        Ok(HitsOrChunk::Page(page)) => page.chunk(store, &q.fields),
         Ok(HitsOrChunk::Verify { spec, entries, stats, window }) => {
             encode_verify_chunk(store, &spec, &entries, &stats, window)
         }
