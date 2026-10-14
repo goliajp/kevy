@@ -594,8 +594,8 @@ search results for these languages change (see the upgrade guide, §7).
   four interleaved streams.** From 256 literals on, a high-level frame
   codes its literals as four streams decoded together, with a table stored
   in canonical order. Held-out 4 KiB prose decodes at about 1.05 GB/s on
-  an Apple M-series core (was 0.62) and 0.64 GB/s on an i7-10700K (was
-  0.45); frames grow by about 0.8%. kevy itself is unaffected, since the
+  an Apple M-series core (was 0.62) and 0.80 GB/s on an i7-10700K (was
+  0.45, with the decoder changes below); frames grow by about 0.8%. kevy itself is unaffected, since the
   value log is rebuilt on every start. If you use `kevy-compress` on its
   own, frames with the new literal blocks cannot be read by earlier
   releases of the crate; every earlier frame still decodes.
@@ -606,7 +606,24 @@ search results for these languages change (see the upgrade guide, §7).
   two symbols at a time: held-out 4 KiB text decodes at the fast level at
   about 1.4 GB/s (was 0.5).
 
+- **The kevy-compress decoder takes a common sequence in one step.** Most
+  sequences of text carry a few literals and a match of up to 18 bytes;
+  the decoder now copies both with one bounds check, keeps the output
+  position in a register, reads a short match's period from a table
+  instead of dividing, and reads four-stream literals with one check per
+  load, skipping the hole check when the code is complete. On an
+  i7-10700K, held-out 4 KiB prose decodes at 1.37 GB/s at the fast level
+  (was 1.00) and 0.80 GB/s at the compaction level (was 0.62).
+
 ### Performance and memory
+
+- **`IDX.QUERY … FIELDS` and scalar index pages copy nothing per hit.** A
+  hot row lends its field bytes straight into the page buffer instead of a
+  vector per row and per field, and a local `RANGE` / `EQ` page is encoded
+  while the index is walked. On lx64, 200,000 rows, `RANGE` with `LIMIT
+  100`: with `FIELDS name city`, 1 connection 7,700 → 9,000–9,800 queries
+  per second and 32 connections 28,000–29,600 → 42,000–44,400; without
+  `FIELDS`, 32 connections 72,700–79,900 → 99,900.
 
 - **Every measured shape is faster than 7.0.0.** Measured beside 7.0.0 on
   one Linux box (perfgate, 16 shapes, 5 rounds each): GET 1.08×, SET
