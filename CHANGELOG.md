@@ -594,7 +594,7 @@ search results for these languages change (see the upgrade guide, §7).
   four interleaved streams.** From 256 literals on, a high-level frame
   codes its literals as four streams decoded together, with a table stored
   in canonical order. Held-out 4 KiB prose decodes at about 1.05 GB/s on
-  an Apple M-series core (was 0.62) and 0.80 GB/s on an i7-10700K (was
+  an Apple M-series core (was 0.62) and 0.85 GB/s on an i7-10700K (was
   0.45, with the decoder changes below); frames grow by about 0.8%. kevy itself is unaffected, since the
   value log is rebuilt on every start. If you use `kevy-compress` on its
   own, frames with the new literal blocks cannot be read by earlier
@@ -611,9 +611,10 @@ search results for these languages change (see the upgrade guide, §7).
   the decoder now copies both with one bounds check, keeps the output
   position in a register, reads a short match's period from a table
   instead of dividing, and reads four-stream literals with one check per
-  load, skipping the hole check when the code is complete. On an
-  i7-10700K, held-out 4 KiB prose decodes at 1.37 GB/s at the fast level
-  (was 1.00) and 0.80 GB/s at the compaction level (was 0.62).
+  load, skipping the hole check when the code is complete, with one copy
+  of that loop per table width so its shift is an immediate. On an
+  i7-10700K, held-out 4 KiB prose decodes at 1.39 GB/s at the fast level
+  (was 1.00) and 0.85 GB/s at the compaction level (was 0.62).
 
 ### Performance and memory
 
