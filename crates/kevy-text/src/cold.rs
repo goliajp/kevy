@@ -247,8 +247,12 @@ pub fn highlight_fields(fields: &[Vec<u8>], query: &[u8]) -> Vec<(usize, Vec<(us
     let terms: std::collections::HashSet<&[u8]> = bare.iter().map(Vec::as_slice).collect();
     let mut out = Vec::new();
     for (fi, text) in fields.iter().enumerate() {
-        let mut spans =
-            crate::segment::field_spans(&crate::tokenize_spans(text), &terms, &phrases, &prefixes);
+        let mut spans = crate::segment::field_spans(
+            &crate::token::index_spans(text),
+            &terms,
+            &phrases,
+            &prefixes,
+        );
         if !spans.is_empty() {
             spans.sort_unstable();
             spans.dedup();
@@ -291,8 +295,9 @@ impl TextSegment {
             doc_terms.sort_unstable();
             let values = self.doc_values_of(id);
             fwd.insert(key.clone(), encode_fwd(dl, &doc_terms, &values));
+            let mut blobs = self.doc_positions(key).unwrap_or_default();
             for (t, tf) in &tf_map {
-                let positions = self.positions_blob(t, id).map(<[u8]>::to_vec).unwrap_or_default();
+                let positions = blobs.remove(t).unwrap_or_default();
                 terms.entry(t.clone()).or_default().push(ColdEntry {
                     key: key.clone(),
                     tf: *tf,

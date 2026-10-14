@@ -5,6 +5,7 @@ use super::*;
 // The naive MaxScore reference scores by hand; `bm25_score` now lives in
 // the query submodule, so import it directly rather than via `super`.
 use crate::bm25::bm25_score;
+use crate::tokenize;
 
 fn seg() -> TextSegment {
     let mut s = TextSegment::new();

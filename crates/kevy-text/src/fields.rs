@@ -157,11 +157,6 @@ impl FieldStats {
         sum.into_iter().collect()
     }
 
-    /// `id`'s summed frequency of `token` over the `want` fields.
-    pub(crate) fn tf_in(&self, token: &[u8], id: u32, want: &[usize]) -> u32 {
-        want.iter().filter_map(|&f| self.field_list(token, f)?.get(id)).sum()
-    }
-
     /// How many documents hold `token` in at least one of the `want`
     /// fields. One field is its list's length; several walk all but the
     /// longest list and look each document up in the longest.
@@ -192,13 +187,6 @@ impl FieldStats {
     /// document length.
     pub(crate) fn total_len_in(&self, want: &[usize]) -> u64 {
         want.iter().map(|&f| self.total_len.get(f).copied().unwrap_or(0)).sum()
-    }
-
-    /// `id`'s per-field lengths, for turning a concatenated token offset
-    /// into "which field is this in" (field-scoped phrase queries).
-    pub(crate) fn doc_lens(&self, id: u32) -> Vec<u32> {
-        let base = id as usize * self.n;
-        (0..self.n).map(|f| self.doc_len.get(base + f).copied().unwrap_or(0)).collect()
     }
 
     /// How many fields the segment indexes.
@@ -264,7 +252,7 @@ mod tests {
         assert_eq!(fs.total_len_in(&[0, 1]), 18);
         assert_eq!(fs.doc_len_in(0, &[0]), 10);
         assert_eq!(fs.doc_len_in(0, &[1]), 4);
-        assert_eq!(fs.doc_lens(1), vec![2, 2]);
+        assert_eq!(fs.doc_len_in(1, &[0, 1]), 4);
 
         // The id is freed and handed to a shorter document.
         fs.clear_doc_len(0);

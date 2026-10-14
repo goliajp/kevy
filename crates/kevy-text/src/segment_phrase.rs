@@ -14,9 +14,10 @@ use crate::clauses::parse_clauses;
 use std::collections::{HashMap, HashSet};
 
 use super::segment_scope::Scope;
-use super::{CorpusStats, QueryOpts, TextMatch, TextSegment};
+use super::{CorpusStats, QueryOpts, TextMatch, TextSegment, in_scope};
 use crate::positions::{Positions, walk};
-use crate::token::{tokenize, tokenize_spans};
+use crate::token::{Span, index_spans, normalized_lower, phrase_tokens, tokenize};
+use crate::unicode::{has_bigram_char, is_char_term};
 
 /// Whether the query is the ordinary pruned term query — no phrase, prefix,
 /// typo, filter, sort, distinct or facet clause. A field scope keeps it
@@ -58,12 +59,12 @@ impl TextSegment {
         if limit == 0 {
             return Vec::new();
         }
-        let toks = tokenize(phrase);
-        match toks.len() {
+        match tokenize(phrase).len() {
             0 => return Vec::new(),
             1 => return self.matches_scored(phrase, limit, stats),
             _ => {}
         }
+        let toks = phrase_tokens(phrase);
         if self.positions.is_none() {
             return Vec::new();
         }
@@ -207,8 +208,8 @@ impl TextSegment {
     /// `prefix` — a search-as-you-type `prefix*` query, scored as the OR
     /// of its expansion terms, best `limit` hits.
     ///
-    /// `prefix` is ASCII-lowercased first so it matches the stored token
-    /// form (Latin tokens are lowercased on the way in). The expansion
+    /// `prefix` is normalized and lowercased first, as document text is,
+    /// so it matches the stored token form. The expansion
     /// reads the prefix's range of the ordered term dictionary.
     pub fn matches_prefix(
         &self,
@@ -219,7 +220,7 @@ impl TextSegment {
         if limit == 0 || prefix.is_empty() || self.docs.is_empty() {
             return Vec::new();
         }
-        let pfx: Vec<u8> = prefix.iter().map(u8::to_ascii_lowercase).collect();
+        let pfx = normalized_lower(prefix);
         let (n_docs, avgdl) = self.corpus_stats(stats);
         let sc = Scope { stats, n_docs, avgdl, want: &[] };
         let mut scores: HashMap<u32, f64> = HashMap::new();
@@ -243,7 +244,7 @@ impl TextSegment {
         let (bare, phrases, prefixes) = parse_clauses(text);
         let mut terms: Vec<Vec<u8>> = Vec::new();
         for t in &bare {
-            if typo == 0 {
+            if typo == 0 || has_bigram_char(t) {
                 terms.push(t.clone());
             } else {
                 terms.extend(self.expand_typo(t, typo).iter().map(<[u8]>::to_vec));
@@ -273,10 +274,7 @@ impl TextSegment {
         self.query_df_terms_typo(text, opts.typo)
             .into_iter()
             .map(|t| {
-                let df = match self.fields.as_ref() {
-                    Some(fs) if !want.is_empty() => fs.df_in(&t, &want),
-                    _ => self.postings.get(&t).map_or(0, super::Buckets::len),
-                };
+                let df = self.df_of(&t, &want);
                 (t, df as u32)
             })
             .collect()
@@ -307,11 +305,18 @@ impl TextSegment {
     /// contributes to no document.
     fn add_phrase(&self, toks: &[Vec<u8>], scores: &mut HashMap<u32, f64>, sc: &Scope) {
         let Some(pos) = self.positions.as_ref() else { return };
-        let Some(anchor) = self.rarest_anchor(toks) else { return };
-        let distinct = distinct_tokens(toks);
-        for id in pos.ids(anchor) {
-            if self.phrase_hit(pos, toks, id, sc) {
-                *scores.entry(id).or_insert(0.0) += self.clause_score(&distinct, id, sc);
+        let Some(lists) = self.term_lists(&distinct_tokens(toks), sc) else { return };
+        // a one-character CJK token has no positions of its own: the
+        // document's text says where the character is
+        let by_text = toks.iter().any(|t| is_char_term(t));
+        for id in self.phrase_candidates(&lists) {
+            let hit = if by_text {
+                self.phrase_in_text(id, toks, sc.want)
+            } else {
+                self.phrase_hit(pos, toks, id, sc)
+            };
+            if hit {
+                *scores.entry(id).or_insert(0.0) += self.clause_score(&lists, id, sc);
             }
         }
     }
@@ -327,7 +332,8 @@ impl TextSegment {
         }
         let starts = phrase_starts(pos, toks, id);
         let len = toks.len() as u32;
-        starts.iter().any(|&s| self.phrase_in_scope(id, s, len, sc.want))
+        let slots = self.field_slots(id);
+        starts.iter().any(|&s| in_scope(&slots, s, len, sc.want))
     }
 }
 
@@ -349,7 +355,7 @@ impl TextSegment {
         let terms: HashSet<&[u8]> = bare.iter().map(Vec::as_slice).collect();
         let mut out = Vec::new();
         for (fi, (text, _weight)) in fields.iter().enumerate() {
-            let mut spans = field_spans(&tokenize_spans(text), &terms, &phrases, &prefixes);
+            let mut spans = field_spans(&index_spans(text), &terms, &phrases, &prefixes);
             if !spans.is_empty() {
                 spans.sort_unstable();
                 spans.dedup();
@@ -362,30 +368,53 @@ impl TextSegment {
 
 /// Highlight spans within one field's tokens: every bare-term token, every
 /// token matching a query prefix, plus the tokens of each phrase
-/// occurrence (a consecutive, in-order match).
+/// occurrence (consecutive positions, in order — the match the index
+/// makes, so a character sharing its bigram's position counts there).
 pub(crate) fn field_spans(
-    toks: &[(Vec<u8>, usize, usize)],
+    toks: &[Span],
     terms: &HashSet<&[u8]>,
     phrases: &[Vec<Vec<u8>>],
     prefixes: &[Vec<u8>],
 ) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
-    for (t, s, e) in toks {
-        if terms.contains(t.as_slice()) || prefixes.iter().any(|p| t.starts_with(p.as_slice())) {
-            spans.push((*s, *e));
+    for t in toks {
+        let tok = t.token.as_slice();
+        if terms.contains(tok) || prefixes.iter().any(|p| tok.starts_with(p.as_slice())) {
+            spans.push((t.start, t.end));
         }
     }
     for phrase in phrases {
-        let last = toks.len().saturating_sub(phrase.len() - 1);
-        for start in 0..last {
-            if (0..phrase.len()).all(|k| toks[start + k].0 == phrase[k]) {
-                for (_, s, e) in &toks[start..start + phrase.len()] {
-                    spans.push((*s, *e));
+        for (i, first) in toks.iter().enumerate() {
+            if first.token != phrase[0] {
+                continue;
+            }
+            let mut hit = vec![(first.start, first.end)];
+            let mut from = i;
+            for (k, want) in phrase.iter().enumerate().skip(1) {
+                match at_position(toks, from, first.pos + k as u32, want) {
+                    Some(j) => {
+                        hit.push((toks[j].start, toks[j].end));
+                        from = j;
+                    }
+                    None => break,
                 }
+            }
+            if hit.len() == phrase.len() {
+                spans.extend(hit);
             }
         }
     }
     spans
+}
+
+/// The index, at or after `from`, of the token `want` at position `pos`.
+/// Tokens come in position order, so the scan stops past `pos`.
+fn at_position(toks: &[Span], from: usize, pos: u32, want: &[u8]) -> Option<usize> {
+    toks[from..]
+        .iter()
+        .take_while(|t| t.pos <= pos)
+        .position(|t| t.pos == pos && t.token == want)
+        .map(|j| from + j)
 }
 
 /// The phrase's distinct tokens (dedup for scoring — a repeated word

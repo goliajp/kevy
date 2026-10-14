@@ -17,7 +17,7 @@ use crate::docblobs::{Channel, DocBlobs, next_varint, put_varint};
 /// Encode ascending `offsets` as a delta+varint blob. Offsets are
 /// strictly ascending (distinct ordinals), so every delta after the
 /// first is ≥ 1 and the subtraction never underflows.
-fn encode(offsets: &[u32]) -> Vec<u8> {
+pub(crate) fn encode(offsets: &[u32]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut prev = 0u32;
     for &p in offsets {

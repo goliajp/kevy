@@ -1,16 +1,27 @@
 //! Script-aware, dictionary-free tokenization.
 //!
+//! Text is normalized first, the same way for documents and queries:
+//! fullwidth ASCII and halfwidth kana fold to their usual forms,
+//! compatibility ideographs and Kangxi radicals to the unified
+//! ideograph, decomposed kana and accented letters compose, hangul jamo
+//! compose into syllables, and variation selectors are ignored.
+//!
 //! - Runs of alphanumeric characters (`char::is_alphanumeric`, in any
 //!   script) → lowercased word tokens (length ≥ 2; single characters
-//!   are noise). A run does not split between scripts other than CJK:
-//!   `abcабв` is one token.
-//! - CJK (unified ideographs and extension A, hiragana, katakana,
-//!   hangul syllables) → adjacent BIGRAMS; a lone CJK character emits
-//!   a unigram so single-char texts remain findable. A run splits where
-//!   CJK meets non-CJK.
-//! - Ideographs outside those blocks (extension B onward, compatibility
-//!   ideographs) and halfwidth katakana are not treated as CJK: their
-//!   runs are whole word tokens, not bigrams.
+//!   are noise). A run does not split between scripts other than the
+//!   bigram scripts: `abcабв` is one token. Combining marks stay inside
+//!   the word they follow.
+//! - Han (every extension), kana, hangul and bopomofo letters → adjacent
+//!   BIGRAMS; a run of one character is that character. A run splits
+//!   where these scripts meet any other character.
+//! - Every character has its own position, a bigram sitting on its first
+//!   character's. A document stores the bigrams and the last character of
+//!   each longer run, so every character begins exactly one stored token
+//!   and a one-character query can find it anywhere (see
+//!   `segment_virtual`). A longer query uses the bigrams alone, so it is
+//!   not diluted by its characters.
+
+use crate::unicode::{Chars, Sourced, is_bigram, is_mark};
 
 /// A text analysis: bytes in, index tokens out.
 ///
@@ -71,17 +82,196 @@ impl Tokenizer for KevyTokenizer {
     }
 }
 
-fn is_cjk(c: char) -> bool {
-    matches!(c,
-        '\u{4E00}'..='\u{9FFF}'   // CJK unified ideographs
-        | '\u{3400}'..='\u{4DBF}' // extension A
-        | '\u{3040}'..='\u{309F}' // hiragana
-        | '\u{30A0}'..='\u{30FF}' // katakana
-        | '\u{AC00}'..='\u{D7AF}' // hangul syllables
-    )
+/// Which side of the index the text is analysed for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Query terms: bigrams, and a lone character for a one-character run.
+    Query,
+    /// What a hot index stores, and a quoted phrase's tokens: the query
+    /// terms plus the last character of each longer run. Every character
+    /// then begins exactly one token on its own position, so a phrase's
+    /// tokens are consecutive and a one-character query term can stand
+    /// for the tokens it begins.
+    Index,
+    /// Every character on its own besides the bigrams: what a frozen
+    /// bucket stores, and what highlighting and phrase checks re-analyse a
+    /// document with.
+    Full,
 }
 
-/// Tokenize per the default rules (see module doc).
+/// One emitted token and the byte range of `text` it came from.
+pub(crate) struct Tok<'a> {
+    pub(crate) text: &'a [u8],
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    /// Its position: one per word and one per CJK character, a bigram on
+    /// the position of its first character.
+    pub(crate) slot: u32,
+    /// False for a character indexed beside its bigram: it adds a term
+    /// but nothing to the document length.
+    pub(crate) positioned: bool,
+}
+
+/// A CJK character waiting for the next one, and its position.
+type Pending = (Sourced, u32);
+
+struct State<F> {
+    mode: Mode,
+    emit: F,
+    word: String,
+    lower: String,
+    word_chars: usize,
+    word_span: (usize, usize),
+    prev: Option<Pending>,
+    run: usize,
+    slot: u32,
+}
+
+impl<F: FnMut(Tok<'_>)> State<F> {
+    fn emit_char(&mut self, ((c, start, end), slot): Pending, positioned: bool) {
+        let mut buf = [0u8; 4];
+        let text = c.encode_utf8(&mut buf).as_bytes();
+        (self.emit)(Tok { text, start, end, slot, positioned });
+    }
+
+    fn bigram_char(&mut self, cur: Sourced) {
+        self.flush_word();
+        if let Some(p) = self.prev {
+            let ((pc, start, _), slot) = p;
+            let mut buf = [0u8; 8];
+            let n = pc.encode_utf8(&mut buf).len();
+            let m = cur.0.encode_utf8(&mut buf[n..]).len();
+            let text = &buf[..n + m];
+            (self.emit)(Tok { text, start, end: cur.2, slot, positioned: true });
+            if self.mode == Mode::Full {
+                self.emit_char(p, false);
+            }
+        }
+        self.prev = Some((cur, self.slot));
+        self.slot += 1;
+        self.run += 1;
+    }
+
+    fn end_run(&mut self) {
+        if let Some(p) = self.prev.take() {
+            if self.run == 1 {
+                self.emit_char(p, true);
+            } else if self.mode != Mode::Query {
+                self.emit_char(p, false);
+            }
+        }
+        self.run = 0;
+    }
+
+    fn ascii_word(&mut self, text: &[u8], start: usize, end: usize) {
+        if self.word.is_empty() {
+            self.word_span.0 = start;
+        }
+        self.word.extend(text[start..end].iter().map(|&b| char::from(b)));
+        self.word_span.1 = end;
+        self.word_chars += end - start;
+    }
+
+    fn word_char(&mut self, (c, s, e): Sourced) {
+        if self.word.is_empty() {
+            self.word_span.0 = s;
+        }
+        self.word.push(c);
+        self.word_span.1 = e;
+        self.word_chars += 1;
+    }
+
+    fn flush_word(&mut self) {
+        if self.word_chars >= 2 {
+            let (start, end) = self.word_span;
+            let slot = self.slot;
+            self.slot += 1;
+            if self.word.is_ascii() {
+                self.word.make_ascii_lowercase();
+                let text = self.word.as_bytes();
+                (self.emit)(Tok { text, start, end, slot, positioned: true });
+            } else {
+                self.lower.clear();
+                self.lower.push_str(&self.word.to_lowercase());
+                let text = self.lower.as_bytes();
+                (self.emit)(Tok { text, start, end, slot, positioned: true });
+            }
+        }
+        self.word.clear();
+        self.word_chars = 0;
+    }
+}
+
+/// Run the analysis over `text`, handing each token to `emit` in order.
+/// Returns how many positions the text took.
+pub(crate) fn analyze(text: &[u8], mode: Mode, emit: impl FnMut(Tok<'_>)) -> u32 {
+    let mut st = State {
+        mode,
+        emit,
+        word: String::new(),
+        lower: String::new(),
+        word_chars: 0,
+        word_span: (0, 0),
+        prev: None,
+        run: 0,
+        slot: 0,
+    };
+    let mut chars = Chars::new(text);
+    loop {
+        if let Some((start, end)) = chars.ascii_word() {
+            st.end_run();
+            st.ascii_word(text, start, end);
+            continue;
+        }
+        let Some(ch) = chars.next() else { break };
+        let c = ch.0;
+        if c.is_ascii() {
+            st.end_run();
+            if c.is_ascii_alphanumeric() {
+                st.word_char(ch);
+            } else {
+                st.flush_word();
+            }
+        } else if is_bigram(c) {
+            st.bigram_char(ch);
+        } else if is_mark(c) {
+            // a mark never breaks a run; it belongs to the word it follows
+            if st.run == 0 && !st.word.is_empty() {
+                st.word.push(c);
+                st.word_span.1 = ch.2;
+            }
+        } else {
+            st.end_run();
+            if c.is_alphanumeric() {
+                st.word_char(ch);
+            } else {
+                st.flush_word();
+            }
+        }
+    }
+    st.end_run();
+    st.flush_word();
+    st.slot
+}
+
+/// A quoted phrase's tokens, on consecutive positions; empty when the
+/// phrase holds fewer than two query terms (it is then a bare term, or
+/// nothing).
+pub(crate) fn phrase_tokens(text: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut terms = 0usize;
+    analyze(text, Mode::Index, |t| {
+        terms += usize::from(t.positioned);
+        out.push(t.text.to_vec());
+    });
+    if terms < 2 {
+        out.clear();
+    }
+    out
+}
+
+/// Tokenize `text` as a query: the tokens a search for it looks up (see
+/// the module doc).
 /// # Examples
 ///
 /// ```
@@ -97,68 +287,32 @@ fn is_cjk(c: char) -> bool {
 /// let got: Vec<String> = t.iter().map(|x| String::from_utf8_lossy(x).into_owned()).collect();
 /// assert_eq!(got, vec!["全文", "文検", "検索"]);
 ///
-/// // A single Han character still indexes, so it is findable alone.
-/// assert_eq!(tokenize("犬".as_bytes()).len(), 1);
+/// // A single character is a token of its own, and a document holding it
+/// // anywhere matches it.
+/// assert_eq!(tokenize("犬".as_bytes()), vec!["犬".as_bytes().to_vec()]);
+///
+/// // Fullwidth letters and halfwidth kana fold to their usual forms.
+/// assert_eq!(tokenize("ＲＵＳＴ".as_bytes()), vec![b"rust".to_vec()]);
+/// assert_eq!(tokenize("ｶﾞｲﾄﾞ".as_bytes()), tokenize("ガイド".as_bytes()));
 /// ```
 pub fn tokenize(text: &[u8]) -> Vec<Vec<u8>> {
-    let s = String::from_utf8_lossy(text);
     let mut out = Vec::new();
-    let mut word = String::new();
-    let mut prev_cjk: Option<char> = None;
-    let mut cjk_run = 0usize;
-
-    let flush_word = |word: &mut String, out: &mut Vec<Vec<u8>>| {
-        if word.chars().count() >= 2 {
-            out.push(word.to_lowercase().into_bytes());
-        }
-        word.clear();
-    };
-
-    for c in s.chars() {
-        if is_cjk(c) {
-            flush_word(&mut word, &mut out);
-            if let Some(p) = prev_cjk {
-                let mut bi = String::with_capacity(8);
-                bi.push(p);
-                bi.push(c);
-                out.push(bi.into_bytes());
-            }
-            prev_cjk = Some(c);
-            cjk_run += 1;
-        } else {
-            // end of a CJK run: a lone character still emits itself
-            if cjk_run == 1
-                && let Some(p) = prev_cjk
-            {
-                out.push(p.to_string().into_bytes());
-            }
-            prev_cjk = None;
-            cjk_run = 0;
-            if c.is_alphanumeric() {
-                word.push(c);
-            } else {
-                flush_word(&mut word, &mut out);
-            }
-        }
-    }
-    if cjk_run == 1
-        && let Some(p) = prev_cjk
-    {
-        out.push(p.to_string().into_bytes());
-    }
-    flush_word(&mut word, &mut out);
+    analyze(text, Mode::Query, |t| out.push(t.text.to_vec()));
     out
 }
 
-/// Tokens with the byte span each came from in the ORIGINAL `text`:
-/// `(token, start, end)` where `start..end` indexes `text` (a CJK bigram
-/// spans both its characters, a lowercased word its source range). This
-/// is what highlighting re-analyses a winning document's field with to
-/// point `<em>` spans at the source.
+/// A document's tokens with the byte span each came from in the ORIGINAL
+/// `text`: `(token, start, end)` where `start..end` indexes `text` (a CJK
+/// bigram spans both its characters, a lowercased word its source range,
+/// a folded or composed character every byte it was made from). This is
+/// what highlighting re-analyses a winning document's field with to point
+/// `<em>` spans at the source.
 ///
-/// Requires valid UTF-8 — invalid input yields no spans rather than
-/// offsets that would be wrong once `from_utf8_lossy` shifted them. The
-/// tokens themselves match [`tokenize`] on valid input (a test pins it).
+/// Besides the query terms, a run of CJK characters yields each character
+/// on its own (after the bigram it starts, and its last character after
+/// the last bigram), since a one-character query matches any of them.
+/// Invalid UTF-8 is read the way [`tokenize`] reads it, and the spans
+/// still index the original bytes.
 /// # Examples
 ///
 /// ```
@@ -169,154 +323,44 @@ pub fn tokenize(text: &[u8]) -> Vec<Vec<u8>> {
 /// assert_eq!(spans[0].0, b"rust".to_vec());
 /// assert_eq!((spans[0].1, spans[0].2), (0, 4));
 /// assert_eq!((spans[1].1, spans[1].2), (5, 12));
+///
+/// // A CJK run: each bigram, then the character it starts; the last
+/// // character closes the run.
+/// let toks: Vec<String> = tokenize_spans("東京都".as_bytes())
+///     .into_iter().map(|(t, _, _)| String::from_utf8(t).unwrap()).collect();
+/// assert_eq!(toks, ["東京", "東", "京都", "京", "都"]);
 /// ```
 pub fn tokenize_spans(text: &[u8]) -> Vec<(Vec<u8>, usize, usize)> {
-    let Ok(s) = core::str::from_utf8(text) else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-    let mut word = String::new();
-    let mut word_start = 0usize;
-    let mut prev_cjk: Option<(char, usize)> = None;
-    let mut cjk_run = 0usize;
-    let flush = |w: &mut String, ws: usize, we: usize, out: &mut Vec<(Vec<u8>, usize, usize)>| {
-        if w.chars().count() >= 2 {
-            out.push((w.to_lowercase().into_bytes(), ws, we));
-        }
-        w.clear();
-    };
-    for (idx, c) in s.char_indices() {
-        if is_cjk(c) {
-            flush(&mut word, word_start, idx, &mut out);
-            if let Some((p, ps)) = prev_cjk {
-                out.push((format!("{p}{c}").into_bytes(), ps, idx + c.len_utf8()));
-            }
-            prev_cjk = Some((c, idx));
-            cjk_run += 1;
-        } else {
-            if cjk_run == 1
-                && let Some((p, ps)) = prev_cjk
-            {
-                out.push((p.to_string().into_bytes(), ps, ps + p.len_utf8()));
-            }
-            prev_cjk = None;
-            cjk_run = 0;
-            if c.is_alphanumeric() {
-                if word.is_empty() {
-                    word_start = idx;
-                }
-                word.push(c);
-            } else {
-                flush(&mut word, word_start, idx, &mut out);
-            }
-        }
-    }
-    if cjk_run == 1
-        && let Some((p, ps)) = prev_cjk
-    {
-        out.push((p.to_string().into_bytes(), ps, ps + p.len_utf8()));
-    }
-    flush(&mut word, word_start, s.len(), &mut out);
+    analyze(text, Mode::Full, |t| out.push((t.text.to_vec(), t.start, t.end)));
     out
 }
 
-#[cfg(test)]
-mod tests {
-
-    #[test]
-    fn the_documented_word_breaks_hold() {
-        let toks = |b: &[u8]| {
-            tokenize(b).into_iter().map(|t| String::from_utf8(t).unwrap()).collect::<Vec<_>>()
-        };
-        assert_eq!(toks("abcабв".as_bytes()), ["abcабв"]);
-        assert_eq!(toks(b"ab\xffcd"), ["ab", "cd"]);
-        assert_eq!(toks("東京都".as_bytes()), ["東京", "京都"]);
-        // extension B is not bigrammed
-        assert_eq!(toks("\u{20000}\u{20001}\u{20002}".as_bytes()), ["\u{20000}\u{20001}\u{20002}"]);
-    }
-
-    use super::*;
-
-    fn toks(s: &str) -> Vec<String> {
-        tokenize(s.as_bytes()).into_iter().map(|t| String::from_utf8(t).unwrap()).collect()
-    }
-
-    #[test]
-    fn latin_words_lowercased_min_two() {
-        assert_eq!(toks("Hello, Rust world! a I"), vec!["hello", "rust", "world"]);
-        assert_eq!(toks("v2.7-alpha"), vec!["v2", "alpha"]);
-    }
-
-    #[test]
-    fn cjk_bigrams_no_dictionary() {
-        assert_eq!(toks("全文检索"), vec!["全文", "文检", "检索"]);
-        assert_eq!(toks("猫"), vec!["猫"], "lone CJK char = unigram");
-        assert_eq!(toks("ひらがな"), vec!["ひら", "らが", "がな"]);
-        assert_eq!(toks("한국어"), vec!["한국", "국어"]);
-    }
-
-    #[test]
-    fn mixed_scripts_never_cross() {
-        assert_eq!(
-            toks("Rust搜索engine引擎x"),
-            vec!["rust", "搜索", "engine", "引擎"],
-            "boundaries split; trailing single latin char dropped"
-        );
-        assert_eq!(toks("日本語abc漢字"), vec!["日本", "本語", "abc", "漢字"]);
-    }
-
-    #[test]
-    fn junk_and_empty() {
-        assert!(toks("").is_empty());
-        assert!(toks("!!! ...").is_empty());
-        let bad = tokenize(&[0xFF, 0xFE, b'o', b'k', b'a', b'y']);
-        assert_eq!(bad, vec![b"okay".to_vec()]);
-    }
-
-    // ---- tokenize_spans (highlighting) ------------------------------
-
-    /// Spans must slice the ORIGINAL text back to the source of each
-    /// token — a word to its (un-lowercased) source, a CJK bigram to both
-    /// characters.
-    #[test]
-    fn spans_point_at_the_source() {
-        let text = "a Quick brown 全文 fox";
-        let spans = tokenize_spans(text.as_bytes());
-        let got: Vec<(&str, &str)> = spans
-            .iter()
-            .map(|(t, s, e)| (std::str::from_utf8(t).unwrap(), &text[*s..*e]))
-            .collect();
-        assert_eq!(
-            got,
-            vec![
-                ("quick", "Quick"), // token lowercased, span is the source
-                ("brown", "brown"),
-                ("全文", "全文"), // a two-char run is one bigram, no unigram
-                ("fox", "fox"),
-            ],
-            "single-char 'a' dropped; every span slices its source"
-        );
-    }
-
-    /// On valid UTF-8 the tokens must match `tokenize` exactly — the span
-    /// variant is a superset, never a different tokenizer.
-    #[test]
-    fn spans_tokens_match_tokenize() {
-        for s in [
-            "rust full text search",
-            "全文检索引擎 rust 実装",
-            "Rust搜索engine引擎x",
-            "a I v2.7-alpha",
-        ] {
-            let plain = tokenize(s.as_bytes());
-            let with_spans: Vec<Vec<u8>> =
-                tokenize_spans(s.as_bytes()).into_iter().map(|(t, _, _)| t).collect();
-            assert_eq!(plain, with_spans, "token stream diverged for {s:?}");
-        }
-    }
-
-    #[test]
-    fn spans_invalid_utf8_is_empty() {
-        assert!(tokenize_spans(&[0xFF, 0xFE, b'o', b'k']).is_empty());
-    }
+/// A document token with its position.
+pub(crate) struct Span {
+    pub(crate) token: Vec<u8>,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) pos: u32,
 }
+
+/// [`tokenize_spans`] with each token's position, for highlighting
+/// phrases the way the index matches them.
+pub(crate) fn index_spans(text: &[u8]) -> Vec<Span> {
+    let mut out = Vec::new();
+    analyze(text, Mode::Full, |t| {
+        out.push(Span { token: t.text.to_vec(), start: t.start, end: t.end, pos: t.slot });
+    });
+    out
+}
+
+/// `text` normalized the way documents are, then lowercased: the stored
+/// token form of a prefix stem.
+pub(crate) fn normalized_lower(text: &[u8]) -> Vec<u8> {
+    let s: String = Chars::new(text).map(|(c, _, _)| c).collect();
+    s.to_lowercase().into_bytes()
+}
+
+#[cfg(test)]
+#[path = "token_tests.rs"]
+mod tests;

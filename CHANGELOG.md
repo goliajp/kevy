@@ -18,10 +18,11 @@ shard thread.
 Read [docs/upgrading-7.0-to-7.6.md](docs/upgrading-7.0-to-7.6.md) before
 upgrading if you send integer arguments with a leading `+`, a leading zero
 or `-0` (now refused, as Redis refuses them), match on reply or error
-texts, rely on `SAVE` returning before the disk write or on `BGSAVE`
-answering `+OK`, compare `PREFIX.DIGEST` values across versions, set
-`KEVY_AOF`, `KEVY_PACKED_ROWS` or `[lua] allow_dialects`, script kevy-cli
-or kevy-mcp, or may go back to 7.0: a directory that holds arrays, or
+texts, search Chinese, Japanese or Korean text, rely on `SAVE`
+returning before the disk write or on `BGSAVE` answering `+OK`, compare
+`PREFIX.DIGEST` values across versions, set `KEVY_AOF`,
+`KEVY_PACKED_ROWS` or `[lua] allow_dialects`, script kevy-cli or
+kevy-mcp, or may go back to 7.0: a directory that holds arrays, or
 entries released with `XNACK`, needs a step first.
 
 Many of the entries below are fixes, and several had been losing or
@@ -318,6 +319,43 @@ names the first release that had the defect.
   time before 1970. `kevy-sql` reads `GLOBAL` paths in a declaration, a
   plan reports a view it cannot parse as refused instead of failing whole,
   and a literal such as `'orders.x'` is no longer taken for a path.
+
+### Full-text search in Chinese, Japanese and Korean
+
+Text indexes now read these languages the way a search engine does. An
+index rebuilds from the data at startup, so upgrading needs no step;
+search results for these languages change (see the upgrade guide, §7).
+
+- **One character finds every document that holds it.** `MATCH 京` now
+  finds 東京都 and 京都, ranked by how often 京 occurs; before, it found
+  only a 京 standing alone. The index stores the bigrams and the last
+  character of each run, and answers a one-character query from the
+  bigrams the character begins, so a Chinese or Japanese index holds 8 to
+  14% more postings (measured on this repository's search guide) rather
+  than twice as many. An unquoted query of two or
+  more characters still looks up its bigrams only, so those rankings are
+  unchanged. Each character has its own position, so a quoted phrase such
+  as `"門 ガイド"` matches 入門 ガイド but `"入 ガイド"` does not.
+- **Every Han character is one.** Extensions B to J (𠮷, for instance),
+  the iteration mark 々, 〆 and 〇, katakana and kana extensions, hangul
+  jamo and bopomofo were read as one long word and could not be found
+  inside; they are now cut into bigrams like the rest. `・` and `゠` no
+  longer join the bigrams of the katakana around them.
+- **Width, composition and compatibility variants meet.** Fullwidth
+  letters and digits read as ASCII, halfwidth katakana as fullwidth
+  (`ｶﾞｲﾄﾞ` finds `ガイド`); a kana with a separate voiced mark, hangul
+  written as jamo and a Latin letter followed by its accent compose (so
+  text from macOS file names matches); compatibility ideographs and
+  Kangxi radicals read as the unified ideograph; variation selectors no
+  longer split a word. Built from Unicode 17.0.
+- **`TYPO` leaves these terms exact.** Edit distance was counted in
+  bytes, so `TYPO 1` on 東京 also matched 東亰, whose second character
+  differs in one byte of its encoding.
+- **A `*` stem is normalized like the text**, so `Ｒｕ*` and `É*` match;
+  a stem ending in a Chinese, Japanese or Korean character is matched as
+  written (`東京都*` is the phrase 東京都), where it used to match nothing.
+- **Highlighting** marks each occurrence of a one-character query, and a
+  folded or composed character's whole source.
 
 ### Replies and behaviour
 

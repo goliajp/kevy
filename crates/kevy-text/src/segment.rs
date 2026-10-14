@@ -13,7 +13,6 @@ use crate::buckets::Buckets;
 use crate::docvalues::DocValues;
 use crate::fields::FieldStats;
 use crate::positions::Positions;
-use crate::token::tokenize;
 
 /// A field's text and the BM25 weight it was indexed at. Stored per
 /// document so a removal re-derives exactly the term frequencies the
@@ -233,8 +232,15 @@ impl TextSegment {
     ) {
         self.withdraw(key);
         let Some(fields) = fields else { return };
-        let (per_field, lens) = field_tf(fields);
-        let (tf_map, dl) = merge_field_tf(&per_field, &lens);
+        let (per_field, lens) = field_tf(fields, Mode::Index);
+        let dl = total(&lens);
+        // the per-field channel keeps the breakdown; without it the merge
+        // can consume it
+        let (tf_map, per_field) = if self.fields.is_some() {
+            (merge_field_tf(&per_field), per_field)
+        } else {
+            (merged(per_field), Vec::new())
+        };
         if tf_map.is_empty() {
             return;
         }
@@ -263,18 +269,21 @@ impl TextSegment {
         }
     }
 
-    /// One indexed document's `(id, dl, weighted term→tf)` — the
-    /// freeze's read half, taken BEFORE withdraw consumes the stored
-    /// fields it is derived from.
+    /// One indexed document's `(id, dl, weighted term→tf)` in the frozen
+    /// form, every character on its own — the freeze's read half, taken
+    /// BEFORE withdraw consumes the stored fields it is derived from.
     pub(crate) fn doc_terms(&self, key: &[u8]) -> Option<(u32, u32, HashMap<Vec<u8>, u32>)> {
         let (id, dl, fields) = self.docs.get(key)?;
-        Some((*id, *dl, weighted_tf(fields).0))
+        Some((*id, *dl, weighted_tf(fields, Mode::Full).0))
     }
 
-    /// The undecoded positions blob for `(term, id)`, if positions are
-    /// declared and present.
-    pub(crate) fn positions_blob(&self, term: &[u8], id: u32) -> Option<&[u8]> {
-        self.positions.as_ref()?.blob(term, id)
+    /// One indexed document's positions blob per term, in the frozen
+    /// form (every character on its own), when positions are declared.
+    pub(crate) fn doc_positions(&self, key: &[u8]) -> Option<HashMap<Vec<u8>, Vec<u8>>> {
+        self.positions.as_ref()?;
+        let (_, _, fields) = self.docs.get(key)?;
+        let offs = token_offsets(fields, Mode::Full);
+        Some(offs.into_iter().map(|(t, o)| (t, crate::positions::encode(&o))).collect())
     }
 
     /// Claim a document id for `key`, reusing a freed slot when there is
@@ -303,7 +312,7 @@ impl TextSegment {
         lens: &[u32],
     ) {
         if let Some(pos) = self.positions.as_mut() {
-            for (t, offsets) in token_offsets(fields) {
+            for (t, offsets) in token_offsets(fields, Mode::Index) {
                 pos.set(&t, id, &offsets);
             }
         }
@@ -334,7 +343,7 @@ impl TextSegment {
         };
         self.doc_bytes -= doc_record_bytes(key, &old_fields);
         self.total_len -= u64::from(old_len);
-        for (t, tf) in weighted_tf(&old_fields).0 {
+        for (t, tf) in weighted_tf(&old_fields, Mode::Index).0 {
             if let Some(list) = self.postings.get_mut(&t) {
                 let before = list.index_len();
                 list.remove(tf, old_len, old_id);
@@ -382,80 +391,14 @@ fn doc_record_bytes(key: &[u8], fields: &[IndexedField]) -> u64 {
     (2 * key.len() + text + 110) as u64
 }
 
-/// Aggregate token counts for one document's token stream.
-/// Weighted term frequencies across a document's fields, plus its
-/// unweighted length in tokens.
-///
-/// A weight multiplies the field's raw counts and the result is rounded
-/// up rather than truncated: a term that occurs once in a weight-0.5
-/// field still occurred, and rounding it to zero would delete a match
-/// rather than de-emphasise it.
-fn weighted_tf(fields: &[IndexedField]) -> (HashMap<Vec<u8>, u32>, u32) {
-    let (per_field, lens) = field_tf(fields);
-    merge_field_tf(&per_field, &lens)
-}
+#[path = "segment_terms.rs"]
+mod segment_terms;
 
-/// One document's weighted term frequencies **kept per field**, plus each
-/// field's unweighted length in tokens.
-///
-/// This is the shape the per-field channel stores and the merged postings
-/// are the sum of; deriving both from one call is what guarantees the
-/// scoped and unscoped paths agree on what a field contributed.
-fn field_tf(fields: &[IndexedField]) -> (Vec<HashMap<Vec<u8>, u32>>, Vec<u32>) {
-    let mut per_field = Vec::with_capacity(fields.len());
-    let mut lens = Vec::with_capacity(fields.len());
-    for (text, weight) in fields {
-        let toks = tokenize(text);
-        lens.push(toks.len() as u32);
-        let scaled = tf_of(&toks)
-            .into_iter()
-            .map(|(t, n)| (t, (f64::from(n) * f64::from(*weight)).ceil().max(1.0) as u32))
-            .collect();
-        per_field.push(scaled);
-    }
-    (per_field, lens)
-}
-
-/// Fold a per-field breakdown back into the merged frequencies and length
-/// the ranking postings store.
-fn merge_field_tf(
-    per_field: &[HashMap<Vec<u8>, u32>],
-    lens: &[u32],
-) -> (HashMap<Vec<u8>, u32>, u32) {
-    let mut out: HashMap<Vec<u8>, u32> = HashMap::new();
-    for m in per_field {
-        for (t, v) in m {
-            let slot = out.entry(t.clone()).or_insert(0);
-            *slot = slot.saturating_add(*v);
-        }
-    }
-    let dl = lens.iter().fold(0u32, |a, &b| a.saturating_add(b));
-    (out, dl)
-}
-
-fn tf_of(toks: &[Vec<u8>]) -> HashMap<Vec<u8>, u32> {
-    let mut tf = HashMap::new();
-    for t in toks {
-        *tf.entry(t.clone()).or_insert(0) += 1;
-    }
-    tf
-}
-
-/// Each token's ascending offsets within the document's concatenated
-/// fields (field order). Positions are **unweighted** physical ordinals
-/// — like `dl`, they describe where the text is, not how it is scored —
-/// so a weight-3 title still advances the offset one per token.
-fn token_offsets(fields: &[IndexedField]) -> HashMap<Vec<u8>, Vec<u32>> {
-    let mut out: HashMap<Vec<u8>, Vec<u32>> = HashMap::new();
-    let mut pos = 0u32;
-    for (text, _weight) in fields {
-        for tok in tokenize(text) {
-            out.entry(tok).or_default().push(pos);
-            pos += 1;
-        }
-    }
-    out
-}
+#[path = "segment_virtual.rs"]
+mod segment_virtual;
+use crate::token::Mode;
+use segment_terms::{field_tf, merge_field_tf, merged, token_offsets, total, weighted_tf};
+pub(crate) use segment_virtual::{ListRef, in_scope};
 
 #[path = "segment_shape.rs"]
 mod segment_shape;

@@ -8,7 +8,6 @@
 //! global BM25 (step 4b).
 
 use super::{TextSegment, TextStats};
-use crate::buckets::Buckets;
 use crate::docvalues::DocValues;
 use crate::fields::FieldStats;
 use crate::positions::Positions;
@@ -55,8 +54,8 @@ impl TextSegment {
             .postings
             .values()
             .map(|l| match l {
-                Buckets::One { .. } => 0,
-                Buckets::Many(m) => m.index.len() as u64,
+                crate::buckets::Buckets::One { .. } => 0,
+                crate::buckets::Buckets::Many(m) => m.index.len() as u64,
             })
             .sum();
         let token_bytes: u64 = self.postings.keys().map(|t| crate::segment::term_bytes(t)).sum();
@@ -111,6 +110,6 @@ impl TextSegment {
     /// documents contain it. Summed across shards for one query token's
     /// global df. `0` when the token is absent here.
     pub fn local_df(&self, token: &[u8]) -> u32 {
-        self.postings.get(token).map_or(0, Buckets::len) as u32
+        self.list(token).map_or(0, |l| l.len()) as u32
     }
 }

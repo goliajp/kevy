@@ -223,3 +223,29 @@ fn a_damaged_scalar_bucket_is_an_error_not_a_short_page() {
     let (lo, hi) = (IndexValue::I64(0), IndexValue::I64(1_000));
     assert!(w.cold_hits(ValType::I64, &lo, &hi, None, 10).is_err());
 }
+
+#[test]
+fn a_frozen_cjk_document_answers_one_character_and_phrases() {
+    use kevy_text::{CorpusStats, TextSegment};
+    let dir = kevy_tmpdir::TmpDir::new("text-cold-cjk");
+    let mut ts = TextSegment::with_positions();
+    for (k, t) in [("d:1", "東京都の天気"), ("d:2", "京都の紅葉"), ("d:3", "入門 ガイド")]
+    {
+        ts.apply(k.as_bytes(), Some(t.as_bytes()));
+    }
+    let keys: Vec<Vec<u8>> = ["d:1", "d:2", "d:3"].iter().map(|k| k.as_bytes().to_vec()).collect();
+    let mut cold = crate::TextColdDir::new();
+    assert!(cold.freeze_batch(&mut ts, b"t.body", &keys, dir.path()).unwrap());
+    let stats = CorpusStats::new(3.0, 4.0, Default::default());
+    let page = |q: &str| {
+        let p = cold.try_cold_page(&crate::ColdPageQuery::parse(q.as_bytes(), &stats, 10)).unwrap();
+        let mut k: Vec<String> =
+            p.hits.iter().map(|h| String::from_utf8(h.key.clone()).unwrap()).collect();
+        k.sort();
+        k
+    };
+    // 京 sits inside 東京都 and at the start of 京都
+    assert_eq!(page("京"), ["d:1", "d:2"]);
+    assert_eq!(page("\"門 ガイド\""), ["d:3"]);
+    assert!(page("\"入 ガイド\"").is_empty(), "入 is not next to ガイド");
+}

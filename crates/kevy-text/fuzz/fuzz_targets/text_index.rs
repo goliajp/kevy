@@ -28,7 +28,7 @@
 
 #![no_main]
 
-use kevy_text::{BM25_B, BM25_K1, TextSegment, tokenize};
+use kevy_text::{BM25_B, BM25_K1, TextSegment, tokenize, tokenize_spans};
 use libfuzzer_sys::fuzz_target;
 use std::collections::{BTreeMap, HashMap};
 
@@ -107,19 +107,21 @@ fuzz_target!(|data: &[u8]| {
 
     // ---- Oracle: per-doc token frequencies over the live texts ----
     // A doc is indexed iff its token stream is non-empty (apply() early-
-    // returns on token-less text).
-    let live: BTreeMap<&[u8], HashMap<Vec<u8>, u32>> = texts
+    // returns on token-less text). Its terms are the document tokens
+    // (`tokenize_spans`, which add each CJK character of a longer run);
+    // its length counts the query tokens (`tokenize`) only.
+    let live: BTreeMap<&[u8], (HashMap<Vec<u8>, u32>, f64)> = texts
         .iter()
         .filter_map(|(k, text)| {
-            let toks = tokenize(text);
-            if toks.is_empty() {
+            let dl = tokenize(text).len();
+            if dl == 0 {
                 return None;
             }
             let mut tf: HashMap<Vec<u8>, u32> = HashMap::new();
-            for t in toks {
+            for (t, _, _) in tokenize_spans(text) {
                 *tf.entry(t).or_insert(0) += 1;
             }
-            Some((k.as_slice(), tf))
+            Some((k.as_slice(), (tf, dl as f64)))
         })
         .collect();
 
@@ -138,16 +140,15 @@ fuzz_target!(|data: &[u8]| {
 
     // Naive BM25: score every live doc against the dedup'd query tokens.
     let n_docs = live.len() as f64;
-    let dl_of: BTreeMap<&[u8], f64> =
-        live.iter().map(|(k, tf)| (*k, f64::from(tf.values().sum::<u32>()))).collect();
+    let dl_of: BTreeMap<&[u8], f64> = live.iter().map(|(k, (_, dl))| (*k, *dl)).collect();
     let avgdl = if live.is_empty() { 0.0 } else { dl_of.values().sum::<f64>() / n_docs };
     let mut naive: Vec<(Vec<u8>, f64)> = Vec::new();
-    for (k, tf_map) in &live {
+    for (k, (tf_map, _)) in &live {
         let mut score = 0.0;
         let mut hit = false;
         for t in &q_tokens {
             if let Some(&tf) = tf_map.get(t) {
-                let df = live.values().filter(|m| m.contains_key(t)).count() as f64;
+                let df = live.values().filter(|(m, _)| m.contains_key(t)).count() as f64;
                 score += bm25(f64::from(tf), df, n_docs, dl_of[k], avgdl);
                 hit = true;
             }
