@@ -184,10 +184,16 @@ fn fast<const PER: usize>(
     while k + PER <= last && p[3] + 64 <= fast_end {
         let mut a = [peek(buf, p[0]), peek(buf, p[1]), peek(buf, p[2]), peek(buf, p[3])];
         let mut used = [0u32; 4];
+        // the segments are at least as long as the last one
+        let [o0, o1, o2, o3] = outs;
+        let dst: [&mut [u8; PER]; 4] =
+            [o0, o1, o2, o3].map(|o| (&mut o[k..k + PER]).try_into().expect("PER bytes"));
         for j in 0..PER {
             for s in 0..4 {
-                let x = e[(a[s] >> shift) as usize];
-                outs[s][k + j] = x as u8;
+                // the mask changes nothing (`shift` leaves at most
+                // `MAX_LEN` bits) and lets the lookup go unchecked
+                let x = e[(a[s] >> shift) as usize & (TABLE_MAX - 1)];
+                dst[s][j] = x as u8;
                 let l = u32::from(x >> 8);
                 hole |= l == 0;
                 a[s] <<= l;
