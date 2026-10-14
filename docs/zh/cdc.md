@@ -50,7 +50,7 @@ let from = batch.next;                              // resume here
 
 **At-least-once。** 在一次 resync 重建之后（以及某些切主形态下），你可能看到已经应用过的帧——消费者必须幂等（缓存失效天然是幂等的）。帧携带的是已应用的 **effect**（例如一次 `ZINTERSTORE` 会以 `DEL` + 普通 `ZADD` 的形式出现），所以不管源状态如何，应用这些帧都是确定性的。
 
-**保留窗口**就是内存里的 backlog（每 shard 一份 `feed_buffer_size`）：落后超出这个窗口，你就会拿到 `-FEEDRESYNC`。没有磁盘归档——耐久的那一半故事，见下面的恢复点契约。
+**保留窗口**就是内存里的 backlog（每 shard 一份 `feed_buffer_size`；开了分层的服务端，所有 shard 合计不超过分层预算的八分之一）：落后超出这个窗口，你就会拿到 `-FEEDRESYNC`。没有磁盘归档——耐久的那一半故事，见下面的恢复点契约。
 
 ## 恢复点契约（PITR）
 

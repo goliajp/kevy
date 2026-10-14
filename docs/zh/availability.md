@@ -170,7 +170,7 @@ FAILOVER ABORT
 | `role` | `"standalone"` | `"primary"` 向副本流出；`"replica"` 从 `upstream` 拉取；standalone = 子系统休眠 |
 | `upstream` | 未设置 | 仅副本用：主节点复制端口基址的 `host:port` |
 | `listen_port_base` | `0`（= 客户端端口 + 10000） | shard `i` 在 base + `i` 上绑定复制端口 |
-| `replication_buffer_size` | `256mb` | 每 shard 的环形 backlog；窗口内重连可跳过快照 |
+| `replication_buffer_size` | `256mb` | 每 shard 的环形 backlog；窗口内重连可跳过快照；开了分层的服务端，所有 shard 合计不超过预算的八分之一 |
 | `reconnect_window_ms` | `60000` | 掉线副本的槽位保留多久 |
 | `replica_read_only` | `true` | 副本上拒绝客户端写（`-READONLY`）；逃生口是 `CONFIG SET` |
 | `replica_max_staleness_ms` | `0`（关） | 阶梯第 3 级：超过界限的读回 `-STALE` |

@@ -157,7 +157,7 @@ if let Some(v) = store.get(b"hello")? {
 | `role` | `"standalone"` | `"standalone"`=サブシステム休眠。`"primary"`はレプリケーションリスナーを開く。`"replica"`は`upstream`から引くランナーをspawnする。 |
 | `listen_port_base` | `0`（= クライアントポート + 10000） | シャード`i`は`listen_port_base + i`でレプリケーションをbindする。**レプリカもこのリスナーをbindする**（昇格対称性）。 |
 | `upstream` | 未設定 | レプリカ専用。プライマリのレプリケーションポートベースの`host:port`。各ローカルシャードは`(host, port + shard_index)`を狙う。 |
-| `replication_buffer_size` | `268435456`（256 MiB） | バイト単位のシャードごとリングバックログ。この窓内の再接続はライブパスに留まる。それより古いオフセットはスナップショット送出をトリガする。 |
+| `replication_buffer_size` | `268435456`（256 MiB） | バイト単位のシャードごとリングバックログ。この窓内の再接続はライブパスに留まる。それより古いオフセットはスナップショット送出をトリガする。階層化したサーバでは、全シャードのリングの合計が階層化予算の 8 分の 1 に抑えられる（[tiering.md](tiering.md)）。 |
 | `reconnect_window_ms` | `60000` | 切断したレプリカのオフセット用スロットを、プライマリが回収するまで予約しておく時間。 |
 | `replica_read_only` | `true` | レプリカでのクライアント書き込みを`-READONLY`で拒否する。レプリケーション適用パスと管理系verbはこのゲートをバイパスする。 |
 | `replica_max_staleness_ms` | `0`（オフ） | 有界ステイルネス。最後のプライマリハートビートがこの境界より古いレプリカは、読み出しを`-STALE`で拒否する。[`docs/availability.md`](availability.md)のラダー第3段。 |

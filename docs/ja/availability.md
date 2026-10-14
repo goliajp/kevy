@@ -170,7 +170,7 @@ FAILOVER ABORT
 | `role` | `"standalone"` | `"primary"`はレプリカへストリーミングする。`"replica"`は`upstream`から引く。standalone = サブシステム休眠 |
 | `upstream` | 未設定 | レプリカ専用。プライマリのレプリケーションポートベースの`host:port` |
 | `listen_port_base` | `0`（= クライアントポート + 10000） | シャード`i`はbase + `i`でレプリケーションをbindする |
-| `replication_buffer_size` | `256mb` | シャードごとのリングバックログ。この中での再接続はスナップショットを飛ばせる |
+| `replication_buffer_size` | `256mb` | シャードごとのリングバックログ。この中での再接続はスナップショットを飛ばせる。階層化したサーバでは全シャードの合計が予算の 8 分の 1 まで |
 | `reconnect_window_ms` | `60000` | 切断されたレプリカのスロットを保持する時間 |
 | `replica_read_only` | `true` | レプリカ上のクライアント書き込みを拒否する（`-READONLY`）。`CONFIG SET`が脱出口 |
 | `replica_max_staleness_ms` | `0`（オフ） | ラダー3段目。境界を超えた読み出しは`-STALE` |
