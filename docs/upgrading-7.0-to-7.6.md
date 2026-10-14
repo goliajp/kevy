@@ -267,6 +267,13 @@ implement.
 
 ## 6. Tiering
 
+- **The write backlog is held to an eighth of the budget.** A tiered
+  primary or replica, or a tiered server with `[feed]` on, keeps its
+  per-shard write backlog to an eighth of the budget across the shards,
+  whatever `replication_buffer_size` and `feed_buffer_size` say. Under 7.0
+  the backlog could outgrow a small budget, push every value to disk and
+  leave growing writes refused for good. A replica further behind than
+  the smaller backlog catches up through a snapshot.
 - **Collections move to disk too.** Under 7.0 only strings and hashes
   were demoted. 7.6 also demotes lists, sets, sorted sets, streams and
   arrays whose `MEMORY USAGE` weight is at most 256 KiB, which bounds how

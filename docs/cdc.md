@@ -78,7 +78,7 @@ idempotent (cache invalidation naturally is). Frames carry the applied
 **effect** (e.g. a `ZINTERSTORE` appears as `DEL` + plain `ZADD`), so
 applying them is deterministic regardless of source state.
 
-**Retention** is the in-memory backlog (`feed_buffer_size` per shard):
+**Retention** is the in-memory backlog (`feed_buffer_size` per shard; on a tiered server the shards' backlogs together are capped at an eighth of the tiering budget):
 fall behind further than the window and you get `-FEEDRESYNC`. There
 is no on-disk archive — see the recovery-point contract below for the
 durable story.

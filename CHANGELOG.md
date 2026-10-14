@@ -194,6 +194,17 @@ names the first release that had the defect.
 
 ### Fixes: crashes, hangs and other defects
 
+- **A tiered primary no longer demotes its whole hot set and then refuses
+  writes for good.** The write backlog (256 MB a shard by default, kept by
+  every primary, every replica and every server with `[feed]` on) holds a
+  copy of each applied write and cannot be demoted, yet it was not held to
+  the tiering budget. Once it outgrew the budget, demotion pushed every
+  value to disk to make room and, with nothing left to demote, every
+  growing write answered `-OOM` from then on (since 7.0.0). On a tiered
+  server the shards' backlogs together now take at most an eighth of the
+  budget (64 KiB a shard at least), and the boot log says so when it
+  caps them; the embedded store holds its feed backlog to the same share.
+
 - **A cold value that cannot be read back is an error, not a crash.** A
   damaged or missing spill file made every read of that value panic and
   took the shard thread down (since 4.0.0 for the value log, 5.0.0 for row

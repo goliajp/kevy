@@ -157,7 +157,7 @@ Embed 连到同一个 `listen_port_base` 对应的 shard，帧到即应用，读
 | `role` | `"standalone"` | `"standalone"` = 子系统休眠；`"primary"` 打开复制监听；`"replica"` 生成从 `upstream` 拉取的 runner。 |
 | `listen_port_base` | `0`（= 客户端端口 + 10000） | shard `i` 在 `listen_port_base + i` 上绑定复制端口。**副本也绑定这个监听端口**（提升对称性）。 |
 | `upstream` | 未设置 | 仅副本用。主节点复制端口基址的 `host:port`。每个本地 shard 连接 `(host, port + shard_index)`。 |
-| `replication_buffer_size` | `268435456`（256 MiB） | 每 shard 的环形 backlog 字节数。窗口内的重连走实时路径；更老的 offset 触发快照发送。 |
+| `replication_buffer_size` | `268435456`（256 MiB） | 每 shard 的环形 backlog 字节数。窗口内的重连走实时路径；更老的 offset 触发快照发送。开了分层的服务端，所有 shard 的环形 backlog 合计不超过分层预算的八分之一（[tiering.md](tiering.md)）。 |
 | `reconnect_window_ms` | `60000` | 副本掉线后，主节点为它的 offset 槽位保留多久再回收。 |
 | `replica_read_only` | `true` | 副本上以 `-READONLY` 拒绝客户端写；复制 apply 路径和管理类 verb 不受此闸门约束。 |
 | `replica_max_staleness_ms` | `0`（关） | 有界陈旧：副本上一次收到主节点心跳的时间超过界限时，以 `-STALE` 拒绝读。对应 [`docs/availability.md`](availability.md) 一致性阶梯第 3 级。 |

@@ -170,7 +170,7 @@ Two rules of thumb: every one of these is **retryable by design** (nothing was a
 | `role` | `"standalone"` | `"primary"` streams to replicas; `"replica"` pulls from `upstream`; standalone = subsystem dormant |
 | `upstream` | unset | replica-only: `host:port` of the primary's replication port base |
 | `listen_port_base` | `0` (= client port + 10000) | shard `i` binds replication at base + `i` |
-| `replication_buffer_size` | `256mb` | per-shard ring backlog; reconnects inside it skip the snapshot |
+| `replication_buffer_size` | `256mb` | per-shard ring backlog; reconnects inside it skip the snapshot; on a tiered server capped at an eighth of the budget across the shards |
 | `reconnect_window_ms` | `60000` | how long a disconnected replica's slot is held |
 | `replica_read_only` | `true` | reject client writes on a replica (`-READONLY`); `CONFIG SET` is the escape hatch |
 | `replica_max_staleness_ms` | `0` (off) | ladder rung 3: `-STALE` reads past the bound |

@@ -141,6 +141,14 @@ demote target = budget·19/20 − index_reserved_bytes − overhead − growth r
   cold, and growing writes stay refused (`tier_refusing_writes:1`).
   A two-shard server with the AOF on measured about 1 MB of it once the
   samples were full; size the budget well above that.
+- **The write backlog takes at most an eighth of the budget.** A
+  primary (or a replica, which keeps one for promotion) and a server
+  with `[feed]` on keep a copy of every applied write in a per-shard
+  ring that cannot be demoted. On a tiered server the rings together are
+  held to an eighth of the budget, whatever `replication_buffer_size`
+  and `feed_buffer_size` say, with 64 KiB a shard at least; the boot log
+  names the cap when it applies. A replica that falls further behind
+  than that catches up through a snapshot.
 - **The keyspace table's next growth is set aside before it lands.**
   The table doubles; within the last eighth before a doubling, the
   bytes it will add are reserved, so demotion makes room first. A

@@ -157,7 +157,7 @@ Server-side TOML keys under `[replication]`:
 | `role` | `"standalone"` | `"standalone"` = subsystem dormant; `"primary"` opens the replication listener; `"replica"` spawns runners that pull from `upstream`. |
 | `listen_port_base` | `0` (= client port + 10000) | Shard `i` binds replication on `listen_port_base + i`. **Replicas bind this listener too** (promotion symmetry). |
 | `upstream` | unset | Replica-only. `host:port` of the primary's replication port base. Each local shard targets `(host, port + shard_index)`. |
-| `replication_buffer_size` | `268435456` (256 MiB) | Per-shard ring backlog in bytes. Reconnects within this window stay on the live path; older offsets trigger snapshot ship. |
+| `replication_buffer_size` | `268435456` (256 MiB) | Per-shard ring backlog in bytes. Reconnects within this window stay on the live path; older offsets trigger snapshot ship. On a tiered server the shards' rings together are capped at an eighth of the tiering budget ([tiering.md](tiering.md)). |
 | `reconnect_window_ms` | `60000` | How long the primary keeps a slot reserved for a disconnected replica's offset before reclaiming it. |
 | `replica_read_only` | `true` | Reject client writes on a replica with `-READONLY`; the replication apply path and admin verbs bypass the gate. |
 | `replica_max_staleness_ms` | `0` (off) | Bounded staleness: a replica whose last primary heartbeat is older than the bound refuses reads with `-STALE`. Ladder rung 3 in [`docs/availability.md`](https://github.com/goliajp/kevy/blob/develop/docs/availability.md). |
