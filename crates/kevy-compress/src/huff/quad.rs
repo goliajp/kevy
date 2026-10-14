@@ -174,11 +174,19 @@ fn peek(buf: &[u8], pos: usize) -> u64 {
 /// The bulk of [`read`]: `PER` codes from each stream per load, while
 /// the shortest segment has `PER` left and the loads stay in `buf`.
 /// How far each segment got, and whether a code was missing.
+///
+/// The table width `W` is a constant, one copy of the loop per width:
+/// the shift that picks a lookup's bits is then an immediate, which on
+/// x86 without BMI2 is one instruction where a shift by a register is
+/// several.
 #[inline(always)]
-fn fast<const PER: usize, const HOLES: bool>(
+#[allow(
+    clippy::needless_range_loop,
+    reason = "symbol outer, stream inner: the four streams' lookups interleave"
+)]
+fn fast<const W: u32, const PER: usize, const HOLES: bool>(
     buf: &[u8],
     e: &[u16; TABLE_MAX],
-    shift: u32,
     p: &mut [usize; 4],
     outs: &mut [&mut [u8]; 4],
 ) -> (usize, bool) {
@@ -196,7 +204,7 @@ fn fast<const PER: usize, const HOLES: bool>(
             for s in 0..4 {
                 // the mask changes nothing (`shift` leaves at most
                 // `MAX_LEN` bits) and lets the lookup go unchecked
-                let x = e[(a[s] >> shift) as usize & (TABLE_MAX - 1)];
+                let x = e[(a[s] >> (64 - W)) as usize & (TABLE_MAX - 1)];
                 dst[s][j] = x as u8;
                 let l = u32::from(x >> 8);
                 if HOLES {
@@ -238,12 +246,23 @@ pub(crate) fn read(buf: &[u8], t: &QuadTable, n: usize) -> Result<(Vec<u8>, usiz
     let mut outs = [o0, o1, o2, o3];
     // one 64-bit load per stream feeds as many codes as fit in the 57
     // bits it surely holds: five when no code is longer than 11 bits
-    let (k, mut hole) = match (t.width <= 11, t.complete) {
-        (true, true) => fast::<5, false>(buf, e, shift, &mut p, &mut outs),
-        (true, false) => fast::<5, true>(buf, e, shift, &mut p, &mut outs),
-        (false, true) => fast::<4, false>(buf, e, shift, &mut p, &mut outs),
-        (false, false) => fast::<4, true>(buf, e, shift, &mut p, &mut outs),
-    };
+    macro_rules! by_width {
+        ($($w:literal => $per:literal),* ; $last:literal => $lper:literal) => {
+            match (t.width, t.complete) {
+                $(
+                    ($w, true) => fast::<$w, $per, false>(buf, e, &mut p, &mut outs),
+                    ($w, false) => fast::<$w, $per, true>(buf, e, &mut p, &mut outs),
+                )*
+                // the widest, and any width `fill` would have refused
+                (_, true) => fast::<$last, $lper, false>(buf, e, &mut p, &mut outs),
+                (_, false) => fast::<$last, $lper, true>(buf, e, &mut p, &mut outs),
+            }
+        };
+    }
+    let (k, mut hole) = by_width!(
+        1 => 5, 2 => 5, 3 => 5, 4 => 5, 5 => 5, 6 => 5, 7 => 5, 8 => 5, 9 => 5, 10 => 5,
+        11 => 5; 12 => 4
+    );
     for (s, seg) in outs.into_iter().enumerate() {
         let from = k.min(seg.len());
         for slot in &mut seg[from..] {
