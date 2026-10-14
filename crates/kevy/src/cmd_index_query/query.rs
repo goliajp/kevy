@@ -5,13 +5,15 @@ use kevy_index::{IndexSpec, IndexValue, SegmentStats};
 use kevy_store::Store;
 
 use super::args::{KnnArgs, Query, Shape, parse_groups_args};
-use super::wire::{HydrationRow, encode_hydration_row, encode_value, peek_hydration};
+use super::wire::{HydrationRows, encode_value, peek_hydration};
 use super::{ST_BADARGS, ST_BUILDING, ST_NOINDEX, ST_OK, ST_OVERBUDGET};
 use crate::index_runtime;
 use crate::state::Ctx;
 
 enum HitsOrChunk {
     Hits(Vec<(Vec<u8>, IndexValue)>),
+    /// A hot local page, encoded as it was walked.
+    Page(super::page::HitPage),
     Chunk(Vec<u8>),
     /// A VERIFY snapshot: the segment's held entries plus its stats. The drift
     /// recheck needs the store, which the segment borrow holds, so it runs
@@ -131,6 +133,13 @@ fn run_scalar_query(ctx: &Ctx<'_>, store: &mut Store, q: &Query, verb: &[u8]) ->
                 Err(chunk) => return HitsOrChunk::Chunk(chunk),
             };
             super::probe_window(ctx, &q.name, win, &min);
+            let hot_only = !win.is_some_and(index_runtime::WindowRt::has_cold);
+            if hot_only && !global && !verb.eq_ignore_ascii_case(b"IDX.COUNT") {
+                let mut page = super::page::HitPage::default();
+                let cursor = q.cursor(spec.ty());
+                seg.range_each(&min, &max, cursor.as_ref(), q.limit, |v, k| page.push(v, k));
+                return HitsOrChunk::Page(page);
+            }
             match scalar_range_or_count(q, verb, spec, seg, win, &min, &max) {
                 HitsOrChunk::Hits(hits) if global => stored_hits_chunk(spec, seg, &hits, q),
                 other => other,
@@ -154,6 +163,7 @@ fn run_scalar_query(ctx: &Ctx<'_>, store: &mut Store, q: &Query, verb: &[u8]) ->
     match res {
         Ok(HitsOrChunk::Chunk(chunk)) => chunk,
         Ok(HitsOrChunk::Hits(hits)) => local_hits_chunk(store, &hits, &q.fields),
+        Ok(HitsOrChunk::Page(page)) => page.chunk(store, &q.fields),
         Ok(HitsOrChunk::Verify { spec, entries, stats, window }) => {
             encode_verify_chunk(store, &spec, &entries, &stats, window)
         }
@@ -228,7 +238,7 @@ fn stored_hits_chunk(
 ) -> HitsOrChunk {
     let held: Vec<(&IndexValue, &[u8])> = hits.iter().map(|(k, v)| (v, k.as_slice())).collect();
     HitsOrChunk::Chunk(match super::global::stored_page(spec, seg, &held, &q.fields) {
-        Ok(rows) => encode_hits_chunk(hits, q.fields.len(), &rows),
+        Ok(rows) => encode_hits_chunk(hits, &rows),
         Err(chunk) => chunk,
     })
 }
@@ -242,22 +252,18 @@ fn local_hits_chunk(
     fields: &[Vec<u8>],
 ) -> Vec<u8> {
     let keys: Vec<&[u8]> = hits.iter().map(|(k, _)| k.as_slice()).collect();
-    encode_hits_chunk(hits, fields.len(), &peek_hydration(store, &keys, fields))
+    encode_hits_chunk(hits, &peek_hydration(store, &keys, fields))
 }
 
 /// The plain hit chunk.
-fn encode_hits_chunk(
-    hits: &[(Vec<u8>, IndexValue)],
-    nfields: usize,
-    rows: &[HydrationRow],
-) -> Vec<u8> {
+fn encode_hits_chunk(hits: &[(Vec<u8>, IndexValue)], rows: &HydrationRows) -> Vec<u8> {
     let mut chunk = vec![ST_OK];
     chunk.extend_from_slice(&(hits.len() as u32).to_le_bytes());
     for (i, (k, v)) in hits.iter().enumerate() {
         chunk.extend_from_slice(&(k.len() as u32).to_le_bytes());
         chunk.extend_from_slice(k);
         encode_value(&mut chunk, v);
-        encode_hydration_row(&mut chunk, nfields, &rows[i]);
+        rows.encode(i, &mut chunk);
     }
     chunk
 }

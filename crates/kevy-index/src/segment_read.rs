@@ -164,6 +164,40 @@ impl Segment {
         (out, next)
     }
 
+    /// [`Segment::range`] as a visit: each hit's value and key are lent to
+    /// `f` in order, nothing is copied. Returns the cursor to resume from
+    /// (`None` = exhausted).
+    ///
+    /// ```
+    /// use kevy_index::{IndexValue, Segment};
+    /// let mut s = Segment::new();
+    /// for (k, v) in [(b"a", 1), (b"b", 2), (b"c", 3)] { s.apply(k, None, Some(IndexValue::I64(v))); }
+    /// let mut keys = Vec::new();
+    /// let next = s.range_each(&IndexValue::I64(1), &IndexValue::I64(3), None, 2, |_, k| keys.push(k.to_vec()));
+    /// assert_eq!(keys, [b"a".to_vec(), b"b".to_vec()]);
+    /// assert!(next.is_some());
+    /// ```
+    pub fn range_each(
+        &self,
+        min: &IndexValue,
+        max: &IndexValue,
+        cursor: Option<&Cursor>,
+        limit: usize,
+        mut f: impl FnMut(&IndexValue, &[u8]),
+    ) -> Option<Cursor> {
+        let mut w = self.range_walk(min, max, cursor);
+        let mut n = 0;
+        while n < limit && w.advance() {
+            let (v, k) = w.pair();
+            f(v, k);
+            n += 1;
+            if n == limit {
+                return Some(Cursor { value: v.clone(), key: k.to_vec() });
+            }
+        }
+        None
+    }
+
     /// Point lookup: every key holding exactly `value` (unique kind's
     /// read; more than one hit is the fence's `-DUPLICATE` signal).
     ///

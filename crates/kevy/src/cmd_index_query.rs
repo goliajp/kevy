@@ -8,6 +8,7 @@ mod compose;
 mod global;
 mod ops;
 mod ops_clauses;
+mod page;
 mod query;
 mod query_claused;
 mod wire;

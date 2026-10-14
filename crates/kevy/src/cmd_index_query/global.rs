@@ -14,9 +14,9 @@
 use kevy_index::{Partitioning, Segment, partition_owner};
 use kevy_store::Store;
 
+use super::ST_BADARGS;
 use super::args::{Query, Shape};
-use super::wire::HydrationRow;
-use super::{Hydrated, ST_BADARGS};
+use super::wire::HydrationRows;
 use crate::state::{CatalogState, Ctx};
 
 /// The continuation verb, internal to the fan-out.
@@ -152,7 +152,7 @@ pub(super) fn stored_page(
     seg: &Segment,
     hits: &[(&kevy_index::IndexValue, &[u8])],
     fields: &[Vec<u8>],
-) -> Result<Vec<HydrationRow>, Vec<u8>> {
+) -> Result<HydrationRows, Vec<u8>> {
     Ok(stored_rows(seg, hits, &stored_positions(spec, fields)?))
 }
 
@@ -162,12 +162,13 @@ pub(super) fn stored_rows(
     seg: &Segment,
     hits: &[(&kevy_index::IndexValue, &[u8])],
     positions: &[usize],
-) -> Vec<HydrationRow> {
-    let row = |(v, k): &(&kevy_index::IndexValue, &[u8])| -> Hydrated {
+) -> HydrationRows {
+    let mut rows = HydrationRows::new(hits.len(), positions.len());
+    for (i, (v, k)) in hits.iter().enumerate() {
         let all = seg.stored_row(v, k);
-        positions.iter().map(|&p| all.get(p).cloned().flatten()).collect()
-    };
-    hits.iter().map(|h| Ok(Some(row(h)))).collect()
+        rows.put(i, |j| all.get(positions[j]).and_then(Option::as_deref));
+    }
+    rows
 }
 
 fn parse_usize(b: &[u8]) -> Option<usize> {

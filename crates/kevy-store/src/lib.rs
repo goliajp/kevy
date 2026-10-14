@@ -158,6 +158,8 @@ mod snapshot;
 pub use snapshot::SnapshotView;
 mod cold_entry;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+mod peek_each;
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 mod segrows;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 mod segrows_error;
@@ -188,6 +190,8 @@ pub use {segrows::SealedRows, segrows_error::SegRowsError};
 // the cold tier's public signatures name these; a caller can name them too
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub use kevy_vlog::{CompressionStats, VlogFile, VlogRef};
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+pub use peek_each::PeekFields;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub use tier::TierStats;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]

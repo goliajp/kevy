@@ -289,21 +289,9 @@ fn op_hydrate(store: &mut Store, argv: &[Vec<u8>]) -> Vec<u8> {
     let prefetched = crate::cmd_index_query::peek_hydration(store, &keys, fields);
     let mut chunk = vec![ST_OK];
     let mut body = Vec::new();
-    for ((row_idx, _), row) in present.iter().zip(&prefetched) {
+    for (i, (row_idx, _)) in present.iter().enumerate() {
         body.extend_from_slice(&(*row_idx as u32).to_le_bytes());
-        let vals = match row {
-            Ok(Some(vals)) => vals.as_slice(),
-            _ => &[],
-        };
-        for i in 0..fields.len() {
-            match vals.get(i).and_then(Option::as_deref) {
-                Some(v) => {
-                    body.extend_from_slice(&(v.len() as u32).to_le_bytes());
-                    body.extend_from_slice(v);
-                }
-                None => body.extend_from_slice(&u32::MAX.to_le_bytes()),
-            }
-        }
+        body.extend_from_slice(prefetched.fields(i));
     }
     chunk.extend_from_slice(&(present.len() as u32).to_le_bytes());
     chunk.extend_from_slice(&body);
