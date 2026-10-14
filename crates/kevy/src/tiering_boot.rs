@@ -46,6 +46,33 @@ fn resolve_spec(spec: kevy_config::TierBudgetSpec, bound: Option<u64>) -> Result
     })
 }
 
+/// The share of a tiering budget the shards' write backlogs may take
+/// together (replication and the CDC feed share one ring per shard).
+const BACKLOG_SHARE: u64 = 8;
+/// The smallest per-shard backlog: room for a run of ordinary frames.
+const BACKLOG_FLOOR: u64 = 64 << 10;
+
+/// The per-shard backlog a server can keep: `configured`, or on a tiered
+/// server at most an eighth of the budget across all `nshards`.
+///
+/// The backlog holds a copy of every applied write and cannot be demoted.
+/// Left at its default (256 MB a shard) under a smaller budget it grew
+/// past the budget on its own: demotion then pushed every hot value to
+/// disk to make room, and once nothing was left to demote every growing
+/// write was refused for good. A replica that falls behind a smaller
+/// backlog catches up through a snapshot instead.
+pub(crate) fn backlog_cap(cfg: &kevy_config::Config, nshards: usize, configured: u64) -> u64 {
+    let Ok(Some(budget)) = resolve_tier_budget(cfg) else { return configured };
+    let cap = (budget / BACKLOG_SHARE / nshards.max(1) as u64).max(BACKLOG_FLOOR);
+    if configured > cap {
+        eprintln!(
+            "kevy: write backlog {configured} B a shard capped at {cap} B, an eighth of \
+             the tiering budget across {nshards} shard(s)"
+        );
+    }
+    configured.min(cap)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,6 +85,17 @@ mod tests {
         let err = resolve_spec(TierBudgetSpec::parse("50%").unwrap(), None).unwrap_err();
         assert!(err.starts_with("[tiering] budget = \"50%\": no memory bound detected"), "{err}");
         assert!(err.ends_with("use an absolute budget (\"4gb\")"), "{err}");
+    }
+
+    #[test]
+    fn a_tiered_server_keeps_its_backlogs_to_an_eighth_of_the_budget() {
+        let mut cfg = kevy_config::Config::default();
+        assert_eq!(backlog_cap(&cfg, 2, 256 << 20), 256 << 20, "untiered: as configured");
+        cfg.tiering.budget = Some(TierBudgetSpec::parse("64mb").unwrap());
+        assert_eq!(backlog_cap(&cfg, 2, 256 << 20), 4 << 20, "64 MB / 8 / 2 shards");
+        assert_eq!(backlog_cap(&cfg, 2, 1 << 20), 1 << 20, "a smaller setting stands");
+        cfg.tiering.budget = Some(TierBudgetSpec::parse("2mb").unwrap());
+        assert_eq!(backlog_cap(&cfg, 4, 256 << 20), 64 << 10, "never under the floor");
     }
 
     #[test]

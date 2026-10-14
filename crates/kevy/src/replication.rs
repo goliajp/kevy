@@ -50,13 +50,18 @@ pub(crate) fn apply<C: Commands>(
     let receivers =
         state.take_replica_inboxes().expect("replica inboxes are taken once, by this wiring");
     let runtime = runtime.with_replica_inboxes(receivers);
+    let backlog = crate::tiering_boot::backlog_cap(
+        cfg,
+        state.nshards(),
+        cfg.replication.replication_buffer_size,
+    );
 
     match cfg.replication.role {
         ReplicationRole::Primary => {
             repl.set_min_replicas(cfg.replication.min_replicas_to_write);
             runtime
                 .with_replication(true)
-                .with_replication_buffer_size(cfg.replication.replication_buffer_size)
+                .with_replication_buffer_size(backlog)
                 .with_replication_listener(replication_port_base(cfg))
                 .with_replication_security_opt(link_security(repl))
                 .with_replication_reconnect_window(cfg.replication.reconnect_window_ms)
@@ -73,7 +78,7 @@ pub(crate) fn apply<C: Commands>(
             // idle backlog buffer.
             runtime
                 .with_replication(true)
-                .with_replication_buffer_size(cfg.replication.replication_buffer_size)
+                .with_replication_buffer_size(backlog)
                 .with_replication_listener(replication_port_base(cfg))
                 .with_replication_security_opt(link_security(repl))
                 .with_replication_reconnect_window(cfg.replication.reconnect_window_ms)

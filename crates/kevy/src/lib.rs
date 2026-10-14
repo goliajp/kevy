@@ -339,7 +339,8 @@ fn build_runtime(cfg: &kevy_config::Config, commands: KevyCommands) -> Runtime<K
             .with_cluster_announce(cfg.cluster.announce_ip, announce_port_base(cfg));
     }
     if cfg.feed.enabled {
-        runtime = runtime.with_feed(true).with_feed_buffer_size(cfg.feed.feed_buffer_size);
+        let feed = tiering_boot::backlog_cap(cfg, nshards, cfg.feed.feed_buffer_size);
+        runtime = runtime.with_feed(true).with_feed_buffer_size(feed);
     }
     runtime = wire_tiering(runtime, cfg);
     // UDS: opt-in via `KEVY_UNIX_SOCKET=/path/to/sock` (listed in

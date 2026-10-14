@@ -452,7 +452,13 @@ impl Store {
         if !config.feed_enabled {
             return Ok(None);
         }
-        let budget = usize::try_from(config.feed_buffer_size).unwrap_or(usize::MAX);
+        // on a tiered store the backlog, which cannot be demoted, takes
+        // at most an eighth of the budget, as on the server
+        let tier_cap = config
+            .tier_budget
+            .and_then(|_| crate::shard::resolve_tier_budget(config, 1).ok())
+            .map_or(u64::MAX, |b| (b / 8).max(64 << 10));
+        let budget = usize::try_from(config.feed_buffer_size.min(tier_cap)).unwrap_or(usize::MAX);
         let at = match &config.data_dir {
             Some(dir) => kevy_persist::feed_meta::boot_position(dir, 0)?,
             None => FeedPosition::new(1, 0),
