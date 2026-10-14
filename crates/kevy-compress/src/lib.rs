@@ -40,12 +40,9 @@
 //!   table took nearly as long to build: about 0.65 GB/s on an Apple
 //!   M-series core. Four interleaved streams with the table stored in
 //!   canonical order reach about 1.05 GB/s there (fast level 1.4). On an
-//!   i7-10700K it went from 0.45 to 0.64 GB/s, and then to 0.85 GB/s
-//!   (fast level 1.00 → 1.39) once the sequence loop took a short
-//!   sequence in one step and the literal reader's shift became an
-//!   immediate. Per 4 KiB frame there, about half the time is
-//!   the sequence loop (as at the fast level) and 30% the literal
-//!   streams.
+//!   i7-10700K it went from 0.45 to 0.85 GB/s (fast level 1.00 → 1.39)
+//!   once the sequence loop took a short sequence in one step; about half
+//!   of a frame there is that loop, 30% the literal streams.
 //!
 //!   The earlier "order of magnitude above" reading came from
 //!   `examples/k1_sanity`, which trains the dictionary on the same value

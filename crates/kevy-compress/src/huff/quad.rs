@@ -222,6 +222,35 @@ fn fast<const W: u32, const PER: usize, const HOLES: bool>(
     (k, hole)
 }
 
+/// [`fast`] for this table's width and completeness.
+fn by_width(
+    t: &QuadTable,
+    buf: &[u8],
+    p: &mut [usize; 4],
+    outs: &mut [&mut [u8]; 4],
+) -> (usize, bool) {
+    let e = &t.entries;
+    // one 64-bit load per stream feeds as many codes as fit in the 57
+    // bits it surely holds: five when no code is longer than 11 bits
+    macro_rules! by_width {
+        ($($w:literal => $per:literal),* ; $last:literal => $lper:literal) => {
+            match (t.width, t.complete) {
+                $(
+                    ($w, true) => fast::<$w, $per, false>(buf, e, p, outs),
+                    ($w, false) => fast::<$w, $per, true>(buf, e, p, outs),
+                )*
+                // the widest, and any width `fill` would have refused
+                (_, true) => fast::<$last, $lper, false>(buf, e, p, outs),
+                (_, false) => fast::<$last, $lper, true>(buf, e, p, outs),
+            }
+        };
+    }
+    by_width!(
+        1 => 5, 2 => 5, 3 => 5, 4 => 5, 5 => 5, 6 => 5, 7 => 5, 8 => 5, 9 => 5, 10 => 5,
+        11 => 5; 12 => 4
+    )
+}
+
 /// Decode `n` literals from `[lengths][s0..s3]`; the literals and the
 /// bytes the streams took.
 pub(crate) fn read(buf: &[u8], t: &QuadTable, n: usize) -> Result<(Vec<u8>, usize), DecodeError> {
@@ -244,25 +273,7 @@ pub(crate) fn read(buf: &[u8], t: &QuadTable, n: usize) -> Result<(Vec<u8>, usiz
     let shift = 64 - t.width;
     let e = &t.entries;
     let mut outs = [o0, o1, o2, o3];
-    // one 64-bit load per stream feeds as many codes as fit in the 57
-    // bits it surely holds: five when no code is longer than 11 bits
-    macro_rules! by_width {
-        ($($w:literal => $per:literal),* ; $last:literal => $lper:literal) => {
-            match (t.width, t.complete) {
-                $(
-                    ($w, true) => fast::<$w, $per, false>(buf, e, &mut p, &mut outs),
-                    ($w, false) => fast::<$w, $per, true>(buf, e, &mut p, &mut outs),
-                )*
-                // the widest, and any width `fill` would have refused
-                (_, true) => fast::<$last, $lper, false>(buf, e, &mut p, &mut outs),
-                (_, false) => fast::<$last, $lper, true>(buf, e, &mut p, &mut outs),
-            }
-        };
-    }
-    let (k, mut hole) = by_width!(
-        1 => 5, 2 => 5, 3 => 5, 4 => 5, 5 => 5, 6 => 5, 7 => 5, 8 => 5, 9 => 5, 10 => 5,
-        11 => 5; 12 => 4
-    );
+    let (k, mut hole) = by_width(t, buf, &mut p, &mut outs);
     for (s, seg) in outs.into_iter().enumerate() {
         let from = k.min(seg.len());
         for slot in &mut seg[from..] {
