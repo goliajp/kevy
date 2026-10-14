@@ -7,7 +7,8 @@
 //! this half never touches a segment at all — it reads bytes and produces
 //! clauses, and its only dependency is the tokenizer.
 
-use crate::token::tokenize;
+use crate::token::{normalized_lower, phrase_tokens, tokenize};
+use crate::unicode::has_bigram_char;
 
 /// Parsed query clauses: bare terms, phrases (each a token sequence) and
 /// prefix stems.
@@ -68,39 +69,69 @@ pub fn parse_clauses(text: &[u8]) -> Clauses {
             i += 1;
             continue;
         }
-        extend_plain(&plain, &mut bare, &mut prefixes);
+        extend_plain(&plain, &mut bare, &mut phrases, &mut prefixes);
         plain.clear();
         let start = i + 1;
         match text[start..].iter().position(|&b| b == b'"') {
             Some(off) => {
-                let toks = tokenize(&text[start..start + off]);
-                if toks.len() >= 2 {
-                    phrases.push(toks);
+                let quoted = &text[start..start + off];
+                let toks = phrase_tokens(quoted);
+                if toks.is_empty() {
+                    bare.extend(tokenize(quoted));
                 } else {
-                    bare.extend(toks);
+                    phrases.push(toks);
                 }
                 i = start + off + 1;
             }
             None => {
-                extend_plain(&text[start..], &mut bare, &mut prefixes);
+                extend_plain(&text[start..], &mut bare, &mut phrases, &mut prefixes);
                 i = text.len();
             }
         }
     }
-    extend_plain(&plain, &mut bare, &mut prefixes);
+    extend_plain(&plain, &mut bare, &mut phrases, &mut prefixes);
     (bare, phrases, prefixes)
 }
 
 /// Split plain (unquoted) query text: a whitespace word ending in `*`
-/// becomes a prefix clause (its stem, ASCII-lowercased to match the
-/// stored token form), every other word tokenizes into bare terms.
-fn extend_plain(plain: &[u8], bare: &mut Vec<Vec<u8>>, prefixes: &mut Vec<Vec<u8>>) {
+/// becomes a prefix clause, every other word tokenizes into bare terms.
+fn extend_plain(
+    plain: &[u8],
+    bare: &mut Vec<Vec<u8>>,
+    phrases: &mut Vec<Vec<Vec<u8>>>,
+    prefixes: &mut Vec<Vec<u8>>,
+) {
     for word in plain.split(u8::is_ascii_whitespace) {
         match word.strip_suffix(b"*") {
-            Some(stem) if !stem.is_empty() => {
-                prefixes.push(stem.iter().map(u8::to_ascii_lowercase).collect());
-            }
+            Some(stem) if !stem.is_empty() => prefix_clause(stem, bare, phrases, prefixes),
             _ => bare.extend(tokenize(word)),
         }
+    }
+}
+
+/// One `stem*` word. A stem in the word scripts is a prefix of the stored
+/// token form: normalized and lowercased the way documents are. A CJK
+/// token is already a whole bigram or character, so a stem holding CJK is
+/// tokenized instead: a trailing word token is the prefix, a trailing CJK
+/// token is matched as written — the stem's tokens as one phrase (or one
+/// bare term).
+fn prefix_clause(
+    stem: &[u8],
+    bare: &mut Vec<Vec<u8>>,
+    phrases: &mut Vec<Vec<Vec<u8>>>,
+    prefixes: &mut Vec<Vec<u8>>,
+) {
+    if !has_bigram_char(stem) {
+        prefixes.push(normalized_lower(stem));
+        return;
+    }
+    let mut toks = tokenize(stem);
+    match toks.last() {
+        Some(last) if !has_bigram_char(last) => {
+            prefixes.extend(toks.pop());
+            bare.extend(toks);
+        }
+        _ if toks.len() >= 2 => phrases.push(phrase_tokens(stem)),
+        _ => bare.extend(toks),
     }
 }

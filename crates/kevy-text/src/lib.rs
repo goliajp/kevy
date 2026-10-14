@@ -35,6 +35,11 @@ mod fields;
 mod positions;
 mod segment;
 mod token;
+mod unicode;
+
+#[cfg(test)]
+#[path = "cjk_tests.rs"]
+mod cjk_tests;
 
 pub use bm25::{BM25_B, BM25_K1};
 pub use segment::sorted_order;

@@ -20,7 +20,7 @@ use crate::bm25::{bm25_score, bm25_upper};
 use crate::buckets::{BAND_MIN_DL, BandsView, Buckets};
 
 /// One scoring candidate list: (postings, df, MaxScore upper bound).
-type ScoredList<'s> = (&'s Buckets, f64, f64);
+type ScoredList<'s> = (super::ListRef<'s>, f64, f64);
 
 /// Per-query BM25 constants threaded through the walk helpers.
 struct QueryCtx {
@@ -138,7 +138,7 @@ impl TextSegment {
     ) -> Vec<ScoredList<'s>> {
         let mut lists: Vec<ScoredList<'s>> = Vec::new();
         for t in q_tokens {
-            let Some(list) = self.postings.get(t) else { continue };
+            let Some(list) = self.list(t) else { continue };
             // Global df when supplied — the whole point of the injected
             // stats. Falls back to the local list length, which is what
             // the shard-local path always used.

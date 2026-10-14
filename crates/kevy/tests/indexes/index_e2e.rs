@@ -481,6 +481,10 @@ fn text_kind_match_bm25() {
     let r = cmd(&mut c, &[b"IDX.QUERY", b"d_body", b"MATCH", "検索".as_bytes(), b"LIMIT", b"10"]);
     let s = String::from_utf8_lossy(&r);
     assert!(s.contains("doc:5") && !s.contains("doc:3"), "{s}");
+    // one character finds it inside a run: 索 ends 检索 and 検索
+    let r = cmd(&mut c, &[b"IDX.QUERY", b"d_body", b"MATCH", "索".as_bytes(), b"LIMIT", b"10"]);
+    let s = String::from_utf8_lossy(&r);
+    assert!(s.contains("doc:3") && s.contains("doc:5") && !s.contains("doc:1"), "{s}");
 
     // live update re-indexes; delete drops.
     cmd(&mut c, &[b"HSET", b"doc:4", b"body", b"now about rust too"]);

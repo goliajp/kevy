@@ -88,19 +88,46 @@ serves (no `-INDEXBUILDING` phase to poll).
 
 ## Tokenization (dictionary-free)
 
-- Latin/alphanumeric runs → lowercased word tokens (length ≥ 2).
-- CJK (unified ideographs, kana, hangul) → **adjacent bigrams** —
-  「全文检索」 indexes as 全文/文检/检索, so any two-character
-  substring query matches without a dictionary. A lone CJK character
-  emits itself.
-- Tokens never cross a script boundary; queries tokenize with the
-  same rules.
+Text is normalized first, the same way for documents and queries:
 
-The bigram scheme is the whole CJK story: no dictionary to ship, no
-dictionary to go stale, and mixed-script documents (`"Rust 入门"`)
-index both halves under their own rules. The cost is recall noise on
-one-character CJK queries (they match only lone-character emissions)
-— query with two or more characters.
+- fullwidth letters and digits read as ASCII (`ＲＵＳＴ` is `rust`),
+  halfwidth katakana as fullwidth (`ｶﾞｲﾄﾞ` is `ガイド`);
+- decomposed text composes: a kana with a separate voiced mark, hangul
+  written as jamo, a Latin letter followed by its accent (as macOS file
+  names and some input methods produce them);
+- compatibility ideographs and Kangxi radicals read as the unified
+  ideograph, and variation selectors (`葛󠄀`) are ignored.
+
+Then:
+
+- Alphanumeric runs → lowercased word tokens (length ≥ 2). Combining
+  marks stay inside the word.
+- Chinese, Japanese and Korean (Han in every Unicode extension, kana,
+  hangul, bopomofo) → **adjacent bigrams**: 「全文检索」 indexes as
+  全文/文检/检索, so any substring of two or more characters matches
+  without a dictionary. Punctuation such as `・` splits a run.
+- Each of those characters is also searchable on its own: a
+  one-character query (`京`) finds every document holding the
+  character, wherever it sits, ranked by how often the character occurs.
+  The index stores only the bigrams and the last character of each run
+  and answers a one-character query from the bigrams that character
+  begins, so this costs a CJK index about a tenth more postings rather
+  than doubling it. An unquoted query of two or more characters looks up
+  its bigrams only, so its characters do not dilute it, and its ranking
+  is the bigrams' alone. Each character has its own position, so a
+  quoted phrase matches only where its parts are really adjacent.
+- Tokens never cross a script boundary (`"Rust 入门"` indexes both
+  halves under their own rules).
+
+In query syntax, `TYPO` applies to words only: a Chinese, Japanese or
+Korean term matches exactly, since changing one character of a bigram
+makes another word. A `*` stem that ends in one of those characters is
+matched as written (`東京都*` is the phrase 東京都), because every
+bigram is already whole.
+
+There is no dictionary to ship or to go stale, and no language to
+detect first. Traditional and simplified Chinese are not folded into
+each other: the same pair can be two different words in Japanese.
 
 ## Matching and ranking
 
@@ -139,7 +166,7 @@ Every clause executes:
 | `DISTINCT <field>` | at most one hit per value, the best of its group, collapsed during selection so the page still holds `LIMIT` rows |
 | `FACET <field…>` | value counts over the **whole** match set, not the page; `FILTER` narrows them, `DISTINCT` does not |
 | `HIGHLIGHT [field…]` | byte spans of the matched terms, per field |
-| `TYPO 0\|1\|2` | edit-distance tolerance on bare terms (phrases and prefixes stay exact) |
+| `TYPO 0\|1\|2` | edit-distance tolerance on bare words (phrases, prefixes and Chinese, Japanese or Korean terms stay exact) |
 | `LIMIT n` / `OFFSET m` / `FIELDS f…` | page size, page offset, hydration |
 
 `"quoted phrases"` and `word*` prefixes go in the `MATCH` text itself.

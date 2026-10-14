@@ -15,9 +15,19 @@
 
 use std::collections::HashMap;
 
-use super::{CorpusStats, TextSegment};
+use super::{CorpusStats, ListRef, TextSegment};
 use crate::bm25::bm25_score;
 use crate::dict::Terms;
+use crate::unicode::{has_bigram_char, is_char_term};
+
+/// One phrase token's lists, gathered once per clause: the whole-document
+/// list and, on a scoped query, its lists in the wanted fields.
+pub(crate) struct TermLists<'s> {
+    pub(crate) term: Vec<u8>,
+    pub(crate) whole: ListRef<'s>,
+    fields: Vec<ListRef<'s>>,
+    df: f64,
+}
 
 /// The context a clause accumulates against: the corpus statistics to
 /// score with, and which fields the query is restricted to.
@@ -40,7 +50,7 @@ impl Scope<'_> {
     /// `t`'s document frequency: the corpus-wide value when the query
     /// carries one (the cross-shard second pass), else this segment's own
     /// count.
-    fn df(&self, t: &[u8], local: usize) -> f64 {
+    pub(crate) fn df(&self, t: &[u8], local: usize) -> f64 {
         self.stats.and_then(|s| s.df.get(t)).map(|&d| f64::from(d)).unwrap_or(local as f64)
     }
 }
@@ -74,6 +84,10 @@ impl TextSegment {
     /// Add one term's contribution with typo tolerance: the OR of every
     /// dictionary term within `budget` edits. With `budget` 0 this is
     /// exactly [`Self::add_term`], so the exact path stays untouched.
+    ///
+    /// A CJK term matches exactly: one changed character in a bigram is a
+    /// different word, and byte edits on a three-byte script only reach
+    /// code-point neighbours.
     pub(crate) fn add_typo(
         &self,
         t: &[u8],
@@ -81,7 +95,7 @@ impl TextSegment {
         scores: &mut HashMap<u32, f64>,
         sc: &Scope,
     ) {
-        if budget == 0 {
+        if budget == 0 || has_bigram_char(t) {
             self.add_term(t, scores, sc);
             return;
         }
@@ -109,7 +123,7 @@ impl TextSegment {
             self.add_term_scoped(t, scores, sc);
             return;
         }
-        let Some(list) = self.postings.get(t) else { return };
+        let Some(list) = self.list(t) else { return };
         let df = sc.df(t, list.len());
         for (tf, bands) in list.tf_groups() {
             for (_b, band) in bands.iter() {
@@ -127,7 +141,7 @@ impl TextSegment {
     /// each by those fields' frequency and length alone.
     fn add_term_scoped(&self, t: &[u8], scores: &mut HashMap<u32, f64>, sc: &Scope) {
         let Some(fs) = self.fields.as_ref() else { return };
-        let docs = fs.docs_in(t, sc.want);
+        let docs = self.docs_in(fs, t, sc.want);
         let df = sc.df(t, docs.len());
         for (id, tf) in docs {
             let dl = f64::from(fs.doc_len_in(id, sc.want));
@@ -136,35 +150,45 @@ impl TextSegment {
         }
     }
 
-    /// One document's summed BM25 over a set of distinct tokens — what an
-    /// AND query over them would score it, and so what a phrase
-    /// occurrence is worth.
-    pub(crate) fn clause_score(&self, distinct: &[Vec<u8>], id: u32, sc: &Scope) -> f64 {
-        if sc.scoped() {
-            return self.clause_score_scoped(distinct, id, sc);
-        }
-        let dl = f64::from(self.id_dl[id as usize]);
-        let mut score = 0.0;
-        for t in distinct {
-            let Some(list) = self.postings.get(t) else { continue };
-            let Some(tf) = list.get(id) else { continue };
-            score += bm25_score(f64::from(tf), sc.df(t, list.len()), sc.n_docs, dl, sc.avgdl);
-        }
-        score
+    /// A phrase's distinct tokens with their lists, or `None` when one is
+    /// absent (the phrase then matches nothing).
+    pub(crate) fn term_lists(
+        &self,
+        distinct: &[Vec<u8>],
+        sc: &Scope,
+    ) -> Option<Vec<TermLists<'_>>> {
+        let fs = self.fields.as_ref().filter(|_| sc.scoped());
+        distinct
+            .iter()
+            .map(|t| {
+                let whole = self.list(t)?;
+                let (fields, local) = match fs {
+                    Some(fs) => (self.field_lists(fs, t, sc.want), self.df_of(t, sc.want)),
+                    None => (Vec::new(), whole.len()),
+                };
+                Some(TermLists { term: t.clone(), whole, fields, df: sc.df(t, local) })
+            })
+            .collect()
     }
 
-    /// The field-scoped counterpart of [`Self::clause_score`].
-    fn clause_score_scoped(&self, distinct: &[Vec<u8>], id: u32, sc: &Scope) -> f64 {
-        let Some(fs) = self.fields.as_ref() else { return 0.0 };
-        let dl = f64::from(fs.doc_len_in(id, sc.want));
+    /// One document's summed BM25 over a phrase's distinct tokens — what
+    /// an AND query over them would score it, and so what a phrase
+    /// occurrence is worth.
+    pub(crate) fn clause_score(&self, lists: &[TermLists<'_>], id: u32, sc: &Scope) -> f64 {
+        let dl = match self.fields.as_ref() {
+            Some(fs) if sc.scoped() => fs.doc_len_in(id, sc.want),
+            _ => self.id_dl[id as usize],
+        };
         let mut score = 0.0;
-        for t in distinct {
-            let tf = fs.tf_in(t, id, sc.want);
-            if tf == 0 {
-                continue;
+        for l in lists {
+            let tf = if sc.scoped() {
+                l.fields.iter().filter_map(|f| f.get(id)).sum()
+            } else {
+                l.whole.get(id).unwrap_or(0)
+            };
+            if tf > 0 {
+                score += bm25_score(f64::from(tf), l.df, sc.n_docs, f64::from(dl), sc.avgdl);
             }
-            score +=
-                bm25_score(f64::from(tf), sc.df(t, fs.df_in(t, sc.want)), sc.n_docs, dl, sc.avgdl);
         }
         score
     }
@@ -182,40 +206,18 @@ impl TextSegment {
         self.dict.within(t, budget, |c| self.postings.contains_key(c))
     }
 
-    /// The phrase token with the fewest postings — the tightest candidate
-    /// set, since every phrase token must appear in a matching document,
-    /// so anchoring the scan on the rarest one avoids walking a head
-    /// term's whole list. `None` if any token is absent (the phrase then
-    /// matches nothing).
-    pub(crate) fn rarest_anchor<'a>(&self, toks: &'a [Vec<u8>]) -> Option<&'a [u8]> {
-        let mut best: Option<(&'a [u8], usize)> = None;
-        for t in toks {
-            let df = self.postings.get(t)?.len();
-            if best.is_none_or(|(_, b)| df < b) {
-                best = Some((t, df));
-            }
+    /// The candidate documents for a phrase: those holding its rarest
+    /// token. A stored token's positions name them; when every token is
+    /// one CJK character, the shortest merged list does.
+    pub(crate) fn phrase_candidates(&self, lists: &[TermLists<'_>]) -> Vec<u32> {
+        let stored = lists.iter().filter(|l| !is_char_term(&l.term)).min_by_key(|l| l.whole.len());
+        match (stored, self.positions.as_ref()) {
+            (Some(l), Some(pos)) => pos.ids(&l.term),
+            _ => lists
+                .iter()
+                .min_by_key(|l| l.whole.len())
+                .map(|l| l.whole.each().map(|(id, _)| id).collect())
+                .unwrap_or_default(),
         }
-        best.map(|(t, _)| t)
-    }
-
-    /// Whether a phrase occupying `[start, start + len)` of `id`'s token
-    /// stream lies entirely inside one of the scope's fields.
-    ///
-    /// Positions are ordinals over the document's concatenated fields, so
-    /// a field is a contiguous range of them: a scoped phrase must fall
-    /// within a single wanted field's range, which also rejects a
-    /// "phrase" that only reads as adjacent because one field's last
-    /// token abuts the next field's first.
-    pub(crate) fn phrase_in_scope(&self, id: u32, start: u32, len: u32, want: &[usize]) -> bool {
-        let Some(fs) = self.fields.as_ref() else { return false };
-        let lens = fs.doc_lens(id);
-        let mut base = 0u32;
-        for (f, &n) in lens.iter().enumerate() {
-            if want.contains(&f) && start >= base && start + len <= base + n {
-                return true;
-            }
-            base += n;
-        }
-        false
     }
 }

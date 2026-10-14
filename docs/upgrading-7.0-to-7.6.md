@@ -36,6 +36,7 @@ kevy-embedded = "7.6.0"
 | use keyspace notifications on streams | the events now match Redis's | 4 |
 | compare `PREFIX.DIGEST` values across versions | 7.6 values differ from every earlier release | 5 |
 | run a tiered server | collections up to 256 KiB move to disk too; cold reads leave the shard thread | 6 |
+| search Chinese, Japanese or Korean text | one character finds every document holding it; width and composition variants match; `TYPO` leaves these terms exact | 7 |
 | read `IDX.VERIFY`'s `coerce_failures` | it now counts the rows that fail to parse at the moment of the call | 7 |
 | run Lua scripts | scripts run in Redis 8.10's environment, so reading or creating an undefined global is refused; the instruction budget is per script; luna-core 4.0.2 fixes a JIT crash | 8 |
 | set `KEVY_AOF`, `KEVY_PACKED_ROWS` or `[lua] allow_dialects` | an unknown value now stops the server at startup | 9 |
@@ -299,6 +300,28 @@ implement.
 
 ## 7. Tables and indexes
 
+- **Text search reads Chinese, Japanese and Korean as a search engine
+  does.** A text index rebuilds from the data at startup, so nothing is
+  needed to pick this up; queries over these languages return more:
+  - A one-character query finds every document holding the character.
+    Under 7.0, `MATCH 京` found only documents where 京 stood alone, not
+    東京都. Unquoted queries of two or more characters rank and match as
+    before; a quoted phrase also scores the last character of each run.
+  - Fullwidth letters and digits match ASCII, halfwidth katakana matches
+    fullwidth, decomposed kana, hangul and accented Latin match their
+    composed form, compatibility ideographs and Kangxi radicals match the
+    unified ideograph, and variation selectors are ignored.
+  - Han characters outside the basic block and extension A (𠮷, 々),
+    kana extensions, hangul jamo and bopomofo are cut into bigrams; under
+    7.0 a run of them was one word, found only whole.
+  - `TYPO` no longer applies to these terms, and a `*` stem ending in one
+    of these characters is matched as written (`東京都*` is the phrase
+    東京都) instead of matching nothing.
+
+  [text-search.md](text-search.md#tokenization-dictionary-free) has the
+  rules. While a 7.0 replica follows a 7.6 primary (or the other way
+  round), each builds its own index, so the two can answer such queries
+  differently until both run 7.6.
 - **Row write times.** Every row of a declared table now carries the
   second it was last written. `TABLE.VERIFY name SINCE <unix-ms>` adds a
   freshness row — how many rows were not written since that moment, how

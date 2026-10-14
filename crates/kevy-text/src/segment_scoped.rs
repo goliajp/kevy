@@ -13,15 +13,16 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::ListRef;
 use super::segment_query::kth_of;
 use super::{CorpusStats, TextMatch, TextSegment};
 use crate::bm25::{bm25_score, bm25_upper};
-use crate::buckets::{BAND_MIN_DL, BandsView, Buckets};
+use crate::buckets::{BAND_MIN_DL, BandsView};
 use crate::fields::FieldStats;
 
 /// One query term over the wanted fields.
 struct ScopedTerm<'s> {
-    lists: Vec<&'s Buckets>,
+    lists: Vec<ListRef<'s>>,
     df: f64,
     upper: f64,
 }
@@ -68,12 +69,11 @@ impl TextSegment {
         let mut terms: Vec<ScopedTerm<'_>> = tokens
             .iter()
             .filter_map(|t| {
-                let lists: Vec<&Buckets> =
-                    want.iter().filter_map(|&f| fs.field_list(t, f)).collect();
+                let lists = self.field_lists(fs, t, want);
                 if lists.is_empty() {
                     return None;
                 }
-                let local = fs.df_in(t, want);
+                let local = self.df_of(t, want);
                 let df = stats.and_then(|s| s.df.get(t)).map_or(local as f64, |&d| f64::from(d));
                 let max_tf: u32 = lists.iter().map(|l| l.max_tf()).sum();
                 Some(ScopedTerm { lists, df, upper: bm25_upper(f64::from(max_tf), df, n_docs) })
