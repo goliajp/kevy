@@ -39,3 +39,18 @@ fn racing_first_opens_of_a_file_path_share_one_store() {
         .count();
     assert_eq!(split, 0, "{split} of 20 racing opens got separate stores");
 }
+
+#[test]
+fn spellings_of_one_data_dir_share_one_store() {
+    let root = kevy_tmpdir::TmpDir::new("client-registry-spelling");
+    let dir = root.path().join("d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = root.path().join("link");
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    let mut a = Connection::connect(&format!("file://{}", dir.display())).unwrap();
+    a.set(b"k", b"v").unwrap();
+    for other in [root.path().join(".").join("d"), dir.join(""), link] {
+        let mut b = Connection::connect(&format!("file://{}", other.display())).unwrap();
+        assert_eq!(b.get(b"k").unwrap(), Some(b"v".to_vec()), "{}", other.display());
+    }
+}

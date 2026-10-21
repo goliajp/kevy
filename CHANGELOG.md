@@ -294,7 +294,9 @@ names the first release that had the defect.
   `mem://` a write through one connection was not seen through the other,
   and on `file://` the second open failed because the first held the data
   directory. Opens of one URL now wait for each other; opens of different
-  URLs still run in parallel.
+  URLs still run in parallel. A `file://` URL is matched by the
+  directory's canonical path, so `./d`, `d/` and a symlink to `d` also
+  reach the store already open there instead of failing on its lock.
 
 ### Fixes: indexes, views, tables and SQL
 

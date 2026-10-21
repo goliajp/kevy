@@ -71,18 +71,24 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn registry_key(target: &Target) -> Option<String> {
-    match target {
+// a data dir is keyed by its canonical path, so `./d`, `d/` and a symlink
+// to it find the store that already holds the dir's lock; the open creates
+// the dir anyway, and canonicalizing needs it to exist
+fn registry_key(target: &Target) -> Result<Option<String>, KevyError> {
+    Ok(match target {
         Target::EmbedMemoryAnonymous | Target::Remote(_) => None,
         Target::EmbedMemoryNamed(name) => Some(format!("mem://{name}")),
-        Target::EmbedPersist(path) => Some(format!("file://{}", path.display())),
-    }
+        Target::EmbedPersist(path) => {
+            std::fs::create_dir_all(path)?;
+            Some(format!("file://{}", std::fs::canonicalize(path)?.display()))
+        }
+    })
 }
 
 /// Resolve `target` to a `Store`. Anonymous `mem://` always gets a fresh
 /// Store; named / persist targets return the live one when present.
 pub(crate) fn resolve_store(target: &Target) -> Result<Store, KevyError> {
-    let Some(key) = registry_key(target) else {
+    let Some(key) = registry_key(target)? else {
         return open_store(target);
     };
     let slot = {
