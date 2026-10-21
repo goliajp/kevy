@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use kevy_embedded::{Config, KevyError, Store, WeakStore};
 
@@ -52,12 +52,23 @@ pub(crate) fn parse_url(url: &str) -> Result<Target, KevyError> {
     }
 }
 
-/// Process-local URL → `WeakStore` map. Entries auto-evict when their
-/// last strong handle drops (the next `open` for that URL gets a fresh
-/// Store).
-fn embed_registry() -> &'static Mutex<HashMap<String, WeakStore>> {
-    static REG: OnceLock<Mutex<HashMap<String, WeakStore>>> = OnceLock::new();
+/// One registry entry: the weak handle of the store opened for a URL. Its
+/// own lock serializes the opens of that URL, so two first opens racing on
+/// one name build one store, while opens of other names (a `file://` open
+/// replays its AOF) are not held up.
+type Slot = Arc<Mutex<Option<WeakStore>>>;
+
+/// Process-local URL → [`Slot`] map. Entries auto-evict when their last
+/// strong handle drops (the next `open` for that URL gets a fresh Store).
+fn embed_registry() -> &'static Mutex<HashMap<String, Slot>> {
+    static REG: OnceLock<Mutex<HashMap<String, Slot>>> = OnceLock::new();
     REG.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+// both maps only ever hold weak handles written after a successful open, so
+// a panic while one was locked leaves nothing half-written
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn registry_key(target: &Target) -> Option<String> {
@@ -69,32 +80,39 @@ fn registry_key(target: &Target) -> Option<String> {
 }
 
 /// Resolve `target` to a `Store`. Anonymous `mem://` always gets a fresh
-/// Store; named / persist targets return the cached one when present.
+/// Store; named / persist targets return the live one when present.
 pub(crate) fn resolve_store(target: &Target) -> Result<Store, KevyError> {
-    let key = registry_key(target);
-    if let Some(k) = &key
-        && let Ok(mut r) = embed_registry().lock()
-    {
-        r.retain(|_, w| w.upgrade().is_some());
-        if let Some(store) = r.get(k).and_then(kevy_embedded::WeakStore::upgrade) {
-            return Ok(store);
-        }
+    let Some(key) = registry_key(target) else {
+        return open_store(target);
+    };
+    let slot = {
+        let mut r = lock(embed_registry());
+        // a slot cloned out by another open is in use even while still empty;
+        // clones are only taken under this lock, so a count of one is final
+        r.retain(|_, s| {
+            Arc::strong_count(s) > 1 || lock(s).as_ref().is_some_and(|w| w.upgrade().is_some())
+        });
+        Arc::clone(r.entry(key).or_default())
+    };
+    let mut held = lock(&slot);
+    if let Some(store) = held.as_ref().and_then(WeakStore::upgrade) {
+        return Ok(store);
     }
-    let store = match target {
+    let store = open_store(target)?;
+    *held = Some(store.downgrade());
+    Ok(store)
+}
+
+fn open_store(target: &Target) -> Result<Store, KevyError> {
+    match target {
         Target::EmbedMemoryAnonymous | Target::EmbedMemoryNamed(_) => {
             Store::open(Config::default())
         }
         Target::EmbedPersist(path) => Store::open(Config::default().with_persist(path)),
         Target::Remote(_) => {
-            return Err(KevyError::InvalidInput("resolve_store called on a Remote target".into()));
+            Err(KevyError::InvalidInput("resolve_store called on a Remote target".into()))
         }
-    }?;
-    if let Some(k) = key
-        && let Ok(mut r) = embed_registry().lock()
-    {
-        r.insert(k, store.downgrade());
     }
-    Ok(store)
 }
 
 #[cfg(test)]

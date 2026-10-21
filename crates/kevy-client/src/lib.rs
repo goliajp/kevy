@@ -123,7 +123,13 @@ impl Connection {
     /// `Connection::connect` calls with the same `mem://<name>` or
     /// `file:///path` URL share the same backing `Store` — and the same
     /// pub/sub bus, so `Connection::publish` reaches a
-    /// `Subscriber::connect_channels` opened with the same URL.
+    /// `Subscriber::connect_channels` opened with the same URL. This holds
+    /// for opens racing on several threads too.
+    ///
+    /// The shared `Store` lives while any connection or subscriber opened
+    /// with that URL is alive. Once the last one drops, the next open of a
+    /// `mem://<name>` starts from an empty keyspace, and the next open of a
+    /// `file:///path` loads it again from disk.
     ///
     /// # Errors
     ///
