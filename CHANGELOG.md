@@ -288,6 +288,14 @@ names the first release that had the defect.
 - **`MEMORY USAGE` answers nil for a key that has expired** but is not
   yet reaped.
 
+- **Two threads opening the same `mem://<name>` or `file:///path` at the
+  same moment share one store** (`kevy-client`, since 1.1.0). When no
+  connection held the URL yet, both could open a store of their own: on
+  `mem://` a write through one connection was not seen through the other,
+  and on `file://` the second open failed because the first held the data
+  directory. Opens of one URL now wait for each other; opens of different
+  URLs still run in parallel.
+
 ### Fixes: indexes, views, tables and SQL
 
 - **Index engine.** A cursor below a `RANGE`'s lower bound returned rows
