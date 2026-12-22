@@ -28,7 +28,15 @@ fn list_filters_by_type_and_id_on_every_shard() {
         read_reply(&mut c);
         subscribers.push(c);
     }
-    let _plain: Vec<_> = (0..3).map(|_| srv.connect()).collect();
+    // connect returns before the shard accepts; a reply shows it has
+    let _plain: Vec<_> = (0..3)
+        .map(|_| {
+            let mut c = srv.connect();
+            c.write_all(&req(&[b"PING"])).unwrap();
+            read_reply(&mut c);
+            c
+        })
+        .collect();
     let mut c = srv.connect();
     let mut call = |parts: &[&[u8]]| {
         c.write_all(&req(parts)).unwrap();
