@@ -214,7 +214,6 @@ impl Heap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::class::NCLASSES;
 
     /// Walk every list and every span; panic on any break of the
     /// invariant in the module doc.
@@ -236,9 +235,9 @@ mod tests {
                 (prev, r) = (r, l.next);
             }
         };
-        for c in 0..NCLASSES {
-            for b in 0..BINS {
-                walk(h.bins[c][b], b as u8 + 1, Some(c));
+        for (c, bins) in h.bins.iter().enumerate() {
+            for (b, &head) in bins.iter().enumerate() {
+                walk(head, b as u8 + 1, Some(c));
             }
         }
         walk(h.free_spans, FREE, None);
@@ -246,10 +245,9 @@ mod tests {
         while !seg.is_null() {
             // SAFETY: the heap's own segment list.
             let s = unsafe { &*seg };
-            for ix in FIRST_DATA_SPAN..SPANS_PER_SEGMENT {
+            for (ix, m) in s.spans.iter().enumerate().skip(FIRST_DATA_SPAN) {
                 // SAFETY: `seg` is non-null here.
                 let r = pack(unsafe { NonNull::new_unchecked(seg) }, ix);
-                let m = &s.spans[ix];
                 let want = if m.class == NO_CLASS {
                     FREE
                 } else if h.partial[m.class as usize].is_some_and(|(p, i)| pack(p, i.into()) == r)

@@ -9,7 +9,7 @@
 
 use core::sync::atomic::Ordering::Relaxed;
 
-use crate::class::{self, NCLASSES};
+use crate::class;
 use crate::heap::Heap;
 use crate::segment::SEGMENT_BYTES;
 use crate::stats::Stats;
@@ -60,8 +60,8 @@ impl Heap {
     /// Slot bytes of every class this heap has handed out or claimed.
     fn held_bytes(&self) -> u64 {
         let mut held = 0u64;
-        for c in 0..NCLASSES {
-            held += u64::from(self.class_live[c]) * class::size_of(c) as u64;
+        for (c, &live) in self.class_live.iter().enumerate() {
+            held += u64::from(live) * class::size_of(c) as u64;
         }
         held
     }
@@ -106,9 +106,9 @@ impl Heap {
                 // SAFETY: linked through the slot's first word.
                 node = unsafe { node.cast::<*mut u8>().read() };
             }
-            for ix in FIRST_DATA_SPAN..SPANS_PER_SEGMENT {
-                add_span(&mut st, &s.spans[ix]);
-                if s.spans[ix].class != NO_CLASS {
+            for span in &s.spans[FIRST_DATA_SPAN..SPANS_PER_SEGMENT] {
+                add_span(&mut st, span);
+                if span.class != NO_CLASS {
                     st.spans_assigned += 1;
                 }
             }

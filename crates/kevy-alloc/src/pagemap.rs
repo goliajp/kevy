@@ -449,7 +449,7 @@ impl SpanMeta {
     #[must_use]
     pub fn range_has_live(&self, first: u32, last: u32) -> bool {
         let (fw, lw) = ((first / 64) as usize, (last / 64) as usize);
-        for w in fw..=lw {
+        for (w, word) in (fw..).zip(&self.bitmap[fw..=lw]) {
             let mut mask = !0u64;
             if w == fw {
                 mask &= !0u64 << (first % 64);
@@ -457,7 +457,7 @@ impl SpanMeta {
             if w == lw {
                 mask &= !0u64 >> (63 - (last % 64));
             }
-            if self.bitmap[w] & mask != 0 {
+            if word & mask != 0 {
                 return true;
             }
         }
