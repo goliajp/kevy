@@ -185,7 +185,7 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
           - target: aarch64-apple-darwin
-            os: macos-14   # M-series GitHub-hosted runner
+            os: macos-26   # M-series GitHub-hosted runner
 
     steps:
       - uses: actions/checkout@v7
@@ -765,7 +765,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14]
+        os: [ubuntu-latest, macos-26]
     steps:
       - uses: actions/checkout@v7
 
@@ -880,7 +880,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-14, rid: darwin-arm64 }
+          - { os: macos-26, rid: darwin-arm64 }
           - { os: ubuntu-latest, rid: linux-x64 }
     steps:
       - uses: actions/checkout@v7
