@@ -47,8 +47,11 @@ root = pathlib.Path(sys.argv[1])
 meta = json.loads(subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"],
                                  cwd=root, capture_output=True, text=True, check=True).stdout)
 names = {t["name"].replace("-", "_") for p in meta["packages"] for t in p["targets"]}
-for deps in (root / "target" / "llvm-cov-target").glob("*/deps"):
-    for f in deps.iterdir():
+cov = root / "target" / "llvm-cov-target"
+# cargo before 1.100 links test executables into <profile>/deps, later ones
+# into <profile>/build/<package>/<hash>/out
+for pattern in ("*/deps/*", "*/build/*/*/out/*"):
+    for f in cov.glob(pattern):
         stem, _, tail = f.name.rpartition("-")
         if f.is_file() and os.access(f, os.X_OK) and not f.suffix and stem and stem not in names:
             f.unlink()

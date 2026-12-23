@@ -330,9 +330,7 @@ impl<V: Clone> SegMap<V> {
             self.buckets[bi] = Arc::new(lo);
             let hi_ix = self.buckets.len() as u32;
             self.buckets.push(Arc::new(hi));
-            for s in start + span / 2..start + span {
-                self.dirs[s] = hi_ix;
-            }
+            self.dirs[start + span / 2..start + span].fill(hi_ix);
             // Continue in whichever half `slot` now routes to; the
             // loop head re-checks its size.
         }
