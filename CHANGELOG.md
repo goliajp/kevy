@@ -205,6 +205,15 @@ names the first release that had the defect.
   budget (64 KiB a shard at least), and the boot log says so when it
   caps them; the embedded store holds its feed backlog to the same share.
 
+- **A small tiering budget on the epoll or kqueue reactor no longer ends
+  with every growing write refused.** With the AOF on, the threads that
+  write it could each sit on up to 4 MB of buffers they had finished with
+  and give nothing back while idle. The tiering budget counts that memory,
+  so on a budget of a few megabytes writes could answer `-OOM` for good
+  although every value was already on disk; on any budget the server kept
+  that much more memory than it needed (since 7.0.0). Each such thread now
+  holds back less than 64 KiB. Servers on io_uring were not affected.
+
 - **A cold value that cannot be read back is an error, not a crash.** A
   damaged or missing spill file made every read of that value panic and
   took the shard thread down (since 4.0.0 for the value log, 5.0.0 for row

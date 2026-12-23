@@ -87,6 +87,9 @@ impl Heap {
                 let ok = self.outbound.push(ptr, size, c);
                 debug_assert!(ok, "a freshly flushed ring cannot be full");
             }
+            if self.outbound.is_heavy() {
+                self.outbound.flush();
+            }
         }
     }
 

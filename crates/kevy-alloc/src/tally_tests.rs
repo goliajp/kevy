@@ -169,3 +169,25 @@ fn a_claim_into_returned_pages_matches_the_walk() {
         agree(&h, 2, "teardown");
     }
 }
+
+/// A thread that only frees never ticks, so what it still holds back when
+/// it goes quiet stays live on the owner until it frees again.
+#[test]
+fn a_thread_that_only_frees_holds_back_little_whatever_the_slot_size() {
+    if !os::available() {
+        eprintln!("skipped: no anonymous mapping on this target");
+        return;
+    }
+    for size in SIZES {
+        let (mut owner, mut freer) = (Heap::new(3), Heap::new(4));
+        let held: Vec<_> = (0..100).map(|_| owner.alloc(size, 8).expect("mapped")).collect();
+        for p in held {
+            // SAFETY: allocated by `owner` with this size; a foreign free.
+            unsafe { freer.dealloc(p, size, 8) };
+        }
+        owner.drain_foreign();
+        let live = owner.snapshot().live;
+        assert!(live < 64 * 1024, "{size} B slots: {live} bytes still live on the owner");
+        freer.reclaim_with(true);
+    }
+}

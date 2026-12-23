@@ -192,3 +192,39 @@ fn thread_stats_balance_under_the_standard_library() {
     let after = kevy_alloc::thread_stats().expect("still reachable");
     assert!(after.balanced(), "identity broken after reclaim: {after:?}");
 }
+
+/// A thread that frees another's memory and then sleeps, as the server's
+/// AOF writer does, has no tick to ship what it holds back.
+#[test]
+fn an_idle_thread_that_freed_anothers_memory_holds_back_under_64_kib() {
+    if !mapping_available() {
+        eprintln!("skipped: no anonymous mapping on this target");
+        return;
+    }
+    let live = || {
+        kevy_alloc::thread_reclaim();
+        kevy_alloc::thread_stats().expect("the thread is running").live
+    };
+    for size in [64usize, 1_000, 8_000, 20_000, 32_768] {
+        let (jobs, inbox) = mpsc::channel::<Vec<Vec<u8>>>();
+        let (ack, freed) = mpsc::channel::<()>();
+        let freer = thread::spawn(move || {
+            while let Ok(blocks) = inbox.recv() {
+                drop(blocks);
+                ack.send(()).unwrap();
+            }
+        });
+        // one round first, so the channels' own blocks are in the baseline
+        jobs.send(Vec::new()).unwrap();
+        freed.recv().unwrap();
+        let before = live();
+        // short of the 128 frees that ship a batch whatever its size
+        jobs.send((0..100).map(|_| vec![7u8; size]).collect()).unwrap();
+        freed.recv().unwrap();
+        // the freer is parked in `recv` now and stays there
+        let held = live().saturating_sub(before);
+        assert!(held < 64 * 1024 + 8 * 1024, "{size} B blocks: {held} bytes held back");
+        drop(jobs);
+        freer.join().unwrap();
+    }
+}

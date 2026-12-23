@@ -38,6 +38,12 @@ use crate::segment::{self, Segment};
 /// bits stay set, bounded by this capacity).
 const CAP: usize = 128;
 
+/// Bytes held locally before a flush. A shard's tick ships its ring, but a
+/// thread that only frees (the AOF writer, the bio thread) has no tick, and
+/// 128 slots of the largest class would keep 4 MiB of the owner's memory
+/// live while it sleeps. A batch this large has long paid for its atomics.
+const CAP_BYTES: usize = 64 * 1024;
+
 /// Distinct owning segments a single flush can chain concurrently. In
 /// practice one hot owner dominates; overflowing this just flushes a
 /// group early, it never drops anything.
@@ -58,11 +64,13 @@ struct Pending {
 pub(crate) struct Outbound {
     entries: [Pending; CAP],
     len: u16,
+    /// Slot bytes the entries hold in their owners' segments.
+    bytes: usize,
 }
 
 impl Outbound {
     pub(crate) const fn new() -> Self {
-        Self { entries: [Pending { addr: 0, requested: 0, class: 0 }; CAP], len: 0 }
+        Self { entries: [Pending { addr: 0, requested: 0, class: 0 }; CAP], len: 0, bytes: 0 }
     }
 
     /// Record a foreign free. Returns `false` when the ring is full —
@@ -77,7 +85,14 @@ impl Outbound {
             class: class as u8,
         };
         self.len += 1;
+        self.bytes += class::size_of(class);
         true
+    }
+
+    /// Whether the entries hold enough memory to ship now.
+    #[inline]
+    pub(crate) fn is_heavy(&self) -> bool {
+        self.bytes >= CAP_BYTES
     }
 
     /// Whether anything is waiting.
@@ -119,6 +134,7 @@ impl Outbound {
             g.ship();
         }
         self.len = 0;
+        self.bytes = 0;
     }
 }
 
