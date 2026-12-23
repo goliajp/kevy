@@ -9,6 +9,20 @@ use crate::{ColdBatchReader, Store, StoreError};
 
 /// One row of [`Store::peek_hash_rows_each`]: the requested fields'
 /// values, by the position of the field in the request.
+///
+/// ```
+/// use kevy_store::{PeekFields, Store, SyncColdRead};
+/// fn width(row: &PeekFields<'_>, fields: usize) -> usize {
+///     (0..fields).filter_map(|j| row.get(j)).map(<[u8]>::len).sum()
+/// }
+/// let mut s = Store::new();
+/// s.hset(b"u:1", &[(b"name".as_slice(), b"ada".as_slice()), (b"city", b"london")]).unwrap();
+/// let mut total = 0;
+/// s.peek_hash_rows_each(&[b"u:1"], &[b"name", b"city"], &mut SyncColdRead, |_, row| {
+///     total += width(&row.unwrap().unwrap(), 2);
+/// });
+/// assert_eq!(total, 9);
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct PeekFields<'a> {
     inner: Inner<'a>,
