@@ -79,17 +79,16 @@ pub fn start(shared: &Shared) -> Vec<u16> {
     let count = shared.lock().unwrap().nodes.len();
     let mut ports = Vec::new();
     for i in 0..count {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let down = shared.lock().unwrap().nodes[i].down;
+        // a node that is down must refuse, so its port is one no other test
+        // is given, not one the kernel may hand out again right away
+        let listener = (!down).then(|| TcpListener::bind("127.0.0.1:0").unwrap());
+        let port = listener
+            .as_ref()
+            .map_or_else(kevy_testnet::free_port, |l| l.local_addr().unwrap().port());
         ports.push(port);
-        let down = {
-            let mut st = shared.lock().unwrap();
-            st.nodes[i].port = port;
-            st.nodes[i].down
-        };
-        if down {
-            continue; // dropped: the port refuses
-        }
+        shared.lock().unwrap().nodes[i].port = port;
+        let Some(listener) = listener else { continue };
         let shared = shared.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming().flatten() {

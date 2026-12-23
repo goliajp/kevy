@@ -14,8 +14,6 @@ use std::time::Duration;
 
 use kevy_embedded::{Config, Store};
 
-const PORT: u16 = 6097; // dispatch-oracle port (6004 dev / 6096 taken elsewhere)
-
 /// RAII kill for the oracle server — no zombie survives a panic.
 struct ServerGuard(Child);
 
@@ -76,14 +74,16 @@ fn build_server() -> PathBuf {
     target.join(&profile).join("kevy")
 }
 
-fn spawn_server(dir: &std::path::Path) -> ServerGuard {
+/// Each server gets a port of its own: a killed one can keep its listener for
+/// a moment, and the next server's client would connect to that.
+fn spawn_server(dir: &std::path::Path, port: u16) -> ServerGuard {
     let child = Command::new(server_binary())
         // One shard: this oracle compares DISPATCH, and the store it
         // compares against is single-shard, so a multi-shard server
         // adds a variable and N times the startup cost — three of
         // those spawning at once under the workspace suite is what
         // starved the accept loop.
-        .args(["--threads", "1", "--port", &PORT.to_string(), "--dir"])
+        .args(["--threads", "1", "--port", &port.to_string(), "--dir"])
         .arg(dir)
         .current_dir(dir) // never run a server from the repo root
         .stdout(Stdio::null())
@@ -127,7 +127,7 @@ fn server_slot() -> std::sync::MutexGuard<'static, ()> {
     ONE_SERVER.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn connect_with_retry_on(port: u16) -> TcpStream {
+fn connect_with_retry(port: u16) -> TcpStream {
     let deadline = std::time::Instant::now() + accept_budget();
     loop {
         if let Ok(s) = TcpStream::connect(("127.0.0.1", port)) {
@@ -142,10 +142,6 @@ fn connect_with_retry_on(port: u16) -> TcpStream {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
-}
-
-fn connect_with_retry() -> TcpStream {
-    connect_with_retry_on(PORT)
 }
 
 fn encode_req(argv: &[&[u8]]) -> Vec<u8> {
@@ -868,23 +864,10 @@ fn cases() -> Vec<(Vec<&'static [u8]>, Cmp)> {
 #[test]
 fn scalar_values_clauses_match_the_real_server() {
     let _slot = server_slot();
-    const PORT2: u16 = 6098;
     let server_dir = kevy_tmpdir::TmpDir::new("dispatch-oracle-values");
-    let child = Command::new(server_binary())
-        // One shard: this oracle compares DISPATCH, and the store it
-        // compares against is single-shard, so a multi-shard server
-        // adds a variable and N times the startup cost — three of
-        // those spawning at once under the workspace suite is what
-        // starved the accept loop.
-        .args(["--threads", "1", "--port", &PORT2.to_string(), "--dir"])
-        .arg(server_dir.path())
-        .current_dir(server_dir.path())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn kevy server");
-    let _guard = ServerGuard(child);
-    let mut sock = connect_with_retry_on(PORT2);
+    let port = kevy_testnet::free_port();
+    let _guard = spawn_server(server_dir.path(), port);
+    let mut sock = connect_with_retry(port);
     let mut buf = Vec::new();
     let store =
         Store::open(Config::default().with_ttl_reaper_manual()).expect("open embedded store");
@@ -1073,23 +1056,10 @@ fn scalar_values_clauses_match_the_real_server() {
 #[test]
 fn table_surface_matches_the_real_server() {
     let _slot = server_slot();
-    const PORT3: u16 = 6099;
     let server_dir = kevy_tmpdir::TmpDir::new("dispatch-oracle-table");
-    let child = Command::new(server_binary())
-        // One shard: this oracle compares DISPATCH, and the store it
-        // compares against is single-shard, so a multi-shard server
-        // adds a variable and N times the startup cost — three of
-        // those spawning at once under the workspace suite is what
-        // starved the accept loop.
-        .args(["--threads", "1", "--port", &PORT3.to_string(), "--dir"])
-        .arg(server_dir.path())
-        .current_dir(server_dir.path())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn kevy server");
-    let _guard = ServerGuard(child);
-    let mut sock = connect_with_retry_on(PORT3);
+    let port = kevy_testnet::free_port();
+    let _guard = spawn_server(server_dir.path(), port);
+    let mut sock = connect_with_retry(port);
     let mut buf = Vec::new();
     let store =
         Store::open(Config::default().with_ttl_reaper_manual()).expect("open embedded store");
@@ -1213,8 +1183,9 @@ fn table_surface_matches_the_real_server() {
 fn dispatch_matches_the_real_server() {
     let _slot = server_slot();
     let server_dir = kevy_tmpdir::TmpDir::new("dispatch-oracle-server");
-    let _guard = spawn_server(server_dir.path());
-    let mut sock = connect_with_retry();
+    let port = kevy_testnet::free_port();
+    let _guard = spawn_server(server_dir.path(), port);
+    let mut sock = connect_with_retry(port);
     let mut buf = Vec::new();
 
     let store =
@@ -1235,18 +1206,10 @@ fn dispatch_matches_the_real_server() {
 #[test]
 fn view_filters_and_counts_match_the_real_server() {
     let _slot = server_slot();
-    const PORT2: u16 = 6098;
     let server_dir = kevy_tmpdir::TmpDir::new("dispatch-oracle-view-filter");
-    let child = Command::new(server_binary())
-        .args(["--threads", "1", "--port", &PORT2.to_string(), "--dir"])
-        .arg(server_dir.path())
-        .current_dir(server_dir.path())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn kevy server");
-    let _guard = ServerGuard(child);
-    let mut sock = connect_with_retry_on(PORT2);
+    let port = kevy_testnet::free_port();
+    let _guard = spawn_server(server_dir.path(), port);
+    let mut sock = connect_with_retry(port);
     let mut buf = Vec::new();
     let store =
         Store::open(Config::default().with_ttl_reaper_manual()).expect("open embedded store");
