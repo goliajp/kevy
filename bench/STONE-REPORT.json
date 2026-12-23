@@ -1,28 +1,31 @@
 {
-  "version": "7.0.0",
+  "version": "7.6.0",
   "platform": "linux",
   "stones": [
     {
       "crate": "kevy-alloc",
-      "packaged": true,
-      "built": true,
-      "tested": true,
-      "tests": 151,
-      "lift_note": "",
-      "unresolved": null,
+      "packaged": false,
+      "built": false,
+      "tested": false,
+      "tests": 0,
+      "lift_note": "failed to select a version for the requirement `kevy-sys = \"^7.6.0\"`",
+      "unresolved": {
+        "dep": "kevy-sys",
+        "req": "7.6.0"
+      },
       "docs": {
-        "documented": 85,
-        "items": 85,
+        "documented": 90,
+        "items": 90,
         "pct": 100.0,
-        "examples": 85
+        "examples": 90
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -31,24 +34,24 @@
       "built": false,
       "tested": false,
       "tests": 0,
-      "lift_note": "failed to select a version for the requirement `kevy-hash = \"^7.0.0\"`",
+      "lift_note": "failed to select a version for the requirement `kevy-hash = \"^7.6.0\"`",
       "unresolved": {
         "dep": "kevy-hash",
-        "req": "7.0.0"
+        "req": "7.6.0"
       },
       "docs": {
-        "documented": 13,
-        "items": 13,
+        "documented": 20,
+        "items": 20,
         "pct": 100.0,
-        "examples": 13
+        "examples": 20
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -57,24 +60,24 @@
       "built": false,
       "tested": false,
       "tests": 0,
-      "lift_note": "failed to select a version for the requirement `kevy-bench = \"^7.0.0\"`",
+      "lift_note": "failed to select a version for the requirement `kevy-bench = \"^7.6.0\"`",
       "unresolved": {
         "dep": "kevy-bench",
-        "req": "7.0.0"
+        "req": "7.6.0"
       },
       "docs": {
-        "documented": 10,
-        "items": 10,
+        "documented": 12,
+        "items": 12,
         "pct": 100.0,
-        "examples": 10
+        "examples": 12
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -82,7 +85,7 @@
       "packaged": true,
       "built": true,
       "tested": true,
-      "tests": 42,
+      "tests": 58,
       "lift_note": "",
       "unresolved": null,
       "docs": {
@@ -93,11 +96,11 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -106,10 +109,10 @@
       "built": false,
       "tested": false,
       "tests": 0,
-      "lift_note": "failed to select a version for the requirement `kevy-hash = \"^7.0.0\"`",
+      "lift_note": "failed to select a version for the requirement `kevy-hash = \"^7.6.0\"`",
       "unresolved": {
         "dep": "kevy-hash",
-        "req": "7.0.0"
+        "req": "7.6.0"
       },
       "docs": {
         "documented": 16,
@@ -119,21 +122,24 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
       "crate": "kevy-madvise",
-      "packaged": true,
-      "built": true,
-      "tested": true,
-      "tests": 19,
-      "lift_note": "",
-      "unresolved": null,
+      "packaged": false,
+      "built": false,
+      "tested": false,
+      "tests": 0,
+      "lift_note": "failed to select a version for the requirement `kevy-sys = \"^7.6.0\"`",
+      "unresolved": {
+        "dep": "kevy-sys",
+        "req": "7.6.0"
+      },
       "docs": {
         "documented": 7,
         "items": 7,
@@ -142,11 +148,11 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -165,11 +171,34 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
+      }
+    },
+    {
+      "crate": "kevy-sparse",
+      "packaged": true,
+      "built": true,
+      "tested": true,
+      "tests": 31,
+      "lift_note": "",
+      "unresolved": null,
+      "docs": {
+        "documented": 17,
+        "items": 17,
+        "pct": 100.0,
+        "examples": 17
+      },
+      "semver": {
+        "ok": true,
+        "checks": 0,
+        "skipped": 0,
+        "unpublished": true,
+        "baseline": "",
+        "note": "not on crates.io yet \u2014 no baseline to break"
       }
     },
     {
@@ -178,10 +207,10 @@
       "built": false,
       "tested": false,
       "tests": 0,
-      "lift_note": "failed to select a version for the requirement `kevy-bench = \"^7.0.0\"`",
+      "lift_note": "failed to select a version for the requirement `kevy-bench = \"^7.6.0\"`",
       "unresolved": {
         "dep": "kevy-bench",
-        "req": "7.0.0"
+        "req": "7.6.0"
       },
       "docs": {
         "documented": 11,
@@ -191,11 +220,11 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -204,24 +233,24 @@
       "built": false,
       "tested": false,
       "tests": 0,
-      "lift_note": "failed to select a version for the requirement `kevy-sys = \"^7.0.0\"`",
+      "lift_note": "failed to select a version for the requirement `kevy-sys = \"^7.6.0\"`",
       "unresolved": {
         "dep": "kevy-sys",
-        "req": "7.0.0"
+        "req": "7.6.0"
       },
       "docs": {
-        "documented": 20,
-        "items": 20,
+        "documented": 21,
+        "items": 21,
         "pct": 100.0,
-        "examples": 20
+        "examples": 21
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -240,11 +269,34 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
+      }
+    },
+    {
+      "crate": "kevy-num",
+      "packaged": true,
+      "built": true,
+      "tested": true,
+      "tests": 37,
+      "lift_note": "",
+      "unresolved": null,
+      "docs": {
+        "documented": 11,
+        "items": 11,
+        "pct": 100.0,
+        "examples": 11
+      },
+      "semver": {
+        "ok": true,
+        "checks": 0,
+        "skipped": 0,
+        "unpublished": true,
+        "baseline": "",
+        "note": "not on crates.io yet \u2014 no baseline to break"
       }
     },
     {
@@ -263,11 +315,11 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 0,
-        "unpublished": true,
-        "baseline": "",
-        "note": "not on crates.io yet \u2014 no baseline to break"
+        "checks": 196,
+        "skipped": 58,
+        "unpublished": false,
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -276,11 +328,10 @@
       "built": false,
       "tested": false,
       "tests": 0,
-      "lift_note": "no matching package named `kevy-crypto` found",
+      "lift_note": "failed to select a version for the requirement `kevy-crypto = \"^7.6.0\"`",
       "unresolved": {
         "dep": "kevy-crypto",
-        "req": "7.0.0",
-        "never_published": true
+        "req": "7.6.0"
       },
       "docs": {
         "documented": 16,
@@ -290,11 +341,11 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 0,
-        "unpublished": true,
-        "baseline": "",
-        "note": "not on crates.io yet \u2014 no baseline to break"
+        "checks": 196,
+        "skipped": 58,
+        "unpublished": false,
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -302,22 +353,22 @@
       "packaged": true,
       "built": true,
       "tested": true,
-      "tests": 79,
+      "tests": 92,
       "lift_note": "",
       "unresolved": null,
       "docs": {
-        "documented": 45,
-        "items": 45,
+        "documented": 56,
+        "items": 56,
         "pct": 100.0,
-        "examples": 45
+        "examples": 56
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -326,10 +377,10 @@
       "built": false,
       "tested": false,
       "tests": 0,
-      "lift_note": "failed to select a version for the requirement `kevy-tmpdir = \"^7.0.0\"`",
+      "lift_note": "failed to select a version for the requirement `kevy-sys = \"^7.6.0\"`",
       "unresolved": {
-        "dep": "kevy-tmpdir",
-        "req": "7.0.0"
+        "dep": "kevy-sys",
+        "req": "7.6.0"
       },
       "docs": {
         "documented": 17,
@@ -339,11 +390,11 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -351,7 +402,7 @@
       "packaged": true,
       "built": true,
       "tested": true,
-      "tests": 206,
+      "tests": 248,
       "lift_note": "",
       "unresolved": null,
       "docs": {
@@ -362,11 +413,11 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -385,11 +436,11 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -397,22 +448,22 @@
       "packaged": true,
       "built": true,
       "tested": true,
-      "tests": 39,
+      "tests": 42,
       "lift_note": "",
       "unresolved": null,
       "docs": {
-        "documented": 12,
-        "items": 12,
+        "documented": 14,
+        "items": 14,
         "pct": 100.0,
-        "examples": 12
+        "examples": 14
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -421,10 +472,10 @@
       "built": false,
       "tested": false,
       "tests": 0,
-      "lift_note": "failed to select a version for the requirement `kevy-time = \"^7.0.0\"`",
+      "lift_note": "failed to select a version for the requirement `kevy-time = \"^7.6.0\"`",
       "unresolved": {
         "dep": "kevy-time",
-        "req": "7.0.0"
+        "req": "7.6.0"
       },
       "docs": {
         "documented": 39,
@@ -434,11 +485,11 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -457,11 +508,11 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     },
     {
@@ -480,11 +531,11 @@
       },
       "semver": {
         "ok": true,
-        "checks": 0,
-        "skipped": 254,
+        "checks": 196,
+        "skipped": 58,
         "unpublished": false,
-        "baseline": "6.4.0",
-        "note": "254 lints skipped \u2014 major bump from 6.4.0; a major may break anything, so this reading proves nothing"
+        "baseline": "7.0.0",
+        "note": ""
       }
     }
   ]
