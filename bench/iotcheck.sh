@@ -29,11 +29,8 @@ cargo check --target arm-unknown-linux-musleabihf -p kevy-embedded
 cargo check --target thumbv7em-none-eabihf -p kevy-store --no-default-features --features alloc,external-clock
 cargo check --target thumbv7em-none-eabihf -p kevy-madvise --no-default-features --features alloc
 
-# The six kevy-embedded feature archetypes.
-for f in core core,persist core,index core,index,text,vector core,persist,replicate core,listener; do
-  echo "== features: $f =="
-  cargo check -p kevy-embedded --no-default-features --features "$f"
-done
+# kevy-embedded's feature archetypes.
+bash bench/featuregate.sh
 
 # The real delivery shape: a crate outside the workspace whose only
 # dependency is kevy-embedded. A workspace example pulls dev-dependencies

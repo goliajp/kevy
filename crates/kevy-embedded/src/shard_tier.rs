@@ -40,6 +40,17 @@ pub(crate) fn resolve_tier_spec(
     Ok((total / nshards.max(1) as u64).max(1))
 }
 
+/// The most the feed's backlog may take: an eighth of the tiering budget,
+/// as on the server, because the backlog cannot be demoted. No cap when
+/// tiering is off.
+#[cfg(all(feature = "replicate", feature = "tier", not(target_arch = "wasm32")))]
+pub(crate) fn feed_backlog_cap(config: &Config) -> u64 {
+    config
+        .tier_budget
+        .and_then(|_| resolve_tier_budget(config, 1).ok())
+        .map_or(u64::MAX, |b| (b / 8).max(64 << 10))
+}
+
 /// Per-tick tiering upkeep: re-resolve a probe-backed budget and
 /// feed the index/view memory floor into the unified watermark. Runs
 /// under the shard lock the tick already holds; one branch when

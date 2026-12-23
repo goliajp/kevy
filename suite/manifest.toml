@@ -135,6 +135,16 @@ requires = []
 proves = "the no_std checks CI runs compile here, before CI runs them"
 
 [[check]]
+id = "featuregate"
+area = "hygiene"
+tier = "precommit"
+cmd = "bash bench/featuregate.sh"
+expected = 15
+timeout = 600
+requires = []
+proves = "kevy-embedded compiles with replicate and tier off, each alone and both on, and with its other minimal cuts"
+
+[[check]]
 id = "formgate"
 area = "hygiene"
 tier = "precommit"
