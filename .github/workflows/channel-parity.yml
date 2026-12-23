@@ -7,10 +7,11 @@
 # no gate had ever asked a registry a question. The tree was telling the
 # truth about itself; nobody was asking the world.
 #
-# It asks about the newest v* tag, not the working tree — between releases
-# the tree is supposed to be ahead, and a permanently red gate is a gate
-# nobody reads. So a red here means one thing only: a release was announced
-# that a user cannot install.
+# It asks about the newest v* tag and reads the doors and manifests from
+# that tag's tree, whichever branch runs it — between releases the branch is
+# supposed to be ahead, and a permanently red gate is a gate nobody reads.
+# So a red here means one thing only: a release was announced that a user
+# cannot install.
 #
 # After a release rather than per-push because the answer changes when a
 # release publishes, not when the code does, and because 50-odd requests to
@@ -48,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0   # the gate reads git tags to find the release
+          fetch-depth: 0   # the gate checks out the release tag to read its doors
       - run: |
           rustup toolchain install stable --no-self-update
           rustup default stable
