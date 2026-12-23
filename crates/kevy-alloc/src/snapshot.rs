@@ -30,12 +30,17 @@ impl Heap {
         // `live`/`rounding` totals, because that thread could not reach
         // across to adjust them. Move the amount over here so every byte
         // is counted exactly once.
-        let (parked, parked_live) = if self.parked.is_null() {
+        //
+        // The two loads are not one: a batch posted between them shows in
+        // one figure and not yet in the other. Each is still at most what
+        // this heap counts, since a slot is counted here before another
+        // thread can free it, so neither subtraction below goes negative.
+        let (parked_live, parked_rounding) = if self.parked.is_null() {
             (0, 0)
         } else {
             // SAFETY: set with the first segment, mapped while the heap lives.
             let p = unsafe { &*self.parked };
-            (p.bytes.load(Relaxed) as u64, p.live.load(Relaxed) as u64)
+            (p.live.load(Relaxed) as u64, p.rounding.load(Relaxed) as u64)
         };
         // Claimed-word bits count as held span-side (they pin pages
         // exactly as live slots do), but no caller holds them: they are
@@ -45,8 +50,8 @@ impl Heap {
         Stats {
             mapped: t.segments * SEGMENT_BYTES as u64,
             live: self.live_bytes - parked_live,
-            rounding: self.rounding_total(held) - (parked - parked_live),
-            cache: parked,
+            rounding: self.rounding_total(held) - parked_rounding,
+            cache: parked_live + parked_rounding,
             span_free: t.touched - held - t.returned + self.claims_unused_bytes(),
             returned: t.returned_spans * SPAN + t.returned,
             virgin: t.virgin_spans * SPAN + (assigned - t.empty_spans) * SPAN - t.touched,
