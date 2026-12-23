@@ -34,10 +34,16 @@ jobs:
     timeout-minutes: 5
     outputs:
       include: ${{ steps.list.outputs.include }}
+      nightly: ${{ steps.list.outputs.nightly }}
     steps:
       - uses: actions/checkout@v7
       - id: list
-        run: echo "include=$(python3 tools/check_fuzz_matrix.py --json)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "include=$(python3 tools/check_fuzz_matrix.py --json)" >> "$GITHUB_OUTPUT"
+          # the nightly ci.yml pins, so both fuzz with one toolchain
+          nightly=$(sed -n 's/^  KEVY_NIGHTLY: "\(.*\)"$/\1/p' .github/workflows/ci.yml)
+          [ -n "$nightly" ] || { echo "no KEVY_NIGHTLY pin in ci.yml"; exit 1; }
+          echo "nightly=$nightly" >> "$GITHUB_OUTPUT"
 
   fuzz:
     name: Fuzz ${{ matrix.crate }}/${{ matrix.target }} (linux x86_64)
@@ -51,15 +57,16 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.targets.outputs.include) }}
     env:
+      KEVY_NIGHTLY: ${{ needs.targets.outputs.nightly }}
       FUZZ_SECONDS: ${{ github.event.inputs.duration_seconds || '300' }}
     steps:
       - uses: actions/checkout@v7
 
       # cargo-fuzz needs nightly (libfuzzer-sys and the -Zsanitizer
-      # machinery are not on stable); `cargo +nightly` overrides the stable
-      # channel the repository pins.
+      # machinery are not on stable); `cargo +<toolchain>` overrides the
+      # stable channel the repository names.
       - name: Install nightly toolchain
-        run: rustup toolchain install nightly --component rust-src --no-self-update
+        run: rustup toolchain install "$KEVY_NIGHTLY" --component rust-src --no-self-update
 
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked
@@ -78,7 +85,7 @@ jobs:
       # step and the offending input is uploaded below.
       - name: Run ${{ matrix.crate }}/${{ matrix.target }} for ${{ env.FUZZ_SECONDS }}s
         working-directory: crates/${{ matrix.crate }}/fuzz
-        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=${{ env.FUZZ_SECONDS }}
+        run: cargo +"$KEVY_NIGHTLY" fuzz run ${{ matrix.target }} -- -max_total_time=${{ env.FUZZ_SECONDS }}
 
       - name: Upload crash artefacts on failure
         if: failure()

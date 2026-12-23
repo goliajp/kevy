@@ -22,15 +22,16 @@ ROOT=$(dirname "$HERE")
 BASELINE="$HERE/DOC-BASELINE.json"
 OBSERVED="$HERE/DOC-DEFICIT.json"
 MODE=${1:-gate}
+NIGHTLY=${KEVY_NIGHTLY:-nightly}
 
-rustup run nightly rustdoc --version >/dev/null 2>&1 || {
+rustup run "$NIGHTLY" rustdoc --version >/dev/null 2>&1 || {
   echo "doctestgate: REFUSED — rustdoc coverage needs nightly; install with" >&2
-  echo "  rustup toolchain install nightly" >&2
+  echo "  rustup toolchain install $NIGHTLY" >&2
   exit 2
 }
 
 RUSTDOCFLAGS='-Z unstable-options --show-coverage' \
-  cargo +nightly doc --workspace --no-deps >/dev/null 2>&1 || {
+  cargo +"$NIGHTLY" doc --workspace --no-deps >/dev/null 2>&1 || {
   echo "doctestgate: REFUSED — the rustdoc coverage pass failed" >&2
   exit 2
 }

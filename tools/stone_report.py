@@ -40,6 +40,7 @@ import sys
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+NIGHTLY = os.environ.get("KEVY_NIGHTLY", "nightly")
 ARCH = ROOT / "suite/architecture.toml"
 DOCDIR = ROOT / "target/doc"
 OUT_MD = ROOT / "target/reports/STONE-REPORT.md"
@@ -153,7 +154,7 @@ def rustdoc_coverage():
     for t in glob.glob(str(DOCDIR / "*.txt")):
         pathlib.Path(t).unlink()
     env = dict(os.environ, RUSTDOCFLAGS="-Z unstable-options --show-coverage")
-    r = subprocess.run(["cargo", "+nightly", "doc", "--workspace", "--no-deps"],
+    r = subprocess.run(["cargo", f"+{NIGHTLY}", "doc", "--workspace", "--no-deps"],
                        cwd=ROOT, env=env, capture_output=True, text=True)
     if r.returncode != 0:
         tail = (r.stderr or r.stdout).strip().splitlines()[-5:]

@@ -32,10 +32,12 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
-      - name: Install Rust (stable)
+      - name: Install Rust (the version ci.yml pins)
         run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
+          rust=$(sed -n 's/^  RUSTUP_TOOLCHAIN: "\(.*\)"$/\1/p' .github/workflows/ci.yml)
+          [ -n "$rust" ] || { echo "no RUSTUP_TOOLCHAIN pin in ci.yml"; exit 1; }
+          rustup toolchain install "$rust" --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           key: flake-loop-${{ inputs.package }}-${{ inputs.test }}

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+NIGHTLY = os.environ.get("KEVY_NIGHTLY", "nightly")
 
 # ── requirement detection ────────────────────────────────────────────
 # Each answers (available, why-not). Detection is cheap and honest:
@@ -166,11 +167,11 @@ def _have_pgcmp_infra():
 
 
 def _have_nightly_rustdoc():
-    r = subprocess.run(["rustup", "run", "nightly", "rustdoc", "--version"],
+    r = subprocess.run(["rustup", "run", NIGHTLY, "rustdoc", "--version"],
                        capture_output=True, text=True)
     if r.returncode == 0:
         return True, ""
-    return False, "no nightly toolchain (rustup toolchain install nightly)"
+    return False, f"no nightly toolchain (rustup toolchain install {NIGHTLY})"
 
 
 
@@ -202,11 +203,11 @@ def _have_iot_toolchain():
 
 
 def _have_miri():
-    r = subprocess.run(["rustup", "component", "list", "--toolchain", "nightly", "--installed"],
+    r = subprocess.run(["rustup", "component", "list", "--toolchain", NIGHTLY, "--installed"],
                        capture_output=True, text=True)
     if any(l.startswith("miri") for l in r.stdout.splitlines()):
         return True, ""
-    return False, "rustup component add miri rust-src --toolchain nightly"
+    return False, f"rustup component add miri rust-src --toolchain {NIGHTLY}"
 
 
 PROBES = {

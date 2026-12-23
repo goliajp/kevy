@@ -48,6 +48,7 @@ import sys
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+NIGHTLY = os.environ.get("KEVY_NIGHTLY", "nightly")
 EXEMPTIONS = ROOT / "suite/api-exemptions.toml"
 RULES = (
     "struct-exhaustive",
@@ -83,7 +84,7 @@ def build_json(crates: list[str], out: pathlib.Path) -> None:
     for c in crates:
         feats = [] if c in DEFAULT_FEATURES_ONLY else ["--all-features"]
         r = subprocess.run(
-            ["cargo", "+nightly", "rustdoc", "-q", "-p", c, "--lib", *feats, "--",
+            ["cargo", f"+{NIGHTLY}", "rustdoc", "-q", "-p", c, "--lib", *feats, "--",
              "-Z", "unstable-options", "--output-format", "json", "--cap-lints", "warn"],
             cwd=ROOT, capture_output=True, text=True,
             env=dict(os.environ, CARGO_TARGET_DIR=str(target)),
