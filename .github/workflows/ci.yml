@@ -855,7 +855,7 @@ jobs:
           dotnet-version: '8.0.x'
       - run: |
           KEVY_FFI_LIB="$PWD/target/debug/libkevy_ffi.dylib" \
-            dotnet run --project bindings/csharp/smoke -c Release -- /tmp/kevy-smoke-cs-data
+            dotnet run --project bindings/csharp/smoke -c Release -- "$(mktemp -d)"
         if: runner.os == 'macOS'
 
       # The native shells need a host Expo project (and Xcode / the NDK) —
