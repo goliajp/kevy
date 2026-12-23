@@ -67,8 +67,14 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: '22' }
       - uses: oven-sh/setup-bun@v2
-      - name: Install Rust (stable)
-        run: rustup toolchain install stable --no-self-update && rustup default stable
+      # Read from the tag's ci.yml, which is what is checked out: the
+      # compiler the tag was tested with. A tag from before the pin has none.
+      - name: Install Rust (the version the tag's ci.yml pins)
+        run: |
+          rust=$(sed -n 's/^  RUSTUP_TOOLCHAIN: "\(.*\)"$/\1/p' .github/workflows/ci.yml)
+          [ -n "$rust" ] || { echo "::error::no RUSTUP_TOOLCHAIN pin in the tag's ci.yml"; exit 1; }
+          rustup toolchain install "$rust" --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
 
       - name: kevy-bin — the release's binaries, through the launcher
         env:
