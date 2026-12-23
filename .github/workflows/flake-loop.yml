@@ -58,6 +58,7 @@ jobs:
           mkdir -p /tmp/loop
           f=0
           for i in $(seq 1 "$N"); do
+            # shellcheck disable=SC2086 # a filter may be several words
             if ! cargo test -q -p "$PKG" --test "$TEST" -- $FILTER >"/tmp/loop/$i.log" 2>&1; then
               f=$((f + 1))
               echo "iteration $i FAILED"
