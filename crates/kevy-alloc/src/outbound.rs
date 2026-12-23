@@ -91,8 +91,7 @@ impl Outbound {
     /// each chain onto its segment's list with one CAS.
     pub(crate) fn flush(&mut self) {
         let mut groups: [Group; GROUPS] = [Group::EMPTY; GROUPS];
-        for i in 0..self.len as usize {
-            let e = self.entries[i];
+        for &e in &self.entries[..self.len as usize] {
             // SAFETY: every entry was a live slot address when pushed,
             // and pending slots are exclusively ours until spliced.
             let seg = unsafe { segment::segment_of(NonNull::new_unchecked(e.addr as *mut u8)) };

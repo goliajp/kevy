@@ -36,15 +36,23 @@ fn server_binary() -> PathBuf {
     BUILT.get_or_init(build_server).clone()
 }
 
-/// The target directory and profile this test binary was built into
-/// (`<target>/<profile>/deps/<test>`). The server goes to the same place:
-/// under a coverage run that is the instrumented tree, whose processes
-/// write their profiles where the run collects them. Built into the default
-/// `target/debug` instead, it was an instrumented server sitting where other
-/// checks run it, writing stray profiles into the repository root.
+/// The target directory and profile this test binary was built into. The
+/// server goes to the same place: under a coverage run that is the
+/// instrumented tree, whose processes write their profiles where the run
+/// collects them. Built into the default `target/debug` instead, it was an
+/// instrumented server sitting where other checks run it, writing stray
+/// profiles into the repository root.
+///
+/// cargo before 1.100 puts the binary in `<target>/<profile>/deps/`, later
+/// ones in `<target>/<profile>/build/<package>/<hash>/out/`, so the profile
+/// directory is found by the name of its child, not by depth.
 fn this_build() -> (PathBuf, String) {
     let exe = std::env::current_exe().expect("test binary path");
-    let profile_dir = exe.parent().and_then(std::path::Path::parent).expect("profile directory");
+    let profile_dir = exe
+        .ancestors()
+        .find(|d| d.file_name().is_some_and(|n| n == "deps" || n == "build"))
+        .and_then(std::path::Path::parent)
+        .expect("a cargo profile directory above the test binary");
     let target = profile_dir.parent().expect("target directory").to_path_buf();
     let profile = profile_dir.file_name().expect("profile name").to_string_lossy().into_owned();
     (target, profile)
