@@ -130,9 +130,11 @@ fn a_full_aof_refuses_writes_until_a_rewrite_makes_room() {
 
     // one key overwritten: the log outgrows the limit, the data does not;
     // the replies do not wait for the file, so the refusal comes some
-    // writes after the one that met the limit
+    // writes after the one that met the limit: some fifty on an idle
+    // machine, thousands on a busy one, so the wait is bounded by time
     let mut acked = None;
-    let refused = (0..5000u32).find_map(|i| {
+    let give_up = Instant::now() + Duration::from_secs(30);
+    let refused = (0u32..).take_while(|_| Instant::now() < give_up).find_map(|i| {
         let value = format!("{i:04}-{}", "v".repeat(3000));
         let r = c.send(&[b"SET", b"k", value.as_bytes()]);
         if r == "+OK\r\n" {
