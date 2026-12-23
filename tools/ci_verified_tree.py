@@ -12,24 +12,26 @@ The tree, not the commit: a tag on a merge commit carries the release
 branch's tree unchanged, and CI ran on the branch head. Candidates are
 HEAD and those of its parents whose tree is identical.
 
-macOS: ci.yml's `test (aarch64-apple-darwin)` job is part of the run that
-has to succeed, so a carried verdict covers the macOS tests for as long
-as that job is in ci.yml. The verify job itself runs on Linux: when this
-prints proven=false, or once the job has left ci.yml, no workflow has
-tested macOS, and the same steps have to pass on a Mac, on the commit to
-be tagged, before the tag is pushed.
+macOS: no job of ci.yml or of the release runs there, so nothing here can
+make up for a missing answer. The macOS jobs run on a Mac of our own and
+post their result on the commit as the status `mac-checks`. Without a
+success for this tree this script fails, and with it the release, before
+anything is published. Run the checks on the commit, then re-run the
+failed job.
 
 Prints `proven=true|false` and `why=...` lines for $GITHUB_OUTPUT.
-Needs GITHUB_REPOSITORY and GH_TOKEN (actions: read).
+Needs GITHUB_REPOSITORY and GH_TOKEN (actions: read, statuses: read).
 """
 
 import json
 import os
 import subprocess
+import sys
 import urllib.request
 
 CI_WORKFLOW = ".github/workflows/ci.yml"
 REQUIRED_JOBS = ("test (release profile, Linux)",)
+MAC_STATUS = "mac-checks"
 
 
 def git(*args):
@@ -73,9 +75,25 @@ def verdict_for(sha):
     return True, f"CI run {run['id']} passed on {sha[:9]}, same tree"
 
 
+def mac_verdict(shas):
+    """`(ok, why)` from the newest `mac-checks` status of the first commit
+    that has one."""
+    for sha in shas:
+        # newest first; the combined endpoint would mix in other contexts
+        for s in api(f"commits/{sha}/statuses?per_page=100"):
+            if s["context"] == MAC_STATUS:
+                return s["state"] == "success", f"{MAC_STATUS} on {sha[:9]}: {s['state']}, {s.get('description')}"
+    return False, f"no {MAC_STATUS} status on {', '.join(s[:9] for s in shas)}"
+
+
 def main():
+    shas = candidates()
+    ok, why = mac_verdict(shas)
+    if not ok:
+        sys.exit(f"::error::macOS is not verified for this tree: {why}")
+    print(why, file=sys.stderr)
     why = "no finished CI run for this tree"
-    for sha in candidates():
+    for sha in shas:
         v = verdict_for(sha)
         if v is None:
             continue

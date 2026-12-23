@@ -9,21 +9,24 @@
 # not hypothetical — it cost a red develop on 2026-08-23, on a file the same
 # session had just swept for exactly that lint on the arch it could see.
 #
-# CI's matrix lives in .github/workflows/ci.yml and is read from there rather
-# than restated, so adding a target to CI cannot leave this gate behind.
+# The targets are read from the `test` jobs' matrices, ci.yml for Linux and
+# macos.yml for macOS, rather than restated, so adding a target to either
+# cannot leave this gate behind.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-CI=.github/workflows/ci.yml
-[ -f "$CI" ] || { echo "clippygate: REFUSED — no $CI to read the matrix from" >&2; exit 2; }
-
-# The `test` job's matrix entries: lines of the form `- target: <triple>`
-# before the wasm job's differently-shaped list.
-TARGETS=$(awk '/^      matrix:/{n++} n==1 && /- target:/{print $3}' "$CI")
-[ -n "$TARGETS" ] || {
-  echo "clippygate: REFUSED — parsed no targets out of $CI; the matrix shape changed" >&2
-  exit 2
-}
+TARGETS=
+for CI in .github/workflows/ci.yml .github/workflows/macos.yml; do
+  [ -f "$CI" ] || { echo "clippygate: REFUSED — no $CI to read the matrix from" >&2; exit 2; }
+  # The `test` job's matrix entries: lines of the form `- target: <triple>`
+  # before the wasm job's differently-shaped list.
+  found=$(awk '/^      matrix:/{n++} n==1 && /- target:/{print $3}' "$CI")
+  [ -n "$found" ] || {
+    echo "clippygate: REFUSED — parsed no targets out of $CI; the matrix shape changed" >&2
+    exit 2
+  }
+  TARGETS="$TARGETS $found"
+done
 echo "clippygate: CI targets = $(echo "$TARGETS" | tr '\n' ' ')"
 
 rc=0
