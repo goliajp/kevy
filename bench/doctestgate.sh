@@ -30,7 +30,10 @@ rustup run "$NIGHTLY" rustdoc --version >/dev/null 2>&1 || {
   exit 2
 }
 
-RUSTDOCFLAGS='-Z unstable-options --show-coverage' \
+# rustdoc renamed the flag in November 2026; ask the toolchain which it has
+COVERAGE=--coverage
+rustdoc +"$NIGHTLY" -Z unstable-options --help | grep -q -- '--show-coverage' && COVERAGE=--show-coverage
+RUSTDOCFLAGS="-Z unstable-options $COVERAGE" \
   cargo +"$NIGHTLY" doc --workspace --no-deps >/dev/null 2>&1 || {
   echo "doctestgate: REFUSED — the rustdoc coverage pass failed" >&2
   exit 2

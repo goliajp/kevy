@@ -30,9 +30,10 @@ emits may overstate what is owed — which is the safe direction for a
 ratchet, and worth knowing before anyone reads 1.1% as the whole truth.
 
 Run:
-  RUSTDOCFLAGS='-Z unstable-options --show-coverage' \
+  RUSTDOCFLAGS='-Z unstable-options --coverage' \
       cargo +nightly doc --workspace --no-deps
   python3 tools/doc_deficit.py [--out bench/DOC-DEFICIT.json]
+(before nightly-2026-11 the flag is `--show-coverage`)
 Exit: 0 wrote it, 2 refused.
 """
 

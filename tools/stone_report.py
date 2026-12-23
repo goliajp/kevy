@@ -15,7 +15,7 @@ single failure can make a stone look good:
   Not a v6 concern yet, since HEAD and crates.io agree at 5.4.1; it becomes
   one the moment v6 starts changing public API, which is the point of
   recording the clean reading now.
-- **docs** — nightly rustdoc `--show-coverage`: documented items, and how
+- **docs** — nightly rustdoc `--coverage`: documented items, and how
   many carry an **executable** example. Prose is unverified; a doctest is
   compiled and run. The coverage pass runs here, so the tables it reads
   come from this tree and not from an earlier build.
@@ -153,7 +153,11 @@ def rustdoc_coverage():
     """Write this tree's per-crate coverage tables into target/doc."""
     for t in glob.glob(str(DOCDIR / "*.txt")):
         pathlib.Path(t).unlink()
-    env = dict(os.environ, RUSTDOCFLAGS="-Z unstable-options --show-coverage")
+    # rustdoc renamed the flag in November 2026; ask the toolchain which it has
+    options = subprocess.run(["rustdoc", f"+{NIGHTLY}", "-Z", "unstable-options", "--help"],
+                             capture_output=True, text=True).stdout
+    flag = "--show-coverage" if "--show-coverage" in options else "--coverage"
+    env = dict(os.environ, RUSTDOCFLAGS=f"-Z unstable-options {flag}")
     r = subprocess.run(["cargo", f"+{NIGHTLY}", "doc", "--workspace", "--no-deps"],
                        cwd=ROOT, env=env, capture_output=True, text=True)
     if r.returncode != 0:
