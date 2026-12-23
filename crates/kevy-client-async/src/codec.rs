@@ -376,12 +376,11 @@ mod tests {
     }
 
     /// Minimal blocking executor — polls once; works for futures that
-    /// never park (our mock returns `Poll::Ready` synchronously). Uses
-    /// `Box::pin` so the test stays safe-only under `forbid(unsafe_code)`.
+    /// never park (our mock returns `Poll::Ready` synchronously).
     fn block_on<F: Future>(fut: F) -> F::Output {
         let waker = Waker::noop();
         let mut cx = Context::from_waker(waker);
-        let mut pinned = Box::pin(fut);
+        let mut pinned = std::pin::pin!(fut);
         match pinned.as_mut().poll(&mut cx) {
             Poll::Ready(v) => v,
             Poll::Pending => panic!("mock transport must never park"),
