@@ -45,6 +45,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Install Rust (the version ci.yml pins)
+        run: |
+          rust=$(sed -n 's/^  RUSTUP_TOOLCHAIN: "\(.*\)"$/\1/p' .github/workflows/ci.yml)
+          [ -n "$rust" ] || { echo "::error::no RUSTUP_TOOLCHAIN pin in ci.yml"; exit 1; }
+          rustup toolchain install "$rust" --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
+
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'

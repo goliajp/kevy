@@ -50,9 +50,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # the gate checks out the release tag to read its doors
-      - run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
+      - name: Install Rust (the version ci.yml pins)
+        run: |
+          rust=$(sed -n 's/^  RUSTUP_TOOLCHAIN: "\(.*\)"$/\1/p' .github/workflows/ci.yml)
+          [ -n "$rust" ] || { echo "::error::no RUSTUP_TOOLCHAIN pin in ci.yml"; exit 1; }
+          rustup toolchain install "$rust" --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
       - name: ask every registry
         # Through the environment, not interpolated into the command line:
         # a dispatch input pasted into a shell is an injection, and the
