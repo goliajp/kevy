@@ -77,7 +77,7 @@ impl GroupStats {
     /// assert_eq!(kevy_index::GroupStats::default().avg(), None);
     /// ```
     pub fn avg(&self) -> Option<f64> {
-        (self.count > 0).then(|| self.sum / self.count as f64)
+        (self.count > 0).then_some(self.sum / self.count as f64)
     }
 
     /// This group's standing under `by`, oriented so a larger score ranks
