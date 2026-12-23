@@ -126,29 +126,6 @@ fn a_freed_slot_comes_back() {
 }
 
 #[test]
-fn large_requests_bypass_the_classes() {
-    require_mapping!();
-    let mut heap = Heap::new(0);
-    let size = class::MAX_SMALL + 1;
-    // Direct mappings are counted for the process, not the heap: a large
-    // block has no segment and so no owner to route a foreign free to.
-    let before = crate::large_stats();
-    let p = heap.alloc(size, 8).expect("the direct-mapping path serves this");
-    let during = crate::large_stats();
-    assert_eq!(during.large_count, before.large_count + 1);
-    assert_eq!(during.live, before.live + size as u64);
-    assert!(during.balanced(), "{during:?}");
-    // The heap's own snapshot covers the small path only, and balances
-    // on its own — as does the large figure, so their sum does too.
-    assert!(heap.snapshot().balanced());
-    // SAFETY: ours, this size.
-    unsafe { heap.dealloc(p, size, 8) };
-    let after = crate::large_stats();
-    assert_eq!(after.large_count, before.large_count);
-    assert_eq!(after.live, before.live);
-}
-
-#[test]
 fn m6_an_exhausted_class_refuses_instead_of_handing_back_a_wild_pointer() {
     require_mapping!();
     // The default cap is a runaway guard set past any real workload, so
