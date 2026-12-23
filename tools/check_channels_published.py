@@ -30,9 +30,12 @@ manifest IS a channel, and it starts being checked the moment it exists.
 The exemptions below are the only hand-written part, and each one has to
 say why.
 
-It asks about the version in the newest release tag, not the working tree
-— between releases the tree is supposed to be ahead, and a gate that is
-permanently red is a gate nobody reads.
+It asks about the newest release tag, and it reads that tag's tree, not
+the working tree: the doors, their names and the manifests compared with
+crates.io are the ones the release shipped. Between releases the working
+tree is ahead by design. Reading its doors against an older version once
+kept this red on develop for a crate created after the release and six
+whose dependencies had moved since, with every door in fact current.
 
     python3 tools/check_channels_published.py            # newest v* tag
     python3 tools/check_channels_published.py 5.3.0      # any past release
@@ -40,12 +43,14 @@ permanently red is a gate nobody reads.
 Exit 0 every door has it · 1 a door is behind · 2 the run could not tell
 """
 
+import contextlib
 import fnmatch
 import json
 import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -217,33 +222,11 @@ def on_crates(name, v):
     # The version being there is half the answer. The other half is whether
     # it is THIS manifest: kevy-client 2.2.0 was "published" for three
     # releases while pinning siblings at ^5.0 that the tree had at 6.x.
-    #
-    # That half can only be asked while the tree still IS v. Between
-    # releases the tree has moved, its sibling pins have moved with it,
-    # and comparing them against what v published finds a difference on
-    # every crate — a correct publication reported as a hole in the world.
-    # Presence is then the whole of what this checkout can answer, and
-    # saying so beats answering the wrong question confidently.
-    if _tree_version(name) not in (None, v):
-        _PRESENCE_ONLY.append(name)
-        return True
     ok, lines = check_published_manifest.compare(name, v, _cargo_meta())
     if ok is False:
         for line in lines:
             print(f"    {name}: {line.strip()}")
     return ok
-
-
-# Crates whose answer this run could only take as far as "the version is
-# there", because the tree has moved past the version being asked about.
-_PRESENCE_ONLY: list[str] = []
-
-
-def _tree_version(crate: str):
-    for pkg in _cargo_meta().get("packages", []):
-        if pkg["name"] == crate:
-            return pkg["version"]
-    return None
 
 
 _META = {}
@@ -338,6 +321,30 @@ def on_dockerhub(repo, v):
     if st == 404:
         return False
     return None if d is None else (d.get("name") == v)
+
+
+@contextlib.contextmanager
+def release_tree(v):
+    """Point this module at a checkout of the tag `v<v>` while it asks."""
+    global ROOT
+    here = ROOT
+    tag = f"refs/tags/v{v}"
+    if subprocess.run(["git", "rev-parse", "-q", "--verify", f"{tag}^{{commit}}"],
+                      cwd=here, capture_output=True).returncode:
+        print(f"check_channels_published: no tag v{v} in this clone, so what that "
+              f"release shipped cannot be read (git fetch --tags)")
+        sys.exit(2)
+    with tempfile.TemporaryDirectory(prefix="kevy-release-") as tmp:
+        tree = pathlib.Path(tmp).resolve() / f"v{v}"
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", str(tree), tag],
+                       cwd=here, check=True)
+        ROOT = tree
+        try:
+            yield
+        finally:
+            ROOT = here
+            subprocess.run(["git", "worktree", "remove", "--force", str(tree)],
+                           cwd=here, check=True)
 
 
 def workspace_version() -> str:
@@ -549,6 +556,11 @@ def unseen(ds):
 
 def main() -> int:
     v = released_version(sys.argv)
+    with release_tree(v):
+        return ask_every_door(v)
+
+
+def ask_every_door(v) -> int:
     ds = doors()
     if len(ds) < FLOOR:
         print(f"check_channels_published: found only {len(ds)} doors in the tree, "
@@ -573,26 +585,15 @@ def main() -> int:
               "BY_DISPATCH with the reason a person does.")
         return 2
 
-    behind, unknown, ahead, ok = [], [], [], 0
+    behind, unknown, other, ok = [], [], [], 0
     for kind, name, ask, src, declared in ds:
         want = v
         rel = src.relative_to(ROOT) if ROOT in src.parents else src
-        # A manifest that declares something else is a fact about the TREE.
-        # It used to end the door's turn right here, and that made this
-        # gate blind for the whole of development: between a tag and the
-        # next one the tree is ahead by design, so 51 of 56 doors were
-        # never asked anything, and the daily run printed a wall of
-        # "declares 6.4.0, not 6.3.0" that says nothing about the world.
-        #
-        # It cost a channel. flutter_kevy has served 6.2.2 since before
-        # 6.3.0 shipped — the mirror repo carries the v6.3.0 tag and has
-        # no workflow to act on it — and this gate ran every day through
-        # all of it without once asking pub.dev.
-        #
-        # So the mismatch is noted and the question is still put. Whether
-        # a door is current is the registry's answer, not the manifest's.
+        # A manifest that declares something else is noted, and the question
+        # is still put: whether a door is current is the registry's answer,
+        # not the manifest's.
         if declared and declared != v:
-            ahead.append(f"{kind:<10} {name:<28} tree declares {declared}   ({rel})")
+            other.append(f"{kind:<10} {name:<28} declares {declared}   ({rel})")
         got = ask(name, want)
         if got is None:
             unknown.append(f"{kind:<10} {name} — the registry gave no answer")
@@ -609,16 +610,9 @@ def main() -> int:
         print("\nThis run could not answer. It is not a pass.")
         return 2
 
-    if _PRESENCE_ONLY:
-        print(f"{len(_PRESENCE_ONLY)} crate(s) answered on presence alone: the "
-              f"tree has moved past {v}, so whether what {v} published still "
-              f"matches this tree is not a question this checkout can put.")
-        print()
-
-    if ahead:
-        print(f"the tree is past {v} in {len(ahead)} manifest(s) — expected "
-              f"between releases, and not an answer about the doors:")
-        for a in ahead:
+    if other:
+        print(f"v{v} itself declares another version in {len(other)} manifest(s):")
+        for a in other:
             print(f"  {a}")
         print()
 
