@@ -65,6 +65,9 @@ jobs:
     outputs:
       ref: ${{ steps.r.outputs.ref }}
       version: ${{ steps.r.outputs.version }}
+      rust: ${{ steps.r.outputs.rust }}
+      flutter: ${{ steps.r.outputs.flutter }}
+      go: ${{ steps.r.outputs.go }}
     steps:
       - uses: actions/checkout@v7
       - id: r
@@ -95,6 +98,18 @@ jobs:
             echo "::error::$ref has workspace version '$got', not $V"
             exit 1
           fi
+          # The toolchains CI tested the tag with, so a door re-run later
+          # rebuilds the same bytes. A tag from before ci.yml pinned them
+          # has none, and no version here would be the one it was built with.
+          pin() {
+            local v
+            v=$(git show FETCH_HEAD:.github/workflows/ci.yml | sed -n "s/^  $1: \"\(.*\)\"\$/\1/p")
+            [ -n "$v" ] || { echo "::error::no $1 pin in ci.yml at $ref"; return 1; }
+            echo "$2=$v" >> "$GITHUB_OUTPUT"
+          }
+          pin RUSTUP_TOOLCHAIN rust
+          pin FLUTTER_VERSION flutter
+          pin GO_VERSION go
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
@@ -105,6 +120,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
+      RUSTUP_TOOLCHAIN: ${{ needs.resolve.outputs.rust }}
       V: ${{ needs.resolve.outputs.version }}
     steps:
       - uses: actions/checkout@v7
@@ -112,14 +128,13 @@ jobs:
           ref: ${{ needs.resolve.outputs.ref }}
       - uses: actions/setup-go@v7
         with:
-          go-version: 'stable'
+          go-version: ${{ needs.resolve.outputs.go }}
           cache-dependency-path: bindings/go/go.mod
       # The mirror runs its tests against a real server, and a missing
       # binary is a failure there rather than a skip.
       - name: Build the server the mirror's tests run against
         run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update
           cargo build --release -p kevy --bin kevy
       - name: Deploy key for goliajp/kevy-go
         env:
@@ -144,7 +159,7 @@ jobs:
           module=$(sed -n 's/^module //p' bindings/go/go.mod)
           url="https://proxy.golang.org/$module/@v/v$V.mod"
           for _ in $(seq 1 30); do
-            if curl -sf "$url" | grep -qx "module $module"; then
+            if grep -qx "module $module" <<< "$(curl -sf "$url")"; then
               echo "✓ $url names $module"
               exit 0
             fi
@@ -163,6 +178,8 @@ jobs:
     needs: resolve
     runs-on: [self-hosted, mini]
     timeout-minutes: 120
+    env:
+      RUSTUP_TOOLCHAIN: ${{ needs.resolve.outputs.rust }}
     steps:
       # mini is also a benchmark machine, and the machine's bench lock is a
       # reader-writer lock: this build holds it shared for the whole job, so
@@ -200,8 +217,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
           echo "NDK: $ndk"
           export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install stable --no-self-update
-          rustup default stable
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios \
             aarch64-apple-darwin aarch64-linux-android x86_64-linux-android
           xcodebuild -version
@@ -341,6 +357,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ needs.resolve.outputs.flutter }}
       - name: Deploy key for goliajp/kevy-flutter
         env:
           KEY: ${{ secrets.KEVY_FLUTTER_DEPLOY_KEY }}
@@ -377,6 +394,7 @@ jobs:
     permissions:
       contents: write
     env:
+      RUSTUP_TOOLCHAIN: ${{ needs.resolve.outputs.rust }}
       V: ${{ needs.resolve.outputs.version }}
     steps:
       - uses: actions/checkout@v7
@@ -384,8 +402,7 @@ jobs:
           ref: ${{ needs.resolve.outputs.ref }}
       - name: Rust + the wasm target
         run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update
           rustup target add wasm32-unknown-unknown
       - uses: actions/setup-node@v7
         with:

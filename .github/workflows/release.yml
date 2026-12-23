@@ -20,10 +20,21 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      rust: ${{ steps.pins.outputs.rust }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
+      # every job below builds with the compiler CI tested, not with
+      # whatever stable is on the day of the tag
+      - name: The Rust version ci.yml pins
+        id: pins
+        run: |
+          rust=$(sed -n 's/^  RUSTUP_TOOLCHAIN: "\(.*\)"$/\1/p' .github/workflows/ci.yml)
+          [ -n "$rust" ] || { echo "::error::no RUSTUP_TOOLCHAIN pin in ci.yml"; exit 1; }
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
       # CI already ran the steps below on the release branch; when its run
       # for this exact tree passed, including the release-profile tests,
       # they are not run a second time in front of the publish chain
@@ -46,8 +57,7 @@ jobs:
           echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
       - if: steps.carry.outputs.proven != 'true'
         run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update
       - name: Build --release
         if: steps.carry.outputs.proven != 'true'
         run: cargo build --workspace --release
@@ -90,12 +100,12 @@ jobs:
     runs-on: ubuntu-latest
     needs: verify
     env:
+      RUSTUP_TOOLCHAIN: ${{ needs.verify.outputs.rust }}
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:
       - uses: actions/checkout@v7
       - run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update
 
       # Hand-maintained chain order MUST cover every publishable crate.
       # Adding a `kevy-*` crate without updating the loop below silently
@@ -121,13 +131,13 @@ jobs:
           extra=$(comm -13 <(printf '%s\n' "$expected") <(printf '%s\n' "$chain"))
           if [[ -n "$missing" ]]; then
             echo "::error::publish loop is missing publishable crates:"
-            printf '  %s\n' $missing
+            printf '%s\n' "$missing"
             echo "fix: add them to the \`for c in ...\` list below in dependency order"
             exit 1
           fi
           if [[ -n "$extra" ]]; then
             echo "::error::publish loop lists crates not in workspace metadata:"
-            printf '  %s\n' $extra
+            printf '%s\n' "$extra"
             echo "fix: remove them from the loop, or set their \`publish\` field"
             exit 1
           fi
@@ -251,14 +261,14 @@ jobs:
     # After npm-platform: kevy-node and kevy-ts, published below, pin
     # platform packages by this version, and a main package that reaches the
     # registry first installs cleanly and fails at load.
-    needs: [publish, npm-platform]
+    needs: [verify, publish, npm-platform]
     env:
+      RUSTUP_TOOLCHAIN: ${{ needs.verify.outputs.rust }}
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - uses: actions/checkout@v7
       - run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update
           rustup target add wasm32-unknown-unknown
       - name: Build the wasm artifact
         run: |
@@ -487,14 +497,15 @@ jobs:
             runner: macos-latest
             archive: tar.gz
     runs-on: ${{ matrix.runner }}
+    env:
+      RUSTUP_TOOLCHAIN: ${{ needs.verify.outputs.rust }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Rust stable
+      - name: Install Rust
         shell: bash
         run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update
           rustup target add ${{ matrix.target }}
 
       - name: Build kevy server + cli binaries

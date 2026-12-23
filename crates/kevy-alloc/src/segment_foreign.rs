@@ -14,17 +14,22 @@ use super::Segment;
 /// chain is published and taken back by the owner for exactly what it
 /// drained, so it never undercounts a published chain.
 ///
+/// The two sums are kept as the owner's own terms, not as a total and a
+/// part of it. The owner reads them one after the other while other
+/// threads add, so any figure subtracted from the other can come out
+/// below zero; each of these is on its own never above the owner's.
+///
 /// `AtomicUsize` rather than `AtomicU64` because 32-bit targets
 /// (Cortex-M among them) have no 64-bit atomic, and pending foreign
 /// frees cannot exceed the address space anyway.
 #[derive(Debug)]
 pub(crate) struct ForeignTally {
-    /// Slot bytes.
-    pub(crate) bytes: AtomicUsize,
-    /// Of those, the bytes callers asked for. The owner's `live` and
-    /// `rounding` still include them, because the freeing thread cannot
-    /// touch the owner's counters; the snapshot moves them across.
+    /// The bytes callers asked for. The owner's `live` still includes
+    /// them, because the freeing thread cannot touch the owner's
+    /// counters; the snapshot moves them across.
     pub(crate) live: AtomicUsize,
+    /// The rest of those slots, still in the owner's `rounding`.
+    pub(crate) rounding: AtomicUsize,
     /// The heap's segments with foreign frees waiting, as a push-only
     /// stack linked through `Segment::queued_next`, so a drain visits
     /// those and not every segment the heap owns.
@@ -34,8 +39,8 @@ pub(crate) struct ForeignTally {
 impl ForeignTally {
     pub(crate) const fn new() -> Self {
         Self {
-            bytes: AtomicUsize::new(0),
             live: AtomicUsize::new(0),
+            rounding: AtomicUsize::new(0),
             pending: AtomicPtr::new(core::ptr::null_mut()),
         }
     }
@@ -43,7 +48,7 @@ impl ForeignTally {
     /// The owner drained a batch worth these sums.
     pub(crate) fn settle(&self, live: usize, bytes: usize) {
         self.live.fetch_sub(live, Ordering::Relaxed);
-        self.bytes.fetch_sub(bytes, Ordering::Relaxed);
+        self.rounding.fetch_sub(bytes - live, Ordering::Relaxed);
     }
 
     /// Take every queued segment's foreign list and call `f` with it.
@@ -105,7 +110,8 @@ impl Segment {
     pub fn foreign_bytes(&self) -> usize {
         // SAFETY: `home` is this segment's own tally or the heap's first
         // segment's, which stays mapped as long as any of its segments.
-        unsafe { &*self.home }.bytes.load(Ordering::Relaxed)
+        let home = unsafe { &*self.home };
+        home.live.load(Ordering::Relaxed) + home.rounding.load(Ordering::Relaxed)
     }
 
     /// Of [`Segment::foreign_bytes`], the bytes callers actually asked
@@ -193,7 +199,7 @@ impl Segment {
         // SAFETY: as in `foreign_bytes`.
         let home = unsafe { &*self.home };
         home.live.fetch_add(live_sum, Ordering::Relaxed);
-        home.bytes.fetch_add(bytes_sum, Ordering::Relaxed);
+        home.rounding.fetch_add(bytes_sum - live_sum, Ordering::Relaxed);
         let mut old = self.foreign.load(Ordering::Relaxed);
         loop {
             // SAFETY: the tail is ours until the CAS below publishes the

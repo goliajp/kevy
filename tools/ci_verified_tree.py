@@ -12,6 +12,13 @@ The tree, not the commit: a tag on a merge commit carries the release
 branch's tree unchanged, and CI ran on the branch head. Candidates are
 HEAD and those of its parents whose tree is identical.
 
+macOS: ci.yml's `test (aarch64-apple-darwin)` job is part of the run that
+has to succeed, so a carried verdict covers the macOS tests for as long
+as that job is in ci.yml. The verify job itself runs on Linux: when this
+prints proven=false, or once the job has left ci.yml, no workflow has
+tested macOS, and the same steps have to pass on a Mac, on the commit to
+be tagged, before the tag is pushed.
+
 Prints `proven=true|false` and `why=...` lines for $GITHUB_OUTPUT.
 Needs GITHUB_REPOSITORY and GH_TOKEN (actions: read).
 """

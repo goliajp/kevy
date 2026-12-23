@@ -62,11 +62,13 @@ jobs:
           # without "shallow clone" errors.
           fetch-depth: 0
 
-      - name: Install Rust stable
+      - name: Install Rust (the version ci.yml pins)
         shell: bash
         run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
+          rust=$(sed -n 's/^  RUSTUP_TOOLCHAIN: "\(.*\)"$/\1/p' .github/workflows/ci.yml)
+          [ -n "$rust" ] || { echo "::error::no RUSTUP_TOOLCHAIN pin in ci.yml"; exit 1; }
+          rustup toolchain install "$rust" --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
 
       - name: Resolve crate version (handles workspace inheritance)
         id: ver
@@ -114,7 +116,7 @@ jobs:
             echo "::error::Tag $tag already exists locally — bump crates/$CRATE/Cargo.toml first (or the inherited workspace version)."
             exit 1
           fi
-          if git ls-remote --tags origin "refs/tags/$tag" | grep -q "refs/tags/$tag"; then
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
             echo "::error::Tag $tag already exists on origin — bump version first."
             exit 1
           fi
