@@ -14,6 +14,9 @@
 #
 # Called by release.yml once the GitHub release has its binaries. Can be
 # dispatched for an existing tag, which is how 6.4.0 got its packages.
+# Nothing else starts it, and never a pull request: the darwin package is
+# built on mini, a Mac of our own in a runner group open to public
+# repositories. No registry token reaches that job.
 name: npm platform packages
 
 on:
@@ -39,17 +42,21 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
 jobs:
   stage:
     name: stage + smoke ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
     strategy:
       fail-fast: true
       matrix:
         include:
           - { target: x86_64-unknown-linux-gnu, runner: ubuntu-latest }
           - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
-          - { target: aarch64-apple-darwin, runner: macos-latest }
+          - { target: aarch64-apple-darwin, runner: [self-hosted, mini] }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -64,9 +71,18 @@ jobs:
             packaging/npm/gen-platform-pkg.sh packaging/npm/gen-node-platform-pkg.sh \
             packaging/npm/smoke.sh packaging/npm/smoke-node.sh \
             packaging/npm/publish-platform-packages.sh
+      # who built it is not something a public package should say
+      - name: The tools' places on mini, and its home kept out of the package
+        if: runner.os == 'macOS'
+        run: |
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "RUSTFLAGS=--remap-path-prefix=$HOME=~" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v7
         with: { node-version: '22' }
+      # it installs over ~/.bun, which on mini is the machine's own Bun
       - uses: oven-sh/setup-bun@v2
+        if: runner.os != 'macOS'
       # Read from the tag's ci.yml, which is what is checked out: the
       # compiler the tag was tested with. A tag from before the pin has none.
       - name: Install Rust (the version the tag's ci.yml pins)
@@ -89,8 +105,23 @@ jobs:
 
       - name: kevy-node — build the natives, smoke on Node and Bun
         run: |
-          cargo build --release -p kevy-ffi -p kevy-napi
+          # mini is shared: a build there holds the machine's lock
+          lock=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            lock=(/usr/local/bin/bench-lock heavy --max-wait 1800 --key kevy:release:natives)
+          fi
+          "${lock[@]}" cargo build --release -p kevy-ffi -p kevy-napi
           bash packaging/npm/smoke-node.sh stage
+
+      - name: No package names the machine that built it
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          for t in stage/*.tgz; do
+            n=$(tar -xOzf "$t" | grep -acF "$HOME" || true)
+            [ "$n" = 0 ] || { echo "::error::$t carries the builder's home path"; exit 1; }
+            echo "$t: clean"
+          done
 
       - uses: actions/upload-artifact@v7
         with:
