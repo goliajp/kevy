@@ -1,4 +1,6 @@
 name: Release
+# channel-parity.yml tells a rehearsal by this title; empty = GitHub's default
+run-name: ${{ inputs.dry_run && format('Release dry run of {0}', github.sha) || '' }}
 
 on:
   push:
@@ -6,7 +8,17 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+'           # final release   (v1.0.0)
       - 'v[0-9]+.[0-9]+.[0-9]+-rc[0-9]+'  # release candidate (v1.0.0-rc1)
       - 'v[0-9]+.[0-9]+.[0-9]+-beta[0-9]+'
-  workflow_dispatch:                       # allow manual re-run from the Actions tab
+  # By hand: a rehearsal unless dry_run is unchecked. It needs no tag, runs
+  # `verify`, builds and packs every target, stages and installs the npm
+  # platform packages, and leaves them as attachments of the run. Every job
+  # that publishes has `!inputs.dry_run` in its condition. A tag push has no
+  # inputs, so there dry_run is empty and nothing is a rehearsal.
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build, pack and smoke everything, publish nothing'
+        type: boolean
+        default: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -101,6 +113,7 @@ jobs:
   # runs back-to-back with no sleeps.
   publish:
     name: cargo publish to crates.io
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     needs: verify
     env:
@@ -261,6 +274,7 @@ jobs:
   # ───────────── npm: @goliapkg/kevy (wasm + loader) ─────────────
   npm:
     name: npm publish the wasm package
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     # After npm-platform: kevy-node and kevy-ts, published below, pin
     # platform packages by this version, and a main package that reaches the
@@ -449,11 +463,23 @@ jobs:
   # binaries attached to the GitHub release rather than rebuilt.
   npm-platform:
     needs: release-notes
+    if: ${{ !inputs.dry_run }}
     uses: ./.github/workflows/npm-platform.yml
     with:
       tag: ${{ github.ref_name }}
     secrets:
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  # The same staging and install smoke in a rehearsal, on the archives this
+  # run built. It is given no registry token.
+  npm-platform-dry-run:
+    needs: build-binaries
+    if: ${{ inputs.dry_run }}
+    uses: ./.github/workflows/npm-platform.yml
+    with:
+      tag: ${{ github.sha }}
+      publish: false
+      binaries_from_run: true
 
   # ───────────── the doors that used to be opened by hand ─────────────
   # Go module mirror, Flutter package mirror, the two npm packages with the
@@ -462,7 +488,7 @@ jobs:
   # tags only — none of these has a pre-release channel.
   doors:
     needs: release-notes
-    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    if: ${{ !inputs.dry_run && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
     permissions:
       contents: write   # the site job pushes the `site` branch
     uses: ./.github/workflows/release-doors.yml
@@ -544,13 +570,21 @@ jobs:
       #     kevy.toml.example
       - name: Stage release artifact
         shell: bash
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           # workflow_dispatch passes a branch ref, not a tag — use describe so
           # a manual rerun on develop produces a sensible "v1.0.0-rc4-2-gabc"
           # filename rather than a branch ref.
           tag="${GITHUB_REF#refs/tags/}"
           case "$tag" in
-            refs/*) tag=$(git describe --tags --always) ;;
+            refs/*)
+              if [ "$DRY_RUN" = true ]; then
+                # a rehearsal gives the archives the names the tag will
+                tag="v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+              else
+                tag=$(git describe --tags --always)
+              fi ;;
           esac
           stage="kevy-${tag}-${{ matrix.target }}"
           mkdir -p "$stage"
@@ -592,6 +626,7 @@ jobs:
   # signal to users, not a hidden state.
   release-notes:
     name: Publish GitHub release
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     needs: [verify, publish, build-binaries]
     permissions:

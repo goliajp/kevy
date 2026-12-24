@@ -44,6 +44,8 @@ permissions:
 jobs:
   parity:
     name: every door serves the release
+    # a rehearsal of the release published nothing, so there is nothing to ask
+    if: ${{ !startsWith(github.event.workflow_run.display_title, 'Release dry run') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

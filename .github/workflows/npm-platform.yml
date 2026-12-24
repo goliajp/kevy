@@ -28,9 +28,14 @@ on:
       publish:
         type: boolean
         default: true
+      # a rehearsal has no GitHub release: take the archives the calling run
+      # built, with the commit as `tag`
+      binaries_from_run:
+        type: boolean
+        default: false
     secrets:
       NPM_TOKEN:
-        required: true
+        required: false   # only `publish` needs it
   workflow_dispatch:
     inputs:
       tag:
@@ -92,14 +97,24 @@ jobs:
           rustup toolchain install "$rust" --no-self-update
           echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
 
+      - uses: actions/download-artifact@v8
+        if: inputs.binaries_from_run
+        with:
+          name: kevy-${{ matrix.target }}
+          path: rel
       - name: kevy-bin — the release's binaries, through the launcher
         env:
+          FROM_RUN: ${{ inputs.binaries_from_run }}
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          base="kevy-$TAG-${{ matrix.target }}"
-          gh release download "$TAG" -p "$base.tar.gz" -p "$base.tar.gz.sha256" -D rel
+          if [ "$FROM_RUN" = true ]; then
+            base=$(basename rel/kevy-*.tar.gz .tar.gz)
+          else
+            base="kevy-$TAG-${{ matrix.target }}"
+            gh release download "$TAG" -p "$base.tar.gz" -p "$base.tar.gz.sha256" -D rel
+          fi
           (cd rel && shasum -a 256 -c "$base.tar.gz.sha256" && tar -xzf "$base.tar.gz")
           bash packaging/npm/smoke.sh "rel/$base/kevy" "rel/$base/kevy-cli" stage
 
