@@ -25,6 +25,7 @@ exclude = [
     "tests/server_replica_e2e.rs",
     "tests/listener_e2e.rs",
     "tests/catalog_server_replica.rs",
+    "tests/dispatch_oracle.rs",
 ]
 [lints]
 workspace = true

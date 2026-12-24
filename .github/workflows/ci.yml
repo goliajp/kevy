@@ -22,9 +22,11 @@ env:
   # The toolchains this workflow runs, pinned here and nowhere else: a new
   # release of any of them brings new lints and deprecations, and those are
   # met when the pin is moved, not by whichever push comes next. fuzz.yml,
-  # flake-loop.yml and the release workflows (release, release-crate,
-  # release-doors, npm-platform) read these lines, so a release is built with
-  # what was tested. To move a pin: edit the value and make this workflow green.
+  # flake-loop.yml, channel-parity.yml and the release workflows (release,
+  # release-crate, release-doors, npm-platform, nuget, pypi) read these lines,
+  # so a release is built with what was tested. The Docker image alone builds
+  # on the MSRV instead, which keeps that promise tested. To move a pin: edit
+  # the value and make this workflow green.
   # RUSTUP_TOOLCHAIN outranks rust-toolchain.toml; the scripts that need a
   # nightly take its name from KEVY_NIGHTLY.
   RUSTUP_TOOLCHAIN: "1.100.1"
