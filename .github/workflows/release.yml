@@ -20,6 +20,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      statuses: read
     outputs:
       rust: ${{ steps.pins.outputs.rust }}
     steps:
@@ -37,12 +38,15 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
       # CI already ran the steps below on the release branch; when its run
       # for this exact tree passed, including the release-profile tests,
-      # they are not run a second time in front of the publish chain
+      # they are not run a second time in front of the publish chain.
+      # Fails when the macOS checks did not pass for this tree: this job
+      # runs on Linux and cannot make up for them
       - name: Carry CI's verdict for this tree
         id: carry
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -o pipefail
           python3 tools/ci_verified_tree.py | tee -a "$GITHUB_OUTPUT"
       # Self-hosted lx64: the actions runner runs as the `gha-runner`
       # user. rustup is installed under that user's $HOME/.cargo/bin.

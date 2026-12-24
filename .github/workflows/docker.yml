@@ -37,8 +37,19 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: read
+      statuses: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      # a tag starts this workflow beside release.yml, so it asks for itself:
+      # no image, and no `latest`, of a tree the macOS checks did not pass
+      - name: The macOS checks passed for this tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci_verified_tree.py
 
       - name: Set up QEMU (for linux/arm64 emulation)
         uses: docker/setup-qemu-action@v4
