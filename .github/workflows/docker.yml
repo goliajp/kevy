@@ -3,7 +3,11 @@ name: Docker
 # Build + push the official kevy server image to BOTH:
 #   - GitHub Container Registry  →  ghcr.io/goliajp/kevy
 #   - Docker Hub                 →  docker.io/goliakk/kevy   (a.k.a. `goliakk/kevy`)
-# on every release tag, plus on manual dispatch.
+# on every release tag, plus on manual dispatch. release.yml calls it on a
+# tag, once every binary of the release is built; it does not start on the
+# tag by itself, where it would push `latest` for a release whose build
+# fails. A dispatch must be on a version tag whose binaries a Release run
+# built (tools/publish_gate.py).
 #
 # Multi-arch (linux/amd64 + linux/arm64) via buildx + QEMU. Arm64 build is
 # emulated; expect ~5-10 min for the full pipeline. Caches via the GHA cache
@@ -23,11 +27,17 @@ name: Docker
 #                   gh secret set DOCKERHUB_TOKEN -R goliajp/kevy --body "<new>"
 
 on:
-  push:
-    tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
-      - 'v[0-9]+.[0-9]+.[0-9]+-rc[0-9]+'
-      - 'v[0-9]+.[0-9]+.[0-9]+-beta[0-9]+'
+  workflow_call:
+    inputs:
+      # the calling run passed tools/publish_gate.py and built the binaries
+      verified:
+        type: boolean
+        default: false
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: true
+      DOCKERHUB_TOKEN:
+        required: true
   workflow_dispatch:
 
 jobs:
@@ -41,15 +51,12 @@ jobs:
       statuses: read
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
 
-      # a tag starts this workflow beside release.yml, so it asks for itself:
-      # no image, and no `latest`, of a tree the macOS checks did not pass
-      - name: The macOS checks passed for this tree
+      - name: A version tag, checked on macOS, with every binary built
+        if: ${{ !inputs.verified }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/ci_verified_tree.py
+        run: python3 tools/publish_gate.py --binaries
 
       - name: Set up QEMU (for linux/arm64 emulation)
         uses: docker/setup-qemu-action@v4

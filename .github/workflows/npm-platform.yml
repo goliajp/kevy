@@ -14,9 +14,14 @@
 #
 # Called by release.yml once the GitHub release has its binaries. Can be
 # dispatched for an existing tag, which is how 6.4.0 got its packages.
-# Nothing else starts it, and never a pull request: the darwin package is
-# built on mini, a Mac of our own in a runner group open to public
-# repositories. No registry token reaches that job.
+# A dispatch that publishes needs what every publish needs: a version tag
+# whose tree passed the macOS checks (tools/publish_gate.py).
+#
+# The darwin package is built on mini, a Mac of our own in a runner group
+# open to public repositories. A pull request can bring a workflow of its
+# own that names that runner; what holds such a run back is the repository
+# setting that every outside contributor's run waits for approval, not
+# anything in this file. No registry token reaches that job.
 name: npm platform packages
 
 on:
@@ -31,6 +36,10 @@ on:
       # a rehearsal has no GitHub release: take the archives the calling run
       # built, with the commit as `tag`
       binaries_from_run:
+        type: boolean
+        default: false
+      # the calling run already passed tools/publish_gate.py for this tag
+      verified:
         type: boolean
         default: false
     secrets:
@@ -133,8 +142,13 @@ jobs:
         run: |
           set -euo pipefail
           for t in stage/*.tgz; do
-            n=$(tar -xOzf "$t" | grep -acF "$HOME" || true)
-            [ "$n" = 0 ] || { echo "::error::$t carries the builder's home path"; exit 1; }
+            # on its own line: an archive that does not unpack fails here
+            tar -xOzf "$t" > "$RUNNER_TEMP/unpacked"
+            [ -s "$RUNNER_TEMP/unpacked" ] || { echo "::error::$t is empty"; exit 1; }
+            if grep -aqF "$HOME" "$RUNNER_TEMP/unpacked"; then
+              echo "::error::$t carries the builder's home path"
+              exit 1
+            fi
             echo "$t: clean"
           done
 
@@ -149,6 +163,9 @@ jobs:
     needs: stage
     if: inputs.publish
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -162,7 +179,14 @@ jobs:
           git checkout "$GITHUB_SHA" -- \
             packaging/npm/gen-platform-pkg.sh packaging/npm/gen-node-platform-pkg.sh \
             packaging/npm/smoke.sh packaging/npm/smoke-node.sh \
-            packaging/npm/publish-platform-packages.sh
+            packaging/npm/publish-platform-packages.sh \
+            tools/publish_gate.py tools/ci_verified_tree.py
+      - name: The tag is a version whose tree passed the macOS checks
+        if: ${{ !inputs.verified }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: python3 tools/publish_gate.py --tag "$TAG"
       - uses: actions/setup-node@v7
         with:
           node-version: '22'

@@ -15,18 +15,18 @@ HEAD and those of its parents whose tree is identical.
 macOS: no job of ci.yml or of the release runs there, so nothing here can
 make up for a missing answer. The macOS jobs run on a Mac of our own and
 post their result on the commit as the status `mac-checks`. Without a
-success for this tree this script fails, and with it the release and the
-Docker image, before anything is published. Only a status by STATUS_BY
-counts: every workflow of this repository could write one with its own
-token. Run the checks on the commit, then re-run the failed job.
+success for this tree this script fails, and with it the release, before
+anything is published; publish_gate.py asks the same for the publishers
+started by hand. Only a status by STATUS_BY counts: every workflow of this
+repository could write one with its own token. Run the checks on the commit, then re-run the failed job.
 
 Prints `proven=true|false` and `why=...` lines for $GITHUB_OUTPUT.
-Needs GITHUB_REPOSITORY and GH_TOKEN (actions: read, statuses: read).
+Needs GITHUB_REPOSITORY, GITHUB_SHA and GH_TOKEN (contents: read,
+actions: read, statuses: read).
 """
 
 import json
 import os
-import subprocess
 import sys
 import urllib.request
 
@@ -34,10 +34,6 @@ CI_WORKFLOW = ".github/workflows/ci.yml"
 REQUIRED_JOBS = ("test (release profile, Linux)",)
 MAC_STATUS = "mac-checks"
 STATUS_BY = "doracawl"
-
-
-def git(*args):
-    return subprocess.run(["git", *args], capture_output=True, text=True).stdout.strip()
 
 
 def api(path):
@@ -49,11 +45,22 @@ def api(path):
         return json.load(r)
 
 
-def candidates():
-    tree = git("rev-parse", "HEAD^{tree}")
-    parents = git("rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
-    return [git("rev-parse", "HEAD")] + [p for p in parents
-                                         if git("rev-parse", f"{p}^{{tree}}") == tree]
+def candidates(ref):
+    """The commit `ref` names, then its parents with the identical tree."""
+    head = api(f"commits/{ref}")
+    tree = head["commit"]["tree"]["sha"]
+    return [head["sha"]] + [p["sha"] for p in head["parents"]
+                            if api(f"commits/{p['sha']}")["commit"]["tree"]["sha"] == tree]
+
+
+def jobs_of(run_id):
+    jobs, page = {}, 1
+    while True:
+        batch = api(f"actions/runs/{run_id}/jobs?per_page=100&page={page}")["jobs"]
+        jobs.update({j["name"]: j.get("conclusion") for j in batch})
+        if len(batch) < 100:
+            return jobs
+        page += 1
 
 
 def verdict_for(sha):
@@ -64,13 +71,7 @@ def verdict_for(sha):
     run = max(runs, key=lambda r: (r.get("run_attempt", 1), r.get("updated_at", "")))
     if run.get("conclusion") != "success":
         return False, f"CI run {run['id']} on {sha[:9]} concluded {run.get('conclusion')}"
-    jobs, page = {}, 1
-    while True:
-        batch = api(f"actions/runs/{run['id']}/jobs?per_page=100&page={page}")["jobs"]
-        jobs.update({j["name"]: j.get("conclusion") for j in batch})
-        if len(batch) < 100:
-            break
-        page += 1
+    jobs = jobs_of(run["id"])
     missing = [j for j in REQUIRED_JOBS if jobs.get(j) != "success"]
     if missing:
         return False, f"CI run {run['id']} on {sha[:9]} did not pass {missing}"
@@ -89,7 +90,7 @@ def mac_verdict(shas):
 
 
 def main():
-    shas = candidates()
+    shas = candidates(os.environ["GITHUB_SHA"])
     ok, why = mac_verdict(shas)
     if not ok:
         sys.exit(f"::error::macOS is not verified for this tree: {why}")

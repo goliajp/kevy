@@ -12,7 +12,9 @@ on:
   # `verify`, builds and packs every target, stages and installs the npm
   # platform packages, and leaves them as attachments of the run. Every job
   # that publishes has `!inputs.dry_run` in its condition. A tag push has no
-  # inputs, so there dry_run is empty and nothing is a rehearsal.
+  # inputs, so there dry_run is empty and nothing is a rehearsal. With
+  # dry_run unchecked it must be started on a version tag: on a branch
+  # `verify` fails, and every other job needs `verify`.
   workflow_dispatch:
     inputs:
       dry_run:
@@ -37,8 +39,11 @@ jobs:
       rust: ${{ steps.pins.outputs.rust }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
+      - name: Only a version tag is published
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/publish_gate.py
       # every job below builds with the compiler CI tested, not with
       # whatever stable is on the day of the tag
       - name: The Rust version ci.yml pins
@@ -115,7 +120,9 @@ jobs:
     name: cargo publish to crates.io
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
-    needs: verify
+    # crates.io takes nothing back, so it waits for every binary: a build
+    # that fails or finds no runner must not leave half a release behind
+    needs: [verify, build-binaries]
     env:
       RUSTUP_TOOLCHAIN: ${{ needs.verify.outputs.rust }}
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -464,9 +471,13 @@ jobs:
   npm-platform:
     needs: release-notes
     if: ${{ !inputs.dry_run }}
+    permissions:
+      contents: read
+      statuses: read
     uses: ./.github/workflows/npm-platform.yml
     with:
       tag: ${{ github.ref_name }}
+      verified: true
     secrets:
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -475,6 +486,9 @@ jobs:
   npm-platform-dry-run:
     needs: build-binaries
     if: ${{ inputs.dry_run }}
+    permissions:
+      contents: read
+      statuses: read
     uses: ./.github/workflows/npm-platform.yml
     with:
       tag: ${{ github.sha }}
@@ -491,22 +505,43 @@ jobs:
     if: ${{ !inputs.dry_run && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
     permissions:
       contents: write   # the site job pushes the `site` branch
+      statuses: read
     uses: ./.github/workflows/release-doors.yml
     with:
       tag: ${{ github.ref_name }}
       dry_run: false
+      verified: true
     secrets:
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
       KEVY_GO_DEPLOY_KEY: ${{ secrets.KEVY_GO_DEPLOY_KEY }}
       KEVY_FLUTTER_DEPLOY_KEY: ${{ secrets.KEVY_FLUTTER_DEPLOY_KEY }}
 
+  # ───────────── the server image: ghcr.io and Docker Hub ─────────────
+  # Like crates.io, only once every binary is built.
+  docker:
+    needs: [verify, build-binaries]
+    if: ${{ !inputs.dry_run }}
+    permissions:
+      contents: read
+      packages: write
+      actions: read
+      statuses: read
+    uses: ./.github/workflows/docker.yml
+    with:
+      verified: true
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
   # ───────────── build the kevy server binary for every supported target ─────────────
   # All targets build NATIVELY — each runner matches a target triple 1:1, no
   # cross compilation. Linux is GitHub-hosted; macOS is mini, a Mac of our
   # own, because GitHub has too few and a job that finds none is cancelled.
-  # Only a tag push and a dispatch reach this file, never a pull request:
-  # mini is in a runner group open to public repositories. Linux gnu
-  # (glibc) chosen over musl for ABI compat with mainstream server distros
+  # mini is in a runner group open to public repositories. A pull request can
+  # bring a workflow of its own that names it; what holds such a run back is
+  # the repository setting that every outside contributor's run waits for
+  # approval, not anything in this file. Linux gnu (glibc) chosen over musl
+  # for ABI compat with mainstream server distros
   # (Debian/Ubuntu/Fedora/Amazon Linux). Windows is intentionally NOT in the
   # matrix: kevy-sys is a POSIX-sockets + epoll/kqueue + io_uring crate, so
   # Windows builds fail at compile time. Windows users run the multi-arch
@@ -570,21 +605,12 @@ jobs:
       #     kevy.toml.example
       - name: Stage release artifact
         shell: bash
-        env:
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          # workflow_dispatch passes a branch ref, not a tag — use describe so
-          # a manual rerun on develop produces a sensible "v1.0.0-rc4-2-gabc"
-          # filename rather than a branch ref.
           tag="${GITHUB_REF#refs/tags/}"
           case "$tag" in
-            refs/*)
-              if [ "$DRY_RUN" = true ]; then
-                # a rehearsal gives the archives the names the tag will
-                tag="v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
-              else
-                tag=$(git describe --tags --always)
-              fi ;;
+            # a branch, so a rehearsal: the archives get the names the tag
+            # will give them
+            refs/*) tag="v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)" ;;
           esac
           stage="kevy-${tag}-${{ matrix.target }}"
           mkdir -p "$stage"

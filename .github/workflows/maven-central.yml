@@ -27,6 +27,7 @@ on:
 
 permissions:
   contents: read
+  statuses: read
 
 jobs:
   publish:
@@ -34,6 +35,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
+      # java-vX.Y.Z: a tag for a re-cut of the Java client alone
+      - name: Only a version tag, checked on macOS, is published
+        if: ${{ inputs.publish && inputs.status_ids == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/publish_gate.py --or-prefix java-v
 
       - uses: actions/setup-java@v5
         with:
