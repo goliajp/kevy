@@ -17,9 +17,13 @@ name: Release one crate
 #     declares its own `version =`. Tag scheme `<crate>-v<version>`
 #     keeps the tag namespace orthogonal to the workspace `vX.Y.Z` line.
 #
+# Dispatch it on the release's tag. It is a rehearsal unless dry_run is
+# unchecked, and a real publish anywhere but on a version tag whose tree
+# passed the macOS checks fails first (tools/publish_gate.py).
+#
 # Dispatch flow:
-#   resolve version from Cargo.toml → refuse if `<crate>-v<version>`
-#   already exists → build --release → test --release → cargo publish
+#   publish gate → resolve version from Cargo.toml → refuse if
+#   `<crate>-v<version>` already exists → build --release → test --release → cargo publish
 #   (skip-success on "already uploaded" — supports backfilling a
 #   per-crate tag for a version that was first shipped via the
 #   workspace pipeline) → git tag → push tag → gh release create.
@@ -37,7 +41,7 @@ on:
       dry_run:
         description: 'Build + test + cargo publish --dry-run; do not publish, tag, or release'
         type: boolean
-        default: false
+        default: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -50,6 +54,7 @@ jobs:
     permissions:
       # contents:write is required to push the tag and create a release.
       contents: write
+      statuses: read
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       # the input reaches the shell only through this variable, and only
@@ -61,6 +66,12 @@ jobs:
           # Need full history so `git tag` resolves and `git push` works
           # without "shallow clone" errors.
           fetch-depth: 0
+
+      - name: Only a version tag, checked on macOS, is published
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/publish_gate.py
 
       - name: Install Rust (the version ci.yml pins)
         shell: bash

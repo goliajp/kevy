@@ -1,0 +1,248 @@
+# The macOS jobs, by hand only.
+#
+# GitHub has too few macOS runners: jobs waited a quarter of an hour, were
+# cancelled, and turned a run red in which every Linux job had passed. The
+# same steps run on a Mac of our own for every commit of develop and of the
+# release branch, and the result is posted on the commit as the status
+# `mac-checks`, which tools/ci_verified_tree.py requires before a release.
+# This file is for a second opinion on a clean machine. A step that changes
+# here has to change there too.
+name: macOS
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  test:
+    name: test (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-26   # M-series GitHub-hosted runner
+
+    steps:
+      - uses: actions/checkout@v7
+      - name: The versions ci.yml pins
+        run: |
+          for k in RUSTUP_TOOLCHAIN GO_VERSION; do
+            v=$(sed -n "s/^  $k: \"\(.*\)\"\$/\1/p" .github/workflows/ci.yml)
+            [ -n "$v" ] || { echo "::error::no $k pin in ci.yml"; exit 1; }
+            echo "$k=$v" >> "$GITHUB_ENV"
+          done
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update
+          rustup target add ${{ matrix.target }}
+          rustup component add clippy rustfmt
+
+      - name: Cache cargo registry + build artifacts
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ matrix.target }}-
+
+      - name: Build (workspace)
+        run: cargo build --workspace
+
+      - name: Test (workspace, --lib --tests)
+        env:
+          KEVY_TEST_PATIENCE: "3"
+        run: cargo test --workspace --lib --tests
+      # The server builds on kevy-alloc by default; this is the build on
+      # the system allocator, where INFO must name no allocator section.
+      - name: Test (server on the system allocator)
+        run: cargo test -p kevy --no-default-features --test info_allocator
+      # After the tests, not before: the point is that running them leaves
+      # the repo root clean. See bench/rootgate.sh for why `git status`
+      # cannot be the check.
+      - name: rootgate (repo root is not a data directory)
+        run: bash bench/rootgate.sh
+      - name: Clippy (workspace, all targets, default features)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      # every crate alone and every off-by-default feature set, which a
+      # workspace build unifies away; ci.yml runs the same on Linux
+      - name: Clippy (the configurations --workspace never compiles)
+        run: python3 tools/check_feature_lints.py
+
+  ffigate:
+    name: ffigate (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: The versions ci.yml pins
+        run: |
+          for k in RUSTUP_TOOLCHAIN GO_VERSION; do
+            v=$(sed -n "s/^  $k: \"\(.*\)\"\$/\1/p" .github/workflows/ci.yml)
+            [ -n "$v" ] || { echo "::error::no $k pin in ci.yml"; exit 1; }
+            echo "$k=$v" >> "$GITHUB_ENV"
+          done
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update
+
+      - name: Cache cargo registry + build artifacts
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ffigate-macos-26-${{ hashFiles('Cargo.lock') }}
+
+      # Before building anything: every door must still cover every row of
+      # the contract. Source-only, so it fails in seconds rather than after
+      # six toolchains have warmed up.
+      - name: ffigate contract table (6 doors x 5 rows)
+        run: bash bench/ffigate-contract.sh
+
+      - name: Build the stone
+        run: cargo build -p kevy-ffi
+
+      - name: C smoke
+        run: |
+          cc -Icrates/kevy-ffi/include crates/kevy-ffi/examples/c/smoke.c \
+             target/debug/libkevy_ffi.a -o /tmp/kevy-smoke-c
+          /tmp/kevy-smoke-c /tmp/kevy-smoke-c-data
+
+      - name: C++ smoke
+        run: |
+          c++ -std=c++17 -Icrates/kevy-ffi/include \
+              crates/kevy-ffi/examples/cpp/smoke.cpp \
+              target/debug/libkevy_ffi.a -o /tmp/kevy-smoke-cpp
+          /tmp/kevy-smoke-cpp /tmp/kevy-smoke-cpp-data
+
+      - name: Go smoke
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: bindings/go/go.mod
+      # The tag is what links the engine in. Without it this runs the
+      # pure-Go remote client — which is a real thing to test, but not
+      # in the job that just built libkevy_ffi to test the door.
+      - run: go test -tags kevy_embedded ./...
+        working-directory: bindings/go
+
+      - name: Bun smoke
+        uses: oven-sh/setup-bun@v2
+      - run: bun test bun.test.js
+        working-directory: bindings/node
+
+      - name: Node smoke
+        uses: actions/setup-node@v7
+        with:
+          node-version: 'lts/*'
+      - run: cargo build -p kevy-napi
+      - run: node --test node.test.js
+        working-directory: bindings/node
+
+      # The Electron door reuses the Node door's addon (no separate native
+      # build). Its main-process bridge + preload are dependency-injected, so
+      # the whole surface runs headlessly here — no display / xvfb.
+      - name: Electron door smoke (headless)
+        run: node --test test/*.test.js
+        working-directory: bindings/electron
+
+      - name: C# smoke
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - run: |
+          KEVY_FFI_LIB="$PWD/target/debug/libkevy_ffi.dylib" \
+            dotnet run --project bindings/csharp/smoke -c Release -- "$(mktemp -d)"
+
+      # The native shells need a host Expo project (and Xcode / the NDK) —
+      # they are exercised by the mobile smokes, not here. This pins the
+      # TS surface, where the whole typed layer of the expo door lives.
+      - name: Expo door typecheck
+        run: npx -y -p typescript@5 tsc --noEmit -p tsconfig.json
+        working-directory: bindings/expo
+
+  npm-install-smoke:
+    name: npm-install-smoke (darwin-arm64)
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: The versions ci.yml pins
+        run: |
+          for k in RUSTUP_TOOLCHAIN GO_VERSION; do
+            v=$(sed -n "s/^  $k: \"\(.*\)\"\$/\1/p" .github/workflows/ci.yml)
+            [ -n "$v" ] || { echo "::error::no $k pin in ci.yml"; exit 1; }
+            echo "$k=$v" >> "$GITHUB_ENV"
+          done
+      - uses: actions/setup-node@v7
+        with: { node-version: '22' }
+      - uses: oven-sh/setup-bun@v2
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update
+      - name: Build the release natives
+        run: cargo build --release -p kevy-ffi -p kevy-napi
+      - name: Offline install smoke (node + bun, installed layout)
+        run: bash packaging/npm/smoke-node.sh
+
+  apple-door:
+    name: apple (KevyKit on macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: The versions ci.yml pins
+        run: |
+          for k in RUSTUP_TOOLCHAIN GO_VERSION; do
+            v=$(sed -n "s/^  $k: \"\(.*\)\"\$/\1/p" .github/workflows/ci.yml)
+            [ -n "$v" ] || { echo "::error::no $k pin in ci.yml"; exit 1; }
+            echo "$k=$v" >> "$GITHUB_ENV"
+          done
+
+      # vendorgate refuses a stale artifact, and a door tested against
+      # yesterday's engine is the failure this whole audit turned up.
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update
+
+      - name: Cache cargo registry + build artifacts
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: apple-door-${{ hashFiles('Cargo.lock') }}
+
+      # The xcframework KevyKit wraps is a build artifact — the package's
+      # own .gitignore keeps Artifacts/ out of the tree — so a fresh
+      # checkout has the directory's shape and none of its binaries, and
+      # SwiftPM says only "does not contain a binary artifact". Build it
+      # first; vendorgate then has something real to check.
+      - name: Build Kevy.xcframework (the binary target)
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+          bash packaging/apple/build-xcframework.sh bindings/apple/KevyKit/Artifacts
+
+      - name: vendorgate (the vendored natives match the source)
+        run: bash bench/vendorgate.sh
+
+      # From the REPOSITORY ROOT: SwiftPM resolves a package from the
+      # root of the repository it clones, so that is where the manifest
+      # lives and where a consumer's `.package(url: ".../kevy", …)`
+      # reaches it. Building from the old subdirectory now finds only
+      # the pointer manifest left behind to stop the two from drifting.
+      - name: KevyKit — swift build + swift test
+        run: |
+          swift build
+          swift test

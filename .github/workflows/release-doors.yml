@@ -31,6 +31,10 @@ on:
       dry_run:
         type: boolean
         default: false
+      # the calling run already passed tools/publish_gate.py for this tag
+      verified:
+        type: boolean
+        default: false
     secrets:
       NPM_TOKEN:
         required: true
@@ -38,9 +42,10 @@ on:
         required: true
       KEVY_FLUTTER_DEPLOY_KEY:
         required: true
-  # Only a tag push (through release.yml) and a dispatch reach this file,
-  # never a pull request: the mini runner is in a runner group open to
-  # public repositories.
+  # The mini runner is in a runner group open to public repositories. A pull
+  # request can bring a workflow of its own that names it; what holds such a
+  # run back is the repository setting that every outside contributor's run
+  # waits for approval, not anything in this file.
   workflow_dispatch:
     inputs:
       tag:
@@ -62,6 +67,9 @@ jobs:
   resolve:
     name: resolve the tag
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: read
     outputs:
       ref: ${{ steps.r.outputs.ref }}
       version: ${{ steps.r.outputs.version }}
@@ -70,6 +78,12 @@ jobs:
       go: ${{ steps.r.outputs.go }}
     steps:
       - uses: actions/checkout@v7
+      - name: The tag is a version whose tree passed the macOS checks
+        if: ${{ !inputs.dry_run && !inputs.verified }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: python3 tools/publish_gate.py --tag "$TAG"
       - id: r
         env:
           TAG: ${{ inputs.tag }}

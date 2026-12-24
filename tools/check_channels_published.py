@@ -102,8 +102,8 @@ BY_TAG = {
                "`flutter pub publish` by hand from that tag",
     "site": "release-doors.yml site (the `site` branch)",
     "github": "release.yml release-notes",
-    "ghcr": "docker.yml",
-    "dockerhub": "docker.yml",
+    "ghcr": "release.yml docker",
+    "dockerhub": "release.yml docker",
 }
 
 

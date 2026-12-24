@@ -25,6 +25,12 @@ pkg="$outdir/kevy-node-$os-$cpu"
 mkdir -p "$pkg"
 cp "$napi_lib" "$pkg/kevy.node"
 cp "$ffi_lib" "$pkg/libkevy_ffi.$ext"
+# The linker names a dylib after the absolute path it was built at. Both are
+# opened by path, so the name serves nobody and only says who built them.
+if [ "$os" = darwin ]; then
+  install_name_tool -id @rpath/kevy.node "$pkg/kevy.node"
+  install_name_tool -id @rpath/libkevy_ffi.dylib "$pkg/libkevy_ffi.dylib"
+fi
 
 cat > "$pkg/package.json" <<EOF
 {

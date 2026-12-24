@@ -1,4 +1,6 @@
 name: Release
+# channel-parity.yml tells a rehearsal by this title; empty = GitHub's default
+run-name: ${{ inputs.dry_run && format('Release dry run of {0}', github.sha) || '' }}
 
 on:
   push:
@@ -6,7 +8,19 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+'           # final release   (v1.0.0)
       - 'v[0-9]+.[0-9]+.[0-9]+-rc[0-9]+'  # release candidate (v1.0.0-rc1)
       - 'v[0-9]+.[0-9]+.[0-9]+-beta[0-9]+'
-  workflow_dispatch:                       # allow manual re-run from the Actions tab
+  # By hand: a rehearsal unless dry_run is unchecked. It needs no tag, runs
+  # `verify`, builds and packs every target, stages and installs the npm
+  # platform packages, and leaves them as attachments of the run. Every job
+  # that publishes has `!inputs.dry_run` in its condition. A tag push has no
+  # inputs, so there dry_run is empty and nothing is a rehearsal. With
+  # dry_run unchecked it must be started on a version tag: on a branch
+  # `verify` fails, and every other job needs `verify`.
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build, pack and smoke everything, publish nothing'
+        type: boolean
+        default: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -20,12 +34,16 @@ jobs:
     permissions:
       contents: read
       actions: read
+      statuses: read
     outputs:
       rust: ${{ steps.pins.outputs.rust }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
+      - name: Only a version tag is published
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/publish_gate.py
       # every job below builds with the compiler CI tested, not with
       # whatever stable is on the day of the tag
       - name: The Rust version ci.yml pins
@@ -37,12 +55,15 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
       # CI already ran the steps below on the release branch; when its run
       # for this exact tree passed, including the release-profile tests,
-      # they are not run a second time in front of the publish chain
+      # they are not run a second time in front of the publish chain.
+      # Fails when the macOS checks did not pass for this tree: this job
+      # runs on Linux and cannot make up for them
       - name: Carry CI's verdict for this tree
         id: carry
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -o pipefail
           python3 tools/ci_verified_tree.py | tee -a "$GITHUB_OUTPUT"
       # Self-hosted lx64: the actions runner runs as the `gha-runner`
       # user. rustup is installed under that user's $HOME/.cargo/bin.
@@ -97,8 +118,11 @@ jobs:
   # runs back-to-back with no sleeps.
   publish:
     name: cargo publish to crates.io
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
-    needs: verify
+    # crates.io takes nothing back, so it waits for every binary: a build
+    # that fails or finds no runner must not leave half a release behind
+    needs: [verify, build-binaries]
     env:
       RUSTUP_TOOLCHAIN: ${{ needs.verify.outputs.rust }}
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -257,6 +281,7 @@ jobs:
   # ───────────── npm: @goliapkg/kevy (wasm + loader) ─────────────
   npm:
     name: npm publish the wasm package
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     # After npm-platform: kevy-node and kevy-ts, published below, pin
     # platform packages by this version, and a main package that reaches the
@@ -445,11 +470,30 @@ jobs:
   # binaries attached to the GitHub release rather than rebuilt.
   npm-platform:
     needs: release-notes
+    if: ${{ !inputs.dry_run }}
+    permissions:
+      contents: read
+      statuses: read
     uses: ./.github/workflows/npm-platform.yml
     with:
       tag: ${{ github.ref_name }}
+      verified: true
     secrets:
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  # The same staging and install smoke in a rehearsal, on the archives this
+  # run built. It is given no registry token.
+  npm-platform-dry-run:
+    needs: build-binaries
+    if: ${{ inputs.dry_run }}
+    permissions:
+      contents: read
+      statuses: read
+    uses: ./.github/workflows/npm-platform.yml
+    with:
+      tag: ${{ github.sha }}
+      publish: false
+      binaries_from_run: true
 
   # ───────────── the doors that used to be opened by hand ─────────────
   # Go module mirror, Flutter package mirror, the two npm packages with the
@@ -458,22 +502,46 @@ jobs:
   # tags only — none of these has a pre-release channel.
   doors:
     needs: release-notes
-    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    if: ${{ !inputs.dry_run && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
     permissions:
       contents: write   # the site job pushes the `site` branch
+      statuses: read
     uses: ./.github/workflows/release-doors.yml
     with:
       tag: ${{ github.ref_name }}
       dry_run: false
+      verified: true
     secrets:
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
       KEVY_GO_DEPLOY_KEY: ${{ secrets.KEVY_GO_DEPLOY_KEY }}
       KEVY_FLUTTER_DEPLOY_KEY: ${{ secrets.KEVY_FLUTTER_DEPLOY_KEY }}
 
+  # ───────────── the server image: ghcr.io and Docker Hub ─────────────
+  # Like crates.io, only once every binary is built.
+  docker:
+    needs: [verify, build-binaries]
+    if: ${{ !inputs.dry_run }}
+    permissions:
+      contents: read
+      packages: write
+      actions: read
+      statuses: read
+    uses: ./.github/workflows/docker.yml
+    with:
+      verified: true
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
   # ───────────── build the kevy server binary for every supported target ─────────────
-  # All targets build NATIVELY on their respective GitHub-hosted runner — each
-  # runner type matches a target triple 1:1, no cross compilation. Linux gnu
-  # (glibc) chosen over musl for ABI compat with mainstream server distros
+  # All targets build NATIVELY — each runner matches a target triple 1:1, no
+  # cross compilation. Linux is GitHub-hosted; macOS is mini, a Mac of our
+  # own, because GitHub has too few and a job that finds none is cancelled.
+  # mini is in a runner group open to public repositories. A pull request can
+  # bring a workflow of its own that names it; what holds such a run back is
+  # the repository setting that every outside contributor's run waits for
+  # approval, not anything in this file. Linux gnu (glibc) chosen over musl
+  # for ABI compat with mainstream server distros
   # (Debian/Ubuntu/Fedora/Amazon Linux). Windows is intentionally NOT in the
   # matrix: kevy-sys is a POSIX-sockets + epoll/kqueue + io_uring crate, so
   # Windows builds fail at compile time. Windows users run the multi-arch
@@ -494,13 +562,21 @@ jobs:
             runner: ubuntu-24.04-arm
             archive: tar.gz
           - target: aarch64-apple-darwin
-            runner: macos-latest
+            runner: [self-hosted, mini]
             archive: tar.gz
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
     env:
       RUSTUP_TOOLCHAIN: ${{ needs.verify.outputs.rust }}
     steps:
       - uses: actions/checkout@v7
+
+      # who built it is not something a public binary should say
+      - name: Rust's place on mini, and its home kept out of the binaries
+        if: runner.os == 'macOS'
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "RUSTFLAGS=$RUSTFLAGS --remap-path-prefix=$HOME=~" >> "$GITHUB_ENV"
 
       - name: Install Rust
         shell: bash
@@ -511,8 +587,13 @@ jobs:
       - name: Build kevy server + cli binaries
         shell: bash
         run: |
-          cargo build --release --bin kevy --target ${{ matrix.target }}
-          cargo build --release -p kevy-cli --target ${{ matrix.target }}
+          # mini is shared: a build there holds the machine's lock
+          lock=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            lock=(/usr/local/bin/bench-lock heavy --max-wait 1800 --key kevy:release:binaries)
+          fi
+          "${lock[@]}" cargo build --release --bin kevy --target ${{ matrix.target }}
+          "${lock[@]}" cargo build --release -p kevy-cli --target ${{ matrix.target }}
 
       # Package layout (same on every target):
       #   kevy-<tag>-<target>/
@@ -525,12 +606,11 @@ jobs:
       - name: Stage release artifact
         shell: bash
         run: |
-          # workflow_dispatch passes a branch ref, not a tag — use describe so
-          # a manual rerun on develop produces a sensible "v1.0.0-rc4-2-gabc"
-          # filename rather than a branch ref.
           tag="${GITHUB_REF#refs/tags/}"
           case "$tag" in
-            refs/*) tag=$(git describe --tags --always) ;;
+            # a branch, so a rehearsal: the archives get the names the tag
+            # will give them
+            refs/*) tag="v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)" ;;
           esac
           stage="kevy-${tag}-${{ matrix.target }}"
           mkdir -p "$stage"
@@ -538,7 +618,14 @@ jobs:
           cp "target/${{ matrix.target }}/release/kevy-cli" "$stage/kevy-cli"
           cp README.md LICENSE-APACHE LICENSE-MIT "$stage/"
           cp crates/kevy/kevy.toml.example "$stage/kevy.toml.example"
-          tar -czf "${stage}.tar.gz" "$stage"
+          owner=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            found=$(grep -rlF "$HOME" "$stage" || true)
+            [ -z "$found" ] || { echo "::error::these carry the builder's home path: $found"; exit 1; }
+            # nor the account's name in the archive
+            owner=(--numeric-owner)
+          fi
+          tar "${owner[@]}" -czf "${stage}.tar.gz" "$stage"
           shasum -a 256 "${stage}.tar.gz" > "${stage}.tar.gz.sha256"
           echo "ASSET=${stage}.tar.gz" >> "$GITHUB_ENV"
           echo "ASSET_SHA=${stage}.tar.gz.sha256" >> "$GITHUB_ENV"
@@ -565,6 +652,7 @@ jobs:
   # signal to users, not a hidden state.
   release-notes:
     name: Publish GitHub release
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     needs: [verify, publish, build-binaries]
     permissions:

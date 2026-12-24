@@ -45,9 +45,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      statuses: read
       id-token: write   # the OIDC token traded for the temporary key
     steps:
       - uses: actions/checkout@v7
+
+      - name: Only a version tag, checked on macOS, is published
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/publish_gate.py
 
       - name: Install Rust (the version ci.yml pins)
         run: |
