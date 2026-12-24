@@ -15,9 +15,10 @@ HEAD and those of its parents whose tree is identical.
 macOS: no job of ci.yml or of the release runs there, so nothing here can
 make up for a missing answer. The macOS jobs run on a Mac of our own and
 post their result on the commit as the status `mac-checks`. Without a
-success for this tree this script fails, and with it the release, before
-anything is published. Run the checks on the commit, then re-run the
-failed job.
+success for this tree this script fails, and with it the release and the
+Docker image, before anything is published. Only a status by STATUS_BY
+counts: every workflow of this repository could write one with its own
+token. Run the checks on the commit, then re-run the failed job.
 
 Prints `proven=true|false` and `why=...` lines for $GITHUB_OUTPUT.
 Needs GITHUB_REPOSITORY and GH_TOKEN (actions: read, statuses: read).
@@ -32,6 +33,7 @@ import urllib.request
 CI_WORKFLOW = ".github/workflows/ci.yml"
 REQUIRED_JOBS = ("test (release profile, Linux)",)
 MAC_STATUS = "mac-checks"
+STATUS_BY = "doracawl"
 
 
 def git(*args):
@@ -76,14 +78,14 @@ def verdict_for(sha):
 
 
 def mac_verdict(shas):
-    """`(ok, why)` from the newest `mac-checks` status of the first commit
-    that has one."""
+    """`(ok, why)` from the newest `mac-checks` status by STATUS_BY of the
+    first commit that has one."""
     for sha in shas:
         # newest first; the combined endpoint would mix in other contexts
         for s in api(f"commits/{sha}/statuses?per_page=100"):
-            if s["context"] == MAC_STATUS:
+            if s["context"] == MAC_STATUS and (s.get("creator") or {}).get("login") == STATUS_BY:
                 return s["state"] == "success", f"{MAC_STATUS} on {sha[:9]}: {s['state']}, {s.get('description')}"
-    return False, f"no {MAC_STATUS} status on {', '.join(s[:9] for s in shas)}"
+    return False, f"no {MAC_STATUS} status by {STATUS_BY} on {', '.join(s[:9] for s in shas)}"
 
 
 def main():
