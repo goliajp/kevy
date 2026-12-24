@@ -6,8 +6,10 @@ import XCTest
 
 final class SmokeTests: XCTestCase {
     func testSmoke() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kevy-swift-\(UUID().uuidString)/data").path
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kevy-swift-\(UUID().uuidString)")
+        addTeardownBlock { try FileManager.default.removeItem(at: root) }
+        let dir = root.appendingPathComponent("data").path
 
         var db = try KevyDB(dir: dir)
 
