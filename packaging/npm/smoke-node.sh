@@ -27,7 +27,7 @@ os="$(uname -s | tr '[:upper:]' '[:lower:]')"; [ "$os" = darwin ] || os=linux
 cpu="$(uname -m)"; case "$cpu" in aarch64|arm64) cpu=arm64;; x86_64) cpu=x64;; esac
 ext=so; [ "$os" = darwin ] && ext=dylib
 
-STAGE=$(mktemp -d /tmp/kevy-npm-node-XXXXXX)
+STAGE=$(mktemp -d "${TMPDIR:-/tmp}/kevy-npm-node-XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
 
 bash packaging/npm/gen-node-platform-pkg.sh "$os" "$cpu" \

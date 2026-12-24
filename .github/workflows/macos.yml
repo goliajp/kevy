@@ -135,7 +135,9 @@ jobs:
       # The tag is what links the engine in. Without it this runs the
       # pure-Go remote client — which is a real thing to test, but not
       # in the job that just built libkevy_ffi to test the door.
-      - run: go test -tags kevy_embedded ./...
+      # -count=1: Go does not look into the static library it links, and
+      # answers from its cache when only the engine has changed.
+      - run: go test -count=1 -tags kevy_embedded ./...
         working-directory: bindings/go
 
       - name: Bun smoke
